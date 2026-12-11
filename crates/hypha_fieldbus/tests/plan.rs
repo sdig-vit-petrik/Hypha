@@ -5,6 +5,7 @@
 
 mod common;
 
+use hypha_cycle::InputVerdict;
 use hypha_fieldbus::plan::Plan;
 use hypha_fieldbus::{Health, TranslateError};
 use hypha_wire::crc32::crc32_parts;
@@ -216,7 +217,7 @@ type = "u8""#,
         plan.execute_tx(&message(1, 256), &mut dataset, 0),
         Err(TranslateError::OutOfRange { field: 1 })
     );
-    assert_eq!(plan.health(0), Health::Waiting, "a refused message is no arrival");
+    assert_eq!(plan.health(0), waiting(), "a refused message is no arrival");
     assert_eq!(plan.execute_tx(&message(15, 255), &mut dataset, 0), Ok(2));
     assert_eq!(dataset, [15, 255]);
     let short = message(1, 1);
@@ -229,6 +230,14 @@ type = "u8""#,
 
 const MS: i64 = 1_000_000;
 
+const fn health(verdict: InputVerdict, stagnant: bool) -> Health {
+    Health { verdict, stagnant }
+}
+
+const fn waiting() -> Health {
+    health(InputVerdict::NeverArrived, false)
+}
+
 #[test]
 fn the_supervision_of_an_outgoing_route_follows_the_time_passed_in() {
     let manifest = common::example("udp");
@@ -237,15 +246,24 @@ fn the_supervision_of_an_outgoing_route_follows_the_time_passed_in() {
     let mut plan = Plan::compile(route, schema, 50, 200).expect("compiles");
     let command = |life: u32| [1, 0, 1, life.to_le_bytes()[0], 0, 0, 0];
     let mut dataset = [0_u8; 8];
-    assert_eq!(plan.health(0), Health::Waiting);
+    assert_eq!(plan.health(0), waiting());
     for step in 0..6 {
         assert_eq!(plan.execute_tx(&command(3), &mut dataset, step * 40 * MS), Ok(8));
     }
-    assert_eq!(plan.health(200 * MS), Health::Fresh, "the limit itself still holds");
-    assert_eq!(plan.health(201 * MS), Health::Stagnant);
+    assert_eq!(
+        plan.health(200 * MS),
+        health(InputVerdict::Usable, false),
+        "the limit itself still holds"
+    );
+    assert_eq!(plan.health(201 * MS), health(InputVerdict::Usable, true));
     assert_eq!(plan.execute_tx(&command(4), &mut dataset, 210 * MS), Ok(8));
-    assert_eq!(plan.health(210 * MS), Health::Fresh);
-    assert_eq!(plan.health(261 * MS), Health::Silent);
+    assert_eq!(plan.health(210 * MS), health(InputVerdict::Usable, false));
+    assert_eq!(plan.health(261 * MS), health(InputVerdict::Stale, false));
+    assert_eq!(
+        plan.health(411 * MS),
+        health(InputVerdict::Stale, true),
+        "stagnation is judged apart from silence"
+    );
 }
 
 /// `sensor_msgs/Imu`: a nested header with a string, fixed arrays and nested vectors. The

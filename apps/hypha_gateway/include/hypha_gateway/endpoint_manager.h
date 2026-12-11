@@ -75,9 +75,10 @@ class EndpointManager
     [[nodiscard]] Status publish(RouteId id, std::span<const uint8_t> dataset);
 
     /// Outgoing route: the dataset of the newest bus message, translated once per message.
-    /// @return The dataset while the route's bus input is Fresh; otherwise its health
-    ///         (Waiting before the first accepted message, after a refused message or
-    ///         after invalidate()). A Silent or Stagnant cycle is counted as stale.
+    /// @return The dataset while the route's bus input is usable (Health::usable());
+    ///         otherwise its health (NeverArrived before the first accepted message, after a
+    ///         refused message or after invalidate()). A Stale or stagnant cycle is counted as
+    ///         stale.
     [[nodiscard]] std::expected<std::span<const uint8_t>, fieldbus::Health> output(RouteId id);
 
     /// Outgoing route: drop the cached dataset, so output() waits for a new message.

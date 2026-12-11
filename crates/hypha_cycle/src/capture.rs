@@ -56,16 +56,52 @@ pub struct BindingOptions {
 }
 
 /// Freshness of a captured binding: one judgement of its newest admitted sample.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// The discriminants are the codes of the `hypha_msgs/RequiredInput` verdict and of the
+/// `HYPHA_CYCLE_VERDICT_*` constants: this is the one verdict type. Stagnation (a value
+/// that stopped changing) is a separate flag, never a verdict.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
 pub enum InputVerdict {
-    /// The capture clock has admitted no sample since the binding was created.
-    NeverArrived,
     /// The newest admitted sample (for a latest binding with none retained, the held
     /// one) is within the silence limit.
-    Usable,
+    Usable = 0,
+    /// The capture clock has admitted no sample since the binding was created. The default:
+    /// a verdict nothing judged yet never claims a usable input.
+    #[default]
+    NeverArrived = 1,
     /// The newest admitted sample is older than the silence limit, or stamped after the
     /// capture clock, or none is left to judge.
-    Stale,
+    Stale = 2,
+}
+
+impl InputVerdict {
+    /// The wire and C ABI code of this verdict.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// The verdict of a wire or C ABI code, or `None` for a code that names none.
+    #[must_use]
+    pub const fn from_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Usable),
+            1 => Some(Self::NeverArrived),
+            2 => Some(Self::Stale),
+            _ => None,
+        }
+    }
+
+    /// How bad the verdict is: larger is worse.
+    #[must_use]
+    pub const fn severity(self) -> u8 {
+        match self {
+            Self::NeverArrived => 2,
+            Self::Stale => 1,
+            Self::Usable => 0,
+        }
+    }
 }
 
 /// Cumulative per-binding diagnostic counters.

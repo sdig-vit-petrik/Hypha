@@ -337,7 +337,11 @@ class Input : public Port
     bool                  tableRefused_{false};
     bool                  headlessEnabled_{false};
     HyphaCycleBindingView facts_{
-        .health = {}, .held = {}, .supervision = {}, .ok = 1, .age_nanos = 0
+        .health = {.capture = {.verdict = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED}},
+        .held = {},
+        .supervision = {},
+        .ok = 1,
+        .age_nanos = 0
     };
     uint32_t                          index_{0};
     detail::InputSupervision          supervision_;

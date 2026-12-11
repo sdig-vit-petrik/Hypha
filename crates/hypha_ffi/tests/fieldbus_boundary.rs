@@ -239,12 +239,26 @@ fn each_refused_translation_has_its_status() {
     assert_eq!((info.message_len, info.dataset_size), (27, 12));
     let mut message = [0_u8; 27];
     let mut written = 0_usize;
-    let mut health = HyphaFieldbusHealth::Fresh;
+    let mut verdict = HYPHA_CYCLE_VERDICT_USABLE;
+    let mut supervision = HyphaSupervisionReport { faults: HYPHA_FAULT_STALE };
     let mut dataset = [0_u8; 12];
     // SAFETY: every pointer is live and sized as passed.
     unsafe {
-        assert_eq!(hypha_fieldbus_plan_health(plan, &raw mut health), HyphaStatus::Ok);
-        assert_eq!(health, HyphaFieldbusHealth::Waiting);
+        let health = hypha_fieldbus_plan_health(plan, &raw mut verdict, &raw mut supervision);
+        assert_eq!(health, HyphaStatus::Ok);
+        assert_eq!((verdict, supervision.faults), (HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, 0));
+        (verdict, supervision.faults) = (HYPHA_CYCLE_VERDICT_USABLE, HYPHA_FAULT_STALE);
+        let no_verdict = hypha_fieldbus_plan_health(plan, null_mut(), &raw mut supervision);
+        let no_report = hypha_fieldbus_plan_health(plan, &raw mut verdict, null_mut());
+        assert_eq!(
+            (no_verdict, no_report),
+            (HyphaStatus::InvalidArgument, HyphaStatus::InvalidArgument)
+        );
+        assert_eq!(
+            (verdict, supervision.faults),
+            (HYPHA_CYCLE_VERDICT_USABLE, HYPHA_FAULT_STALE),
+            "a refused call writes nothing"
+        );
         let tx = hypha_fieldbus_execute_tx(
             plan,
             message.as_ptr(),
@@ -312,7 +326,7 @@ fn each_refused_translation_has_its_status() {
 
 #[test]
 fn each_fieldbus_value_maps_to_its_c_code_and_each_parameter_kind_fills_its_field() {
-    use hypha_node::fieldbus::{Direction, Endianness, EndpointParam, Health, ScalarType};
+    use hypha_node::fieldbus::{Direction, Endianness, EndpointParam, ScalarType};
     assert_eq!(HyphaFieldbusDirection::from(Direction::Out) as u32, 1);
     assert_eq!(HyphaFieldbusEndianness::from(Endianness::Little) as u32, 1);
     let scalars = [
@@ -330,10 +344,6 @@ fn each_fieldbus_value_maps_to_its_c_code_and_each_parameter_kind_fills_its_fiel
     ];
     for (code, scalar) in scalars.into_iter().enumerate() {
         assert_eq!(HyphaFieldbusScalar::from(scalar) as usize, code, "{scalar:?}");
-    }
-    let healths = [Health::Fresh, Health::Waiting, Health::Silent, Health::Stagnant];
-    for (code, health) in healths.into_iter().enumerate() {
-        assert_eq!(HyphaFieldbusHealth::from(health) as usize, code, "{health:?}");
     }
     let param = |value| HyphaFieldbusEndpointParamInfo::from(&("key".to_owned(), value));
     let integer = param(EndpointParam::Integer(-5));

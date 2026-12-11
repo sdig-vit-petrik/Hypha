@@ -80,7 +80,7 @@ pub use fieldbus::{
 };
 pub use fieldbus_types::{
     HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
-    HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifestInfo, HyphaFieldbusParamKind,
+    HyphaFieldbusFieldInfo, HyphaFieldbusManifestInfo, HyphaFieldbusParamKind,
     HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo, HyphaFieldbusScalar,
 };
 pub use hypha_node::config::HyphaConfig;

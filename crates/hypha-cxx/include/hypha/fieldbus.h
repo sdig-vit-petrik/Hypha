@@ -6,6 +6,7 @@
 /// it parses no schema and touches no bit offset. The manifest keys are in docs/gateway.md.
 
 #include "hypha/backend/handles.h"
+#include "hypha/cycle.h"
 #include "hypha/hypha_ffi.h"
 #include "hypha/raw_api.h"
 #include "hypha/status.h"
@@ -49,12 +50,23 @@ enum class Scalar : uint8_t {
     F64 = HYPHA_FIELDBUS_SCALAR_F64,
 };
 
-/// @brief The health of an outgoing route's bus input against `[supervision]`.
-enum class Health : uint8_t {
-    Fresh = HYPHA_FIELDBUS_HEALTH_FRESH,  ///< Every check holds.
-    Waiting = HYPHA_FIELDBUS_HEALTH_WAITING,  ///< No message was accepted yet.
-    Silent = HYPHA_FIELDBUS_HEALTH_SILENT,  ///< No message for longer than `silence_ms`.
-    Stagnant = HYPHA_FIELDBUS_HEALTH_STAGNANT,  ///< The alive field stood past `stagnation_ms`.
+/// @brief The health of an outgoing route's bus input against `[supervision]`: the verdict
+///        of a cycle input and its stagnation flag. The verdict is NeverArrived before the
+///        first accepted message, Stale when the last one is older than `silence_ms`, else
+///        Usable. `stagnant` is set when the alive field stood past `stagnation_ms`,
+///        whatever the verdict.
+struct Health
+{
+    InputVerdict verdict{InputVerdict::NeverArrived};
+    bool         stagnant{false};
+
+    /// @brief Every check holds: the verdict is Usable and the alive field moves.
+    constexpr bool usable() const
+    {
+        return this->verdict == InputVerdict::Usable && !this->stagnant;
+    }
+
+    friend bool operator==(const Health&, const Health&) = default;
 };
 
 /// @brief One scalar parameter value from a route's `[routes.endpoint]` table.
@@ -185,8 +197,9 @@ class Plan
     [[nodiscard]] std::expected<size_t, Status>
     transmit(std::span<const uint8_t> message, std::span<uint8_t> dataset);
 
-    /// The health of the route's bus input at the framework clock's now.
-    Health health() const;
+    /// The health of the route's bus input at the framework clock's now. INVALID_STATE
+    /// when the library reports a verdict this header does not know.
+    std::expected<Health, Status> health() const;
 
   private:
     backend::UniqueFieldbusPlan owned;

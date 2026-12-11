@@ -7,10 +7,7 @@ use hypha_cycle::{EmissionBudget, StagedMessage, Supervision};
 
 use super::registration::CycleOutput;
 use super::source::CycleInputSource;
-use super::types::{
-    DeadlineRequest, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
-    HYPHA_CYCLE_VERDICT_USABLE, HyphaCycleBindingReport, HyphaCycleBindingView,
-};
+use super::types::{DeadlineRequest, HyphaCycleBindingReport, HyphaCycleBindingView};
 use crate::loan::HyphaLoan;
 use crate::status::Error;
 
@@ -503,13 +500,8 @@ fn history_reject(
 }
 
 pub(super) fn binding_report(capture: &hypha_cycle::BindingCapture) -> HyphaCycleBindingReport {
-    let verdict = match capture.verdict {
-        hypha_cycle::InputVerdict::NeverArrived => HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
-        hypha_cycle::InputVerdict::Usable => HYPHA_CYCLE_VERDICT_USABLE,
-        hypha_cycle::InputVerdict::Stale => HYPHA_CYCLE_VERDICT_STALE,
-    };
     HyphaCycleBindingReport {
-        verdict,
+        verdict: capture.verdict.code().into(),
         sample_count: capture.samples.len(),
         backlog_samples: capture.backlog_samples,
         work_limit_drops: capture.work_limit_drops,

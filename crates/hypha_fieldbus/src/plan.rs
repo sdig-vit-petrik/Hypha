@@ -24,7 +24,10 @@ use crate::manifest::{Integrity, Route, RouteField, check_alive, check_layout, c
 use crate::ros::{RosProgram, Slots, packed_fields};
 use crate::schema::RosSchema;
 use hypha_cycle::port_limits::limit_nanos;
-use hypha_cycle::{Supervision, SupervisionLimits, beyond_limit, elapsed_since};
+use hypha_cycle::{
+    FAULT_STAGNANT, FAULT_STALE, InputVerdict, Supervision, SupervisionLimits, beyond_limit,
+    elapsed_since,
+};
 
 /// How one mapped field of a received dataset reaches the ROS 1 message.
 #[derive(Debug, Clone, Copy)]
@@ -79,18 +82,30 @@ struct MessageCrcPlan {
     covered: Range<usize>,
 }
 
-/// What the supervision says about a bus input.
+/// What the supervision says about a bus input: the cycle's verdict and the stagnation
+/// flag, the same pair a cycle input reports.
+///
+/// The verdict is `NeverArrived` while no message was accepted, `Stale` when the last
+/// accepted message is older than `silence_ms`, else `Usable`. `stagnant` is set when the
+/// alive field kept one value for longer than `stagnation_ms`; it is judged apart from the
+/// verdict, so a silent input can be stagnant too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u32)]
-pub enum Health {
-    /// Every check holds.
-    Fresh = 0,
-    /// No message was accepted yet.
-    Waiting = 1,
-    /// The last accepted message is older than `silence_ms`.
-    Silent = 2,
-    /// The alive field kept one value for longer than `stagnation_ms`.
-    Stagnant = 3,
+pub struct Health {
+    /// The freshness of the newest accepted message.
+    pub verdict: InputVerdict,
+    /// The alive field is stagnant.
+    pub stagnant: bool,
+}
+
+impl Health {
+    /// The `FAULT_*` bits of this health: `FAULT_STALE` for a stale verdict and
+    /// `FAULT_STAGNANT` for stagnation, as a cycle input's supervision reports them.
+    #[must_use]
+    pub const fn faults(self) -> u32 {
+        let stale = if matches!(self.verdict, InputVerdict::Stale) { FAULT_STALE } else { 0 };
+        let stagnant = if self.stagnant { FAULT_STAGNANT } else { 0 };
+        stale | stagnant
+    }
 }
 
 /// The range of a supervision limit, as a refusal says it.
@@ -125,15 +140,14 @@ impl InputSupervision {
     /// The health at `now`.
     fn health(&self, now: i64) -> Health {
         let Some(arrival) = self.last_arrival else {
-            return Health::Waiting;
+            return Health { verdict: InputVerdict::NeverArrived, stagnant: false };
         };
         let silence = self.supervision.limits().silence_nanos;
-        if elapsed_since(arrival, now).is_some_and(|elapsed| beyond_limit(elapsed, silence)) {
-            Health::Silent
-        } else if self.supervision.stagnant_at(now) {
-            Health::Stagnant
-        } else {
-            Health::Fresh
+        let silent =
+            elapsed_since(arrival, now).is_some_and(|elapsed| beyond_limit(elapsed, silence));
+        Health {
+            verdict: if silent { InputVerdict::Stale } else { InputVerdict::Usable },
+            stagnant: self.supervision.stagnant_at(now),
         }
     }
 }

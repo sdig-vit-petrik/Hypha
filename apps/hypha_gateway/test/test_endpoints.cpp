@@ -63,7 +63,7 @@ TEST_F(Endpoints, ARouteAddedBetweenSlicesCarriesTrafficAndLeavesNoHandle)
 
     auto id = endpoints.add(manifest->routes().front());
     ASSERT_TRUE(id.has_value()) << id.error().reason;
-    EXPECT_EQ(endpoints.output(*id).error(), hypha::fieldbus::Health::Waiting);
+    EXPECT_EQ(endpoints.output(*id).error(), gateway_test::WAITING);
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return publisher->subscriberCount() == 1U;
     }));
@@ -136,7 +136,7 @@ TEST_F(Endpoints, AnOutgoingRouteHoldsBackASilentOrStagnantInput)
         EXPECT_EQ(publisher->publish(gateway_test::doorCommand(1, false, life)), hypha::Status::Ok);
         const uint64_t before = endpoints.counters(*id).received;
         std::expected<std::span<const uint8_t>, hypha::fieldbus::Health> output =
-            std::unexpected(hypha::fieldbus::Health::Waiting);
+            std::unexpected(gateway_test::WAITING);
         EXPECT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
             output = endpoints.output(*id);
             return endpoints.counters(*id).received > before;
@@ -151,16 +151,16 @@ TEST_F(Endpoints, AnOutgoingRouteHoldsBackASilentOrStagnantInput)
     ASSERT_TRUE(at(50));
     EXPECT_TRUE(endpoints.output(*id).has_value());
     ASSERT_TRUE(at(51));
-    EXPECT_EQ(endpoints.output(*id).error(), hypha::fieldbus::Health::Silent);
+    EXPECT_EQ(endpoints.output(*id).error(), gateway_test::SILENT);
 
     // The same life sign again: fresh until it has stood for more than 200 ms.
     EXPECT_TRUE(deliver(1).has_value());
     ASSERT_TRUE(at(201));
-    EXPECT_EQ(deliver(1).error(), hypha::fieldbus::Health::Stagnant);
+    EXPECT_EQ(deliver(1).error(), gateway_test::STAGNANT);
     EXPECT_TRUE(deliver(2).has_value());
 
     endpoints.invalidate(*id);
-    EXPECT_EQ(endpoints.output(*id).error(), hypha::fieldbus::Health::Waiting);
+    EXPECT_EQ(endpoints.output(*id).error(), gateway_test::WAITING);
     EXPECT_GE(endpoints.counters(*id).stale, 3U);
 }
 
@@ -192,7 +192,7 @@ TEST_F(Endpoints, ARefusedOutgoingMessageDropsTheDatasetUntilTheNextAcceptedOne)
         static_cast<void>(endpoints.output(*id));
         return endpoints.counters(*id).refused == 1U;
     }));
-    EXPECT_EQ(endpoints.output(*id).error(), hypha::fieldbus::Health::Waiting);
+    EXPECT_EQ(endpoints.output(*id).error(), gateway_test::WAITING);
     EXPECT_EQ(endpoints.counters(*id).stale, 0U) << "waiting is not stale";
 
     // The next accepted message is sent whole: the refused one left no byte behind.

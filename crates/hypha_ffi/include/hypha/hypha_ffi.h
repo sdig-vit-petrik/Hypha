@@ -3,21 +3,22 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 38
+#define HYPHA_ABI_REVISION 39
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+// Freshness verdict: the newest admitted sample is within the silence limit (for a latest
+// binding with none retained, its held sample). A queued binding with no new sample is
+// usable. The three verdict codes are those of the `hypha_msgs/RequiredInput` verdict.
+#define HYPHA_CYCLE_VERDICT_USABLE 0
+
 // Freshness verdict: no sample admitted since the binding was created.
-#define HYPHA_CYCLE_VERDICT_NEVER_ARRIVED 0
+#define HYPHA_CYCLE_VERDICT_NEVER_ARRIVED 1
 
-// The newest admitted sample is within the silence limit (for a latest binding with
-// none retained, its held sample). A queued binding with no new sample is usable.
-#define HYPHA_CYCLE_VERDICT_USABLE 1
-
-// The newest admitted sample is older than the silence limit or stamped after the
-// capture clock.
+// Freshness verdict: the newest admitted sample is older than the silence limit or stamped
+// after the capture clock.
 #define HYPHA_CYCLE_VERDICT_STALE 2
 
 // Fault bit: the input is stale, its newest sample older than the silence limit.
@@ -213,18 +214,6 @@ typedef enum HyphaFieldbusScalar {
   // `double`.
   HYPHA_FIELDBUS_SCALAR_F64 = 10,
 } HyphaFieldbusScalar;
-
-// The health of an outgoing route's bus input.
-typedef enum HyphaFieldbusHealth {
-  // Every check holds.
-  HYPHA_FIELDBUS_HEALTH_FRESH = 0,
-  // No message was accepted yet.
-  HYPHA_FIELDBUS_HEALTH_WAITING = 1,
-  // The last accepted message is older than `silence_ms`.
-  HYPHA_FIELDBUS_HEALTH_SILENT = 2,
-  // The alive field kept one value for longer than `stagnation_ms`.
-  HYPHA_FIELDBUS_HEALTH_STAGNANT = 3,
-} HyphaFieldbusHealth;
 
 // How one cycle input binding consumes retained samples.
 enum HyphaCycleInputMode
@@ -1682,14 +1671,22 @@ HyphaStatus hypha_fieldbus_execute_tx(struct HyphaFieldbusPlan *plan,
                                       size_t out_capacity,
                                       size_t *written);
 
-// Write the health of the route's bus input at the framework clock's now to `out`:
-// silence and stagnation against the manifest's `[supervision]`. `InvalidArgument` for
-// a null argument.
+// Write the health of the route's bus input at the framework clock's now: the verdict to
+// `*verdict` and the supervision faults to `*supervision`, as a cycle input reports them.
+// The verdict is one of the `HYPHA_CYCLE_VERDICT_*` values: never arrived while no
+// message was accepted, stale when the last one is older than the manifest's
+// `silence_ms`, else usable. `supervision.faults` is `HYPHA_FAULT_STALE` for a stale
+// verdict, plus `HYPHA_FAULT_STAGNANT` when the alive field kept one value for longer than
+// `stagnation_ms`, whatever the verdict. `Ok` means both outputs are written. A null
+// argument is `InvalidArgument` and nothing is written.
 //
 // # Safety
-// `plan` is null or a live plan. `out` is null or writable.
+// `plan` is null or a live plan no other thread writes during the call. `verdict` is null
+// or writable storage for one `uint32_t`, `supervision` for one `HyphaSupervisionReport`;
+// the caller owns both, and the plan keeps no pointer to them.
 HyphaStatus hypha_fieldbus_plan_health(const struct HyphaFieldbusPlan *plan,
-                                       enum HyphaFieldbusHealth *out);
+                                       uint32_t *verdict,
+                                       struct HyphaSupervisionReport *supervision);
 
 // Borrow a payload buffer of `payload_size` bytes for one sample.
 //

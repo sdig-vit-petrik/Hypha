@@ -59,14 +59,15 @@ class Hz
     double value_;
 };
 
-/// @brief What a step may do with an input.
+/// @brief What a step may do with an input. The values are the `HYPHA_CYCLE_VERDICT_*` codes,
+///        which are also the codes of the `hypha_msgs/RequiredInput` verdict.
 enum class InputVerdict : uint32_t {
-    /// No sample has arrived, as of this step.
-    NeverArrived = 0,
     /// The input is within its silence limit.
-    Usable = 1,
+    Usable = HYPHA_CYCLE_VERDICT_USABLE,
+    /// No sample has arrived, as of this step.
+    NeverArrived = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
     /// The newest sample is older than the silence limit of the port.
-    Stale = 2,
+    Stale = HYPHA_CYCLE_VERDICT_STALE,
 };
 
 /// @brief The name of @p verdict, such as "Stale"; "Unknown" for any other value.

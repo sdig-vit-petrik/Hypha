@@ -6,7 +6,7 @@
 use std::os::raw::c_char;
 
 use hypha_node::fieldbus::{
-    Direction, Endianness, EndpointParam, Health, Manifest, Plan, Route, RouteField, ScalarType,
+    Direction, Endianness, EndpointParam, Manifest, Plan, Route, RouteField, ScalarType,
 };
 
 /// Which way a route carries data.
@@ -69,20 +69,6 @@ pub enum HyphaFieldbusScalar {
     F32 = 9,
     /// `double`.
     F64 = 10,
-}
-
-/// The health of an outgoing route's bus input.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaFieldbusHealth {
-    /// Every check holds.
-    Fresh = 0,
-    /// No message was accepted yet.
-    Waiting = 1,
-    /// The last accepted message is older than `silence_ms`.
-    Silent = 2,
-    /// The alive field kept one value for longer than `stagnation_ms`.
-    Stagnant = 3,
 }
 
 /// The manifest-wide settings.
@@ -244,17 +230,6 @@ impl From<ScalarType> for HyphaFieldbusScalar {
             ScalarType::I64 => Self::I64,
             ScalarType::F32 => Self::F32,
             ScalarType::F64 => Self::F64,
-        }
-    }
-}
-
-impl From<Health> for HyphaFieldbusHealth {
-    fn from(health: Health) -> Self {
-        match health {
-            Health::Fresh => Self::Fresh,
-            Health::Waiting => Self::Waiting,
-            Health::Silent => Self::Silent,
-            Health::Stagnant => Self::Stagnant,
         }
     }
 }

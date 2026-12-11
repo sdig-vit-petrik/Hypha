@@ -21,6 +21,12 @@
 
 namespace gateway_test {
 
+/// The health of an outgoing route's bus input before its first message, once it is silent,
+/// and while its alive field stands.
+inline constexpr hypha::fieldbus::Health WAITING{hypha::InputVerdict::NeverArrived, false};
+inline constexpr hypha::fieldbus::Health SILENT{hypha::InputVerdict::Stale, false};
+inline constexpr hypha::fieldbus::Health STAGNANT{hypha::InputVerdict::Usable, true};
+
 /// The test's own bus topic.
 inline std::string topic(const std::string& name)
 {
