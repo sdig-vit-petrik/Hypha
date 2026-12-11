@@ -132,26 +132,53 @@ pub(crate) unsafe fn commit(cycle: *mut HyphaCycle) {
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
 }
 
+/// The caller's `size` for `HyphaCycleState`.
+pub(crate) fn head_size() -> u32 {
+    u32::try_from(size_of::<HyphaCycleState>()).expect("the struct is small")
+}
+
+/// The caller's `size` for `HyphaInputState`.
+pub(crate) fn input_size() -> u32 {
+    u32::try_from(size_of::<HyphaInputState>()).expect("the struct is small")
+}
+
+/// The state of `cycle`: its head and one state per input, read in the two calls the contract
+/// gives (the count first, then the entries).
+///
+/// # Safety
+/// `cycle` is live.
+pub(crate) unsafe fn state(cycle: *const HyphaCycle) -> (HyphaCycleState, Vec<HyphaInputState>) {
+    let mut head = HyphaCycleState { size: head_size(), ..Default::default() };
+    // SAFETY: the handles are live, as the caller promises; a null `inputs` has capacity 0.
+    let counted = unsafe { hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 0) };
+    let mut inputs = vec![
+        HyphaInputState { size: input_size(), ..Default::default() };
+        head.input_count as usize
+    ];
+    assert_eq!(counted, if inputs.is_empty() { HyphaStatus::Ok } else { HyphaStatus::TooLarge });
+    // SAFETY: `inputs` holds `capacity` initialised entries.
+    let read =
+        unsafe { hypha_cycle_state(cycle, &raw mut head, inputs.as_mut_ptr(), inputs.len()) };
+    assert_eq!(read, HyphaStatus::Ok);
+    (head, inputs)
+}
+
 /// The health of `cycle`.
 ///
 /// # Safety
 /// `cycle` is live.
 pub(crate) unsafe fn health(cycle: *const HyphaCycle) -> HyphaCycleHealth {
-    let mut health = HyphaCycleHealth::default();
-    // SAFETY: the handles are live, as the caller promises.
-    assert_eq!(unsafe { hypha_cycle_health(cycle, &raw mut health) }, HyphaStatus::Ok);
-    health
+    // SAFETY: as the caller promises.
+    unsafe { state(cycle) }.0.health
 }
 
 /// Binding `index` of `cycle` as the last finished step saw it.
 ///
 /// # Safety
 /// `cycle` is live.
-pub(crate) unsafe fn binding(cycle: *const HyphaCycle, index: u32) -> HyphaCycleBindingView {
-    let mut view = HyphaCycleBindingView::default();
-    // SAFETY: the handles are live, as the caller promises.
-    assert_eq!(unsafe { hypha_cycle_binding(cycle, index, &raw mut view) }, HyphaStatus::Ok);
-    view
+pub(crate) unsafe fn binding(cycle: *const HyphaCycle, index: usize) -> HyphaInputState {
+    // SAFETY: as the caller promises.
+    unsafe { state(cycle) }.1[index]
 }
 
 /// Binding `index` of the image of `step`, or the refusal.

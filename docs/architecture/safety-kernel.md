@@ -63,7 +63,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647 |
 | `hypha_cycle_image_*` | 5 | kernel | keep | |
 | `hypha_cycle_emission_*` | 6 | kernel | keep | #662 may merge `reserve` and `commit` with `lend`, `send` and `return`; undecided |
-| `hypha_cycle_health`, `hypha_cycle_binding` | 2 | kernel | change, remove | #659 |
+| `hypha_cycle_state` | 1 | kernel | keep | #659 step 2b-1: it replaced the health and binding reads |
 | `hypha_input_source_*` | 2 | kernel | keep | |
 | `hypha_fieldbus_*` | 12 | tool | keep | gateway; they leave `libhypha_ffi` only if #531 step 2 splits it |
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
@@ -82,8 +82,6 @@ Exceptions, one by one:
 | `hypha_config_create` | change | One way to open a file, with or without a node (#660) |
 | `hypha_param_topic` | change | Where topics are bound is an open owner question (#660, #650) |
 | `hypha_cycle_create` | change | Loses the step callback and its release function (#667) |
-| `hypha_cycle_binding` | remove | The state record replaces it (#659) |
-| `hypha_cycle_health` | change | Its record merges into the state record (#659) |
 | `hypha_waitset_attach` | remove | Typed attach calls with no callback replace it (#666) |
 | `hypha_waitset_run` | remove | C++ loops over `hypha_waitset_next` and `hypha_waitset_done`. #666 does not name it; with no callback left it has nothing to run |
 

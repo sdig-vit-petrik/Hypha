@@ -222,16 +222,38 @@ InputSupervision::InputSupervision(std::string name, bool readsSource)
 {
 }
 
-::HyphaStatus InputSupervision::view(const HyphaCycle* cycle, HyphaCycleBindingView& out) const
+std::expected<InputState, Status> InputSupervision::state(const HyphaCycle* cycle) const
 {
-    if (this->image_ != 0) {
-        out = this->view_;
-        return this->viewStatus_;
+    if (this->image_ != 0 && this->viewStatus_ != HYPHA_STATUS_OK) {
+        return std::unexpected(Status(this->viewStatus_));
     }
+    InputState state{};
     if (cycle != nullptr) {
-        return hypha_cycle_binding(cycle, this->index_, &out);
+        const std::expected<backend::CycleStateRead, ::HyphaStatus> read =
+            backend::readCycleState(cycle);
+        if (!read) {
+            return std::unexpected(Status(read.error()));
+        }
+        if (this->index_ >= read->inputs.size()) {
+            return std::unexpected(Status::InvalidArgument);
+        }
+        state = read->inputs[this->index_];
+    } else if (this->image_ == 0) {
+        return std::unexpected(Status::InvalidState);
     }
-    return HYPHA_STATUS_INVALID_STATE;
+    if (this->image_ != 0) {
+        // The image reports this step's capture and counts in the step's own struct.
+        const HyphaCycleBindingHealth& health = this->view_.health;
+        state.hasCapture = true;
+        state.capture = detail::captureOf(this->view_);
+        state.loss = {
+            health.capture.lost_total,
+            health.work_limit_drops_total,
+            health.overrun_total - health.capture.lost_total,
+        };
+        state.ageRejections = health.age_rejections_total;
+    }
+    return state;
 }
 
 ::HyphaStatus
@@ -508,12 +530,12 @@ std::expected<CycleHealth, Status> Cycle::health() const
     if (notRunning) {
         return std::unexpected(Status::InvalidState);
     }
-    CycleHealth         health{};
-    const ::HyphaStatus status = hypha_cycle_health(this->cycle_, &health);
-    if (status != HYPHA_STATUS_OK) {
-        return std::unexpected(Status(status));
+    const std::expected<backend::CycleStateRead, ::HyphaStatus> read =
+        backend::readCycleState(this->cycle_);
+    if (!read) {
+        return std::unexpected(Status(read.error()));
     }
-    return health;
+    return read->health;
 }
 
 bool Cycle::nodeOwnsCycle() const noexcept

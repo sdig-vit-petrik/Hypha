@@ -88,7 +88,7 @@ history byte limits to tune.
 
 - `queue_size` 1, "only the newest", is the reader's choice alone: `newestOnly` on an `Arrivals<T>` port
   (trigger or not) keeps the queue of its `perStep()`, examines the newest pending sample and counts the
-  older ones in `bindingHealth().work_limit_drops_total` and, for a required input, the `dropped` of its
+  older ones in `state()->loss.workLimit` and, for a required input, the `dropped` of its
   `~/state` row. Publishers and the topic's policy do not change, and a replay steps the same on every run
   (execution-model.md §6.6). A plain `subscribe` callback has no such option: port a `queue_size` 1
   callback as a triggered cycle.

@@ -3,7 +3,7 @@
 //! wiring pass of each registration call.
 
 use super::*;
-use crate::common::cycle::{bind_input, bind_output, commit, source};
+use crate::common::cycle::{bind_input, bind_output, commit, head_size, input_size, source, state};
 
 #[test]
 fn a_cycle_call_refuses_each_null_or_invalid_argument() {
@@ -17,7 +17,7 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
             HyphaCycleBindingOptions { mode: 0, max_samples_per_iteration: 1, optional: 0 };
         let name = c"args_other";
         let (mut out, mut index, mut id) = (ptr::null_mut(), 0_u32, 0_u64);
-        let mut health = HyphaCycleHealth::default();
+        let mut head = HyphaCycleState { size: head_size(), ..Default::default() };
         let refused = [
             (
                 "create, a null name",
@@ -63,8 +63,11 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
                 "bind output, a null index",
                 hypha_cycle_bind_output(cycle, rig.publisher, 1, ptr::null_mut()),
             ),
-            ("health, a null out", hypha_cycle_health(cycle, ptr::null_mut())),
-            ("binding, a null out", hypha_cycle_binding(cycle, 0, ptr::null_mut())),
+            ("state, a null head", hypha_cycle_state(cycle, ptr::null_mut(), ptr::null_mut(), 0)),
+            (
+                "state, null inputs with room",
+                hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 1),
+            ),
             (
                 "source, a null out",
                 hypha_input_source_create(rig.waitset, ptr::null_mut(), ptr::null_mut()),
@@ -75,7 +78,6 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
         }
         assert!((out.is_null(), id) == (true, 0), "a refused create writes no handle or id");
         assert!(!crate::common::last_error().is_empty(), "a refusal records its reason");
-        assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
         hypha_cycle_destroy(cycle);
         hypha_input_source_destroy(input);
         hypha_publisher_destroy(rig.publisher);
@@ -105,6 +107,61 @@ fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index
         commit(cycle);
         hypha_cycle_destroy(cycle);
         hypha_input_source_destroy(input);
+    }
+}
+
+#[test]
+fn the_state_call_checks_every_size_and_reports_the_count_when_the_room_is_short() {
+    let rig = Rig::new("cyc_state");
+    // SAFETY: the rig's handles are live; the cycle owns the two sources until its destroy.
+    unsafe {
+        let (_publisher, other) = create_pubsub(rig.node, &format!("/{}", unique("cyc_state2")), 4);
+        let (first, second) = (source(rig.waitset, rig.subscriber), source(rig.waitset, other));
+        let cycle = super::common::cycle::create(rig.waitset, "state", 10_000_000);
+        bind_input(cycle, first, HyphaCycleInputMode::Latest, 1);
+        bind_input(cycle, second, HyphaCycleInputMode::Queued, 2);
+        commit(cycle);
+        let marked = |size| HyphaInputState { size, age_rejections: 7, ..Default::default() };
+        let mut head = HyphaCycleState { size: head_size(), input_count: 99, ..Default::default() };
+        let mut inputs = [marked(input_size()), marked(input_size())];
+
+        // Room for one of two: `TooLarge`, the count in the head, no entry written.
+        let short = hypha_cycle_state(cycle, &raw mut head, inputs.as_mut_ptr(), 1);
+        assert_eq!((short, head.input_count), (HyphaStatus::TooLarge, 2));
+        assert_eq!(head.health, HyphaCycleHealth::default(), "the head is not filled");
+        assert!(inputs.iter().all(|input| input.age_rejections == 7), "no entry is written");
+        assert!(
+            crate::common::last_error().contains("2 inputs"),
+            "{}",
+            crate::common::last_error()
+        );
+
+        // A size that is not the library's, in the head or in an entry the count reaches, is
+        // refused with nothing written; an entry past the count is not read.
+        for wrong in [0, head_size().saturating_sub(1), head_size().saturating_add(1)] {
+            head.size = wrong;
+            let status = hypha_cycle_state(cycle, &raw mut head, inputs.as_mut_ptr(), 2);
+            assert_eq!(status, HyphaStatus::InvalidArgument, "head size {wrong}");
+        }
+        head.size = head_size();
+        inputs[1].size = input_size().saturating_add(1);
+        let status = hypha_cycle_state(cycle, &raw mut head, inputs.as_mut_ptr(), 2);
+        assert_eq!(status, HyphaStatus::InvalidArgument, "the second entry's size");
+        assert!(inputs.iter().all(|input| input.age_rejections == 7), "a refusal writes nothing");
+        inputs[1].size = input_size();
+
+        // Room for the count: every entry, in binding order, and the head.
+        let mut roomy = [marked(input_size()), marked(input_size()), marked(0)];
+        let ok = hypha_cycle_state(cycle, &raw mut head, roomy.as_mut_ptr(), 3);
+        assert_eq!((ok, head.input_count, head.size), (HyphaStatus::Ok, 2, head_size()));
+        assert!(roomy[..2].iter().all(|input| input.age_rejections == 0 && input.has_capture == 0));
+        assert_eq!(roomy[2].age_rejections, 7, "an entry past the count is not touched");
+        let (read, entries) = state(cycle);
+        assert_eq!((read.input_count, entries.len()), (2, 2));
+        hypha_cycle_destroy(cycle);
+        hypha_input_source_destroy(first);
+        hypha_input_source_destroy(second);
+        hypha_publisher_destroy(rig.publisher);
     }
 }
 
@@ -167,8 +224,9 @@ fn a_cycle_handle_outlives_its_node_and_its_destroy_only_frees_it() {
         hypha_node_destroy(node);
         assert_eq!(hypha_cycle_commit(cycle), HyphaStatus::InvalidState, "the WaitSet is gone");
         assert!(crate::common::last_error().contains("gone"), "{}", crate::common::last_error());
-        let mut health = HyphaCycleHealth::default();
-        assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
+        let mut head = HyphaCycleState { size: head_size(), ..Default::default() };
+        let counted = hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 0);
+        assert_eq!(counted, HyphaStatus::Ok, "a handle of a gone WaitSet reads its last state");
         hypha_cycle_destroy(cycle);
     }
 }

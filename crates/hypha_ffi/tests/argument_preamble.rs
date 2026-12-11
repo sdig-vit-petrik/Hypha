@@ -218,11 +218,8 @@ static ROWS: &[Row] = rows! {
             INVALID
         );
     }
-    hypha_cycle_health => |_live| {
-        assert_eq!(unsafe { hypha_cycle_health(null(), null_mut()) }, INVALID);
-    }
-    hypha_cycle_binding => |_live| {
-        assert_eq!(unsafe { hypha_cycle_binding(null(), 0, null_mut()) }, INVALID);
+    hypha_cycle_state => |_live| {
+        assert_eq!(unsafe { hypha_cycle_state(null(), null_mut(), null_mut(), 0) }, INVALID);
     }
     hypha_cycle_create => |_live| {
         assert_eq!(

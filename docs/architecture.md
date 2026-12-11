@@ -203,7 +203,7 @@ the raw handle and form no reference to the `!Sync` `WaitSet`, every other call 
 names a `WaitSet` or a cycle asks it first and is refused with `InvalidState` there
 while the `WaitSet` runs on another thread, and an input source names its `WaitSet` by
 a `Weak` of it. The run's thread may attach, detach and configure between two calls of a run, or inside an item: no call of the run holds a cell then, the native run loop notices the change when `next` begins, and the registrations that stayed keep their state. The C cycle handle is an `hypha_ffi` struct `{ waitset, id, snapshots }`:
-`hypha_cycle_health` and `hypha_cycle_binding` read its `Arc<CycleSnapshots>` alone,
+`hypha_cycle_state` reads its `Arc<CycleSnapshots>` alone,
 from any thread. A C callback and its context are owned by
 an `hypha_ffi` struct whose drop releases the context once. Below the entry points the ownership
 graph is safe Rust, and each relationship exists once:
@@ -241,7 +241,7 @@ call from inside the step, returns `InvalidState` from `RefCell::try_borrow`; no
 panics and nothing aliases. `RefCell` rather than `Mutex`: every path to the step runs
 on the thread that configures the cycle or runs its `WaitSet`, and the calls another
 thread may make on a running `WaitSet` (`hypha_waitset_request_stop`,
-`hypha_cycle_health`, `hypha_cycle_binding`) touch only the header, which the step
+`hypha_cycle_state`) touch only the header, which the step
 refreshes after each iteration, or the stop handle.
 
 ### 2.3 Where received data is judged

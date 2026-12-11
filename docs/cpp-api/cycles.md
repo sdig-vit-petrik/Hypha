@@ -176,8 +176,8 @@ newest pending sample and passes the older ones, as twist_mux's subscribers do.
   only a second sample stamped T passes the first. Which sample steps follows from the recording,
   not from when the node got its turn (execution-model.md §6.6 item 7).
 - A non-trigger `Arrivals` port with the tag examines one sample per step, the newest.
-- A passed sample is counted, never silent: `work_limit_drops` of the step's report,
-  `bindingHealth().work_limit_drops_total`, and `dropped` of a required input's `~/state` row. The
+- A passed sample is counted, never silent: `state()->capture.workLimitDrops` of the step,
+  `state()->loss.workLimit`, and `dropped` of a required input's `~/state` row. The
   queue keeps its `perStep()` depth, so a burst between two turns is not a transport loss, and the
   publishers and topic policy are untouched.
 - A plain `subscribe` callback has no counterpart: port a `queue_size` 1 callback as a triggered
@@ -221,14 +221,14 @@ A second rate inside a step (the `ros::Timer` beside a loop) is application code
 #### Loss counters
 
 Each loss has its own counter (execution-model.md §6.5); do not add them up. A transport drop
-shows only as a gap in `overrun_total`.
+shows only as a gap in `loss.sequence`.
 
 | Counter | Reads | Counts |
 |---|---|---|
-| `bindingHealth().capture.lost_total` | `Arrivals` | Samples the history overwrote before this port read them. |
-| `bindingHealth().overrun_total` | every input | History losses and, for a queued input, transport sequence gaps. A `Latest` input counts neither on host time; on a replay it counts transport gaps and the evictions of execution-model.md §11.1. |
-| `bindingHealth().age_rejections_total` | every input | Samples the age rule refused: received, not lost. |
-| `bindingHealth().work_limit_drops_total`, `.capture.work_limit_drops` | queued inputs | Samples over the step's share, dropped on purpose, and samples a `newestOnly` port passed for a newer one; `capture.` counts the latest step only. |
+| `state()->loss.overflow` | `Arrivals` | Samples the history overwrote before this port read them. |
+| `state()->loss.sequence` | every input | Transport sequence gaps, counted only by a queued input (on a replay, by every input). A `Latest` input counts none on host time. |
+| `state()->ageRejections` | every input | Samples the age rule refused: received, not lost. |
+| `state()->loss.workLimit`, `state()->capture.workLimitDrops` | queued inputs | Samples over the step's share, dropped on purpose, and samples a `newestOnly` port passed for a newer one; `capture.` counts the latest step only. |
 
 #### Topic states of an input port
 
@@ -416,7 +416,7 @@ The parameter file cannot switch supervision off, and code sets no limit value:
   newest sample; a step with no sample keeps the last value.
 
 There is no state enum: `!enabled()`, `received() > 0`, `usable()`, `stale()` and `stagnant()`
-answer the questions. `bindingHealth()` returns the counts with the supervision report, as the
+answer the questions. `state()` returns the capture (`verdict`, `late`, `stagnant`, `ok`) with the counts, as the
 `~/state` row does. Each change is logged once (execution-model.md §6.4 lists the lines).
 Reference: `<hypha/cycle_input.h>` (`stale()`, `stagnant()`, `setAlive()`).
 

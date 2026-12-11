@@ -213,7 +213,7 @@ fn run_replay_cycle(
     safe::cycle_commit(set, cycle).expect("cycle committed");
 
     let report = drive(&mut feeder, set, &steps);
-    let counted = safe::cycle_binding(&snapshots, 0).expect("binding 0").loss;
+    let counted = safe::cycle_state(&snapshots).inputs[0].loss;
     let lost = counted.overflow + counted.sequence;
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
     assert!(safe::input_source_destroy(source).is_ok(), "source destroyed");

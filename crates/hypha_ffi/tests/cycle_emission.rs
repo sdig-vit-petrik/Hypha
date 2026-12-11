@@ -181,9 +181,8 @@ fn tick(cycle: *mut HyphaCycle, plan: &StepPlan) -> HyphaStatus {
 }
 
 fn health(cycle: *const HyphaCycle) -> HyphaCycleHealth {
-    let mut health = HyphaCycleHealth::default();
-    assert_eq!(unsafe { hypha_cycle_health(cycle, &raw mut health) }, HyphaStatus::Ok);
-    health
+    // SAFETY: each test passes a live cycle handle.
+    unsafe { common::cycle::health(cycle) }
 }
 
 fn drain(subscriber: *mut HyphaSubscriber) -> usize {
@@ -390,12 +389,11 @@ struct Reentrant {
 /// The work of a step: read its own cycle through the C handle.
 fn reentrant_step(plan: &Reentrant) -> HyphaStatus {
     let cycle = plan.cycle.load(Ordering::SeqCst);
-    let mut health = HyphaCycleHealth::default();
-    let mut binding = HyphaCycleBindingView::default();
+    let mut head = HyphaCycleState { size: common::cycle::head_size(), ..Default::default() };
+    let mut input = HyphaInputState { size: common::cycle::input_size(), ..Default::default() };
     let statuses = unsafe {
         [
-            hypha_cycle_health(cycle, &raw mut health),
-            hypha_cycle_binding(cycle, 0, &raw mut binding),
+            hypha_cycle_state(cycle, &raw mut head, &raw mut input, 1),
             hypha_cycle_set_class_based(cycle, 1),
         ]
     };
@@ -404,7 +402,7 @@ fn reentrant_step(plan: &Reentrant) -> HyphaStatus {
 }
 
 #[test]
-fn a_step_may_read_its_own_health_and_bindings_but_not_its_configuration() {
+fn a_step_may_read_its_own_state_but_not_its_configuration() {
     let harness = Harness::new("reentrant");
     let plan = Reentrant {
         cycle: std::sync::atomic::AtomicPtr::new(ptr::null_mut()),
@@ -434,7 +432,7 @@ fn a_step_may_read_its_own_health_and_bindings_but_not_its_configuration() {
     assert_eq!(stepped, HyphaStatus::Ok);
     assert_eq!(
         *plan.statuses.lock().expect("statuses"),
-        [HyphaStatus::Ok, HyphaStatus::Ok, HyphaStatus::InvalidState]
+        [HyphaStatus::Ok, HyphaStatus::InvalidState]
     );
     assert_eq!(health(cycle).iterations, 1);
     unsafe { hypha_input_source_destroy(source) };

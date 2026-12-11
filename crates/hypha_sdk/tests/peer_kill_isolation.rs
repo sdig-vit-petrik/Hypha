@@ -390,7 +390,7 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
 
     // What the cycle has: the same frames, and then both inputs stale, with no failure.
     let held = &snapshots;
-    let binding = |index| safe::cycle_binding(held, index).expect("a bound input");
+    let binding = |index: usize| safe::cycle_state(held).inputs.swap_remove(index);
     let capture = |view: &InputState| view.capture.unwrap_or_default();
     let stale = |view: &InputState| capture(view).verdict == InputVerdict::Stale;
     let started = Instant::now();
@@ -408,7 +408,7 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     assert_eq!(first_reader.missing_sequences().expect("count"), 0);
     assert_eq!(second_reader.missing_sequences().expect("count"), 0);
     assert_eq!(counters(&mut second_reader), Vec::<u64>::new(), "nothing arrives after the kill");
-    let health = safe::cycle_health(held);
+    let health = safe::cycle_state(held).health;
     assert_eq!(health.callback_failures, 0, "no step of the consumer failed");
 
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");

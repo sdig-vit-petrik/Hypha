@@ -171,13 +171,10 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     assert!(created.is_null() && source.is_null(), "no handle");
 
     // The calls that take no claim are answered meanwhile.
-    let mut health = HyphaCycleHealth::default();
-    let mut view = HyphaCycleBindingView::default();
-    // SAFETY: as above; `health` and `view` are locals.
-    unsafe {
-        assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
-        assert_eq!(hypha_cycle_binding(cycle, 0, &raw mut view), HyphaStatus::InvalidArgument);
-    }
+    let mut head = HyphaCycleState { size: common::cycle::head_size(), ..Default::default() };
+    // SAFETY: as above; `head` is a local, and a null `inputs` has capacity 0.
+    let counted = unsafe { hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 0) };
+    assert_eq!((counted, head.input_count), (HyphaStatus::Ok, 0), "a cycle with no input");
 }
 
 #[test]

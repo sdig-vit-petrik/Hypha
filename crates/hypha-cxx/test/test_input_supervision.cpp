@@ -260,11 +260,11 @@ TEST_F(SupervisionFixture, ARepeatedPayloadIsStagnantAndAChangedCounterClearsIt)
         std::chrono::seconds(10)
     ));
     EXPECT_FALSE(port.input.stale());
-    // bindingHealth() carries the supervision report of the last finished step.
-    const std::expected<hypha::BindingHealth, hypha::Status> health = port.input.bindingHealth();
-    ASSERT_TRUE(health.has_value());
-    EXPECT_TRUE(health->stagnant);
-    EXPECT_FALSE(health->stale);
+    // state() carries the capture of the last finished step.
+    const std::expected<hypha::InputState, hypha::Status> state = port.input.state();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_TRUE(state->capture.stagnant);
+    EXPECT_FALSE(state->capture.late);
 
     ASSERT_TRUE(publishUntil(
         nodeRef,
@@ -361,7 +361,7 @@ TEST_F(SupervisionFixture, NodeStateIsDegradedByAStagnantInput)
     EXPECT_TRUE(state->inputs[0].stagnant) << "the row says why the node is degraded";
 }
 
-TEST_F(SupervisionFixture, NodeStateAndBindingHealthReportAStaleInput)
+TEST_F(SupervisionFixture, NodeStateAndInputStateReportAStaleInput)
 {
     const std::string topic = topicFor("arbiter");
     this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
@@ -389,11 +389,12 @@ TEST_F(SupervisionFixture, NodeStateAndBindingHealthReportAStaleInput)
     ASSERT_EQ(state->inputs.size(), 1U);
     EXPECT_EQ(state->inputs[0].verdict, hypha_msgs::RequiredInput::STALE);
     EXPECT_GT(state->inputs[0].age_nanos, 100'000'000U) << "a stale input reports its age";
-    // bindingHealth() reports the fault as ~/state does.
-    const std::expected<hypha::BindingHealth, hypha::Status> health = port.input.bindingHealth();
-    ASSERT_TRUE(health.has_value());
-    EXPECT_TRUE(health->stale);
-    EXPECT_FALSE(health->stagnant);
+    // state() reports the capture as ~/state does.
+    const std::expected<hypha::InputState, hypha::Status> read = port.input.state();
+    ASSERT_TRUE(read.has_value());
+    EXPECT_TRUE(read->capture.late);
+    EXPECT_EQ(read->capture.verdict, hypha::InputVerdict::Stale);
+    EXPECT_FALSE(read->capture.stagnant);
 }
 
 /// A Latest port named by the test with the tags the test gives.

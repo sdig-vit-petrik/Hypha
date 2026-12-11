@@ -37,8 +37,7 @@ pub(crate) use source::{check_input_publishers, drain_inputs};
 pub(crate) use state::CycleList;
 pub use state::{Cycle, DriverSetup};
 pub use state::{
-    CycleId, CycleSnapshots, cycle_binding, cycle_expect_participant, cycle_health,
-    cycle_set_clock_driver, cycle_state,
+    CycleId, CycleSnapshots, cycle_expect_participant, cycle_set_clock_driver, cycle_state,
 };
 pub use step_cycle::{HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create};
 pub use tick::{StepStart, cycle_step_access, cycle_step_close, cycle_step_open, cycle_tick};

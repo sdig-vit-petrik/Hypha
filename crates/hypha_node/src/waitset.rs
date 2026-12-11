@@ -51,9 +51,9 @@ pub type HyphaAttachmentId = u64;
 ///
 /// One thread at a time uses it: between runs any thread, during a run the thread that
 /// opened it with its first `hypha_waitset_next`. During a run another thread may call
-/// `hypha_waitset_request_stop`, `hypha_waitset_request_failure`, `hypha_cycle_health` and
-/// `hypha_cycle_binding`; any other call that names this `WaitSet`, one of its cycles or
-/// input sources returns `InvalidState` on that thread and changes nothing. On the run's
+/// `hypha_waitset_request_stop`, `hypha_waitset_request_failure` and `hypha_cycle_state`; any
+/// other call that names this `WaitSet`, one of its cycles or input sources returns
+/// `InvalidState` on that thread and changes nothing. On the run's
 /// own thread the caller may attach, detach, and create, configure or destroy a cycle or an
 /// input source, between two calls of `hypha_waitset_next` and while it holds an item; the
 /// change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
