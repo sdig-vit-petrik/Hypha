@@ -175,6 +175,6 @@ explicitly to reach the code or the C `HyphaStatus`. A call that throws on failu
 | `hypha/status.h` | `Status`, `StatusError`, `ConfigError`, `require` |
 | `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`) and `constraints.h` (`constraints`) |
 | `hypha/introspection.h` | `nodeState`, `reportChecks`, `HealthCheck` |
-| `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, literals; `now`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
+| `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, `SteadyTime`, literals; `now`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
 | `hypha_log/hypha_log.h` | The `HYPHA_LOG_*` macros |
 | `hypha/hypha_ffi.h` | The C ABI below them all: [interface-specification.md](interface-specification.md) |
