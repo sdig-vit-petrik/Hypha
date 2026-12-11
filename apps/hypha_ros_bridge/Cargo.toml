@@ -14,12 +14,11 @@ clap = { workspace = true }
 log = "0.4"
 roslibrust = { version = "=0.21.0", features = ["ros1"] }
 reqwest = { version = "0.12.23", default-features = false, features = ["rustls-tls"] }
-serde = { version = "1.0", features = ["derive"] }
+serde = "1.0"
 serde_xmlrpc = "=0.2.3"
 signal-hook = "0.3"
 thiserror = "1.0"
 tokio = { version = "1.0", features = ["io-util", "net", "rt-multi-thread", "sync", "time"] }
-toml = "=0.9.12"
 
 [dev-dependencies]
 hypha_testkit = { path = "../../crates/hypha_testkit" }

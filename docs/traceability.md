@@ -46,8 +46,8 @@ mode of class C, R or F there has at least one.
 | FSR-26 |  | `hypha_shm/schema_retention`, `cxx:test_handle_lifetime`; `schema_retention`: a closed topic leaves no record | No test checks that a clean shutdown leaves no segment. |
 | FSR-27 | FM-35, FM-40, FM-50, FM-94, FM-97, FM-112 | `hypha_sdk/peer_kill_isolation`; `peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand | No test writes into a received message from a subscriber's process (FM-97). |
 | FSR-40 | FM-73 | `hypha_shm/domain_isolation`, `hypha_sdk/domain` |  |
-| FSR-28 |  | `hypha_ros_bridge/direction_routing`, `hypha_ros_bridge/packet_framing`, `hypha_ros_bridge/automatic_typed_ros_ingress` |  |
-| FSR-29 |  | `hypha_ros_bridge/manifest_validation`, `hypha_ros_bridge/automatic_routing` |  |
+| FSR-28 |  | `hypha_ros_bridge/packet_framing`, `hypha_ros_bridge/automatic_typed_ros_ingress` |  |
+| FSR-29 |  | `hypha_ros_bridge/automatic_routing` |  |
 | FSR-30 |  | `hypha_ros_bridge/automatic_echo_suppression`, `hypha_ros_bridge/ros_publisher_identity` |  |
 | FSR-31 |  | `hypha_tools/test_foxglove_protocol` |  |
 | FSR-32 |  | `hypha_tools/test_foxglove_protocol` |  |

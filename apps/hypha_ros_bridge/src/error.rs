@@ -5,7 +5,7 @@ use std::io;
 /// Errors that stop bridge startup or a worker loop.
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
-    /// A manifest or command line value is invalid.
+    /// A command line value is invalid.
     #[error("configuration error: {0}")]
     Config(String),
     /// The native ROS 1 node or a ROS 1 endpoint failed to start.

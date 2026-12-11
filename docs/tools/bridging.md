@@ -6,9 +6,9 @@ Part of [Command-line tools](../tools.md).
 
 ### `hypha_ros_bridge` — connect ROS 1 and hypha topics
 
-Bridges ROS 1 Noetic topics and same-name hypha topics in one process, or the routes of an explicit
-manifest. It carries message bodies as opaque bytes. A bridged ROS 1 sample's transport age starts at the
-bridge, because ROS 1 sends no send time. Options, manifest format and limits:
+Bridges ROS 1 Noetic topics and same-name hypha topics in one process, discovering the routes itself. It
+carries message bodies as opaque bytes. A bridged ROS 1 sample's transport age starts at the
+bridge, because ROS 1 sends no send time. Options and limits:
 [`apps/hypha_ros_bridge/README.md`](../../apps/hypha_ros_bridge/README.md).
 
 ### `bus_udp_bridge` and `hypha::gateway` — connect fieldbuses and hypha topics

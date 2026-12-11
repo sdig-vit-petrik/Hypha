@@ -51,21 +51,11 @@ const fn backend_for(crc: bool, pmull: bool, sha3: bool) -> u8 {
     }
 }
 
-#[cfg(feature = "std")]
 fn probe_backend() -> u8 {
     backend_for(
         std::arch::is_aarch64_feature_detected!("crc"),
         std::arch::is_aarch64_feature_detected!("pmull"),
         std::arch::is_aarch64_feature_detected!("sha3"),
-    )
-}
-
-#[cfg(not(feature = "std"))]
-const fn probe_backend() -> u8 {
-    backend_for(
-        cfg!(target_feature = "crc"),
-        cfg!(target_feature = "aes"),
-        cfg!(target_feature = "sha3"),
     )
 }
 

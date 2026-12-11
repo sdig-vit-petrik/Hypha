@@ -282,7 +282,6 @@ impl AutoBusRuntime {
             self.topic_names.entry(topic.to_owned()).or_insert_with(|| Arc::from(topic)),
         );
         let message = BridgeMsg {
-            route_id: None,
             topic,
             identity: schema,
             stamp_nanos: identity.transport_sent_nanos,
@@ -608,7 +607,6 @@ impl RosIngressSet {
                 ros.subscribe_any(&topic, 8).await.map_err(BridgeError::ros_connection)?;
             let (identity_tx, identity_rx) = watch::channel(Some(identity));
             let task = tokio::spawn(forward_from_ros(
-                None,
                 Arc::from(topic.as_str()),
                 identity_rx,
                 subscriber,

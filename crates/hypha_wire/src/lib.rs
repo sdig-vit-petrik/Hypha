@@ -1,5 +1,5 @@
-//! The wire layer for hypha: a message to bytes and back. `no_std`, no OS call, no
-//! transport; `alloc` only in [`integrity`].
+//! The wire layer for hypha: a message to bytes and back. No transport; `alloc` only
+//! in [`integrity`].
 //!
 //! # The frame
 //!
@@ -93,10 +93,7 @@
 //! ```
 //!
 
-#![no_std]
 extern crate alloc;
-#[cfg(feature = "std")]
-extern crate std;
 
 pub mod codec;
 pub mod crc32;

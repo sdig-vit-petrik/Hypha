@@ -390,7 +390,7 @@ The build units:
 | `crates/hypha_replay` | Rust (Cargo) | Simulated time and the replay, the source of a node behind `hypha_node::timeline`; not in the vehicle build. |
 | `crates/hypha_sdk` | Rust (Cargo) | The Rust SDK of the tools over `hypha_node::safe`; no `unsafe`, and no deployed node runs it. |
 | `crates/hypha_ffi` | Rust (Cargo) | Exports the C ABI as wrappers over `hypha_node`. Produces the shared library, versioned by `abi.revision`: `libhypha_ffi.so.<revision>` on Linux and `libhypha_ffi.<revision>.dylib` on macOS. |
-| `crates/hypha_msggen` | Rust (Cargo) | Generates C++ and Rust types from ROS 1 `.msg` and `.srv` files. Installed with the SDK for consumer code generation. |
+| `crates/hypha_msggen` | Rust (Cargo) | The command generates C++ types from ROS 1 `.msg` and `.srv` files and is installed with the SDK for consumer code generation. The library also emits Rust types, for the build script of `hypha_msgs`. |
 | `crates/hypha_msgs` | `.msg` + CMake | Canonical ROS 1 message definitions. Generates their C++ headers into the build tree at `<package>/<Name>.h`; installs nothing itself. |
 | `crates/hypha-cxx` | C++23 (CMake) | The one C++ package, `find_package(hypha)`. Installs `libhypha_ffi.so` and its generated header `hypha_ffi.h`, the `hypha_base` clock and time headers (sources in `crates/hypha-cxx/base`), the user-facing C++ SDK facade and the `<hypha_log/hypha_log.h>` macro shim. Owns and installs the directory of each standard message package (`std_msgs/`, `geometry_msgs/`, ..., `hypha_msgs/`). |
 

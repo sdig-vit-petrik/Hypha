@@ -8,11 +8,6 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
-[features]
-# Runtime CPU feature detection for hardware CRC-32C kernels; disable for pure `no_std`.
-default = ["std"]
-std = []
-
 [dependencies]
 
 [dev-dependencies]
