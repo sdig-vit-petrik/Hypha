@@ -104,6 +104,10 @@ fn keys_ignored_by_the_file_and_by_code_before_and_after_the_node_leave_none_unr
         safe::config_unread_keys(&config, ""),
         "diagnostic_updater.period\nmodel_params.precision"
     );
+    assert_eq!(
+        safe::config_check_unread(&config),
+        Err("unread parameter(s): diagnostic_updater.period, model_params.precision".to_owned())
+    );
     safe::config_ignore(&config, "model_params", "no TensorRT in this build").expect("an ignore");
     let name = hypha_testkit::unique_name("ignore");
     let node = safe::node_create(hypha_replay::source(), &name, Some(path), Some(&config))
@@ -112,6 +116,7 @@ fn keys_ignored_by_the_file_and_by_code_before_and_after_the_node_leave_none_unr
     let shared = safe::node_config(&node);
     safe::config_ignore(shared, "diagnostic_updater.period", "set in code").expect("an ignore");
     assert_eq!(safe::config_unread_keys(shared, ""), "");
+    assert_eq!(safe::config_check_unread(shared), Ok(()));
     safe::node_destroy(&node);
     std::fs::remove_file(path).unwrap_or_default();
 }

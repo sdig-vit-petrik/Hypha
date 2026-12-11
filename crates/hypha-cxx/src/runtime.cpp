@@ -600,13 +600,9 @@ std::optional<int> ApplicationNode::runLifecycle(
         throw std::runtime_error(committed.error());
     }
     phase = HYPHA_LIFECYCLE_PHASE_CONFIGURATION_CHECK;
-    const std::vector<std::string> unread = config().unreadKeys();
-    if (!unread.empty()) {
-        std::string joined;
-        for (const std::string& key : unread) {
-            joined += (joined.empty() ? "" : ", ") + key;
-        }
-        throw std::runtime_error("unread parameter(s): " + joined);
+    if (const HyphaConfig* parameters = backend::configHandle();
+        parameters != nullptr && ::hypha_config_check_unread(parameters) != HYPHA_STATUS_OK) {
+        throw std::runtime_error(backend::lastError());
     }
     phase = HYPHA_LIFECYCLE_PHASE_NODE_REPORT;
     const detail::NodeReport report(node);

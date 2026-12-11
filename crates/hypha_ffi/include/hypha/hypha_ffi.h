@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 43
+#define HYPHA_ABI_REVISION 44
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -1136,6 +1136,17 @@ HyphaStatus hypha_config_unread_keys(const struct HyphaConfig *config,
                                      char *out,
                                      size_t out_capacity,
                                      size_t *out_len);
+
+// Check that every key of `config` was read or ignored. `Ok` when it was. `InvalidArgument`
+// when a key was not, or `config` is null; `hypha_last_error` then holds `unread parameter(s):
+// a, b`, the unread keys sorted, as `hypha_config_unread_keys` lists them (`node.name` and
+// ignored keys are not unread). That reason is recorded and not logged: the caller logs the
+// failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
+// `config`; nothing is allocated or returned to free.
+//
+// # Safety
+// `config` is live or null.
+HyphaStatus hypha_config_check_unread(const struct HyphaConfig *config);
 
 // Write to `out` where `key`, which `config` does not set, is set instead: the nearest
 // scopes that set the same last name, as `found in [height_filter]` or `found at the top

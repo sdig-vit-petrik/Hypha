@@ -10,9 +10,9 @@ use crate::boundary::{
 use hypha_core::parameter_constraints::{NumberConstraint, nonempty};
 use hypha_core::parameters::ParamValue;
 use hypha_node::safe::{
-    HyphaConfig, HyphaNode, ParamRead, config_create, config_ignore, config_key_hint,
-    config_list_len, config_list_value, config_resolve_key, config_unread_keys, config_value,
-    node_config, param_topic,
+    HyphaConfig, HyphaNode, ParamRead, config_check_unread, config_create, config_ignore,
+    config_key_hint, config_list_len, config_list_value, config_resolve_key, config_unread_keys,
+    config_value, node_config, param_topic,
 };
 
 use crate::abi::{
@@ -104,6 +104,25 @@ pub unsafe extern "C" fn hypha_config_unread_keys(
         // SAFETY: `out` is null or `out_capacity` writable bytes, and `out_len` is null or a
         // writable `usize` (`# Safety` of this function).
         unsafe { write_text(&joined, out, out_capacity, out_len) }
+    })
+}
+
+/// Check that every key of `config` was read or ignored. `Ok` when it was. `InvalidArgument`
+/// when a key was not, or `config` is null; `hypha_last_error` then holds `unread parameter(s):
+/// a, b`, the unread keys sorted, as `hypha_config_unread_keys` lists them (`node.name` and
+/// ignored keys are not unread). That reason is recorded and not logged: the caller logs the
+/// failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
+/// `config`; nothing is allocated or returned to free.
+///
+/// # Safety
+/// `config` is live or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_config_check_unread(config: *const HyphaConfig) -> HyphaStatus {
+    try_guard("hypha_config_check_unread", || {
+        // SAFETY: the caller passes a live configuration or null, which is refused.
+        let handle = unsafe { handle_ref(config) }?;
+        config_check_unread(handle)
+            .map_err(|reason| hypha_node::last_error::record(HyphaStatus::InvalidArgument, &reason))
     })
 }
 

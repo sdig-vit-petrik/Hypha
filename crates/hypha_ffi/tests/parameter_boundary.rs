@@ -151,3 +151,29 @@ fn standalone_config_reads_parameters_and_reports_unread_keys() {
     assert_eq!(buf.as_slice(), b"ctrl.kp\nctrl.unused");
     unsafe { hypha_config_destroy(config) };
 }
+
+#[test]
+fn check_unread_names_every_unread_key_until_each_is_read_or_ignored() {
+    let path = std::env::temp_dir().join(unique("check_unread.toml"));
+    std::fs::write(&path, "rate = 25\n[ctrl]\nkp = 1.5\nunused = 2.0\n").expect("write fixture");
+    let path_str = path.to_string_lossy();
+    let mut config: *mut HyphaConfig = ptr::null_mut();
+    let status =
+        unsafe { hypha_config_create(path_str.as_ptr().cast(), path_str.len(), &raw mut config) };
+    std::fs::remove_file(&path).expect("remove fixture");
+    assert_eq!(status, HyphaStatus::Ok);
+    assert_eq!(unsafe { hypha_config_check_unread(ptr::null()) }, HyphaStatus::InvalidArgument);
+    assert_eq!(unsafe { hypha_config_check_unread(config) }, HyphaStatus::InvalidArgument);
+    assert_eq!(common::last_error(), "unread parameter(s): ctrl.kp, ctrl.unused, rate");
+    assert_eq!(config_value(config, "rate").0, HyphaStatus::Ok);
+    let ignore = |key: &str| unsafe {
+        hypha_config_ignore(config, key.as_ptr().cast(), key.len(), c"set in code".as_ptr(), 11)
+    };
+    assert_eq!(ignore("ctrl.unused"), HyphaStatus::Ok);
+    assert_eq!(unsafe { hypha_config_check_unread(config) }, HyphaStatus::InvalidArgument);
+    assert_eq!(common::last_error(), "unread parameter(s): ctrl.kp");
+    assert_eq!(ignore("ctrl"), HyphaStatus::Ok);
+    assert_eq!(unsafe { hypha_config_check_unread(config) }, HyphaStatus::Ok);
+    assert_eq!(common::last_error(), "");
+    unsafe { hypha_config_destroy(config) };
+}

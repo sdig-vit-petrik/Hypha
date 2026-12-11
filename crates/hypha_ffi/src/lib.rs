@@ -49,10 +49,10 @@ pub use clock::{
     hypha_clock_steady_now_nanos,
 };
 pub use config::{
-    hypha_config_create, hypha_config_destroy, hypha_config_ignore, hypha_config_key_hint,
-    hypha_config_list_len, hypha_config_list_value, hypha_config_resolve_key,
-    hypha_config_unread_keys, hypha_config_value, hypha_node_config, hypha_param_topic,
-    hypha_param_validate_nonempty, hypha_param_validate_number,
+    hypha_config_check_unread, hypha_config_create, hypha_config_destroy, hypha_config_ignore,
+    hypha_config_key_hint, hypha_config_list_len, hypha_config_list_value,
+    hypha_config_resolve_key, hypha_config_unread_keys, hypha_config_value, hypha_node_config,
+    hypha_param_topic, hypha_param_validate_nonempty, hypha_param_validate_number,
 };
 pub use cycle::{
     HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode,
