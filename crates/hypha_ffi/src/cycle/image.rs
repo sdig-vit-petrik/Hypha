@@ -15,10 +15,10 @@ use crate::waitset::waitset_here;
 use hypha_node::HyphaStep;
 use hypha_node::last_error::refuse;
 use hypha_node::safe::{
-    CycleId, EmissionView, HyphaStepCycle, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access,
-    emission_commit, emission_lend, emission_reserve, emission_return, emission_send,
-    emission_set_deadline, image_alive, image_binding, image_held, image_reject_sample,
-    image_sample, mint_token, token_was_minted,
+    CycleId, EmissionView, Error, HyphaStepCycle, HyphaWaitSet, ImageView, WaitSetId,
+    cycle_step_access, emission_commit, emission_lend, emission_reserve, emission_return,
+    emission_send, emission_set_deadline, image_alive, image_binding, image_held,
+    image_reject_sample, image_sample, mint_token, token_was_minted,
 };
 
 use super::types::HyphaCycleSampleView;
@@ -443,11 +443,12 @@ pub unsafe extern "C" fn hypha_step_cycle_begin(
 
 /// End the step `step` that `hypha_step_cycle_begin` opened, which the caller worked on.
 ///
-/// `status` is a `HyphaStatus` value, what the caller's step came to. Any status keeps what
-/// the step sent on the outputs that are enabled, as a throw or a `perStep` refusal does not
-/// drop it. Returns any latched emission error (such as `ResourceLimit` past `perStep`), even
-/// if the caller caught it. A `status` that is no status value ends the step too, and the
-/// call returns `InvalidArgument`.
+/// `status` is a `HyphaStatus` value, what the caller's step came to. `HYPHA_STATUS_OK` keeps
+/// what the step sent on the outputs that are enabled; any other status sends nothing, as a
+/// failed step of a run does. Returns any latched emission error (such as `ResourceLimit`
+/// past `perStep`), even if the caller caught it, and else `status` when it is not `Ok`. A
+/// `status` that is no status value ends the step too, sends nothing, and the call returns
+/// `InvalidArgument`.
 ///
 /// `InvalidArgument`: a null `cycle`, a `step` that never was handed out or began on another
 /// cycle. `InvalidState`: a `step` that is already ended or began on another thread.
@@ -466,13 +467,16 @@ pub unsafe extern "C" fn hypha_step_cycle_end(
         // Safety` of this function).
         let handle = unsafe { handle_mut(cycle) }?;
         close_harness_step(step, cycle)?;
-        handle
-            .end()
-            .map_err(|error| refuse(HyphaStatus::from(error), "the step left a failure"))?;
-        if HyphaStatus::is_status(status) {
-            Ok(())
-        } else {
-            Err(refuse(HyphaStatus::InvalidArgument, "the status is no status value"))
+        let valid = HyphaStatus::is_status(status);
+        let answer = match HyphaStatus::from_i32(status) {
+            _ if !valid => Err(Error::InvalidArgument),
+            HyphaStatus::Ok => Ok(()),
+            failed => Err(Error::from(failed)),
+        };
+        let ended = handle.end(answer);
+        if !valid {
+            return Err(refuse(HyphaStatus::InvalidArgument, "the status is no status value"));
         }
+        ended.map_err(|error| refuse(HyphaStatus::from(error), "the step left a failure"))
     })
 }

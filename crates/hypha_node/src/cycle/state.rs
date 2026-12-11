@@ -164,9 +164,13 @@ impl Cycle {
     }
 }
 
-/// A publisher exclusively owned by one cycle output binding.
-pub(crate) struct CycleOutput {
-    pub(crate) publisher: Box<HyphaPublisher>,
+/// One output binding of a cycle.
+pub(crate) enum CycleOutput {
+    /// A publisher exclusively owned by the binding.
+    Publisher(Box<HyphaPublisher>),
+    /// An output in process memory, with no bus (the step harness): `sent` holds the
+    /// payloads of the last step, and nothing is kept while the port is switched off.
+    Memory { enabled: bool, sent: Vec<Vec<u8>> },
 }
 
 /// The driver settings of an uncommitted cycle.

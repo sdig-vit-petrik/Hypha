@@ -14,8 +14,8 @@
 
 mod framework;
 
-use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 pub use framework::{
@@ -132,6 +132,65 @@ impl HostClock for SystemClock {
 
     fn instant(&self) -> Instant {
         Instant::now()
+    }
+}
+
+/// The clocks of a caller that moves time itself, as the step harness does: the monotonic
+/// and the wall clock both read the value it last set, and a wait on it never sleeps.
+#[derive(Default)]
+pub struct ManualClock {
+    nanos: AtomicI64,
+    base: OnceLock<Instant>,
+}
+
+impl ManualClock {
+    /// A clock that reads zero.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { nanos: AtomicI64::new(0), base: OnceLock::new() }
+    }
+
+    /// Both clocks read `nanos` from now on.
+    ///
+    /// # Errors
+    /// `InvalidArgument`, and the clock keeps its time, for a negative time or one that an
+    /// [`Instant`] cannot hold, so [`HostClock::instant`] always reads the time set.
+    pub fn set(&self, nanos: i64) -> Result<(), crate::status::Error> {
+        self.instant_at(nanos).ok_or(crate::status::Error::InvalidArgument)?;
+        self.nanos.store(nanos, Ordering::Release);
+        Ok(())
+    }
+
+    /// The [`Instant`] of `nanos`, from a base taken once from the system clock: only
+    /// differences carry meaning. `None` for a negative time or one an `Instant` cannot hold.
+    fn instant_at(&self, nanos: i64) -> Option<Instant> {
+        let base = *self.base.get_or_init(|| SystemClock.instant());
+        base.checked_add(Duration::from_nanos(u64::try_from(nanos).ok()?))
+    }
+
+    fn nanos(&self) -> i64 {
+        self.nanos.load(Ordering::Acquire)
+    }
+}
+
+impl HostClock for ManualClock {
+    fn steady(&self) -> hypha_time::Time {
+        hypha_time::Time::from_nanos(self.nanos())
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        (self.nanos() >= 0).then(|| hypha_time::Time::from_nanos(self.nanos()))
+    }
+
+    fn instant(&self) -> Instant {
+        // COVERAGE: `set` stores only a time that `instant_at` holds, and zero always fits,
+        // so the base is never the answer.
+        self.instant_at(self.nanos())
+            .unwrap_or_else(|| *self.base.get_or_init(|| SystemClock.instant()))
+    }
+
+    fn sleeps(&self) -> bool {
+        false
     }
 }
 

@@ -18,7 +18,7 @@ Code that fits no tier is deleted or moved to Hypha-playground.
 
 The kernel is the transport (`hypha_shm`), frame integrity (`hypha_wire`, the frame checks of `hypha_core`), time (`hypha_time`), the executor (`hypha_cycle`, `hypha_node`), the `unsafe` boundary (`hypha_sys`) and the C ABI that reaches them (`hypha_ffi`). Today it holds about 21,400 lines. The budget in #646 is under 15,000.
 
-The verdicts below do not reach it. Two files leave the kernel by verdict: `hypha_node/src/cycle/step_cycle.rs` (395 lines, #663) and `hypha_node/src/fieldbus.rs` (356 lines, a tool). That gives about 20,600. The rest of the gap has to come from code that #647, #649, #655 and #659 delete. Each of those issues reports its net production lines against this budget.
+The verdicts below do not reach it. Two files leave the kernel by verdict: `hypha_node/src/cycle/step_cycle.rs` (495 lines, #663) and `hypha_node/src/fieldbus.rs` (356 lines, a tool). That gives about 20,600. The rest of the gap has to come from code that #647, #649, #655 and #659 delete. Each of those issues reports its net production lines against this budget.
 
 A module-level cut may also move code out. These are candidates, not verdicts: the parameter-file reader of `hypha_core` (`parameters.rs`, `parameters_load.rs`, about 860 lines) and the replay-fidelity and schema-cache modules of `hypha_cycle` (about 280 lines). Stagnation detection (`stagnation_ms`, `setAlive()`) stays whatever its tier: `ports/autoware_gnss_poser` and `ports/safety_watchdog` use it. It lives in `hypha_cycle` today.
 

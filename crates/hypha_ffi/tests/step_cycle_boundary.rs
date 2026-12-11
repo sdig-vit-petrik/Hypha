@@ -188,7 +188,7 @@ fn a_step_is_named_by_its_token_from_begin_to_end_and_its_sent_messages_are_view
     let past = unsafe { hypha_step_cycle_sent_message(cycle, 0, 2, &raw mut message) };
     assert_eq!((past, message.len), (HyphaStatus::InvalidArgument, 0));
 
-    // A status that is no status ends the step too; what it staged is kept.
+    // A status that is no status ends the step too, as a failure: it sends nothing.
     let mut next = 0_u64;
     assert_eq!(
         unsafe { hypha_step_cycle_begin(cycle, 3_000_000, &raw mut next, &raw mut flag) },
@@ -197,6 +197,18 @@ fn a_step_is_named_by_its_token_from_begin_to_end_and_its_sent_messages_are_view
     emit(next, &[7]);
     assert_eq!(unsafe { hypha_step_cycle_end(cycle, next, 12_345) }, HyphaStatus::InvalidArgument);
     assert_eq!(unsafe { hypha_step_cycle_sent_count(cycle, 0, &raw mut count) }, HyphaStatus::Ok);
-    assert_eq!(count, 1);
+    assert_eq!(count, 0);
+
+    // A failed step sends nothing, and reports the failure it ended with.
+    let mut failed = 0_u64;
+    assert_eq!(
+        unsafe { hypha_step_cycle_begin(cycle, 4_000_000, &raw mut failed, &raw mut flag) },
+        HyphaStatus::Ok
+    );
+    emit(failed, &[8]);
+    let ended = unsafe { hypha_step_cycle_end(cycle, failed, HyphaStatus::Panic as i32) };
+    assert_eq!(ended, HyphaStatus::Panic);
+    assert_eq!(unsafe { hypha_step_cycle_sent_count(cycle, 0, &raw mut count) }, HyphaStatus::Ok);
+    assert_eq!(count, 0);
     unsafe { hypha_step_cycle_destroy(cycle) };
 }

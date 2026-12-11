@@ -203,7 +203,8 @@ impl<'a> CallbackDispatcher<'a> {
         attachment: AttachmentId,
         result: crate::status::CallbackAction,
     ) -> Result<Progression, Error> {
-        take_deadline(self.node.host_clock(), cycle, &mut state.schedule, sim)?;
+        let request = std::mem::take(&mut cycle.step_mut()?.deadline_request);
+        pass_deadline(request, self.node.host_clock(), &mut state.schedule, sim)?;
         Ok(record_action(self.node.is_running(), attachment, result))
     }
 
@@ -214,16 +215,16 @@ impl<'a> CallbackDispatcher<'a> {
     }
 }
 
-/// Pass on the wake-up the step of `cycle` asked for, or cleared, to its `schedule`. The step
+/// Pass on the wake-up a step asked for, or cleared, to the `schedule` of its cycle. The step
 /// gave a framework time: under simulated time that is the schedule's clock; on host time it
-/// is a wall instant, taken onto the monotonic clock by its distance from now.
-fn take_deadline(
+/// is a wall instant, taken onto the monotonic clock by its distance from now. The step
+/// harness runs its schedule on its own clock, as simulated time.
+pub(crate) fn pass_deadline(
+    request: DeadlineRequest,
     clock: &dyn crate::timeline::HostClock,
-    cycle: &Cycle,
     schedule: &mut TriggerSchedule,
     sim: bool,
 ) -> Result<(), Error> {
-    let request = std::mem::take(&mut cycle.step_mut()?.deadline_request);
     let at = match request {
         DeadlineRequest::Keep => return Ok(()),
         DeadlineRequest::Clear => None,

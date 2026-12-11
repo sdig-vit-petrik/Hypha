@@ -111,11 +111,11 @@ TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTimeUntilClearSent)
     EXPECT_EQ(all[2].step.nanos(), 30);
     EXPECT_EQ(harness.sent(relay.command).size(), 1U) << "sent() is still the last step's";
 
-    // A step that throws after sending keeps what it sent, as a started cycle would.
+    // A step that throws sends nothing, as a started cycle's would not.
     relay.throws = true;
     EXPECT_THROW(stepAt(40), std::runtime_error);
     relay.throws = false;
-    EXPECT_EQ(harness.allSent(relay.command).size(), 4U);
+    EXPECT_EQ(harness.allSent(relay.command).size(), 3U);
 
     harness.clearSent();
     EXPECT_TRUE(harness.allSent(relay.command).empty());
@@ -131,6 +131,9 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
     hypha::testing::StepHarness harness{relay};
     relay.sends = 3;
     EXPECT_THROW(harness.step(relay), std::runtime_error);
+    EXPECT_TRUE(harness.sent(relay.command).empty()) << "the step failed, so it sent nothing";
+    relay.sends = 2;
+    harness.step(relay);
     EXPECT_EQ(harness.sent(relay.command).size(), 2U);
 }
 
@@ -660,9 +663,9 @@ class ReadsTheClock final : public hypha::CycleNode
 
 }  // namespace
 
-// The harness passes the step its CycleTime and does not move the framework clock. A test
-// of code that calls hypha::now() sets simulated time to the step's time itself.
-TEST(StepHarness, NowInAStepIsTheStepTimeWhenTheTestSetsSimulatedTime)
+// A step reads its own time: hypha::now() is the step's CycleTime::now, with or without
+// simulated time in the process.
+TEST(StepHarness, NowInAStepIsTheStepTime)
 {
     ReadsTheClock               node;
     hypha::testing::StepHarness harness{node};
@@ -670,14 +673,12 @@ TEST(StepHarness, NowInAStepIsTheStepTimeWhenTheTestSetsSimulatedTime)
     const hypha::CycleTime      second = stepAt(kStartNanos + kLimitNanos);
 
     harness.step(node, first);
-    EXPECT_NE(node.clock, first.now.nanos());
-
-    ASSERT_TRUE(hypha::enableSimTime(first.now));
-    harness.step(node, first);
     EXPECT_EQ(node.clock, first.now.nanos());
-    ASSERT_TRUE(hypha::setSimTime(second.now));
+
+    ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(kStartNanos + 7 * kLimitNanos)));
     harness.step(node, second);
-    EXPECT_EQ(node.clock, second.now.nanos());
+    EXPECT_EQ(node.clock, second.now.nanos()) << "the process's simulated time does not reach it";
+    EXPECT_EQ(hypha::now().nanos(), kStartNanos + 7 * kLimitNanos) << "and is back after it";
     ASSERT_TRUE(hypha::disableSimTime());
 }
 
