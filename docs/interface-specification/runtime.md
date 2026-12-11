@@ -96,18 +96,18 @@ and 32 subscribers; every node that subscribes `/clock` or reports on
 `/clock_progress` counts. Any other topic holds the limits of its policy. After a change of
 these values run `hypha clean` with the domain stopped: a stale segment keeps its old limits.
 
-A wildcard subscriber, and a subscriber that names no MD5, attaches only to streams that
-already exist: of each topic its pattern matches, the stream of its MD5, or every stream
-of the topic when it names none.
-It never creates one, and it resolves the pattern **once**, when the subscription is created. Matching a pattern
-lists every stream on the machine, so the cost grows with the whole machine rather
-than with the subscription. Paying that on every receive stalled callers, so it is
-paid once, where a caller expects the cost of opening an endpoint.
+A wildcard subscriber attaches only to streams that already exist: of each topic its
+pattern matches, the stream of its MD5, or every stream of the topic when it names none.
+It never creates one. It joins a matching stream created later at a receive after the
+registry epoch moved, and matches the pattern at no other receive: matching lists every
+stream on the machine, so the cost grows with the whole machine rather than with the
+subscription. A stream that refuses it after creation is logged and skipped. A subscriber
+of a topic that names no MD5 reads the streams that exist at creation. The rules are in
+`docs/engineering-traps.md`.
 
-A node that must follow a topic created later lists topics itself and
-subscribes to them by name. The matching rule is `hypha_core::port::topic_matches_pattern`,
-which the Rust SDK re-exports as `hypha_sdk::topic_matches_pattern`, so both routes select
-the same set without a node repeating the rules; the C ABI carries no copy of it.
+The matching rule is `hypha_core::port::topic_matches_pattern`,
+which the Rust SDK re-exports as `hypha_sdk::topic_matches_pattern`, so a node that lists
+topics itself selects the same set; the C ABI carries no copy of it.
 
 ## Streams
 
@@ -123,7 +123,7 @@ own subscriber queues and publisher slots, and wakes only its own subscribers.
 | Publisher | the stream of its MD5 |
 | Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. Like any subscriber it creates the stream only when it declares a policy or reads a framework topic |
 | Subscriber that names no MD5 (`subscribe_raw` of `hypha_sdk`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
-| Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none; read every 1 ms |
+| Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none, and those created later; read every 1 ms |
 
 A topic name is at most 238 bytes after its `/` (`hypha_core::port::MAX_TOPIC_NAME_BYTES`):
 a stream's service name adds 17 bytes, and stays within 255. An endpoint that names an MD5

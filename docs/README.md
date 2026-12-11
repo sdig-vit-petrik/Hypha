@@ -102,6 +102,6 @@ Details: [architecture.md](architecture.md), [execution-model.md](execution-mode
 | Threads | The library creates no thread and sets no scheduling or affinity. Nothing runs unless the application runs a `WaitSet`; a change of its attachments takes effect at the next work item. |
 | Signals and logging | The first node installs the process-wide SIGINT and SIGTERM stop handler and fixes the one `[log]` configuration (each node keeps its own `slow_callback_ms`). Logging is synchronous. |
 | Freshness | Missing, stale or invalid inputs reach the step as verdicts, never as invented values. Every enabled cycle input states `silence_ms`, or is tagged `unsupervised`. |
-| Queues and loans | A queued input drops its oldest samples beyond its per-step share. A subscriber keeps one received sample past its callback; one slot stays free for the next delivery. Wildcard subscriptions resolve once, at creation. |
+| Queues and loans | A queued input drops its oldest samples beyond its per-step share. A subscriber keeps one received sample past its callback; one slot stays free for the next delivery. A wildcard subscription joins topics created later, when the registry epoch moves. |
 | Clocks and counters | Transport ages use host monotonic time; timers and cycles follow `/clock` on simulated time. Every counter is a 64-bit unsigned integer that wraps. |
 | Build and tools | The root CMake needs an explicit `CMAKE_BUILD_TYPE`. `hypha launch` needs tmux 3.0 or newer; `./clean-shm.sh` needs `lsof`, unless `--force` removes without a holder check. |

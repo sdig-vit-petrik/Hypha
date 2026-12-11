@@ -70,22 +70,31 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   in the process that kills it. A test that kills one and inspects the registry
   can therefore be reaped early by another process's node creation in its domain,
   one reason every nextest process runs in a domain of its own (below).
-- A wildcard subscription resolves its pattern once, at creation. Matching lists every
-  stream of the machine, so the cost grows with the machine, not with the subscription.
-  It therefore runs when the subscriber is created and never on the receive path, which is
-  a plain round robin over a fixed set. Do not put discovery back into `try_receive`, not on
-  a timer either: repeated at 50 ms it took most of a core in a node with 40 publishers and
-  in `hypha top`. A failed enumeration refuses the subscription, because a partial
-  one would silently follow only some matching topics for the life of the
-  subscription.
-  A node that must follow a topic created later lists topics itself and
-  subscribes by name. `hypha_core::port::topic_matches_pattern` owns the matching
+- A wildcard subscription follows topics created later, at the registry epoch. Matching
+  lists every stream of the machine, so the cost grows with the machine, not with the
+  subscription. A receive therefore reads the domain's listing epoch (one atomic load of
+  `registry.lock`) and matches the pattern again only when the epoch moved since the last
+  match and no writer holds it (an odd epoch waits for the next poll). A receive whose
+  epoch stood still does no discovery, not on a timer either: repeated at 50 ms it took
+  most of a core in a node with 40 publishers and in `hypha top`. The epoch moves with
+  every change of the registry, so a burst of node starts costs a match for each change.
+  A matching stream joins as at creation: same QoS, same observer slots for an undeclared
+  subscriber. One that refuses the subscriber (full slots, a depth above its policy) is
+  logged once and skipped for the life of the subscription: a retry takes the registry
+  lock, which moves the epoch, so it would run at every poll. A failed enumeration, or a
+  registry lock that times out, keeps the streams read so far and is tried again when the
+  epoch moves next. The creation itself still fails on a refusal, because a partial
+  subscription at creation would silently follow only some matching topics. A joined
+  stream stays while the subscriber holds its entry, so the set only grows; a publisher
+  that leaves is handled as for a literal subscription. A literal topic that names no
+  MD5 reads the streams that exist at creation and joins no later one.
+  `hypha_core::port::topic_matches_pattern` owns the matching
   rules and reaches the Rust tools as `hypha::topic_matches_pattern`, so no node
   writes a second matcher. `hypha_core::port::is_valid_topic_pattern` owns which
   patterns are accepted: a `*` must be a whole segment, and `**` only the last
-  one. `open_subscriber` refuses any other pattern with `InvalidTopic`. `apps/` owns topic-following
-  behavior in tools and the ROS bridge. `crates/hypha_shm/tests/wildcard_topic_lifecycle.rs`
-  holds both halves of the contract.
+  one. `open_subscriber` refuses any other pattern with `InvalidTopic`.
+  `crates/hypha_shm/tests/wildcard_topic_lifecycle.rs` and the unit tests of
+  `hypha_shm::subscriber` hold the contract, including the count of matches.
 - A reclaim that fails for the node's own dead run stops the node from starting
   (`Backend`, code 41), because the run still holds the name's ports. A dead CLI tool
   node's failed reclaim is logged at `Error` with its name and pid, and the new node still
