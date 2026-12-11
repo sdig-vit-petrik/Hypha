@@ -58,6 +58,10 @@ const NO_PREAMBLE: &[(&str, &str)] = &[
     ("hypha_clock_enable_sim_time", "a negative start is refused; abi_boundary_values"),
     ("hypha_clock_set_sim_time", "a negative time is refused; abi_boundary_values"),
     ("hypha_clock_advance_sim_time", "a negative span is refused; abi_boundary_values"),
+    (
+        "hypha_lifecycle_end",
+        "an unknown phase, failure or status, a null output or a null text with a length is refused; lifecycle_boundary",
+    ),
     ("hypha_log_enabled", "an unknown level or a null output is refused; log_boundary"),
     ("hypha_log_write", "an unknown level or a null text with a length is refused; log_boundary"),
 ];

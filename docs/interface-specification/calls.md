@@ -192,6 +192,19 @@ process, not to one node:
   the process is asked to stop first.
   [replay-flow-control.md](../replay-flow-control.md) section 4.4 gives the protocol.
 
+- Exit classes. `hypha_lifecycle_end(phase, failure, status, what, what_len, out_exit,
+  out_restart)` says how a process ends after `failure` (a `HyphaLifecycleFailure`) ended
+  `phase` (a `HyphaLifecyclePhase`). `*out_exit` is one of `HYPHA_EXIT_CLEAN` (0),
+  `HYPHA_EXIT_USAGE` (2), `HYPHA_EXIT_RUNTIME` (70) and `HYPHA_EXIT_CONFIGURATION` (78), and
+  `*out_restart` is 1 when simulated time went back (`status` is `ClockRewound` and the failure
+  is `RUN_ENDED`): the caller builds the node again, and `*out_exit` is then 70, for a caller
+  that cannot. A configuration error ends with 78 in every phase but the run, and any other
+  error with 78 only while the configuration loads or is checked. `what` is the text of an
+  error that escaped a phase (`CONFIG_ERROR`, `EXCEPTION`): the call logs it as
+  `node failed in <phase>: <what>` at level error, module `hypha`. An unknown phase, failure
+  or status, or a null output, is `InvalidArgument`. C++ `runNode` and the Rust
+  `hypha_sdk::lifecycle` use it, so one failure gives one exit code in both.
+
 ## Transforms
 
 The C ABI has no TF symbol (#332). TF is application code on the public SDK (#550):

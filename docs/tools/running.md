@@ -122,7 +122,8 @@ The node's exit code decides before the restart policy does:
 | 70, other, signal | runtime failure | restarted under `on-failure` and `always`, counted |
 
 A systemd unit that runs a node directly gets the same rules with `RestartPreventExitStatus=78`.
-A backward `/clock` ends no process: `runNode` builds the node again in place.
+A backward `/clock` ends no process: `runNode` builds the node again in place. The library picks the
+code for a C++ and a Rust node alike (`hypha_lifecycle_end`, [calls.md](../interface-specification/calls.md)).
 
 Signals: each node runs in its own process group, so `Ctrl-c` in a window reaches only the
 supervisor, which stops that unit without a restart. SIGTERM, SIGINT and SIGHUP to the supervisor send one

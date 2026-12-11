@@ -15,6 +15,7 @@
 //! - `clock`: the framework clock across the C boundary
 //! - `timeline`: where a node's time comes from, and its part in a replay
 //! - `schema` / `node_state` / `node_discovery` / `log`: schemas, reporting, logging
+//! - `lifecycle`: the exit code and the log line of a lifecycle that failed
 
 mod backend;
 pub mod clean;
@@ -24,6 +25,7 @@ pub mod cycle;
 pub mod domain;
 pub mod fieldbus;
 pub mod last_error;
+pub mod lifecycle;
 pub mod loan;
 pub mod node;
 pub mod node_checks;

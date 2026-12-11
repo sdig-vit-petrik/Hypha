@@ -91,6 +91,13 @@ pub mod clean {
     };
 }
 pub mod clock;
+/// How a node's lifecycle ends: the exit code of a failed start-up or run, the same as the C++
+/// `runNode` gives (#703).
+pub mod lifecycle {
+    pub use hypha_node::safe::{
+        Error as RunError, Exit, Failure, LifecyclePhase as Phase, Outcome, lifecycle_end as end,
+    };
+}
 /// The acknowledgement rules of a lockstep `/clock`, shared with the clock driver.
 pub use hypha_replay::rules::clock_barrier;
 pub(crate) mod ffi;
