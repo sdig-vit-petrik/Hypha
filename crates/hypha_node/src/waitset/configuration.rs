@@ -121,6 +121,13 @@ pub fn waitset_turns(node: &HyphaNode) -> u64 {
     node.turns.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How many native waits the `WaitSets` of `node` entered. A `WaitSet` of a node whose host
+/// clock does not sleep ([`crate::timeline::HostClock::sleeps`]) enters none.
+#[must_use]
+pub fn waitset_native_waits(node: &HyphaNode) -> u64 {
+    node.transport.native_waits()
+}
+
 /// Lend the default `WaitSet` of `node`, created on first use, to the caller until the
 /// lease drops. One lease at a time.
 ///

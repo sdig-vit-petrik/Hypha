@@ -13,6 +13,11 @@ one periodic registration; there is no timer thread.
   deadline: a futex wait with a timeout on Linux, `os_sync_wait_on_address` with a timeout on macOS
   ([architecture/shm-transport.md](../architecture/shm-transport.md) §7). On
   simulated time a timer follows `/clock`.
+- Pace: a node whose source supplies a host clock that does not sleep
+  (`HostClock::sleeps` returns false) runs its `WaitSet` at the manual pace. A turn then
+  never waits: it reads no host clock for the wait, and every periodic wake counts as ticked
+  once per turn. Whoever drives the turns also drives that clock. A run limit ends such a run
+  after its first turn.
 - Thread: it runs on the same thread as the subscription callbacks, never at the same
   time.
 - No burst. If several periods passed since the last sweep, the callback runs once and

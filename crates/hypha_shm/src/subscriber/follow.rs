@@ -6,7 +6,7 @@ use std::sync::Arc;
 use hypha_core::port::stream::Stream;
 use hypha_core::port::{PortError, TopicSpec, topic_matches_pattern};
 
-use super::{EntrySettings, StreamReader, add_entry, candidate_streams, steady_nanos};
+use super::{EntrySettings, StreamReader, add_entry, candidate_streams};
 use crate::registry::{Access, EpochView, Registry};
 use crate::transport::Session;
 
@@ -100,7 +100,7 @@ impl Follow {
         if fresh.is_empty() {
             return;
         }
-        let Ok(created_nanos) = steady_nanos() else { return };
+        let Ok(created_nanos) = self.session.steady_nanos() else { return };
         // A lock that cannot be taken is logged by the lock itself.
         let Ok(registry) = Registry::lock(directory, Access::Write) else { return };
         let mut joined = Vec::new();

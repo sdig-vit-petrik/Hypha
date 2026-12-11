@@ -69,9 +69,9 @@ pub use crate::schema::{
     RecordedStream, invalid_record_count, lookup_schema, schema_file_path, topic_records,
 };
 pub use crate::subscriber::{Sample, Subscriber};
-pub use crate::transport::{GraphWatch, Transport};
+pub use crate::transport::{GraphWatch, Steady, Transport};
 pub use crate::waitset::{
-    Dispatcher, EventOutcome, Listener, Progression, StopHandle, Trigger, WaitSet,
+    Dispatcher, EventOutcome, Listener, Pace, Progression, StopHandle, Trigger, WaitSet,
 };
 pub use crate::wake::failed_notifications;
 

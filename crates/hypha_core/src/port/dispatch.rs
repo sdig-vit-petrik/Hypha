@@ -358,6 +358,34 @@ pub fn terminal(progression: Progression, attachment: AttachmentId) -> Option<Ru
     }
 }
 
+/// How a run's wait keeps time. The one place that reads a clock for the wait of a run:
+/// [`next_wait_slice`] and the readings of [`Self::instant`] and [`Self::steady`]
+/// (`scripts/check-size-and-boundaries.sh`, rule 1b).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pace {
+    /// The host's clocks: a wait sleeps until the next deadline or periodic tick, and a
+    /// periodic registration ticks from the time that passed.
+    #[default]
+    Host,
+    /// No clock: a wait never sleeps and a run has no deadline. Every periodic registration
+    /// ticks once per turn, and a deadline ends the run after its first turn.
+    Manual,
+}
+
+impl Pace {
+    /// The host's monotonic clock as an `Instant`, or `None` under [`Self::Manual`].
+    #[must_use]
+    pub fn instant(self) -> Option<std::time::Instant> {
+        (self == Self::Host).then(std::time::Instant::now)
+    }
+
+    /// The host's monotonic clock as framework time, or `None` under [`Self::Manual`].
+    #[must_use]
+    pub fn steady(self) -> Option<hypha_time::Time> {
+        (self == Self::Host).then(hypha_time::steady_now)
+    }
+}
+
 /// How long the next native wait blocks: `None` when the run's `deadline` elapsed,
 /// `Some(None)` for no limit (nothing is due and the run has no deadline), else the limit.
 ///

@@ -17,9 +17,8 @@ use hypha_core::port::PortError;
 use hypha_wire::frame::{FrameMetadata, verify};
 
 use super::kill::{Peer, paths_under, read_line, say};
-use super::{SCHEMA_HASH, Schedule, spec};
+use super::{SCHEMA_HASH, Schedule, spec, steady_nanos};
 use crate::domain::stress_rounds as rounds;
-use crate::subscriber::steady_nanos;
 use crate::waitset::Trigger;
 use crate::{Publisher, Sample, Subscriber, Transport};
 

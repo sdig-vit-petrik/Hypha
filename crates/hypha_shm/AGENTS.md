@@ -8,3 +8,4 @@ The native shared-memory transport of Linux and macOS: segments, rings, the doma
 - A change of a word layout in `layout.rs` changes the magic numbers in the same change.
 - A segment's control part is reserved with `posix_fallocate` before it is mapped, and each payload slot before the publisher first writes it (`Segment::reserve_slot`). Never write a page that is not reserved.
 - Its tests run on Linux and macOS. A test that needs `/proc` is Linux only. Run them in a `t_` domain with `cargo nextest`.
+- The `WaitSet`'s wait and a subscriber's creation stamp read no clock of their own: the wait reads it through the session's `Pace` (`hypha_core::port::dispatch`), the stamp from the session's steady source. `scripts/check-size-and-boundaries.sh` (rule 1b) refuses a clock read in `waitset.rs` and `subscriber*`. A new wait or stamp that ends in a node's ages or deadlines takes the same route.

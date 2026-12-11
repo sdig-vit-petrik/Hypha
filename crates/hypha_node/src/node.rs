@@ -263,7 +263,14 @@ pub fn node_create(
     lock_memory_when_asked()?;
     let node_name = effective_node_name(name, parameters)?;
     let slow_callback_ms = parameters.log_table().and_then(hypha_log::slow_callback_ms);
-    let transport = crate::backend::Transport::with_name(&node_name).map_err(|cause| {
+    let clock = source.host_clock();
+    let pace = if clock.sleeps() {
+        crate::backend::waitset::Pace::Host
+    } else {
+        crate::backend::waitset::Pace::Manual
+    };
+    let steady = crate::backend::Steady::new(move || clock.steady());
+    let transport = crate::backend::Transport::with_clock(&node_name, steady, pace).map_err(|cause| {
         log::error!(target: "hypha", "hypha: node creation refused: the transport node '{node_name}' cannot be opened: {cause:?}");
         Error::from(cause)
     })?;
@@ -273,7 +280,7 @@ pub fn node_create(
         transport: &transport,
         introspection: &introspection,
         visible_before: &visible_before,
-        clock: source.host_clock(),
+        clock,
     };
     let timeline = source.open(mode, &setup)?;
     // Prepared here, not above: a prepared configuration holds the log's prepare gate

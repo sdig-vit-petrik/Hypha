@@ -24,11 +24,14 @@ fi
 
 # 1b. Host clocks are read through `HyphaNode::host_clock()` (or a copy an endpoint took of it) alone,
 #     so one injected clock drives every time read of the node (#647). Only the seam's implementation reads them.
+#     The native WaitSet's clock reads and its subscriber creation stamp (hypha_shm) go through the session's
+#     `Pace` and steady source; the one allowed read of the run loop's wait is `Pace` in hypha_core's `dispatch.rs`.
 clock_reads="$(git grep -nE '(Instant|SystemTime)::now\(|(^|[^[:alnum:]_])(steady_now|wall_now|try_wall_now)\(|\.elapsed\(\)' \
-  -- crates/hypha_node/src crates/hypha_replay/src ':!*/tests.rs' ':!*/tests/*' \
-  ':!crates/hypha_node/src/timeline.rs' || true)"
+  -- crates/hypha_node/src crates/hypha_replay/src crates/hypha_shm/src/waitset.rs \
+  crates/hypha_shm/src/subscriber.rs crates/hypha_shm/src/subscriber/follow.rs \
+  ':!*/tests.rs' ':!*/tests/*' ':!crates/hypha_node/src/timeline.rs' || true)"
 if [[ -n "$clock_reads" ]]; then
-  echo "FAIL: host clock read outside hypha_node::timeline (use HyphaNode::host_clock()):" >&2
+  echo "FAIL: host clock read outside hypha_node::timeline, or in the WaitSet or subscriber stamp of hypha_shm (use HyphaNode::host_clock(), Pace, or the session's steady source):" >&2
   echo "$clock_reads" >&2
   failures=$((failures + 1))
 fi

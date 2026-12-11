@@ -108,6 +108,14 @@ pub trait HostClock: Send + Sync {
     fn wall(&self) -> hypha_time::Time {
         self.try_wall().unwrap_or(hypha_time::Time::ZERO)
     }
+
+    /// Whether the clock passes while a wait sleeps. A source whose clock does not sleep (a
+    /// virtual clock that its caller advances) makes its nodes' `WaitSet`s run at the manual
+    /// pace: a turn never enters the native wait, and every periodic registration ticks once
+    /// per turn.
+    fn sleeps(&self) -> bool {
+        true
+    }
 }
 
 /// The operating-system clocks: the host clocks of a source that supplies none.
