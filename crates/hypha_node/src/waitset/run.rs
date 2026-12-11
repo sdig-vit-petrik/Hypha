@@ -15,7 +15,6 @@
 //! none of its staged messages.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::RunReport;
@@ -291,7 +290,8 @@ fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
 /// # Errors
 /// `InvalidState` when a cell is borrowed.
 fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<(), Error> {
-    let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
+    let deadline =
+        limit.and_then(|limit| crate::timeline::host_clock().instant().checked_add(limit));
     let (Ok(native), Ok(registrations), Ok(mut open)) =
         (set.native.try_borrow(), set.registrations.try_borrow(), set.open_run.try_borrow_mut())
     else {

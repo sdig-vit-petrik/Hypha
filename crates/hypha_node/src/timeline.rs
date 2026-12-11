@@ -7,12 +7,16 @@
 //! A process takes both from one [`TimelineSource`], which it [`install`]s before its
 //! first node. A process that installs none runs on [`HostOnly`]. The crate
 //! `hypha_replay` holds the source that follows `/clock` and replays.
+//!
+//! The same source says where the host clocks come from: [`host_clock`] is the only way
+//! `hypha_node` and `hypha_replay` read the monotonic or the wall clock, so a source
+//! that supplies another [`HostClock`] drives every time read of the node.
 
 mod framework;
 
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use framework::{
     FrameworkInput, FrameworkOutput, FrameworkSample, FrameworkTopic, Received,
@@ -83,6 +87,43 @@ pub trait Timeline: Send + Sync {
     /// # Errors
     /// The status of the preparation, which refuses the commit.
     fn commit(&self, node: &HyphaNode) -> Result<(), Error>;
+}
+
+/// The host clocks of a process: what a node reads for ages, silence limits, timeouts, send
+/// stamps and step timing. Simulated time is no host clock: it is the framework time.
+pub trait HostClock: Send + Sync {
+    /// The monotonic clock, which ignores simulated time and steps of the wall clock. Its
+    /// origin is the system's, the same for every process of the host.
+    fn steady(&self) -> hypha_time::Time;
+
+    /// The UTC wall clock, or `None` when it reads before the Unix epoch.
+    fn try_wall(&self) -> Option<hypha_time::Time>;
+
+    /// The monotonic clock as an [`Instant`], for deadlines and spans that need its
+    /// arithmetic. It moves with [`steady`](Self::steady).
+    fn instant(&self) -> Instant;
+
+    /// The UTC wall clock; zero when it reads before the Unix epoch.
+    fn wall(&self) -> hypha_time::Time {
+        self.try_wall().unwrap_or(hypha_time::Time::ZERO)
+    }
+}
+
+/// The operating-system clocks: the host clocks of a source that supplies none.
+pub struct SystemClock;
+
+impl HostClock for SystemClock {
+    fn steady(&self) -> hypha_time::Time {
+        hypha_time::steady_now()
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        hypha_time::try_wall_now()
+    }
+
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 /// One step a [`CycleClock`] asks the dispatcher to run.
@@ -221,6 +262,12 @@ pub trait TimelineSource: Sync {
     /// The status that refuses the node's creation.
     fn open(&self, mode: TimeMode, setup: &NodeSetup<'_>) -> Result<Box<dyn Timeline>, Error>;
 
+    /// The host clocks of the process: the operating system's unless the source supplies
+    /// its own.
+    fn host_clock(&self) -> &dyn HostClock {
+        &SystemClock
+    }
+
     /// The clock of a cycle attached on simulated time, whose `timer` is on the epoch grid.
     ///
     /// # Errors
@@ -323,6 +370,13 @@ pub fn install(source: &'static dyn TimelineSource) {
 /// The timeline source of this process.
 pub(crate) fn source() -> &'static dyn TimelineSource {
     SOURCE.get().copied().unwrap_or(&HostOnly)
+}
+
+/// The host clocks of this process, from its timeline source. Every read of the monotonic
+/// or the wall clock in `hypha_node` and `hypha_replay` goes through it.
+#[must_use]
+pub fn host_clock() -> &'static dyn HostClock {
+    source().host_clock()
 }
 
 /// The samples the node's own publishers have sent: those of the application and of its

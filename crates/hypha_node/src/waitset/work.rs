@@ -312,7 +312,7 @@ impl CallbackDispatcher<'_> {
             // reaches the callback.
             let step = match subscriber.receive_validated() {
                 Ok(Some(sample)) => {
-                    let started = Instant::now();
+                    let started = crate::timeline::host_clock().instant();
                     return Some(WorkItem::Sample(SampleWork { attachment, sample, started }));
                 }
                 // A refused frame was taken from the queue, so valid traffic behind it
@@ -405,7 +405,7 @@ impl CallbackDispatcher<'_> {
             }
             match entry {
                 Due::Timer { attachment, missed } => {
-                    let started = Instant::now();
+                    let started = crate::timeline::host_clock().instant();
                     return Ok(Some(WorkItem::Timer(TimerWork { attachment, missed, started })));
                 }
                 Due::Cycle(attachment) => self.core.state.set_active(Active::Clock(attachment)),
@@ -488,7 +488,7 @@ impl CallbackDispatcher<'_> {
         from: StepFrom,
         period: Option<i64>,
     ) -> WorkItem {
-        let timing = period.map(|period| (Instant::now(), period));
+        let timing = period.map(|period| (crate::timeline::host_clock().instant(), period));
         let (refused, start) = match crate::cycle::step_begin(cycle, call) {
             Ok(start) => (None, Some(start)),
             Err(action) => (Some(action), None),

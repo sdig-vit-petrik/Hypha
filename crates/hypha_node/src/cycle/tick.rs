@@ -25,6 +25,7 @@ use super::types::{
 use crate::loan::take_sequence;
 use crate::status::CallbackAction;
 use crate::status::Error;
+use crate::timeline::host_clock;
 
 /// The state of a cycle that one step reads and changes, live or headless.
 pub(super) struct StepFrame<'a> {
@@ -247,14 +248,14 @@ fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<StepStart, Callba
     // (`HyphaCycleTime::message_stamp_valid`, and the step still runs). Framework time is then
     // the clock's own reading, which `hypha_time` clamps to zero for such a clock: the zero is
     // the clock's value, not a stand-in.
-    let step_nanos = stamp.unwrap_or_else(|| hypha_time::wall_now().nanos());
+    let step_nanos = stamp.unwrap_or_else(|| host_clock().wall().nanos());
     // A step left open by an unwound tick drops its time guard before this one is held.
     state.open = None;
     // Every line about this step carries the step's time.
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let timing = CycleTime {
         scheduled_nanos: call.scheduled_nanos(),
-        capture_steady_nanos: hypha_time::steady_now().nanos(),
+        capture_steady_nanos: host_clock().steady().nanos(),
         missed_periods,
         replay_cut_nanos,
         trigger_step,
@@ -275,7 +276,7 @@ fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<StepStart, Callba
         is_replay,
         triggered: trigger_step.is_some(),
         latch: StepLatch::default(),
-        called_at: hypha_time::steady_now().nanos(),
+        called_at: host_clock().steady().nanos(),
     });
     let time = state
         .open
@@ -356,7 +357,7 @@ fn end_step(
     let replay_cut_nanos = timing.replay_cut_nanos;
     // A step whose capture failed ran no work: whatever the caller answers is moot.
     let answer = answer.filter(|_| iteration.is_ok());
-    let returned_at = answer.is_some().then(|| hypha_time::steady_now().nanos());
+    let returned_at = answer.is_some().then(|| host_clock().steady().nanos());
     // The monotonic clock never runs back, so the difference is never negative.
     let duration_nanos = returned_at
         .map_or(0, |returned| u64::try_from(returned.saturating_sub(called_at)).unwrap_or(0));
@@ -670,7 +671,7 @@ fn send_output(
     let (steady_stamp, framework_stamp) = if let Some(cached) = *stamps {
         cached
     } else {
-        let steady = returned_at.unwrap_or_else(|| hypha_time::steady_now().nanos());
+        let steady = returned_at.unwrap_or_else(|| host_clock().steady().nanos());
         let steady = u64::try_from(steady).map_err(|_| Error::InvalidState)?;
         // A replay cut is refused before the step when negative; the clock reading is not.
         let framework = u64::try_from(step_nanos).map_err(|_| Error::InvalidState)?;
@@ -689,7 +690,7 @@ fn message_stamp(simulated_time: bool) -> Option<i64> {
     if simulated_time {
         Some(hypha_time::now().nanos())
     } else {
-        hypha_time::try_wall_now().map(hypha_time::Time::nanos)
+        host_clock().try_wall().map(hypha_time::Time::nanos)
     }
 }
 

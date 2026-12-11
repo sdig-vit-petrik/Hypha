@@ -1,9 +1,7 @@
 //! Framework clock across the C boundary. The clock state lives in `hypha_time`.
 
 use hypha_time::{Duration, Time};
-use hypha_time::{
-    advance_sim_time, disable_sim_time, enable_sim_time, is_sim_time, set_sim_time, steady_now,
-};
+use hypha_time::{advance_sim_time, disable_sim_time, enable_sim_time, is_sim_time, set_sim_time};
 
 use crate::status::Error;
 
@@ -19,7 +17,7 @@ pub fn clock_now_nanos() -> i64 {
 /// The monotonic clock time in nanoseconds.
 #[must_use]
 pub fn clock_steady_now_nanos() -> i64 {
-    steady_now().nanos()
+    crate::timeline::host_clock().steady().nanos()
 }
 
 /// True when the active clock is simulated.

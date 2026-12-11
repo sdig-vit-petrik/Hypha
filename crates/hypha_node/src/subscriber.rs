@@ -92,7 +92,8 @@ impl HyphaSubscriber {
         if !watch.due(now_nanos) {
             return;
         }
-        if !watch.observe(self.port.has_publisher_ports(), std::time::Instant::now()) {
+        if !watch.observe(self.port.has_publisher_ports(), crate::timeline::host_clock().instant())
+        {
             return;
         }
         let domain = match crate::backend::domain::domain() {
@@ -390,7 +391,7 @@ fn open(
         validator: FrameValidator::new(expected_schema_hash),
         no_publisher_watch: NoPublisherWatch::new(
             no_publisher_delay(&name, settings.no_publisher_warning_after_nanos),
-            std::time::Instant::now(),
+            crate::timeline::host_clock().instant(),
         ),
         rejection_report: hypha_time::Throttle::new(REJECTION_REPORT_NANOS),
         transport_failing: AtomicBool::new(false),
@@ -428,7 +429,7 @@ impl HyphaSubscriber {
 
 pub(crate) fn host_now_nanos() -> u64 {
     // The monotonic clock counts from a fixed start and is never negative.
-    u64::try_from(hypha_time::steady_now().nanos())
+    u64::try_from(crate::timeline::host_clock().steady().nanos())
         .unwrap_or_else(|_| hypha_sys::fail_stop("the steady clock read a negative time"))
 }
 
