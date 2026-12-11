@@ -76,7 +76,7 @@ StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
 
 StepHarness::~StepHarness()
 {
-    this->clearSent();
+    this->clearDecodedCache();
     this->unbindAll();
     this->cycle_.link_.reset();
     this->cycle_.harnessLive_ = false;
@@ -137,13 +137,6 @@ void StepHarness::clearDecodedCache() const noexcept
         entry.destroy(entry.decoded);
     }
     this->decodedCache_.clear();
-}
-
-void StepHarness::clearSent() noexcept
-{
-    this->clearDecodedCache();
-    this->lastSentRaw_.clear();
-    this->historyRaw_.clear();
 }
 
 std::optional<Time> StepHarness::deadline() const noexcept

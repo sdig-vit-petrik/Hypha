@@ -1,5 +1,5 @@
 // testing::StepHarness runs a step with no node and no bus, backed by the library's
-// headless cycle (HyphaStepCycle).
+// step cycle (HyphaStepCycle).
 
 #include "hypha/config.h"
 #include "hypha/cycle_node.h"
@@ -85,7 +85,7 @@ TEST(StepHarness, AStepCollectsTheSentMessagesInOrderAndTheNextStepClearsThem)
     EXPECT_TRUE(harness.sent(relay.command).empty());
 }
 
-TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTimeUntilClearSent)
+TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTime)
 {
     Relay                       relay;
     hypha::testing::StepHarness harness{relay};
@@ -116,13 +116,10 @@ TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTimeUntilClearSent)
     EXPECT_THROW(stepAt(40), std::runtime_error);
     relay.throws = false;
     EXPECT_EQ(harness.allSent(relay.command).size(), 3U);
-
-    harness.clearSent();
-    EXPECT_TRUE(harness.allSent(relay.command).empty());
-    EXPECT_TRUE(harness.sent(relay.command).empty());
+    EXPECT_TRUE(harness.sent(relay.command).empty()) << "the throwing step is the last step";
     stepAt(50);
-    ASSERT_EQ(harness.allSent(relay.command).size(), 1U);
-    EXPECT_EQ(harness.allSent(relay.command).front().step.nanos(), 50);
+    ASSERT_EQ(harness.allSent(relay.command).size(), 4U);
+    EXPECT_EQ(harness.allSent(relay.command).back().step.nanos(), 50);
 }
 
 TEST(StepHarness, AStepKeepsThePerStepBound)

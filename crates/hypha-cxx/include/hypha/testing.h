@@ -2,7 +2,9 @@
 
 /// @file
 /// testing::StepHarness: run the step of a cycle that was not started, with no node and
-/// no bus, backed by the library's headless cycle (HyphaStepCycle).
+/// no bus. The library's step cycle (HyphaStepCycle) opens and ends each step on the node's own
+/// path, and the C++ runner (detail::CycleRunner) runs the ports and the step as a started
+/// cycle does.
 ///
 ///     Controller controller;
 ///     hypha::testing::StepHarness harness{controller};
@@ -26,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -123,13 +126,10 @@ class StepHarness final
     template <typename M>
     const std::vector<M>& sent(const Output<M>& port) const;
 
-    /// @brief What every step sent on @p port since the harness was made or clearSent(),
-    ///        in send order, each with the time of its step (CycleTime::now).
+    /// @brief What every step sent on @p port since the harness was made, in send order,
+    ///        each with the time of its step (CycleTime::now).
     template <typename M>
     std::vector<SentMessage<M>> allSent(const Output<M>& port) const;
-
-    /// @brief Forget what the steps sent: sent() and allSent() are empty until a step sends.
-    void clearSent() noexcept;
 
     /// @brief The wake-up the steps asked for (Cycle::setDeadline) and no step spent: a step
     ///        at or after it spends it and sees CycleTime::atDeadline, as a run's step does.
@@ -167,19 +167,6 @@ class StepHarness final
         {
             this->node->step(time);
         }
-    };
-
-    template <typename Step>
-    struct RunContext
-    {
-        Cycle*             cycle{nullptr};
-        Step*              step{nullptr};
-        CycleTime          time;
-        std::exception_ptr error;
-        ::HyphaStatus      captureError{HYPHA_STATUS_OK};
-
-        /// The work of the step named by @p token: what it comes to for the harness.
-        ::HyphaStatus run(HyphaStep token, uint8_t atDeadline);
     };
 
     template <typename M>
@@ -400,62 +387,36 @@ void StepHarness::setStagnant(Input<M>& port, bool stagnant)
 }
 
 template <typename Step>
-::HyphaStatus StepHarness::RunContext<Step>::run(HyphaStep token, uint8_t atDeadline)
-{
-    const detail::StepLeave leave{this->cycle->ports_};
-    for (Port* port : this->cycle->ports_) {
-        port->endStep();
-        static_cast<void>(port->takeStepFailure());
-    }
-    for (Port* port : this->cycle->ports_) {
-        const ::HyphaStatus status = port->capture(token);
-        if (status != HYPHA_STATUS_OK) {
-            this->captureError = status;
-            return status;
-        }
-    }
-    if (atDeadline != 0) {
-        this->time.atDeadline = true;
-    }
-    try {
-        const detail::StepEmission emissionScope{*this->cycle->link_, token};
-        (*this->step)(this->time);
-    } catch (...) {
-        this->error = std::current_exception();
-        return HYPHA_STATUS_PANIC;
-    }
-    return HYPHA_STATUS_OK;
-}
-
-template <typename Step>
     requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
 void StepHarness::step(Step&& step, CycleTime time)
 {
     this->clearDecodedCache();
-    using Fn = std::remove_reference_t<Step>;
-    RunContext<Fn> ctx{&this->cycle_, &step, time, nullptr, HYPHA_STATUS_OK};
     // A step that cannot begin ran no work: its status is the step's.
     HyphaStep     token = 0;
     uint8_t       atDeadline = 0;
     ::HyphaStatus status =
         hypha_step_cycle_begin(this->stepCycle(), time.now.nanos(), &token, &atDeadline);
+    std::exception_ptr error;
     if (status == HYPHA_STATUS_OK) {
-        status = hypha_step_cycle_end(this->stepCycle(), token, ctx.run(token, atDeadline));
+        // A failure an earlier, thrown step latched must not fail this one.
+        for (Port* port : this->cycle_.ports_) {
+            static_cast<void>(port->takeStepFailure());
+        }
+        time.atDeadline = time.atDeadline || atDeadline != 0;
+        detail::CycleRunner<std::reference_wrapper<std::remove_reference_t<Step>>> runner{
+            std::ref(step), this->cycle_.link_
+        };
+        ::HyphaStatus answer = HYPHA_STATUS_PANIC;
+        try {
+            answer = runner.invokeWith(token, time);
+        } catch (...) {
+            error = std::current_exception();
+        }
+        status = hypha_step_cycle_end(this->stepCycle(), token, answer);
     }
     this->collectOutputs(time.now);
-    if (ctx.captureError != HYPHA_STATUS_OK) {
-        hypha::require(Status(ctx.captureError), "StepHarness capture");
-    }
-    if (ctx.error) {
-        std::rethrow_exception(ctx.error);
-    }
-    for (Port* port : this->cycle_.ports_) {
-        if (const std::optional<::HyphaStatus> failure = port->takeStepFailure()) {
-            throw detail::StepFailure(
-                *failure,
-                "hypha: the step latched a failure: " + std::string(Status(*failure).name())
-            );
-        }
+    if (error) {
+        std::rethrow_exception(error);
     }
     if (status != HYPHA_STATUS_OK) {
         throw detail::StepFailure(

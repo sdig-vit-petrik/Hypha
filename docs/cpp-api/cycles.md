@@ -278,17 +278,16 @@ Reference: `<hypha/cycle_latest.h>`, `<hypha/cycle_arrivals.h>`, `<hypha/cycle_o
 `hypha::testing::StepHarness` (`<hypha/testing.h>`, not in `hypha/hypha.h`) runs the step of a cycle
 that was not started: no node, no shared memory, and a parameter file only for optional ports and
 `deliver()`. `crates/hypha-cxx/test/test_cycle_doc_examples.cpp` tests the controller above with it;
-the header gives the setters and rules, and `testing.h` lists what a harness step shares with a
-started cycle and what it leaves out. `send()` outside a step throws
+the header gives the setters and rules. A harness step runs through the same runner as a started
+cycle's step. `send()` outside a step throws
 `std::logic_error("hypha: output '<port>': send() outside a step")`, so a `setup()` that sends fails
 start-up: send an initial message from the first step.
 
 What the steps sent. `sent(port)` holds what the last step sent, in send order; the next `step()`
 clears it. `allSent(port)` holds what every step sent since the harness was made, each as a
 `testing::SentMessage<M>` with `step` (the step's `CycleTime::now`) and `message`. A step that throws
-sends nothing, as in a started cycle. `clearSent()` empties both, for a test that checks a phase of a
-run. A test of many steps, or a replay compared with a recording, reads `allSent()` instead of
-collecting `sent()` after each step (#419).
+sends nothing, as in a started cycle. A test of many steps, or a replay compared with a recording,
+reads `allSent()` instead of collecting `sent()` after each step (#419).
 
 Which ports are enabled. The harness predicts what a start would enable, from the parameter file
 a `Node` or `ConfigContext` holds when the harness is built.
