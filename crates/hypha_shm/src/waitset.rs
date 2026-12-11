@@ -7,6 +7,11 @@
 //! request, a process stop or a node's shutdown. After a wake it reads the word
 //! first, then takes each attached entry's pending flag (SHM-W2), then dispatches; the next
 //! wait is on the value it read, so a ring after that read ends the wait at once.
+//!
+//! The session's [`Pace`] says how a run keeps time. Under [`Pace::Host`] a run reads the
+//! host clocks and sleeps as above. Under [`Pace::Manual`] it reads no clock and never
+//! enters the native wait: each turn ticks every periodic registration once, and a caller
+//! that drives the turns decides what time it is.
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
@@ -20,7 +25,7 @@ use hypha_core::port::dispatch::{
 };
 
 pub use hypha_core::port::dispatch::{
-    Dispatcher, EventOutcome, MAX_REGISTRATIONS, Progression, Trigger,
+    Dispatcher, EventOutcome, MAX_REGISTRATIONS, Pace, Progression, Trigger,
 };
 
 use crate::layout::subscriber_entry;
@@ -230,7 +235,9 @@ impl WaitSet {
         self.run_bounded(budget, None, dispatcher)
     }
 
-    /// Run for at most `limit`, then stop as if the application had asked.
+    /// Run for at most `limit`, then stop as if the application had asked. A limit is time,
+    /// which a [`Pace::Manual`] session has no clock for: its run fails with
+    /// [`PortError::InvalidState`].
     #[must_use]
     pub fn run_for(
         &mut self,
@@ -238,7 +245,10 @@ impl WaitSet {
         limit: Duration,
         dispatcher: &mut impl Dispatcher,
     ) -> RunReport {
-        self.run_bounded(budget, Instant::now().checked_add(limit), dispatcher)
+        match self.session.pace().instant() {
+            Some(now) => self.run_bounded(budget, now.checked_add(limit), dispatcher),
+            None => RunReport::runtime_failed(PortError::InvalidState, None),
+        }
     }
 
     fn run_bounded(
@@ -289,9 +299,10 @@ impl WaitSet {
     }
 
     /// [`Self::start_run`] into `run`, whose buffers the new run keeps: a run started
-    /// this way allocates nothing.
+    /// this way allocates nothing. Under [`Pace::Manual`] a `deadline` is not compared with
+    /// a clock: the run takes its first turn and ends.
     pub fn restart_run(&self, run: &mut RunLoop, budget: u32, deadline: Option<Instant>) {
-        let started = Instant::now();
+        let started = self.session.pace().instant();
         let registrations = &self.registrations;
         run.ids.clear();
         run.ids.extend(registrations.iter().map(|registration| registration.id));
@@ -397,10 +408,14 @@ pub struct RunLoop {
     walk: TurnWalk,
 }
 
-/// The first tick of a periodic registration that a run began at `started`.
-fn first_tick(registration: &Registration, started: Instant) -> Option<(Duration, Instant)> {
-    match registration.trigger {
-        Trigger::Periodic(period) if !period.is_zero() => {
+/// The first tick of a periodic registration that a run began at `started`, or `None` for a
+/// run with no clock (`started` is `None`): that run ticks each turn instead.
+fn first_tick(
+    registration: &Registration,
+    started: Option<Instant>,
+) -> Option<(Duration, Instant)> {
+    match (registration.trigger, started) {
+        (Trigger::Periodic(period), Some(started)) if !period.is_zero() => {
             started.checked_add(period).map(|next| (period, next))
         }
         _ => None,
@@ -411,7 +426,7 @@ impl RunLoop {
     /// Follow the attaches and detaches since the last call: a registration that stayed keeps
     /// its state, and a new one starts as at the start of a run.
     fn sync(&mut self, set: &WaitSet) {
-        let (started, old) = (Instant::now(), core::mem::take(&mut self.ids));
+        let (started, old) = (set.session.pace().instant(), core::mem::take(&mut self.ids));
         let old_ticks = core::mem::take(&mut self.ticks);
         self.ids.extend(set.registrations.iter().map(|registration| registration.id));
         self.state.realign(&old, &self.ids, &mut self.walk);
@@ -492,6 +507,41 @@ impl RunLoop {
         self.walk.interval().unwrap_or(0)
     }
 
+    /// The native wait of a run on host time: until the next deadline or periodic tick, the
+    /// run's own deadline, or a ring. `Err` is the report of a run that ended.
+    fn sleep(
+        &self,
+        set: &WaitSet,
+        next_deadline: impl FnOnce(hypha_time::Time) -> Option<hypha_time::Time>,
+        first: bool,
+    ) -> Result<(), RunReport> {
+        let pending = self.state.has_pending_work();
+        let Some(mut slice) = next_wait_slice(self.deadline, pending, first) else {
+            return Err(RunReport::deadline());
+        };
+        let pace = set.session.pace();
+        if let Some(now) = pace.steady()
+            && let Some(due) = next_deadline(now)
+        {
+            slice = Some(shorter(slice, time_until(due, now)));
+        }
+        if let Some(instant) = pace.instant() {
+            for (_, next) in self.ticks.iter().flatten() {
+                slice = Some(shorter(slice, next.saturating_duration_since(instant)));
+            }
+        }
+        if slice != Some(Duration::ZERO) {
+            set.session.count_native_wait();
+            if let Err(cause) = set.doorbell.wait(self.seen, slice) {
+                // COVERAGE: `FUTEX_WAIT` on the mapped word of this `WaitSet` fails only with
+                // EFAULT or EINVAL, which no test can make the kernel return; the run ends
+                // with a runtime failure that carries the error (Backend 34).
+                return Err(RunReport::runtime_failed(cause, None));
+            }
+        }
+        Ok(())
+    }
+
     /// Wait for readiness, then mark what is ready and what ticked. `Some` ends the run.
     fn wait(
         &mut self,
@@ -502,25 +552,14 @@ impl RunLoop {
             return Some(RunReport::requested());
         }
         let first = core::mem::take(&mut self.first_turn);
-        let Some(mut slice) = next_wait_slice(self.deadline, self.state.has_pending_work(), first)
-        else {
-            return Some(RunReport::deadline());
-        };
-        let now = hypha_time::steady_now();
-        if let Some(due) = next_deadline(now) {
-            slice = Some(shorter(slice, time_until(due, now)));
-        }
-        let instant = Instant::now();
-        for (_, next) in self.ticks.iter().flatten() {
-            slice = Some(shorter(slice, next.saturating_duration_since(instant)));
-        }
-        if slice != Some(Duration::ZERO)
-            && let Err(cause) = set.doorbell.wait(self.seen, slice)
-        {
-            // COVERAGE: `FUTEX_WAIT` on the mapped word of this `WaitSet` fails only with
-            // EFAULT or EINVAL, which no test can make the kernel return; the run ends
-            // with a runtime failure that carries the error (Backend 34).
-            return Some(RunReport::runtime_failed(cause, None));
+        let pace = set.session.pace();
+        if pace == Pace::Manual {
+            // No clock: a deadline is spent once the first turn ran, and nothing sleeps.
+            if self.deadline.is_some() && !first {
+                return Some(RunReport::deadline());
+            }
+        } else if let Err(report) = self.sleep(set, next_deadline, first) {
+            return Some(report);
         }
         // SHM-W2: the word first, then the flags, so a send after the scan ends the next
         // wait at once.
@@ -536,7 +575,15 @@ impl RunLoop {
                 *ready = true;
             }
         }
-        let instant = Instant::now();
+        let Some(instant) = pace.instant() else {
+            // No clock: every periodic registration ticks once per turn.
+            for (index, registration) in set.registrations.iter().enumerate() {
+                if matches!(registration.trigger, Trigger::Periodic(period) if !period.is_zero()) {
+                    self.state.add_ticks(index, 1);
+                }
+            }
+            return None;
+        };
         for (index, tick) in self.ticks.iter_mut().enumerate() {
             let Some((period, next)) = tick else { continue };
             if instant < *next {

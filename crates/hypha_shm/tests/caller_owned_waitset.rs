@@ -12,8 +12,8 @@ use hypha_core::port::{
     PortError, QosPolicy, QosRequest, TopicSpec,
     dispatch::{AttachmentId, MAX_REGISTRATIONS, StopReason},
 };
-use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
-use hypha_shm::{Subscriber, Transport};
+use hypha_shm::waitset::{Dispatcher, EventOutcome, Pace, Progression, Trigger};
+use hypha_shm::{Steady, Subscriber, Transport};
 use hypha_testkit::unique_name;
 
 const BUDGET: u32 = 64;
@@ -389,4 +389,69 @@ fn detaching_one_of_two_graph_listeners_keeps_waitset_waking() {
     notifier.join().expect("join");
     assert_eq!(report.reason, StopReason::Requested);
     assert_eq!(woke.load(Ordering::SeqCst), 1, "remaining graph listener woke the WaitSet");
+}
+
+/// Counts the turns of a run and the periodic calls of each, and stops after `turns` turns.
+struct Turns {
+    stop_after: u32,
+    ticks: u32,
+    intervals: Vec<u64>,
+}
+
+impl Dispatcher for Turns {
+    fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
+        EventOutcome::Drained
+    }
+
+    fn on_interval(&mut self, _attachment: AttachmentId, missed: u64) -> Progression {
+        self.intervals.push(missed);
+        Progression::Continue
+    }
+
+    fn on_tick(&mut self) -> Progression {
+        self.ticks = self.ticks.saturating_add(1);
+        if self.ticks >= self.stop_after { Progression::Stop } else { Progression::Continue }
+    }
+}
+
+/// At the manual pace a run reads no clock and never enters the native wait: each turn ticks
+/// every periodic registration once, whatever its period, and no tick is missed.
+#[test]
+fn a_manual_waitset_ticks_each_periodic_registration_once_a_turn_and_never_waits() {
+    let steady = Steady::new(|| hypha_time::Time::ZERO);
+    let transport =
+        Transport::with_clock(&unique_name("waitset_manual_rx"), steady, Pace::Manual).expect("rx");
+    let mut waitset = transport.waitset("manual_ctl").expect("waitset");
+    for period in [Duration::from_secs(3600), Duration::from_millis(1)] {
+        waitset.attach(Vec::new(), Trigger::Periodic(period)).expect("attach");
+    }
+    let mut dispatcher = Turns { stop_after: 3, ticks: 0, intervals: Vec::new() };
+    let report = waitset.run(BUDGET, &mut dispatcher);
+
+    assert_eq!(report.reason, StopReason::Requested);
+    assert_eq!(dispatcher.intervals, vec![0; 6], "two registrations, three turns, none missed");
+    assert_eq!(transport.native_waits(), 0, "a manual run entered the native wait");
+    let limited = waitset.run_for(BUDGET, Duration::from_secs(1), &mut dispatcher);
+    assert_eq!(limited.error, Some(PortError::InvalidState), "a limit is time, and there is none");
+}
+
+/// At the host pace the count follows the native waits a run enters: one that has nothing
+/// to do waits for a ring until another thread stops it.
+#[test]
+fn a_host_waitset_counts_the_native_wait_it_enters() {
+    let transport = Transport::with_name(&unique_name("waitset_host_rx")).expect("rx");
+    let mut waitset = transport.waitset("host_ctl").expect("waitset");
+    let stop = waitset.stop_handle();
+    let mut dispatcher = Turns { stop_after: u32::MAX, ticks: 0, intervals: Vec::new() };
+    let report = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while transport.native_waits() == 0 {
+                std::thread::yield_now();
+            }
+            stop.request_stop().expect("stop");
+        });
+        waitset.run(BUDGET, &mut dispatcher)
+    });
+    assert_eq!(report.reason, StopReason::Requested);
+    assert!(transport.native_waits() >= 1);
 }

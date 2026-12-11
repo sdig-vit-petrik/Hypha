@@ -1,6 +1,7 @@
 //! The session: one node of the domain, which makes endpoints on its streams.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration as StdDuration, Instant};
 
@@ -14,7 +15,7 @@ use crate::locked;
 use crate::publisher::{Publisher, PublisherSettings, Shared};
 use crate::registry::{Access, NodeFile, Registry};
 use crate::subscriber::Subscriber;
-use crate::waitset::{Listener, WaitSet};
+use crate::waitset::{Listener, Pace, WaitSet};
 use crate::wake::{Doorbell, Graph, Waker, open_bell_table};
 
 /// The longest node name accepted by [`Transport::with_name`] (#776): leaves room in a
@@ -32,6 +33,23 @@ const UNLOCKED_ATTEMPTS: usize = 3;
 /// The size of a pool from which its line is an info message at start, not a debug one.
 const NOTEWORTHY_POOL_BYTES: u64 = 1 << 20;
 
+/// Where a session reads the steady time that stamps take: a subscriber's creation.
+#[derive(Clone)]
+pub struct Steady(Arc<dyn Fn() -> hypha_time::Time + Send + Sync>);
+
+impl Steady {
+    /// A source that reads `read`.
+    pub fn new(read: impl Fn() -> hypha_time::Time + Send + Sync + 'static) -> Self {
+        Self(Arc::new(read))
+    }
+}
+
+impl core::fmt::Debug for Steady {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("Steady")
+    }
+}
+
 /// What every endpoint of one session shares: its node, its shared bell table, and the graph event.
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -41,6 +59,10 @@ pub(crate) struct Session {
     bell_table: Arc<hypha_sys::bell::BellTable>,
     waker: Waker,
     graph: Graph,
+    steady: Steady,
+    pace: Pace,
+    /// The native waits of the session's `WaitSet`s that were entered.
+    native_waits: AtomicU64,
 }
 
 impl Session {
@@ -50,6 +72,20 @@ impl Session {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The steady time of a stamp, in nanoseconds.
+    pub(crate) fn steady_nanos(&self) -> Result<u64, PortError> {
+        u64::try_from((self.steady.0)().nanos()).map_err(|_| PortError::Backend(3))
+    }
+
+    pub(crate) const fn pace(&self) -> Pace {
+        self.pace
+    }
+
+    /// Count a native wait that a `WaitSet` of this session is about to enter.
+    pub(crate) fn count_native_wait(&self) {
+        self.native_waits.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) const fn node_id(&self) -> u64 {
@@ -102,6 +138,16 @@ impl Transport {
     /// may not use, [`PortError::Backend`] when its files cannot be written (41: a dead run
     /// could not be reclaimed).
     pub fn with_name(name: &str) -> Result<Self, PortError> {
+        Self::with_clock(name, Steady::new(hypha_time::steady_now), Pace::Host)
+    }
+
+    /// Open a named session that takes the steady time of its stamps from `steady`, and whose
+    /// `WaitSet`s keep `pace`. A subscriber stamps its creation with `steady`, and a sample
+    /// sent before that stamp is history of an unlatched stream.
+    ///
+    /// # Errors
+    /// As [`Self::with_name`].
+    pub fn with_clock(name: &str, steady: Steady, pace: Pace) -> Result<Self, PortError> {
         if name.is_empty()
             || name.len() > MAX_NODE_NAME_BYTES
             || name.bytes().any(|byte| matches!(byte, b'\0' | b'\r' | b'\n' | b'/'))
@@ -123,8 +169,18 @@ impl Transport {
             bell_table,
             waker,
             graph,
+            steady,
+            pace,
+            native_waits: AtomicU64::new(0),
         };
         Ok(Self { session: Arc::new(session), latched: Mutex::new(Vec::new()) })
+    }
+
+    /// How many native waits the `WaitSet`s of this session entered: a run under
+    /// [`Pace::Manual`] enters none.
+    #[must_use]
+    pub fn native_waits(&self) -> u64 {
+        self.session.native_waits.load(Ordering::Relaxed)
     }
 
     /// How many wake calls this session's senders made, for the tests that count them.

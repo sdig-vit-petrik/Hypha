@@ -284,6 +284,17 @@ different words, past 62 subscriber slots). The rest are kept:
   node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
   Apple documents no `os_sync_*` call as async-signal-safe, so on macOS the handler only
   counts the ring and a wait ends after 1 s at most (`bell::os::STOP_POLL`).
+- A session has a pace (`Pace`), set when it opens: `Host` reads the host clocks and sleeps
+  as above; `Manual` reads no clock and never enters the native wait. Under `Manual` every
+  periodic registration ticks once per turn, a run's deadline ends it after its first turn,
+  and `WaitSet::run_for` fails with `InvalidState`. The caller that drives the turns decides
+  what time it is (#647). `Transport::native_waits` counts the native waits a session's
+  `WaitSet`s entered. The one read of the host clocks in a run's wait is `Pace` in
+  `hypha_core::port::dispatch`.
+- A subscriber stamps its creation from the session's steady source, which the session is
+  opened with (`Transport::with_clock`; `with_name` uses the host's monotonic clock). A
+  pattern subscriber stamps each later stream it joins from the same source, so a virtual
+  clock decides which samples count as history (section 6.4).
 - `StopHandle` sets the stop flag and rings the bell slot. A graph change bumps the graph
   epoch in `bells` and rings each live slot with the graph-watching flag set; `WaitSet` tracks
   its graph-watching registrations with a reference count (#770), and `GraphWatch` holds a

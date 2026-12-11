@@ -26,11 +26,6 @@ use crate::segment::Segment;
 use crate::transport::Session;
 use follow::{Follow, Streams, selects};
 
-/// The steady clock now, in nanoseconds.
-pub(crate) fn steady_nanos() -> Result<u64, PortError> {
-    u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| PortError::Backend(3))
-}
-
 /// One publisher port a subscriber reads.
 #[derive(Debug)]
 struct PortReader {
@@ -510,7 +505,7 @@ impl Subscriber {
             buffer_size: spec.buffer_size,
             may_create: hypha_core::port::qos::subscriber_may_create(&spec.name, &spec.qos),
             // Taken before the entry exists, so a live sample is never older.
-            created_nanos: steady_nanos()?,
+            created_nanos: session.steady_nanos()?,
         };
         let entry = add_entry(&registry, settings)?;
         drop(registry);
@@ -529,7 +524,7 @@ impl Subscriber {
     /// [`PortError::NotAvailable`] for a topic, not a pattern, with no stream; the error of a
     /// stream that refuses the subscriber. A partial subscription is never returned.
     pub(crate) fn set(session: &Arc<Session>, spec: &TopicSpec) -> Result<Self, PortError> {
-        let created_nanos = steady_nanos()?;
+        let created_nanos = session.steady_nanos()?;
         let own_schema = match spec.schemas {
             SchemaScope::Own => Some(spec.stream_schema_hash().ok_or(PortError::InvalidTopic)?),
             SchemaScope::Every => None,

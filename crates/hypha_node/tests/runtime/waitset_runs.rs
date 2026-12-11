@@ -287,3 +287,81 @@ fn a_registration_detached_while_an_item_is_out_is_handed_out_no_more_and_the_it
     // Nothing is attached, so nothing is handed out: the run waits for the stop.
     assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
 }
+
+/// The host clocks of the system, which do not sleep: a source that supplies them runs its
+/// nodes at the manual pace.
+struct NoSleep;
+
+impl hypha_node::timeline::HostClock for NoSleep {
+    fn steady(&self) -> hypha_time::Time {
+        hypha_time::steady_now()
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        hypha_time::try_wall_now()
+    }
+
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+
+    fn sleeps(&self) -> bool {
+        false
+    }
+}
+
+/// The replay source with a host clock that does not sleep.
+struct Manual;
+
+impl hypha_node::timeline::TimelineSource for Manual {
+    fn mode(&self) -> Result<hypha_node::timeline::TimeMode, Error> {
+        hypha_replay::source().mode()
+    }
+
+    fn open(
+        &self,
+        mode: hypha_node::timeline::TimeMode,
+        setup: &hypha_node::timeline::NodeSetup<'_>,
+    ) -> Result<Box<dyn hypha_node::timeline::Timeline>, Error> {
+        hypha_replay::source().open(mode, setup)
+    }
+
+    fn host_clock(&self) -> &dyn hypha_node::timeline::HostClock {
+        &NoSleep
+    }
+
+    fn grid_clock(
+        &self,
+        cadence: hypha_time::Cadence,
+    ) -> Result<Box<dyn hypha_node::timeline::CycleClock>, Error> {
+        hypha_replay::source().grid_clock(cadence)
+    }
+
+    fn driver_clock(
+        &self,
+        set: &HyphaWaitSet,
+        cycle: &hypha_node::cycle::Cycle,
+        setup: &hypha_node::cycle::DriverSetup,
+    ) -> Result<(Box<dyn hypha_node::timeline::CycleClock>, Duration), Error> {
+        hypha_replay::source().driver_clock(set, cycle, setup)
+    }
+}
+
+/// A node whose host clock does not sleep runs its `WaitSet` at the manual pace: its turns
+/// spin on the host clock, and no native wait is ever entered.
+#[test]
+fn a_node_whose_clock_does_not_sleep_never_enters_the_native_wait() {
+    let bus = Bus::on_source("manual_pace", &Manual);
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let calls = Arc::new(AtomicU64::new(0));
+    let seen = Arc::clone(&calls);
+    attach_timer(set, MS, move |_| {
+        let count = seen.fetch_add(1, Ordering::SeqCst) + 1;
+        if count == 3 { CallbackAction::Stop } else { CallbackAction::Continue }
+    });
+    let report = run_pulled(set, None);
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(safe::waitset_native_waits(&bus.node), 0);
+}

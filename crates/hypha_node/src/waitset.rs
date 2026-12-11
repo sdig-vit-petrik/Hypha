@@ -13,7 +13,7 @@ mod work;
 use dispatch::{CallbackDispatcher, DispatchCore};
 pub use turn::Turn;
 pub mod configuration;
-pub use configuration::{WaitSetLease, node_default_waitset, waitset_turns};
+pub use configuration::{WaitSetLease, node_default_waitset, waitset_native_waits, waitset_turns};
 pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
 pub(crate) use registrations::{attach_cycle_timer, attach_driver_cycle, attach_triggered_cycle};

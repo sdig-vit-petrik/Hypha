@@ -4,7 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypha_core::port::{QosPolicy, QosRequest, TopicSpec};
-use hypha_shm::{Publisher, Subscriber, Transport};
+use hypha_shm::{Pace, Publisher, Steady, Subscriber, Transport};
 use hypha_wire::frame::FrameMetadata;
 
 fn unique_topic(label: &str) -> String {
@@ -15,6 +15,11 @@ fn unique_topic(label: &str) -> String {
 /// Send one sample whose payload is `value`, sent now.
 fn send(publisher: &mut Publisher, sequence: u64, value: u8) {
     let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
+    send_at(publisher, sequence, value, now);
+}
+
+/// Send one sample whose payload is `value`, stamped as sent at `sent` nanoseconds.
+fn send_at(publisher: &mut Publisher, sequence: u64, value: u8, sent: u64) {
     let mut loan = publisher.loan(1).expect("loan");
     *loan.as_mut_bytes().first_mut().expect("the payload byte") = value;
     loan.send_frame(
@@ -22,8 +27,8 @@ fn send(publisher: &mut Publisher, sequence: u64, value: u8) {
             schema_hash: 1,
             publisher_id: 7,
             sequence,
-            transport_sent_nanos: now,
-            framework_sent_nanos: now,
+            transport_sent_nanos: sent,
+            framework_sent_nanos: sent,
         },
         0,
     )
@@ -316,4 +321,21 @@ fn a_frame_stamped_before_the_subscriber_existed_is_skipped() {
     stamped(1, 1);
     stamped(now, 2);
     assert_eq!(drain(&mut subscriber), vec![2]);
+}
+
+/// A subscriber stamps its creation with the session's steady source, so a virtual clock
+/// decides which samples are history: one sent after the stamp is kept, one before it is not.
+#[test]
+fn a_subscriber_takes_its_creation_stamp_from_the_steady_source_of_its_session() {
+    let created = 1_000;
+    let steady = Steady::new(move || hypha_time::Time::from_nanos(created));
+    let name = unique_topic("stamp_source").replace('/', "");
+    let transport = Transport::with_clock(&name, steady, Pace::Host).expect("transport");
+    let spec = TopicSpec::new(&unique_topic("stamp_source")).with_type("hypha_test/Data");
+    let mut publisher = transport.publish(&spec).expect("publish");
+    let mut subscriber = transport.subscribe(&spec).expect("subscribe");
+
+    send_at(&mut publisher, 1, 1, 999);
+    send_at(&mut publisher, 2, 2, 1_001);
+    assert_eq!(drain(&mut subscriber), vec![2], "the real clock would have kept neither");
 }

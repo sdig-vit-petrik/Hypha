@@ -20,8 +20,12 @@ mod storm;
 use hypha_core::port::{PortError, QosRequest, TopicSpec};
 use hypha_wire::frame::{FrameMetadata, verify};
 
-use crate::subscriber::steady_nanos;
 use crate::{Publisher, Sample, Subscriber};
+
+/// The steady clock now, in nanoseconds, for the send stamps of a test.
+fn steady_nanos() -> Result<u64, PortError> {
+    u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| PortError::Backend(3))
+}
 
 /// A pseudo-random schedule from a fixed seed: the same steps on every run.
 struct Schedule(u64);
