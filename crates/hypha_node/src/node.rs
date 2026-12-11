@@ -65,9 +65,6 @@ pub struct HyphaNode {
     /// The samples the node's own publishers have sent: every publisher of the application
     /// and of its cycles, not the framework's. Its replay progress reports the count.
     pub(crate) sent_samples: Arc<std::sync::atomic::AtomicU64>,
-    /// The graph events that the node's `WaitSet`s handled with no work for the caller:
-    /// each may have replayed a latched sample into a queue ([`crate::timeline::activity`]).
-    pub(crate) activity: std::sync::atomic::AtomicU64,
     /// The graph epoch the node last handled.
     pub(crate) graph_seen: std::sync::atomic::AtomicU64,
     /// Declared last so every port owned by `HyphaNode` drops before the transport node.
@@ -336,7 +333,6 @@ pub fn node_create(
         left: std::sync::Arc::default(),
         visible_before,
         sent_samples: Arc::default(),
-        activity: std::sync::atomic::AtomicU64::new(0),
         graph_seen: std::sync::atomic::AtomicU64::new(transport.graph_epoch()),
         transport,
     };

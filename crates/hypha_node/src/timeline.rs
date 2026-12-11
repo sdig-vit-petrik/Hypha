@@ -353,12 +353,3 @@ impl Timeline for HostTime {
 pub fn sent_samples(node: &HyphaNode) -> u64 {
     node.sent_samples.load(std::sync::atomic::Ordering::Relaxed)
 }
-
-/// The graph events that the node's `WaitSet`s handled with no work for the caller: an
-/// endpoint came or went, and a latched sample may have gone into a queue. A caller that
-/// decides whether a node is idle reads it with [`sent_samples`]: neither moves in an idle
-/// pass.
-#[must_use]
-pub fn activity(node: &HyphaNode) -> u64 {
-    node.activity.load(std::sync::atomic::Ordering::Relaxed)
-}

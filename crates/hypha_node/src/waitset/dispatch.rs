@@ -34,6 +34,8 @@ pub(super) struct DispatchCore {
     /// on the next turn, which starts at once, since no new sample may come to wake it.
     pub(super) framework_backlog: bool,
     pub(super) slow_callbacks: u64,
+    /// Whether the run did anything: see [`super::run::waitset_run_acted`].
+    pub(super) acted: bool,
     pub(super) due: Vec<Due>,
     /// The index in `due` of the item that comes next.
     pub(super) due_index: usize,
@@ -49,6 +51,7 @@ impl DispatchCore {
         self.batch_size = batch_size;
         self.framework_backlog = false;
         self.slow_callbacks = 0;
+        self.acted = false;
         self.due.clear();
         self.due_index = 0;
         self.state = RunState::default();

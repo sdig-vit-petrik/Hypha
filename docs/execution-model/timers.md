@@ -159,21 +159,30 @@ event-driven node that needs verdicts or a deterministic replay becomes a trigge
 ### 11.4 The deterministic executor
 
 `hypha_replay::executor::Executor` runs nodes in one process on a virtual clock. It is a Rust
-API for tests; it has no C ABI.
+API for tests, behind the `testing` feature of `hypha_replay`, which is off by default; it has
+no C ABI.
 
-- Time: the executor enables the process's simulated clock and sets it together with its
-  `VirtualClock`, the host clock of its nodes. Steady time and simulated time read the same
-  value, and wall time is that value plus a fixed offset. The clock is process-wide until
-  #656: one executor lives in a process, and its nodes are dropped before it. A node has no
-  `/clock` input and no replay progress, and a clock driver is refused with `NotAvailable`.
+- Time: the process's simulated clock is the one owner of time. The executor enables it, and
+  `advance_to` writes it. The host clocks of the nodes read it: steady time and simulated
+  time are the same value, and wall time is that value plus a fixed offset. The clock is
+  process-wide until #656, so one executor lives in a process. A node has no `/clock` input
+  and no replay progress, and a clock driver is refused with `NotAvailable`.
+- Lifetime: the executor and each node it made hold a share of one lease. Simulated time
+  ends, and a new executor may start, when the executor and every node it made are gone, in
+  any order. A node that outlives the executor keeps reading the time it had.
 - Turns: the nodes' `WaitSet`s run at the manual pace (section 11). `run_until_idle(sets,
   serve)` makes passes over `sets` in their order. A pass pulls each set until its turn ends
-  and gives each item of work to `serve`. A pass is idle when it handed out no work, the nodes
-  of `sets` sent no sample, and none of them handled a graph event (an endpoint came or went,
-  which may replay a latched sample). The call returns at the first idle pass, or fails with
-  `ResourceLimit` after one million passes.
-- Time moves only when the caller moves it: `advance_to(t)` sets both clocks, and refuses a
-  time before now with `ClockRewound`. `advance_to_next(sets)` moves to the earliest next
+  and gives each item of work to `serve`. A pass is idle when no turn of it did anything, as
+  `waitset_run_acted` reports. A turn did something when it handed out an item of work, ran
+  a step that has no work for the caller, took a sample from a queue, or handled a graph
+  event (an endpoint came or went, which may replay a latched sample). The call returns at
+  the first idle pass, or fails with `ResourceLimit` after one million passes. A run that
+  ends before its deadline with no failure, such as a requested stop, fails with
+  `InvalidState`, and its reason is logged and in `last_error`.
+- Time moves only when the caller moves it: `advance_to(t)` sets the simulated time. It
+  refuses a time before now with `ClockRewound`, and a time that the clocks cannot read
+  (above `i64::MAX` minus the wall offset, or past what the base `Instant` holds) with
+  `InvalidArgument`. `advance_to_next(sets)` moves to the earliest next
   deadline of any timer, rate cycle or fallback in `sets` (`waitset_next_wake`).
 - Determinism: one thread, a fixed order of sets, no native wait and no real clock read for
   a stamp or a deadline. A callback that reads its own clock, or a thread of the caller,
