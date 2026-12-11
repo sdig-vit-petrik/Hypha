@@ -336,13 +336,14 @@ class Input : public Port
     InputVerdict          verdict_{InputVerdict::NeverArrived};
     bool                  tableRefused_{false};
     bool                  headlessEnabled_{false};
-    HyphaCycleBindingView facts_{
-        .health = {.capture = {.verdict = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED}},
-        .held = {},
-        .supervision = {},
-        .ok = 1,
-        .age_nanos = 0
-    };
+    // Assigned, not designated: GCC's -Wmissing-field-initializers rejects a
+    // nested designated initializer that names one member of HyphaCycleBindingHealth.
+    HyphaCycleBindingView             facts_{[] {
+        HyphaCycleBindingView facts{};
+        facts.health.capture.verdict = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED;
+        facts.ok = 1;
+        return facts;
+    }()};
     uint32_t                          index_{0};
     detail::InputSupervision          supervision_;
     std::function<uint64_t(const M&)> alive_;
