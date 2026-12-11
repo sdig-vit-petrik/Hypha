@@ -81,6 +81,9 @@ recorder asks for depth 8: `hypha_shm` gives each publisher its own ring, so 8 i
 of one node. `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, a recorder or a
 node starts in any order.
 
+The 32 publishers are live nodes. A killed node's port, of any name, is freed when the next port
+joins the stream (`architecture/shm-transport.md` §5.3, #678), so killed nodes do not fill it.
+
 ### 4.2 Node side (hypha runtime, no application code)
 
 A node on simulated time wakes on each `/clock` event and runs one step per expired deadline
@@ -93,8 +96,8 @@ replay (4.3, 4.5). On each `/clock` sample a `WaitSet` that holds a replay cycle
   frame sent at or after it is taken from the queue and kept beside the history; the drain of a
   later sample puts it in. So what a step reads does not depend on which node ran first: every
   sample of an earlier round was sent before this round's `/clock` sample, and every sample of
-  this round after it. The rule is the same for every edge: between nodes, between `WaitSet`s of
-  one node, between cycles of one `WaitSet`, and for a cycle that reads its own output.
+  this round after it. The rule is the same for every edge: between nodes, between cycles of the
+  node's one `WaitSet`, and for a cycle that reads its own output.
 - It runs each event at or before the sample's value: a rate deadline, a trigger sample, a
   fallback. A step cuts its inputs by stamp, as before: strictly before a rate deadline, through
   the time of a triggered step.
@@ -106,8 +109,8 @@ replay (4.3, 4.5). On each `/clock` sample a `WaitSet` that holds a replay cycle
   The report carries the sample's value, the node's next event and the samples it sent (4.1). A
   turn that did not reach every due deadline, in a long forward jump, reports the time before the
   first one left, and the scheduler sends the value again.
-- Only a replay `WaitSet` reports: one that holds a cycle on simulated time. A node reports for
-  all its `WaitSet`s: the lowest clock they offer, once each has answered the same sample. A
+- Only a replay `WaitSet` reports: one that holds a cycle on simulated time. A node has one
+  `WaitSet` (`execution-model.md`), so its report is that `WaitSet`'s. A
   `WaitSet` stops counting when its run ends for any reason but a `run_for` deadline, when it
   runs again without such a cycle, or when it is destroyed. A run that stops or fails reports
   nothing.
@@ -148,8 +151,7 @@ many deadlines no longer reaches the next node as one burst. The rules are
 `round_state` and `next_value` of `hypha_replay::rules::clock_barrier`.
 
 One scheduler orders the replay (#443) for two reasons. First, when each node held its own deadlines
-for its upstream nodes, each kind of edge had its own rule, and some edges had none: a topic between two
-`WaitSet`s of one node, a topic from a plain callback, a loop of triggered cycles and a cycle triggered
+for its upstream nodes, each kind of edge had its own rule, and some edges had none: a topic from a plain callback, a loop of triggered cycles and a cycle triggered
 by its own output. The same rules also existed in the node, in the player, in the recorder and in the
 test harness. Second, a cycle that ran every deadline of a chunk in one turn overflowed the queue of the
 next node. In a chain of a 100 Hz rate cycle and a triggered cycle with a chunk of 100 ms, the reader
@@ -491,9 +493,10 @@ wait out.
   player does not wait for it: a plain callback node, or the ROS bridge. Naming one with `--nodes`
   fails the start after 30 s. Its replay is not deterministic; build the node from cycles, or play
   the launch in the open loop (4.6).
-- A loop of triggered cycles has no delay element. Its value never settles, and the player stops
-  at the round bound and names its nodes (6.1); a rate cycle or a clock driver in the loop is the
-  delay element.
+- A loop of triggered cycles has no delay element, and neither has a triggered cycle that triggers
+  on its own output. Its value never settles, and the player, or a clock driver, stops at the round
+  bound and names its nodes (6.1); a rate cycle or a clock driver in the loop is the delay element.
+  Neither is refused at setup (#443).
 - Inputs are drained on every turn. A node's queues hold only what was sent since the `/clock`
   sample it last answered (4.2): one chunk of the player, split to fit the smallest subscriber queue
   (4.3), the outputs of one event time of a cycle node, or the outputs of one step of a clock
@@ -558,11 +561,17 @@ wait out.
 - The first chunk without `--nodes` may be acknowledged before a node that has not reported is
   heard, so the drain rule of 4.2 does not guard that node's queues for it: a chunk past a queue
   pushes its first frames out, counted only when the node subscribed before the player started
-  (`communication-integrity.md` §3). Name every node that must take part.
+  (`communication-integrity.md` §3). The same holds for a node that connects after `--settle`: it
+  takes part from its first report, and its queues are not guarded before it. Name every node that
+  must take part.
+- A node with `HYPHA_OPEN_LOOP=1` under a lockstep player sends no report, so without `--nodes`
+  the player cannot tell it from a node that takes no part and does not wait for it. Named in
+  `--nodes`, it fails the start with a cause that names `HYPHA_OPEN_LOOP`. Set the switch once for
+  the whole launch (4.6).
 - The order is tested with two nodes, including a feedback loop, and with a chain of three nodes
   over two topics at chunks of 50 and 200 ms (`a_topic_chain_across_three_nodes_repeats_exactly`).
-  Longer chains, a topic between two `WaitSet`s of one node, and a cycle triggered by its own
-  output are not tested.
+  Longer chains and a cycle triggered by its own output are not tested; a loop of two triggered
+  cycles is (`play_lockstep_waits.rs`).
 - A forward jump that no scheduler steps, a second replay against nodes still running or a clock
   from a third party, runs each cycle's periods in one turn. The nodes then send in bursts and read
   each other's samples of the jump one round late: a jump is not ordered.

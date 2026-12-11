@@ -188,7 +188,7 @@ impl DriverClock {
                 Ok(ClockTurn::End(Progression::Continue))
             }
             DriverAction::Unsettled { busy } => {
-                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), crate::rules::clock_barrier::MAX_FRUITLESS_ROUNDS);
+                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay, such as triggered cycles that trigger each other or a triggered cycle that triggers on its own output", cycle.name(), busy.join("', '"), crate::rules::clock_barrier::MAX_FRUITLESS_ROUNDS);
                 Err(Error::Timeout)
             }
             DriverAction::Fail { silent, last_clock_nanos } => {
