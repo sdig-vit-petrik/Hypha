@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleInputMode,
-    HyphaInputSupervisionRequest, HyphaSupervisionLimits,
+    CycleHealth, HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaInputSupervisionRequest,
+    HyphaSupervisionLimits, InputState,
 };
 use hypha_node::safe::{
     self, CallbackAction, CycleId, CycleSnapshots, Declaration, Error, HyphaInputSource, HyphaNode,
@@ -323,16 +323,16 @@ impl Cycle {
     }
 
     /// The cycle's health after its last step.
-    pub(crate) fn health(&self) -> HyphaCycleHealth {
+    pub(crate) fn health(&self) -> CycleHealth {
         safe::cycle_health(self.snapshots())
     }
 
     /// Binding `index` as the last finished step saw it.
-    pub(crate) fn binding(&self, index: u32) -> HyphaCycleBindingView {
+    pub(crate) fn binding(&self, index: u32) -> InputState {
         self.try_binding(index).expect("a binding view")
     }
 
-    pub(crate) fn try_binding(&self, index: u32) -> Result<HyphaCycleBindingView, Error> {
+    pub(crate) fn try_binding(&self, index: u32) -> Result<InputState, Error> {
         safe::cycle_binding(self.snapshots(), index)
     }
 

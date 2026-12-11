@@ -7,7 +7,7 @@ use hypha_cycle::{EmissionBudget, StagedMessage, Supervision};
 
 use super::registration::CycleOutput;
 use super::source::CycleInputSource;
-use super::types::{DeadlineRequest, HyphaCycleBindingReport, HyphaCycleBindingView};
+use super::types::{DeadlineRequest, InputState};
 use crate::loan::HyphaLoan;
 use crate::status::Error;
 
@@ -424,23 +424,20 @@ pub fn image_alive(view: &ImageView<'_>, binding_index: u32, value: u64) -> Resu
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown binding; `InvalidState` while it is borrowed.
-pub fn image_binding(
-    view: &ImageView<'_>,
-    binding_index: u32,
-) -> Result<HyphaCycleBindingView, Error> {
+pub fn image_binding(view: &ImageView<'_>, binding_index: u32) -> Result<InputState, Error> {
     let index = hypha_cycle::widen(binding_index);
     image_binding_view(view, index)
 }
 
 /// The view of binding `index` in this step.
-fn image_binding_view(view: &ImageView<'_>, index: usize) -> Result<HyphaCycleBindingView, Error> {
+fn image_binding_view(view: &ImageView<'_>, index: usize) -> Result<InputState, Error> {
     let capture = view.bindings.get(index).ok_or(Error::InvalidArgument)?.capture();
     let input = view.inputs.get(index).map(Arc::as_ref);
     let copy = borrow_copy(view, index)?;
     let supervision = copy.as_ref().and_then(|copy| copy.state.as_ref());
     let judged = copy.as_ref().and_then(|copy| copy.rejudged.as_ref()).unwrap_or(capture);
     let options = view.input_options.get(index);
-    Ok(super::tick::binding_view(judged, input, options, view.is_replay, supervision))
+    Ok(super::state::binding_state(judged, input, options, view.is_replay, supervision))
 }
 
 /// Rejects the sample `sequence` of input `binding_index` for this and every later
@@ -453,7 +450,7 @@ pub fn image_reject_sample(
     view: &ImageView<'_>,
     binding_index: u32,
     sequence: u64,
-) -> Result<HyphaCycleBindingView, Error> {
+) -> Result<InputState, Error> {
     let index = hypha_cycle::widen(binding_index);
     let capture = view.bindings.get(index).ok_or(Error::InvalidArgument)?.capture();
     let in_samples = capture.samples.iter().any(|sample| sample.sequence == sequence);
@@ -497,19 +494,6 @@ fn history_reject(
     copy.rejudged = Some(rejudged);
     copy.rejected.push(sequence);
     newly
-}
-
-pub(super) fn binding_report(capture: &hypha_cycle::BindingCapture) -> HyphaCycleBindingReport {
-    HyphaCycleBindingReport {
-        verdict: capture.verdict.code().into(),
-        sample_count: capture.samples.len(),
-        backlog_samples: capture.backlog_samples,
-        work_limit_drops: capture.work_limit_drops,
-        lost_since_capture: capture.lost_since_capture,
-        lost_total: capture.counters.overrun_total,
-        stale_since_capture: capture.stale_since_capture,
-        stale_total: capture.counters.age_rejections_total,
-    }
 }
 
 /// The buffer of one staged or lent output message: a transport loan in a live cycle, or

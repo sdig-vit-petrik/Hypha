@@ -11,12 +11,11 @@
 //! nor a step: the node lists the snapshots of its cycles. An input whose cycle the node
 //! cannot read is an error (`InvalidState`), never a verdict.
 
-use hypha_core::introspection::{EndpointRow, InputBindingRow, InputRole};
+use hypha_core::introspection::InputRole;
 use hypha_cycle::InputVerdict;
 use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
-use crate::cycle::InputCounts;
-use crate::cycle::{HYPHA_FAULT_STAGNANT, HyphaCycleBindingView};
+use crate::cycle::{CycleState, InputState, cycle_state};
 use crate::node::HyphaNode;
 use crate::status::Error;
 
@@ -27,25 +26,19 @@ const _: () = {
     assert!(RequiredInput::STALE == InputVerdict::Stale.code());
 };
 
-/// One counted binding at its cycle's last capture.
+/// Everything a node reports about itself, as one record: `~/state` is a projection of it.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Judged {
-    topic: String,
-    /// The message type of the binding's subscriber.
-    data_type: String,
-    /// The MD5 of the binding's subscriber.
-    md5: String,
-    verdict: InputVerdict,
-    ok: bool,
-    /// The age the verdict compared with the limit.
-    age_nanos: u64,
-    stagnant: bool,
-    /// Samples the binding never delivered.
-    dropped: u64,
-    /// The frames its subscriber refused.
-    rejected: u64,
-    /// The samples a port of its source could not decode.
-    undecodable: u64,
+pub struct NodeRecord {
+    /// The node's name.
+    pub name: String,
+    /// The state of each cycle, in creation order.
+    pub cycles: Vec<CycleState>,
+    /// The checks the application reports.
+    pub checks: Vec<NodeCheck>,
+    /// Console log lines the log engine dropped.
+    pub log_lines_dropped: u64,
+    /// Log writes that failed.
+    pub log_write_failures: u64,
 }
 
 /// Whether a check says the node cannot do its work: `ERROR`, and `STALE` (a check that
@@ -54,48 +47,53 @@ fn blocks_readiness(check: &NodeCheck) -> bool {
     !matches!(check.level, NodeCheck::OK | NodeCheck::WARN)
 }
 
-/// The state that the judged bindings and the application's checks imply for `node`. A
-/// stream's row takes the verdict and age of its worst binding.
-fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState {
+/// The state that the counted inputs and the application's checks imply for `node`. A
+/// stream's row takes the verdict and age of its worst input.
+fn state_of<'a>(
+    node: &str,
+    inputs: impl IntoIterator<Item = &'a InputState>,
+    checks: Vec<NodeCheck>,
+) -> NodeState {
     // One row per stream, with the worst verdict that its row's code stands for.
     let mut rows: Vec<(InputVerdict, RequiredInput)> = Vec::new();
     let mut waiting = false;
     let mut degraded = checks.iter().any(blocks_readiness);
-    for binding in judged {
-        if !binding.ok {
+    for input in inputs {
+        let capture = input.capture.unwrap_or_default();
+        let (verdict, dropped, rejected) =
+            (capture.verdict, input.loss.total(), input.transport.rejected());
+        if !capture.ok {
             degraded = true;
-            waiting |= binding.verdict == InputVerdict::NeverArrived;
+            waiting |= verdict == InputVerdict::NeverArrived;
         }
-        let row_of_stream = |(_, input): &&mut (InputVerdict, RequiredInput)| {
-            input.topic == binding.topic
-                && input.data_type == binding.data_type
-                && input.md5 == binding.md5
+        let row_of_stream = |(_, row): &&mut (InputVerdict, RequiredInput)| {
+            row.topic == input.topic && row.data_type == input.data_type && row.md5 == input.md5
         };
         match rows.iter_mut().find(row_of_stream) {
             Some((worst, known)) => {
-                if binding.verdict.severity() > worst.severity() {
-                    *worst = binding.verdict;
-                    known.verdict = binding.verdict.code();
-                    known.age_nanos = binding.age_nanos;
+                if verdict.severity() > worst.severity() {
+                    *worst = verdict;
+                    known.verdict = verdict.code();
+                    known.age_nanos = capture.age_nanos;
                 }
-                known.stagnant |= binding.stagnant;
-                known.dropped = known.dropped.wrapping_add(binding.dropped);
-                known.rejected = known.rejected.max(binding.rejected);
-                known.undecodable = known.undecodable.max(binding.undecodable);
+                known.stagnant |= capture.stagnant;
+                known.dropped = known.dropped.wrapping_add(dropped);
+                known.rejected = known.rejected.max(rejected);
+                known.undecodable = known.undecodable.max(input.undecodable);
             }
             None => {
                 rows.push((
-                    binding.verdict,
+                    verdict,
                     RequiredInput {
-                        topic: binding.topic.clone(),
-                        data_type: binding.data_type.clone(),
-                        md5: binding.md5.clone(),
-                        verdict: binding.verdict.code(),
-                        age_nanos: binding.age_nanos,
-                        stagnant: binding.stagnant,
-                        dropped: binding.dropped,
-                        rejected: binding.rejected,
-                        undecodable: binding.undecodable,
+                        topic: input.topic.clone(),
+                        data_type: input.data_type.clone(),
+                        md5: input.md5.clone(),
+                        verdict: verdict.code(),
+                        age_nanos: capture.age_nanos,
+                        stagnant: capture.stagnant,
+                        dropped,
+                        rejected,
+                        undecodable: input.undecodable,
                     },
                 ));
             }
@@ -112,105 +110,84 @@ fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState 
     NodeState { node: node.to_owned(), state, inputs, checks, ..NodeState::default() }
 }
 
-fn judged_from(
-    row: &InputBindingRow,
-    subscriber: &EndpointRow,
-    view: &HyphaCycleBindingView,
-    counts: InputCounts,
-) -> Option<Judged> {
-    let faults = view.supervision.faults;
-    let health = &view.health;
-    Some(Judged {
-        topic: row.topic.clone(),
-        data_type: subscriber.data_type.clone(),
-        md5: subscriber.md5.clone(),
-        verdict: InputVerdict::from_code(health.capture.verdict)?,
-        ok: view.ok,
-        age_nanos: view.age_nanos,
-        stagnant: faults & HYPHA_FAULT_STAGNANT != 0,
-        dropped: health.overrun_total.wrapping_add(health.work_limit_drops_total),
-        rejected: counts.rejected,
-        undecodable: counts.undecodable,
-    })
-}
-
-/// The judgement of every required, wired binding at its cycle's last capture. A cycle
-/// that has not stepped yet reports its bindings as never arrived. A binding whose cycle the
-/// node does not list cannot be read, which no verdict may stand for: `InvalidState`, with
-/// the binding as its reason.
-fn judge(
-    node: &HyphaNode,
-    bindings: &[InputBindingRow],
-    subscribers: &[EndpointRow],
-) -> Result<Vec<Judged>, Error> {
-    let view_of = |row: &InputBindingRow, subscriber: &EndpointRow| -> Option<Judged> {
-        let cycle = node.cycle_list.find(&row.cycle)?;
-        let last_step = crate::locked(&cycle.last_step);
-        let index = hypha_cycle::widen(row.index);
-        let view = last_step.bindings.get(index)?;
-        let source = last_step.input_counts.get(index).copied().unwrap_or_default();
-        judged_from(row, subscriber, view, source)
-    };
-    let mut judged = Vec::new();
-    for row in bindings {
-        if row.role != InputRole::Required {
+/// The record of `node` now: the state of its cycles and inputs, the checks of its
+/// application and the log engine's losses. Reading it has no side effect, and needs neither
+/// the `WaitSet` slot nor a step.
+///
+/// # Errors
+/// `InvalidState` when the state of a required input cannot be read: the node does not
+/// list the cycle of a binding it reports, or the cycle has no state of it. The reason is
+/// the last error. No verdict is made up for such an input.
+pub fn node_record(node: &HyphaNode) -> Result<NodeRecord, Error> {
+    for row in node.introspection.snapshot().input_bindings {
+        if row.role != InputRole::Required || row.subscriber.is_none() {
             continue;
         }
-        let Some(id) = row.subscriber else { continue };
-        let unknown = EndpointRow::new(row.topic.clone(), "");
-        let subscriber = subscribers.iter().find(|endpoint| endpoint.id == id).unwrap_or(&unknown);
-        let binding = view_of(row, subscriber).ok_or_else(|| {
+        let index = hypha_cycle::widen(row.index);
+        let readable = node
+            .cycle_list
+            .find(&row.cycle)
+            .is_some_and(|cycle| index < crate::locked(&cycle.last_step).inputs.len());
+        if !readable {
             let reason = format!(
                 "the state of input {} of cycle '{}' (topic {}) cannot be read",
                 row.index, row.cycle, row.topic
             );
-            crate::last_error::refuse(Error::InvalidState, &reason)
-        })?;
-        judged.push(binding);
+            return Err(crate::last_error::refuse(Error::InvalidState, &reason));
+        }
     }
-    Ok(judged)
+    let log = hypha_log::health();
+    Ok(NodeRecord {
+        name: node.name.clone(),
+        cycles: node.cycle_list.all().iter().map(|cycle| cycle_state(cycle)).collect(),
+        checks: crate::locked(&node.checks).all(),
+        log_lines_dropped: log.console_lines_dropped,
+        log_write_failures: log.write_failures,
+    })
 }
 
-/// The `~/state` message of `node` now: the input verdicts of its cycles, the checks of its
-/// application and the log engine's losses.
+/// The `~/state` message of `node` now: the verdicts of the required inputs of its cycles,
+/// the checks of its application and the log engine's losses.
 ///
 /// # Errors
-/// `InvalidState` when the state of a required input cannot be read: the node does not
-/// list the cycle of a binding it reports, or the cycle has no view of it. The reason is
-/// the last error. No verdict is made up for such an input.
+/// As [`node_record`].
 pub fn node_state(node: &HyphaNode) -> Result<NodeState, Error> {
-    let snapshot = node.introspection.snapshot();
-    let judged = judge(node, &snapshot.input_bindings, &snapshot.subscribers)?;
-    let checks = crate::locked(&node.checks).all();
-    let mut state = state_of(&node.name, &judged, checks);
-    let log = hypha_log::health();
-    state.log_lines_dropped = log.console_lines_dropped;
-    state.log_write_failures = log.write_failures;
+    let record = node_record(node)?;
+    let required =
+        record.cycles.iter().flat_map(|cycle| &cycle.inputs).filter(|input| input.required);
+    let mut state = state_of(&record.name, required, record.checks.clone());
+    state.log_lines_dropped = record.log_lines_dropped;
+    state.log_write_failures = record.log_write_failures;
     Ok(state)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cycle::{InputCapture, Loss, Transport};
 
     /// The state of a node with no application checks.
-    fn inputs_state(node: &str, judged: &[Judged]) -> NodeState {
-        state_of(node, judged, Vec::new())
+    fn inputs_state(node: &str, inputs: &[InputState]) -> NodeState {
+        state_of(node, inputs, Vec::new())
+    }
+
+    /// A required input at the capture `verdict` and `ok` describe.
+    fn input(topic: &str, verdict: InputVerdict, ok: bool) -> InputState {
+        let capture = InputCapture { verdict, ok, ..InputCapture::default() };
+        InputState {
+            topic: topic.to_owned(),
+            required: true,
+            capture: Some(capture),
+            ..InputState::default()
+        }
     }
 
     fn check(name: &str, level: u8) -> NodeCheck {
         NodeCheck { name: name.to_owned(), level, message: format!("{name} says {level}") }
     }
 
-    fn judged(rows: &[(&str, InputVerdict, bool)]) -> Vec<Judged> {
-        rows.iter()
-            .map(|(topic, verdict, ok)| Judged {
-                topic: (*topic).to_owned(),
-                verdict: *verdict,
-                ok: *ok,
-                ..Judged::default()
-            })
-            .collect()
+    fn judged(rows: &[(&str, InputVerdict, bool)]) -> Vec<InputState> {
+        rows.iter().map(|(topic, verdict, ok)| input(topic, *verdict, *ok)).collect()
     }
 
     #[test]
@@ -238,13 +215,10 @@ mod tests {
 
     #[test]
     fn two_schemas_of_one_topic_are_two_rows() {
-        let version = |md5: &str, verdict, ok| Judged {
-            topic: "/a".to_owned(),
+        let version = |md5: &str, verdict, ok| InputState {
             data_type: "pkg/T".to_owned(),
             md5: md5.to_owned(),
-            verdict,
-            ok,
-            ..Judged::default()
+            ..input("/a", verdict, ok)
         };
         let state = inputs_state(
             "n",
@@ -288,24 +262,29 @@ mod tests {
 
     #[test]
     fn a_topic_row_takes_its_worst_binding_and_sums_what_was_dropped() {
-        let usable = Judged {
-            topic: "/a".to_owned(),
+        let usable = InputState {
             data_type: "pkg/T".to_owned(),
             md5: "d9d213e8c146065ec958333c617eb1a6".to_owned(),
-            verdict: InputVerdict::Usable,
-            ok: true,
-            age_nanos: 5,
-            stagnant: true,
-            dropped: 2,
-            rejected: 7,
+            capture: Some(InputCapture {
+                verdict: InputVerdict::Usable,
+                ok: true,
+                age_nanos: 5,
+                stagnant: true,
+                ..InputCapture::default()
+            }),
+            loss: Loss { overflow: 1, work_limit: 1, sequence: 0 },
+            transport: Transport { invalid_frame: 3, corrupt_payload: 4, ..Transport::default() },
             undecodable: 1,
+            ..input("/a", InputVerdict::Usable, true)
         };
-        let stale = Judged {
-            verdict: InputVerdict::Stale,
-            ok: false,
-            age_nanos: 900,
-            stagnant: false,
-            dropped: 3,
+        let stale = InputState {
+            capture: Some(InputCapture {
+                verdict: InputVerdict::Stale,
+                ok: false,
+                age_nanos: 900,
+                ..InputCapture::default()
+            }),
+            loss: Loss { overflow: 3, ..Loss::default() },
             ..usable.clone()
         };
         let node = inputs_state("n", &[usable, stale]);

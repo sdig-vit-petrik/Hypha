@@ -8,20 +8,17 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use hypha_cycle::{
-    BindingCapture, BindingSlot, CycleRuntime, CycleTime, EmissionBudget, OpenIteration,
-    StagedMessage, counts_losses, is_short_history,
+    BindingSlot, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
+    is_short_history,
 };
 
 use super::image::{
     CycleOutputs, EmissionView, ImageView, LentMessage, OutputBuffer, SupervisionCopy,
-    begin_supervision, binding_report,
+    begin_supervision,
 };
 use super::registration::{Cycle, CycleOutput, CycleStep};
 use super::source::{CycleInputSource, DrainClock};
-use super::types::{
-    DeadlineRequest, HyphaCycleBindingHealth, HyphaCycleBindingView, HyphaCycleHealth,
-    HyphaCycleHeldReport, HyphaCycleTime, HyphaSupervisionReport, StepCall,
-};
+use super::types::{DeadlineRequest, HyphaCycleTime, StepCall};
 use crate::loan::take_sequence;
 use crate::status::CallbackAction;
 use crate::status::Error;
@@ -413,7 +410,7 @@ fn end_step(
         runtime.record_step(duration_nanos, period);
     }
     log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
-    store_health(cycle, inputs, input_options, runtime, is_replay);
+    store_health(cycle, inputs, runtime, is_replay);
     match (result, fidelity) {
         (Err(error), _) => CallbackAction::Fail(error),
         (Ok(()), Err(status)) => CallbackAction::Fail(status),
@@ -730,71 +727,25 @@ fn abi_time(time: CycleTime) -> HyphaCycleTime {
 fn store_health(
     cycle: &Cycle,
     inputs: &[Arc<CycleInputSource>],
-    input_options: &[super::HyphaCycleBindingOptions],
     runtime: &CycleRuntime,
     is_replay: bool,
 ) {
     let mut last_step = crate::locked(&cycle.snapshots.last_step);
     let last_step = &mut *last_step;
-    last_step.health = HyphaCycleHealth::from(runtime.health());
-    last_step.input_counts.clear();
-    for input in inputs {
-        let subscriber = input.subscriber.as_deref();
-        last_step.input_counts.push(super::state::InputCounts {
-            rejected: subscriber.map_or(0, crate::subscriber::HyphaSubscriber::rejected_frames),
-            undecodable: input.undecodable.load(std::sync::atomic::Ordering::Acquire),
-        });
-    }
-    for (index, item) in last_step.bindings.iter_mut().enumerate() {
+    last_step.health = runtime.health();
+    for (index, item) in last_step.inputs.iter_mut().enumerate() {
+        let input = inputs.get(index).map(Arc::as_ref);
+        if let Some(input) = input {
+            item.undecodable = input.undecodable.load(std::sync::atomic::Ordering::Acquire);
+            if let Some(subscriber) = input.subscriber.as_deref() {
+                item.transport = crate::subscriber::subscriber_counters(subscriber);
+            }
+        }
         let Some(capture) = runtime.binding_capture(index) else {
-            // COVERAGE: the view list holds one view per binding, pushed with the binding, so
+            // COVERAGE: the state list holds one state per binding, pushed with the binding, so
             // the runtime has a capture for every index.
             continue;
         };
-        let input = inputs.get(index).map(Arc::as_ref);
-        let options = input_options.get(index);
-        *item = binding_view(capture, input, options, is_replay, capture.supervision());
-    }
-}
-
-/// Everything one binding reports at its latest capture. `supervision` is the state
-/// to report: the runtime's after a step, the step's own copy inside it.
-pub(super) fn binding_view(
-    capture: &BindingCapture,
-    input: Option<&CycleInputSource>,
-    options: Option<&super::HyphaCycleBindingOptions>,
-    is_replay: bool,
-    supervision: Option<&hypha_cycle::Supervision>,
-) -> HyphaCycleBindingView {
-    let wired = input.is_some_and(|source| source.history.is_some());
-    let advisory = options.is_some_and(|options| options.optional);
-    let counts = wired && !advisory;
-    // A transport gap is a lost sample only for a binding that needs every one,
-    // or any binding in replay.
-    let transport_gaps = if counts_losses(capture.mode(), is_replay) {
-        input.map_or(0, CycleInputSource::missing_sequences)
-    } else {
-        0
-    };
-    let held = hypha_cycle::held_report(capture);
-    HyphaCycleBindingView {
-        health: HyphaCycleBindingHealth {
-            capture: binding_report(capture),
-            overrun_total: capture.counters.overrun_total.wrapping_add(transport_gaps),
-            work_limit_drops_total: capture.counters.work_limit_drops_total,
-            age_rejections_total: capture.counters.age_rejections_total,
-            latest_unavailable_iterations: capture.counters.latest_unavailable_iterations,
-            usable_to_stale_transitions: capture.counters.usable_to_stale_transitions,
-        },
-        held: HyphaCycleHeldReport {
-            received_total: held.received_total,
-            has_held: held.held_sequence.is_some(),
-            held_sequence: held.held_sequence.unwrap_or(0),
-        },
-        supervision: supervision.map_or_else(HyphaSupervisionReport::default, |state| {
-            HyphaSupervisionReport { faults: state.faults() }
-        }),
-        ok: capture.ok(counts, supervision),
-        age_nanos: capture.age_nanos,
+        super::state::fill_input(item, capture, input, is_replay, capture.supervision());
     }
 }

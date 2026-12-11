@@ -184,8 +184,8 @@ impl From<&FrameIdentity<'_>> for HyphaSampleIdentity {
     }
 }
 
-impl From<hypha_node::HyphaSubscriberCounters> for HyphaSubscriberCounters {
-    fn from(counters: hypha_node::HyphaSubscriberCounters) -> Self {
+impl From<hypha_node::Transport> for HyphaSubscriberCounters {
+    fn from(counters: hypha_node::Transport) -> Self {
         Self {
             sequence_gap: counters.sequence_gap,
             invalid_frame: counters.invalid_frame,

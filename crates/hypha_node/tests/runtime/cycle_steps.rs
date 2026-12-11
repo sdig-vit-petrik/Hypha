@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypha_node::cycle::{HyphaCycleHeldReport, HyphaCycleTime};
+use hypha_node::cycle::{HyphaCycleTime, InputCapture};
 use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
 use crate::common::step::{push, sample, value_of};
@@ -88,7 +88,7 @@ fn a_step_answer_and_its_emission_errors_reach_the_run_report() {
 }
 
 /// What one step read of its held sample: its value and origin, or the refusal.
-type Held = (Result<(u8, u64, u64), Error>, Option<HyphaCycleHeldReport>);
+type Held = (Result<(u8, u64, u64), Error>, Option<InputCapture>);
 
 #[test]
 fn the_held_sample_and_report_follow_the_newest_usable_sample() {
@@ -101,7 +101,7 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
     let cycle = stepping(set, 10 * MS, move |step| {
         let held = safe::image_held(step.image, 0)
             .map(|held| (value_of(&held), held.origin.publisher_id, held.origin.sequence));
-        push(&kept, (held, step.binding(0).ok().map(|view| view.held)));
+        push(&kept, (held, step.binding(0).ok().and_then(|view| view.capture)));
         CallbackAction::Continue
     });
     let input = source(set, Some(subscriber));
@@ -117,11 +117,13 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
     let ticks = log(&ticks);
     let first = ticks.first().expect("the first step");
     assert_eq!(first.0, Err(Error::NotAvailable));
-    assert_eq!(first.1.map(|report| (report.has_held, report.received_total)), Some((false, 0)));
+    assert_eq!(
+        first.1.map(|report| (report.held_sequence, report.received_total)),
+        Some((None, 0))
+    );
     let last = ticks.last().expect("the last step");
-    let report =
-        last.1.map(|report| (report.has_held, report.held_sequence, report.received_total));
-    assert_eq!(report, Some((true, 1, 2)));
+    let report = last.1.map(|report| (report.held_sequence, report.received_total));
+    assert_eq!(report, Some((Some(1), 2)));
     // The view names the frame's publisher and its send sequence: the second sample of one
     // publisher follows the first by one.
     let earlier = ticks.iter().find_map(|tick| tick.0.ok().filter(|held| held.0 == 10));

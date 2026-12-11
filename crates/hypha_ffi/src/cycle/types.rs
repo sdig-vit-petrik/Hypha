@@ -342,12 +342,6 @@ impl From<Option<node::HyphaSupervisionLimits>> for HyphaInputSupervisionResult 
     }
 }
 
-impl From<node::HyphaSupervisionReport> for HyphaSupervisionReport {
-    fn from(report: node::HyphaSupervisionReport) -> Self {
-        Self { faults: report.faults }
-    }
-}
-
 impl From<node::HyphaCycleTime> for HyphaCycleTime {
     fn from(time: node::HyphaCycleTime) -> Self {
         Self {
@@ -379,33 +373,8 @@ impl From<&node::safe::HistorySample> for HyphaCycleSampleView {
     }
 }
 
-impl From<node::HyphaCycleHeldReport> for HyphaCycleHeldReport {
-    fn from(held: node::HyphaCycleHeldReport) -> Self {
-        Self {
-            received_total: held.received_total,
-            has_held: u8::from(held.has_held),
-            held_sequence: held.held_sequence,
-        }
-    }
-}
-
-impl From<node::HyphaCycleBindingReport> for HyphaCycleBindingReport {
-    fn from(report: node::HyphaCycleBindingReport) -> Self {
-        Self {
-            verdict: report.verdict,
-            sample_count: report.sample_count,
-            backlog_samples: report.backlog_samples,
-            work_limit_drops: report.work_limit_drops,
-            lost_since_capture: report.lost_since_capture,
-            lost_total: report.lost_total,
-            stale_since_capture: report.stale_since_capture,
-            stale_total: report.stale_total,
-        }
-    }
-}
-
-impl From<node::HyphaCycleHealth> for HyphaCycleHealth {
-    fn from(health: node::HyphaCycleHealth) -> Self {
+impl From<node::CycleHealth> for HyphaCycleHealth {
+    fn from(health: node::CycleHealth) -> Self {
         Self {
             iterations: health.iterations,
             missed_periods: health.missed_periods,
@@ -423,27 +392,37 @@ impl From<node::HyphaCycleHealth> for HyphaCycleHealth {
     }
 }
 
-impl From<node::HyphaCycleBindingHealth> for HyphaCycleBindingHealth {
-    fn from(health: node::HyphaCycleBindingHealth) -> Self {
+/// The C view of one input: the capture of its last step beside its counts. An input that
+/// has not captured yet reads as never arrived.
+impl From<node::InputState> for HyphaCycleBindingView {
+    fn from(state: node::InputState) -> Self {
+        let capture = state.capture.unwrap_or_default();
         Self {
-            capture: health.capture.into(),
-            overrun_total: health.overrun_total,
-            work_limit_drops_total: health.work_limit_drops_total,
-            age_rejections_total: health.age_rejections_total,
-            latest_unavailable_iterations: health.latest_unavailable_iterations,
-            usable_to_stale_transitions: health.usable_to_stale_transitions,
-        }
-    }
-}
-
-impl From<node::HyphaCycleBindingView> for HyphaCycleBindingView {
-    fn from(view: node::HyphaCycleBindingView) -> Self {
-        Self {
-            health: view.health.into(),
-            held: view.held.into(),
-            supervision: view.supervision.into(),
-            ok: u8::from(view.ok),
-            age_nanos: view.age_nanos,
+            health: HyphaCycleBindingHealth {
+                capture: HyphaCycleBindingReport {
+                    verdict: u32::from(capture.verdict.code()),
+                    sample_count: capture.sample_count,
+                    backlog_samples: capture.backlog_samples,
+                    work_limit_drops: capture.work_limit_drops,
+                    lost_since_capture: capture.lost_since_capture,
+                    lost_total: state.loss.overflow,
+                    stale_since_capture: capture.stale_since_capture,
+                    stale_total: state.age_rejections,
+                },
+                overrun_total: state.loss.overflow.wrapping_add(state.loss.sequence),
+                work_limit_drops_total: state.loss.work_limit,
+                age_rejections_total: state.age_rejections,
+                latest_unavailable_iterations: state.latest_unavailable_iterations,
+                usable_to_stale_transitions: state.usable_to_stale_transitions,
+            },
+            held: HyphaCycleHeldReport {
+                received_total: capture.received_total,
+                has_held: u8::from(capture.held_sequence.is_some()),
+                held_sequence: capture.held_sequence.unwrap_or(0),
+            },
+            supervision: HyphaSupervisionReport { faults: capture.faults() },
+            ok: u8::from(capture.ok),
+            age_nanos: capture.age_nanos,
         }
     }
 }

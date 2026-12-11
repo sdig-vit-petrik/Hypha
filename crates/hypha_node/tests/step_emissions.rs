@@ -173,29 +173,29 @@ fn a_sample_a_step_rejects_stays_rejected_in_the_steps_after_it() {
             // A sequence the step does not hold is not there to reject.
             let unknown = image_reject_sample(image, 0, newest + 100).map(|_| ());
             let view = image_reject_sample(image, 0, newest).expect("the newest is held");
-            rejected = Some((newest, unknown, view.held.held_sequence));
+            rejected = Some((newest, unknown, view.capture.unwrap_or_default().held_sequence));
             true
         })
         .expect("the step that rejects");
     let (newest, unknown, in_step) = rejected.expect("the step ran");
     assert_eq!((newest, unknown), (1, Err(Error::NotAvailable)));
-    assert_eq!(in_step, 0, "the step holds the sample before the rejected one");
+    assert_eq!(in_step, Some(0), "the step holds the sample before the rejected one");
 
     // The runtime applied the rejection when the step ended: before any next capture, its
     // view of the input holds the older sample too.
     let between = cycle.set_input_stale(0).expect("the view between steps");
-    assert_eq!((between.held.has_held, between.held.held_sequence), (true, 0));
+    assert_eq!(between.capture.unwrap_or_default().held_sequence, Some(0));
 
     // No delivery since: the next step still holds the older sample, not the rejected one.
     let mut next = None;
     cycle
         .step(4 * MS, |image, _emission, _at_deadline| {
             let view = image_binding(image, 0).expect("view");
-            next = Some((view.held.has_held, view.held.held_sequence));
+            next = Some(view.capture.unwrap_or_default().held_sequence);
             true
         })
         .expect("the next step");
-    assert_eq!(next, Some((true, 0)));
+    assert_eq!(next, Some(Some(0)));
 }
 
 #[test]

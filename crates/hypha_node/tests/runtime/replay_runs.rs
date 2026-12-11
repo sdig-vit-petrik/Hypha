@@ -10,7 +10,7 @@ use std::time::Duration;
 use hypha_core::message::EncodeInto as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
-use hypha_node::cycle::{HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE};
+use hypha_node::cycle::InputVerdict;
 use hypha_node::safe::{self, CallbackAction};
 
 use crate::common::step::{attach_timer, push, send_value};
@@ -93,7 +93,7 @@ fn a_replay_step_judges_and_cuts_its_input_by_data_time() {
     // (the sample's stamp, the verdict of the step at 1 s, its newest value) A sample sent at
     // 0.4 s and received at once is 600 ms old in data time at 1 s: stale under 500 ms.
     for (stamp, verdict, newest) in
-        [(400, HYPHA_CYCLE_VERDICT_STALE, None), (520, HYPHA_CYCLE_VERDICT_USABLE, Some(9))]
+        [(400, InputVerdict::Stale, None), (520, InputVerdict::Usable, Some(9))]
     {
         let bus =
             Bus::simulated_with("replay_age", 0, "[ports.inputs.replay_in]\nsilence_ms = 500\n");
@@ -290,7 +290,7 @@ fn an_in_process_producer_after_a_stepped_cycle_fits_a_queue_of_one_turn() {
     }
     let counts: Vec<(i64, usize)> =
         log(&seen).iter().map(|step| (step.scheduled / NANOS, step.samples)).collect();
-    assert_eq!(counts, [(100, 1), (200, 6)], "{:?}", cycle.binding(0).health);
+    assert_eq!(counts, [(100, 1), (200, 6)], "{:?}", cycle.binding(0));
 }
 
 #[test]

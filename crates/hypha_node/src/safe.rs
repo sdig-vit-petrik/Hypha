@@ -17,7 +17,7 @@ pub use crate::cycle::{
     StepInputSpec, StepOutputSpec, StepStart, cycle_bind_input, cycle_bind_input_supervision,
     cycle_bind_output, cycle_binding, cycle_commit, cycle_create, cycle_destroy,
     cycle_expect_participant, cycle_health, cycle_release, cycle_set_class_based,
-    cycle_set_clock_driver, cycle_set_trigger, cycle_snapshots, cycle_step_access,
+    cycle_set_clock_driver, cycle_set_trigger, cycle_snapshots, cycle_state, cycle_step_access,
     cycle_step_close, cycle_step_open, cycle_tick, emission_commit, emission_lend,
     emission_reserve, emission_return, emission_send, emission_set_deadline, image_alive,
     image_binding, image_held, image_reject_sample, image_sample, input_source_create,
@@ -38,7 +38,7 @@ pub use crate::node_checks::{check_row, node_set_checks};
 pub use crate::node_discovery::{
     GraphWatch, ListedNode, ListedServicePort, graph_watch, list_nodes, list_service_ports,
 };
-pub use crate::node_state::node_state;
+pub use crate::node_state::{NodeRecord, node_record, node_state};
 pub use crate::param_topic::param_topic;
 pub use crate::parameter_parse::{ParamRead, config_list_len, config_list_value, config_value};
 pub use crate::publisher::{
@@ -52,7 +52,7 @@ pub use crate::status::{CallbackAction, Error};
 pub use crate::subscriber::{
     FrameIdentity, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
     SubscriberSettings, subscribe_stream, subscribe_typed, subscriber_counters,
-    subscriber_publisher_count, subscriber_receive, subscriber_topic,
+    subscriber_publisher_count, subscriber_receive, subscriber_state, subscriber_topic,
 };
 pub use crate::waitset::{
     HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,

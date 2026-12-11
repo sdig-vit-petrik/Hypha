@@ -143,7 +143,8 @@ fn each_trigger_wakes_the_waitset() {
         });
         assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "port {port}: no step ran");
         assert_eq!(cycle.steps(), 1, "port {port}");
-        let held = [0, 1].map(|index| cycle.binding(index).health.capture.sample_count);
+        let held =
+            [0, 1].map(|index| cycle.binding(index).capture.unwrap_or_default().sample_count);
         let expected = if port == 0 { [1, 0] } else { [0, 1] };
         assert_eq!(held, expected, "port {port} fired");
     }

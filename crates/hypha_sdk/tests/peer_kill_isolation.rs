@@ -20,8 +20,8 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
-    HYPHA_CYCLE_VERDICT_STALE, HyphaCycleBindingOptions, HyphaCycleBindingView,
-    HyphaCycleInputMode, HyphaInputSupervisionRequest,
+    HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaInputSupervisionRequest, InputState,
+    InputVerdict,
 };
 use hypha_node::safe;
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber};
@@ -391,15 +391,15 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     // What the cycle has: the same frames, and then both inputs stale, with no failure.
     let held = &snapshots;
     let binding = |index| safe::cycle_binding(held, index).expect("a bound input");
-    let stale =
-        |view: &HyphaCycleBindingView| view.health.capture.verdict == HYPHA_CYCLE_VERDICT_STALE;
+    let capture = |view: &InputState| view.capture.unwrap_or_default();
+    let stale = |view: &InputState| capture(view).verdict == InputVerdict::Stale;
     let started = Instant::now();
     loop {
         let report = run_pulled(set, Some(CONSUMER_PERIOD), &steps);
         assert_eq!(report.status, 0, "a dead producer fails no step of its consumer");
         let (first, second) = (binding(0), binding(1));
-        let all_arrived = first.held.received_total == COMPLETE_STEPS.saturating_add(1)
-            && second.held.received_total == COMPLETE_STEPS;
+        let all_arrived = capture(&first).received_total == COMPLETE_STEPS.saturating_add(1)
+            && capture(&second).received_total == COMPLETE_STEPS;
         if all_arrived && stale(&first) && stale(&second) {
             break;
         }

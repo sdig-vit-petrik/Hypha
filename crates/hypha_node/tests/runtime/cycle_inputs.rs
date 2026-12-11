@@ -2,10 +2,7 @@
 //! and which subscriber may become an input source. The capture rules themselves are
 //! tested in `hypha_cycle` (`tests/cycle_held_capture.rs`, `tests/cycle_work_budget.rs`).
 
-use hypha_node::cycle::{
-    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_USABLE, HyphaCycleBindingView,
-    HyphaCycleInputMode,
-};
+use hypha_node::cycle::{HyphaCycleInputMode, InputCapture, InputState, InputVerdict};
 use hypha_node::safe::{self, CallbackAction, Error};
 
 use crate::common::{Bus, MS, cycle, run_until, send, source, tick};
@@ -16,7 +13,7 @@ use HyphaCycleInputMode::{Latest, Queued};
 /// publisher carries `bound` bytes and whose subscriber is four deep. `values` one-byte
 /// samples (or one of `bound` bytes when `values` is 0 and `bound` is set) are sent before
 /// the run, which lasts until a step captured all of them.
-fn view_after_burst(mode: HyphaCycleInputMode, values: u8, bound: usize) -> HyphaCycleBindingView {
+fn view_after_burst(mode: HyphaCycleInputMode, values: u8, bound: usize) -> InputState {
     let bus = Bus::new("burst");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
@@ -36,35 +33,42 @@ fn view_after_burst(mode: HyphaCycleInputMode, values: u8, bound: usize) -> Hyph
         send(&publisher, frame);
     }
     let frame_count = u64::try_from(frames.len()).expect("a few frames");
-    let captured = || cycle.steps() > 0 && cycle.binding(0).held.received_total >= frame_count;
+    let captured = || {
+        cycle.steps() > 0
+            && cycle.binding(0).capture.is_some_and(|capture| capture.received_total >= frame_count)
+    };
     assert!(run_until(set, captured), "the burst was never captured");
     cycle.binding(0)
+}
+
+fn capture(view: &InputState) -> InputCapture {
+    view.capture.unwrap_or_default()
 }
 
 #[test]
 fn a_latest_input_holds_the_newest_sample_and_counts_every_one() {
     let view = view_after_burst(Latest, 4, 0);
-    assert_eq!(view.health.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
-    assert_eq!(view.held.received_total, 4, "every sample counts as accepted");
-    assert!(view.held.has_held);
-    assert_eq!(view.held.held_sequence, 3, "the held sample is the fourth");
-    assert_eq!(view.health.overrun_total, 0);
-    assert!(view.ok, "a usable required input without supervision is ok");
-    assert!(view.age_nanos > 0, "the newest sample has aged");
+    let capture = capture(&view);
+    assert_eq!(capture.verdict, InputVerdict::Usable);
+    assert_eq!(capture.received_total, 4, "every sample counts as accepted");
+    assert_eq!(capture.held_sequence, Some(3), "the held sample is the fourth");
+    assert_eq!(view.loss.total(), 0);
+    assert!(capture.ok, "a usable required input without supervision is ok");
+    assert!(capture.age_nanos > 0, "the newest sample has aged");
 }
 
 #[test]
 fn a_queued_input_keeps_every_sample() {
-    assert_eq!(view_after_burst(Queued, 4, 0).held.received_total, 4);
+    assert_eq!(capture(&view_after_burst(Queued, 4, 0)).received_total, 4);
 }
 
 #[test]
 fn a_frame_of_one_mebibyte_reaches_a_cycle_input() {
     // The history is bounded by samples, not bytes.
     let view = view_after_burst(Latest, 0, 1 << 20);
-    assert_eq!(view.health.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
-    assert_eq!(view.health.capture.sample_count, 1);
-    assert_eq!((view.health.overrun_total, view.health.capture.lost_total), (0, 0));
+    assert_eq!(capture(&view).verdict, InputVerdict::Usable);
+    assert_eq!(capture(&view).sample_count, 1);
+    assert_eq!(view.loss.total(), 0);
 }
 
 #[test]
@@ -78,13 +82,13 @@ fn an_input_that_never_arrived_is_not_ok() {
     safe::cycle_commit(set, cycle.id).expect("a commit");
     assert!(run_until(set, || cycle.steps() > 0));
     let never = cycle.binding(0);
-    assert_eq!(never.health.capture.verdict, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED);
-    assert!(!never.ok, "a required input that never arrived is not ok");
+    assert_eq!(capture(&never).verdict, InputVerdict::NeverArrived);
+    assert!(!capture(&never).ok, "a required input that never arrived is not ok");
 }
 
 /// Sixteen samples through a transport four deep, after one that sets the sequence, on a
 /// 10 ms cycle with one input in `mode`. The view after the first step past the burst.
-fn view_after_overflow(mode: HyphaCycleInputMode) -> HyphaCycleBindingView {
+fn view_after_overflow(mode: HyphaCycleInputMode) -> InputState {
     let bus = Bus::new("overflow");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
@@ -95,7 +99,8 @@ fn view_after_overflow(mode: HyphaCycleInputMode) -> HyphaCycleBindingView {
     cycle.bind(set, &input, mode, per_step).expect("an input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     send(&publisher, &[0]);
-    assert!(run_until(set, || cycle.steps() > 0 && cycle.binding(0).held.received_total == 1));
+    assert!(run_until(set, || cycle.steps() > 0
+        && cycle.binding(0).capture.is_some_and(|capture| capture.received_total == 1)));
     for sample in 0..16_u8 {
         send(&publisher, &[sample]);
     }
@@ -107,17 +112,17 @@ fn view_after_overflow(mode: HyphaCycleInputMode) -> HyphaCycleBindingView {
 #[test]
 fn a_burst_beyond_the_transport_depth_shows_as_overruns_of_a_queued_input() {
     let view = view_after_overflow(Queued);
-    assert!(view.held.received_total < 17, "the burst did not exceed the transport: {view:?}");
-    assert!(view.health.overrun_total > 0, "sequence gaps must show as overruns: {view:?}");
+    assert!(capture(&view).received_total < 17, "the burst did not exceed the transport: {view:?}");
+    assert!(view.loss.total() > 0, "sequence gaps must show as overruns: {view:?}");
 }
 
 #[test]
 fn a_latest_input_is_not_charged_for_superseded_transport_gaps() {
     let view = view_after_overflow(Latest);
-    assert_eq!(view.health.overrun_total, 0, "superseded samples are not lost: {view:?}");
-    assert_eq!(view.health.capture.sample_count, 1, "a latest input holds one value");
-    let newest = view.held.received_total.checked_sub(1);
-    assert_eq!(Some(view.held.held_sequence), newest, "the newest sample is held: {view:?}");
+    assert_eq!(view.loss.total(), 0, "superseded samples are not lost: {view:?}");
+    assert_eq!(capture(&view).sample_count, 1, "a latest input holds one value");
+    let newest = capture(&view).received_total.checked_sub(1);
+    assert_eq!(capture(&view).held_sequence, newest, "the newest sample is held: {view:?}");
 }
 
 #[test]
@@ -134,8 +139,8 @@ fn a_queued_input_drops_the_oldest_excess_at_the_drain() {
         send(&publisher, &[sample]);
     }
     assert_eq!(tick(set, cycle.id), CallbackAction::Continue);
-    let capture = cycle.binding(0).health.capture;
-    assert_eq!(capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
+    let capture = capture(&cycle.binding(0));
+    assert_eq!(capture.verdict, InputVerdict::Usable);
     assert_eq!((capture.sample_count, capture.backlog_samples), (2, 0));
     assert_eq!(capture.work_limit_drops, 2, "the two oldest went");
 }

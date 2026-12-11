@@ -1,5 +1,8 @@
 //! The values of the cycle surface, as plain Rust types. `hypha_ffi` holds the C-layout copies.
 
+pub use crate::subscriber::Transport;
+pub use hypha_cycle::{CycleHealth, InputVerdict};
+
 /// Freshness verdict: the newest admitted sample is within the silence limit (for a latest
 /// binding with none retained, its held sample). A queued binding with no new sample is
 /// usable.
@@ -36,13 +39,6 @@ pub struct HyphaClockDriverOptions {
     pub timeout_nanos: u64,
     /// Simulated seconds per host second: zero (as fast as possible), or positive and finite.
     pub real_time_factor: f64,
-}
-
-/// The supervision state of one input binding.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaSupervisionReport {
-    /// Bit mask of `HYPHA_FAULT_*`. Zero when unsupervised.
-    pub faults: u32,
 }
 
 /// How one cycle input binding consumes retained samples.
@@ -94,139 +90,109 @@ pub struct HyphaCycleTime {
     pub message_stamp_valid: bool,
 }
 
-/// The held sample facts of one input binding: the newest usable sample it captured.
+/// Samples one input lost, by cause. Every count wraps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleHeldReport {
-    /// Samples the source had accepted at capture. Wraps.
-    pub received_total: u64,
-    /// Whether a held sample exists.
-    pub has_held: bool,
-    /// Zero when there is none.
-    pub held_sequence: u64,
+pub struct Loss {
+    /// Samples overwritten in the history before the binding examined them.
+    pub overflow: u64,
+    /// Samples discarded by a queued work policy, newest-only passes included.
+    pub work_limit: u64,
+    /// Samples the transport lost, from sequence gaps. Only a binding that needs every
+    /// sample counts them (`hypha_cycle::counts_losses`).
+    pub sequence: u64,
 }
 
-/// Capture result for one input binding. The default is the report of a binding that has not
-/// captured yet: never arrived.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HyphaCycleBindingReport {
-    /// One of the `HYPHA_CYCLE_VERDICT_*` values.
-    pub verdict: u32,
-    /// Usable samples selected for this iteration.
-    pub sample_count: usize,
-    /// Queued retained samples still pending; zero for a latest binding.
-    pub backlog_samples: usize,
-    /// Oldest excess pending samples discarded in this step, and samples a newest-only trigger passed.
-    pub work_limit_drops: u64,
-    /// Samples overwritten before this binding examined them since last capture.
-    pub lost_since_capture: u64,
-    /// Cumulative samples lost to internal history retention for this binding.
-    pub lost_total: u64,
-    /// Samples older than the silence limit, and late triggers, in this capture.
-    pub stale_since_capture: u64,
-    /// Cumulative samples rejected by age for this binding.
-    pub stale_total: u64,
-}
-
-impl Default for HyphaCycleBindingReport {
-    fn default() -> Self {
-        Self {
-            verdict: HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
-            sample_count: 0,
-            backlog_samples: 0,
-            work_limit_drops: 0,
-            lost_since_capture: 0,
-            lost_total: 0,
-            stale_since_capture: 0,
-            stale_total: 0,
-        }
+impl Loss {
+    /// Every sample the input never delivered: the one loss count of `~/state`.
+    #[must_use]
+    pub const fn total(self) -> u64 {
+        self.overflow.wrapping_add(self.work_limit).wrapping_add(self.sequence)
     }
 }
 
-/// Cumulative cycle outcomes.
+/// What one input binding reported at the capture of its cycle's step. The default is the
+/// capture of a binding that has not captured yet: never arrived, not ok.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleHealth {
-    /// Completed step callbacks.
-    pub iterations: u64,
-    /// Cumulative timer missed periods.
-    pub missed_periods: u64,
-    /// Step and pre-dispatch failures.
-    pub callback_failures: u64,
-    /// Output send attempts.
-    pub output_attempts: u64,
-    /// Successful output sends.
-    pub output_successes: u64,
-    /// Failed output sends.
-    pub output_failures: u64,
-    /// Framework time of the latest capture.
-    pub observed_framework_nanos: i64,
-    /// Host steady time of the latest capture.
-    pub observed_steady_nanos: i64,
-    /// Step callbacks that returned, failed ones included.
-    pub steps: u64,
-    /// Host monotonic duration of the last step callback; zero before the first.
-    pub last_step_nanos: u64,
-    /// The longest step callback since the commit, in host monotonic time.
-    pub max_step_nanos: u64,
-    /// Steps longer than the period, on host time only.
-    pub overruns: u64,
-}
-
-/// Cumulative outcomes for one input binding. Every count wraps.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleBindingHealth {
-    /// Most recent image report.
-    pub capture: HyphaCycleBindingReport,
-    /// Cumulative history losses and, for a queued binding, transport sequence gaps.
-    pub overrun_total: u64,
-    /// Cumulative samples discarded by queued work policies, newest-only passes included.
-    pub work_limit_drops_total: u64,
-    /// Cumulative age rejections.
-    pub age_rejections_total: u64,
-    /// Latest iterations with no usable value.
-    pub latest_unavailable_iterations: u64,
-    /// Transitions from usable to stale latest value.
-    pub usable_to_stale_transitions: u64,
-}
-
-/// Everything one input binding reports.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleBindingView {
-    /// The cumulative counts, with the capture of the step the view describes.
-    pub health: HyphaCycleBindingHealth,
-    /// The held sample facts at that capture.
-    pub held: HyphaCycleHeldReport,
-    /// The supervision faults at that capture. Zero for an unsupervised binding.
-    pub supervision: HyphaSupervisionReport,
+pub struct InputCapture {
+    /// The freshness verdict.
+    pub verdict: InputVerdict,
+    /// The alive counter stood unchanged within the stagnation limit.
+    pub stagnant: bool,
+    /// The stale fault of the input's supervision. It can stand beside `NeverArrived`: an
+    /// input silent since the start is stale and never arrived. Zero when unsupervised.
+    pub stale: bool,
     /// Whether the binding is ok for its node: unwired, advisory, or usable and not stagnant.
     pub ok: bool,
     /// The age the verdict compared with the silence limit, on the capture clock.
     pub age_nanos: u64,
+    /// Samples the source had accepted at capture. Wraps.
+    pub received_total: u64,
+    /// The sequence of the held sample, when one exists.
+    pub held_sequence: Option<u64>,
+    /// Usable samples selected for the step.
+    pub sample_count: usize,
+    /// Samples the step discarded as work-limit drops, and samples a newest-only trigger passed.
+    pub work_limit_drops: u64,
+    /// Queued samples still pending after the step. Dropped with the C struct that carries it (#659, 2b).
+    pub backlog_samples: usize,
+    /// Samples overwritten since the last capture. Dropped with the C struct (#659, 2b).
+    pub lost_since_capture: u64,
+    /// Samples rejected by age in this capture. Dropped with the C struct (#659, 2b).
+    pub stale_since_capture: u64,
+}
+
+impl InputCapture {
+    /// The `HYPHA_FAULT_*` bits of the capture, as `HyphaSupervisionReport` carries them.
+    #[must_use]
+    pub const fn faults(&self) -> u32 {
+        (if self.stale { HYPHA_FAULT_STALE } else { 0 })
+            | (if self.stagnant { HYPHA_FAULT_STAGNANT } else { 0 })
+    }
+}
+
+/// Everything one input reports: who it reads, the capture of the cycle's last step, and the
+/// counts since the input began. Every count wraps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InputState {
+    /// The topic of the input's source.
+    pub topic: String,
+    /// The message type of its subscriber; empty for none.
+    pub data_type: String,
+    /// The MD5 of its subscriber; empty for none.
+    pub md5: String,
+    /// Whether the input counts for its node: wired and not advisory.
+    pub required: bool,
+    /// The last step's capture; `None` before the first, or for an input no cycle reads.
+    pub capture: Option<InputCapture>,
+    /// The samples it never delivered.
+    pub loss: Loss,
+    /// Samples rejected by their age.
+    pub age_rejections: u64,
+    /// Samples a port of its source could not decode.
+    pub undecodable: u64,
+    /// The counters of its subscriber.
+    pub transport: Transport,
+    /// Latest steps with no usable value. Dropped with the C struct (#659, 2b).
+    pub latest_unavailable_iterations: u64,
+    /// Changes from a usable to a stale latest value. Dropped with the C struct (#659, 2b).
+    pub usable_to_stale_transitions: u64,
+}
+
+/// One cycle: its name, its counters and its inputs in binding order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CycleState {
+    /// The cycle's name.
+    pub name: String,
+    /// The cumulative outcomes as of the last finished step.
+    pub health: CycleHealth,
+    /// One state per input binding.
+    pub inputs: Vec<InputState>,
 }
 
 /// Names the step a caller works on, from `hypha_waitset_next` (or the step harness) to its
 /// `hypha_waitset_done`: the `token` of a `HYPHA_WORK_STEP` item. The library checks it; zero
 /// names no step. The image and emission calls take it.
 pub type HyphaStep = u64;
-
-/// The C view of a cycle's health.
-impl From<hypha_cycle::CycleHealth> for HyphaCycleHealth {
-    fn from(health: hypha_cycle::CycleHealth) -> Self {
-        Self {
-            iterations: health.iterations,
-            missed_periods: health.missed_periods,
-            callback_failures: health.callback_failures,
-            output_attempts: health.output_attempts,
-            output_successes: health.output_successes,
-            output_failures: health.output_failures,
-            observed_framework_nanos: health.observed_framework_nanos,
-            observed_steady_nanos: health.observed_steady_nanos,
-            steps: health.steps,
-            last_step_nanos: health.last_step_nanos,
-            max_step_nanos: health.max_step_nanos,
-            overruns: health.overruns,
-        }
-    }
-}
 
 /// What the dispatcher asks of one step (#281): an argument of the tick, never state the
 /// dispatcher writes into the cycle before the call.
