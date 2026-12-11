@@ -118,7 +118,7 @@ pub use follow::{
 };
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
-    SubscriberCounters,
+    SubscriberState,
 };
 pub use options::{PayloadCapacity, PublisherOptions, QosPolicy, SubscriberOptions};
 pub use raw::{

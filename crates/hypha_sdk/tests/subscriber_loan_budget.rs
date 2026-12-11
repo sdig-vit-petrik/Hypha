@@ -30,7 +30,7 @@ fn exhausting_the_loan_budget_refuses_until_a_sample_is_released() {
     let refused = third.err().map(ReceiveError::status);
     assert_eq!(refused, Some(Error::BorrowLimit as i32));
 
-    let counters = subscriber.counters().read();
+    let counters = subscriber.state().read().transport;
     assert_eq!((counters.loan_budget, counters.loan_held), (2, 2));
     assert!(counters.loan_refused > 0);
 

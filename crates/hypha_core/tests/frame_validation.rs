@@ -52,7 +52,7 @@ fn judges_no_send_time_and_rejects_a_reordered_sequence() {
         validator.validate(topic(), &frame(11, 3, 951), PAYLOAD),
         Err(FrameRejection::Sequence)
     );
-    assert_eq!(validator.stats().sequence_gap, 1);
+    assert_eq!(validator.stats().not_newer, 1);
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_sequence_that_wraps_past_its_maximum_is_accepted_as_the_next_one() {
     let validator = FrameValidator::new(Some(11));
     assert_eq!(validator.validate(topic(), &frame(11, u64::MAX, 900), PAYLOAD), Ok(900));
     assert_eq!(validator.validate(topic(), &frame(11, 0, 950), PAYLOAD), Ok(950));
-    assert_eq!(validator.stats().sequence_gap, 0);
+    assert_eq!(validator.stats().not_newer, 0);
 }
 
 #[test]

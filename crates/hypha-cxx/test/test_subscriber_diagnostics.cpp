@@ -1,4 +1,4 @@
-// Subscriber::missingSequences() and Subscriber::metrics(), and the same on RawSubscriber.
+// Subscriber::missingSequences() and Subscriber::state(), and the same on RawSubscriber.
 // Host time, on the real bus.
 
 #include "hypha/raw_api.h"
@@ -74,7 +74,7 @@ TEST(SubscriberDiagnostics, AQueueOverflowRaisesTheMissingSequenceCount)
         return delivered >= 3U;
     }));
     EXPECT_EQ(subscriber.missingSequences(), 8U) << "ten sent, the queue held the last two";
-    EXPECT_EQ(subscriber.metrics().sequenceGap, 0U) << "a lost frame is no refused frame";
+    EXPECT_EQ(subscriber.state().transport.notNewer, 0U) << "a lost frame is no refused frame";
 }
 
 TEST(SubscriberDiagnostics, AFreshSubscriberHasOnlyALoanBudget)
@@ -82,11 +82,11 @@ TEST(SubscriberDiagnostics, AFreshSubscriberHasOnlyALoanBudget)
     hypha::Node node("diag_fresh");
     auto        subscriber = node.subscribe<Reading>(hypha::Topic{testTopic("/readings")});
 
-    const hypha::SubscriberMetrics metrics = subscriber.metrics();
-    EXPECT_GT(metrics.loanBudget, 0U);
-    hypha::SubscriberMetrics expected{};
-    expected.loanBudget = metrics.loanBudget;
-    EXPECT_EQ(metrics, expected);
+    const hypha::InputState state = subscriber.state();
+    EXPECT_GT(state.transport.loanBudget, 0U);
+    hypha::InputState expected{};
+    expected.transport.loanBudget = state.transport.loanBudget;
+    EXPECT_EQ(state, expected);
     EXPECT_EQ(subscriber.missingSequences(), 0U);
 }
 
@@ -95,11 +95,11 @@ TEST(SubscriberDiagnostics, ADisabledSubscriberReadsZeroEverywhere)
     const hypha::Subscriber<Reading> subscriber;
     EXPECT_FALSE(subscriber.enabled());
     EXPECT_EQ(subscriber.missingSequences(), 0U);
-    EXPECT_EQ(subscriber.metrics(), hypha::SubscriberMetrics{});
+    EXPECT_EQ(subscriber.state(), hypha::InputState{});
 
     const hypha::RawSubscriber raw;
     EXPECT_EQ(raw.missingSequences(), 0U);
-    EXPECT_EQ(raw.metrics(), hypha::SubscriberMetrics{});
+    EXPECT_EQ(raw.state(), hypha::InputState{});
 }
 
 TEST(SubscriberDiagnostics, ARawSubscriberCountsAQueueOverflowToo)
@@ -128,5 +128,5 @@ TEST(SubscriberDiagnostics, ARawSubscriberCountsAQueueOverflowToo)
         return delivered >= 3U;
     }));
     EXPECT_EQ(raw->missingSequences(), 4U);
-    EXPECT_GT(raw->metrics().loanBudget, 0U);
+    EXPECT_GT(raw->state().transport.loanBudget, 0U);
 }

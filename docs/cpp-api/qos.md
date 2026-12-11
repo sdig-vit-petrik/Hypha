@@ -57,15 +57,15 @@ struct hypha::QosOf<my_msgs::Image>
 - Shared topics: ports that share a topic read one subscriber with the deepest `perStep` among
   them; a port with a smaller `perStep` drops a step's older samples as work-limit drops.
 - Latching: a latched sample reaches only the subscriber that joined, so a join adds no
-  `sequenceGap` rejection at a connected subscriber.
-- Subscriber counters: `sub.missingSequences()` counts frames lost before they were read (a queue
-  overflow adds to it; a loss before a publisher's first accepted frame counts only when the publisher
-  came after the subscriber, `communication-integrity.md` §3). `sub.metrics()` returns a
-  `hypha::SubscriberMetrics`: `sequenceGap` counts frames that arrived and were refused as not newer
-  (a lost frame raises `missingSequences()`, not `sequenceGap`); `invalidFrame`, `corruptPayload`,
-  `schemaMismatch` count the other refusals; `loanBudget`, `loanHeld` and
-  `loanRefused` describe held samples. Both read from any thread while the node runs and give zeros
-  for a disabled subscriber. A `RawSubscriber` has the same two; a cycle port has neither.
+  `notNewer` rejection at a connected subscriber.
+- Subscriber state: `sub.state()` returns a `hypha::InputState`. `loss.sequence` counts frames lost
+  before they were read (a queue overflow adds to it; a loss before a publisher's first accepted
+  frame counts only when the publisher came after the subscriber, `communication-integrity.md` §3);
+  `sub.missingSequences()` reads it. `transport.notNewer` counts frames that arrived and were refused
+  as not newer (a lost frame raises `loss.sequence`, not `notNewer`); `invalidFrame`,
+  `corruptPayload`, `schemaMismatch` count the other refusals; `loanBudget`, `loanHeld` and
+  `loanRefused` describe held samples. It reads from any thread while the node runs and gives zeros
+  for a disabled subscriber. A `RawSubscriber` has the same two calls; a cycle port has neither.
 
 ### 7.1 Sizing the pool of a large message
 

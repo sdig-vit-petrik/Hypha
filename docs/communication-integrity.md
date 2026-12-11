@@ -60,17 +60,17 @@ a `memcpy` of the payload. x86_64 is not measured.
 
 The fault list is the communication errors of IEC 61784-3. "Refused" means the frame never reaches the
 application and a counter of the subscriber grows. The counters are
-`hypha_subscriber_counters`; C++ reads them with `Subscriber::metrics()` and
-`Subscriber::missingSequences()`, Rust with `RawSubscriber::counters().read()`.
+`transport` of `hypha_subscriber_state`; C++ reads them with `Subscriber::state()` and
+`Subscriber::missingSequences()`, Rust with `RawSubscriber::state().read()`.
 
 | Fault | Check | Receiver | Seen as |
 |---|---|---|---|
 | Corruption | CRC-32C over header and payload | Refused | `corrupt_payload` |
 | Unknown or truncated frame | `magic`, sizes | Refused | `invalid_frame` |
 | Wrong message definition: a frame whose `schema_hash` is not its stream's | `schema_hash` against the subscription | Refused | `schema_mismatch` |
-| Repetition | `sequence` equal to the last accepted of that publisher | Refused | `sequence_gap` |
-| Re-sequencing | `sequence` older than the last accepted | Refused | `sequence_gap` |
-| Deletion | `sequence` jumps forward | Accepted; the skipped values are counted | `missingSequences()` |
+| Repetition | `sequence` equal to the last accepted of that publisher | Refused | `not_newer` |
+| Re-sequencing | `sequence` older than the last accepted | Refused | `not_newer` |
+| Deletion | `sequence` jumps forward | Accepted; the skipped values are counted | `loss.sequence`, `missingSequences()` |
 | Delay | age from `transport_sent_nanos`, on the one monotonic clock of the host | A cycle input older than `silence_ms` is stale and not usable | `stale()`, `age_rejections_total`, `~/state` |
 | Send time in the future | `transport_sent_nanos` later than the capture clock | Accepted by the transport. A cycle input does not deliver it and is not usable: `Stale` | `stale()`, `~/state` |
 | Sender stopped | no frame within `silence_ms` | The cycle input turns stale | `stale()`, `~/state` |

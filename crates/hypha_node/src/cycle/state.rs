@@ -304,7 +304,7 @@ pub(super) fn fill_input(
     state.capture = Some(InputCapture {
         verdict: capture.verdict,
         stagnant: faults & hypha_cycle::FAULT_STAGNANT != 0,
-        stale: faults & hypha_cycle::FAULT_STALE != 0,
+        late: faults & hypha_cycle::FAULT_STALE != 0,
         ok: capture.ok(state.required, supervision),
         age_nanos: capture.age_nanos,
         received_total: held.received_total,

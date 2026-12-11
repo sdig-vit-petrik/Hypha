@@ -85,7 +85,7 @@ The rules the headers give, and how the code follows them:
 - `publisher.h`: "Threading: publish() runs on one thread at a time." `setup()` creates
   the result publisher before the run, and `started()` moves it into the worker. The worker
   owns it; no other thread touches it, so it needs no lock.
-- `subscriber.h`: `missingSequences()` and `metrics()`: "Any thread may read". The
+- `subscriber.h`: `missingSequences()` and `state()`: "Any thread may read". The
   Reporter reads them on the run() thread.
 - `node.h`: `requestStop()` "is the one operation another thread may call on a running
   node." The worker calls nothing on the node.
@@ -105,16 +105,16 @@ The timer prints three lines every `report_period_ms` (500 ms), and the destruct
 once more at exit with `final` in place of `report`:
 
 ```text
-report t=<s> imu received=<n> missing=<n> sequence_gap=<n> invalid_frame=<n> corrupt_payload=<n> schema_mismatch=<n> loan_budget=<n> loan_held=<n> loan_refused=<n>
+report t=<s> imu received=<n> missing=<n> not_newer=<n> invalid_frame=<n> corrupt_payload=<n> schema_mismatch=<n> loan_budget=<n> loan_held=<n> loan_refused=<n>
 report t=<s> cloud received=<n> missing=<n> ... (the same fields)
 report t=<s> node timer_missed=<n> handover_dropped=<n> processed=<n> published=<n> publish_failed=<n> bad_cloud=<n>
 ```
 
 - `t` is framework time, `hypha::now()`: host UTC live, the replayed `/clock` under
   simulated time.
-- `received` counts the callbacks. `missing` is `missingSequences()`: frames lost before
-  the subscriber read them, so a queue overflow. The other fields are
-  `hypha::SubscriberMetrics` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
+- `received` counts the callbacks. `missing` is `missingSequences()`, the `loss.sequence` of
+  `state()`: frames lost before the subscriber read them, so a queue overflow. The other fields
+  are `state().transport`, a `hypha::InputTransport` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
 - `timer_missed` is `Timer::missedCount()`: the periods the timer never fired in.
 - `handover_dropped` counts the clouds the hand-over queue dropped.
 
@@ -131,8 +131,8 @@ The framework also warns about the stall, `hypha: attachment 6 callback took 150
 threshold 10 ms`. A run of 5 s live:
 
 ```text
-final t=1795038610.108 imu received=603 missing=801 sequence_gap=0 ...
-final t=1795038610.108 cloud received=9 missing=26 sequence_gap=0 ...
+final t=1795038610.108 imu received=603 missing=801 not_newer=0 ...
+final t=1795038610.108 cloud received=9 missing=26 not_newer=0 ...
 final t=1795038610.108 node timer_missed=4 handover_dropped=2 processed=7 published=7 publish_failed=0 bad_cloud=0
 ```
 
@@ -221,8 +221,8 @@ The output of one run, shortened:
 ```text
 replay_check: run_a: hypha play --clock --rate 1 --nodes hypha_record
 hypha play: effective rate 1.00x: 4.500 s of data in 4.501 s; set by --rate 1.00x
-final t=1795038799.029 imu received=796 missing=0 sequence_gap=0 ...
-final t=1795038799.029 cloud received=39 missing=0 sequence_gap=0 ...
+final t=1795038799.029 imu received=796 missing=0 not_newer=0 ...
+final t=1795038799.029 cloud received=39 missing=0 not_newer=0 ...
 final t=1795038799.029 node timer_missed=0 handover_dropped=0 processed=39 published=39 publish_failed=0 bad_cloud=0
 compare: 39 messages of /cloud_processor/centroid match by stamp; largest difference 0 m, tolerance 1e-09 m
 replay_check: passed

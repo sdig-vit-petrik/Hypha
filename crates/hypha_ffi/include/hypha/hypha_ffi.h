@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 39
+#define HYPHA_ABI_REVISION 40
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -854,27 +854,87 @@ typedef struct HyphaSubscriberOptions {
   struct HyphaQos qos;
 } HyphaSubscriberOptions;
 
-// The counters of one subscriber, as `hypha_subscriber_counters` writes them: seven
-// `uint64_t`, 56 bytes, owned by the caller, with nothing to destroy. Every counter but
-// `loan_budget` and `loan_held` only grows, and wraps.
-typedef struct HyphaSubscriberCounters {
-  // `sequence_gap`: frames refused because their sequence was not newer
-  // than the last accepted one of their publisher. A lost frame is not one.
-  uint64_t sequence_gap;
-  // `invalid_frame`: frames whose layout is not an hypha frame.
+// What a cycle's last step captured from one input. A plain subscriber has none.
+typedef struct HyphaInputCapture {
+  // The age the verdict compared with the silence limit, on the capture clock.
+  uint64_t age_nanos;
+  // Samples the source had accepted at capture. Wraps.
+  uint64_t received_total;
+  // The sequence of the held sample. Zero when `has_held` is 0.
+  uint64_t held_sequence;
+  // Samples the step discarded as work-limit drops, and samples a newest-only trigger
+  // passed.
+  uint64_t work_limit_drops;
+  // Usable samples selected for the step.
+  size_t sample_count;
+  // One of the `HYPHA_CYCLE_VERDICT_*` values.
+  uint32_t verdict;
+  // 1 when a held sample exists, else 0.
+  uint8_t has_held;
+  // 1 when the alive counter stood unchanged within the stagnation limit, else 0.
+  uint8_t stagnant;
+  // 1 when no sample came within the silence limit, an input that never arrived and
+  // has passed its limit included; else 0. It can stand beside a verdict of never
+  // arrived. Always 0 for an unsupervised input.
+  uint8_t late;
+  // 1 when the input is ok for its node: unwired, advisory, or usable and not
+  // stagnant; else 0.
+  uint8_t ok;
+} HyphaInputCapture;
+
+// Samples one input lost, by cause. Every count wraps. A plain value: nothing to destroy.
+typedef struct HyphaInputLoss {
+  // Samples overwritten in the history before the input examined them.
+  uint64_t overflow;
+  // Samples discarded by a queued work policy, newest-only passes included.
+  uint64_t work_limit;
+  // Samples the transport lost, from sequence gaps. A subscriber counts every gap; a
+  // cycle input counts them only when it needs every sample.
+  uint64_t sequence;
+} HyphaInputLoss;
+
+// What the transport of one input counted: seven `uint64_t` of plain data, read one by
+// one and not at one instant. Every counter but `loan_budget` and `loan_held` only grows,
+// and wraps.
+typedef struct HyphaInputTransport {
+  // Frames refused because their sequence was not newer than the last accepted one of
+  // their publisher. A lost frame is not one: it counts in `HyphaInputLoss.sequence`.
+  uint64_t not_newer;
+  // Frames whose layout is not an hypha frame.
   uint64_t invalid_frame;
-  // `corrupt_payload`: frames whose CRC-32C does not match.
+  // Frames whose CRC-32C does not match.
   uint64_t corrupt_payload;
-  // `schema_mismatch`: frames whose header names another schema than the
-  // stream they arrived on, a fault of their sender.
+  // Frames whose header names another schema than the stream they arrived on, a fault
+  // of their sender.
   uint64_t schema_mismatch;
-  // `loan_budget`: the owning samples the subscriber may hold at once.
+  // The owning samples the subscriber may hold at once.
   uint64_t loan_budget;
-  // `loan_held`: the owning samples it holds now.
+  // The owning samples it holds now.
   uint64_t loan_held;
-  // `loan_refused`: owning receives refused because the budget was full.
+  // Owning receives refused because the budget was full.
   uint64_t loan_refused;
-} HyphaSubscriberCounters;
+} HyphaInputTransport;
+
+// The state of one input: what `hypha_subscriber_state` writes for a subscriber. The
+// library fills every field; the caller sets `size` and nothing else, and owns the struct.
+// There is nothing to destroy and no pointer in it.
+//
+// `size` is `sizeof(HyphaInputState)` of the caller's header, and it must equal the
+// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT` and nothing is written.
+typedef struct HyphaInputState {
+  // Set by the caller to `sizeof(HyphaInputState)`; the library checks it exactly.
+  uint32_t size;
+  // 1 when `capture` holds a cycle's capture, else 0. Always 0 for a subscriber.
+  uint8_t has_capture;
+  // The last step's capture. Zero when `has_capture` is 0.
+  struct HyphaInputCapture capture;
+  // The samples the input never delivered.
+  struct HyphaInputLoss loss;
+  // Samples rejected because they were older than the silence limit. Wraps.
+  uint64_t age_rejections;
+  // The counters of the input's subscriber.
+  struct HyphaInputTransport transport;
+} HyphaInputState;
 
 // Identifies one registration. Never zero, and never the identifier of
 // another live registration.
@@ -2126,24 +2186,19 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the seven counters of `subscriber` to `*out`. Each is read atomically, the seven
-// not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
-// unwritten, when `subscriber` or `out` is null.
+// Write the state of `subscriber` to `*out`: the frames it lost before it read them by
+// cause (`loss`), the frames it refused and its loan budget (`transport`). It is a bare
+// reader: `has_capture` is 0 and the age rejections are 0. Each counter is read
+// atomically, the whole not at one instant. Any thread may call it. `*out` is caller
+// storage of one `HyphaInputState`, with nothing to destroy; the caller sets
+// `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`, with
+// `*out` unwritten, when `subscriber` or `out` is null or `out->size` is another value.
 //
 // # Safety
 // `subscriber` is null or live for the call. `out` is null or one writable
-// `HyphaSubscriberCounters`.
-HyphaStatus hypha_subscriber_counters(const struct HyphaSubscriber *subscriber,
-                                      struct HyphaSubscriberCounters *out);
-
-// Write the cumulative count of frames this subscriber lost before it read them (the
-// sequence values skipped between accepted frames, per publisher) to `out`.
-// `InvalidArgument`, with `out` unwritten, when `subscriber` or `out` is null.
-//
-// # Safety
-// `subscriber` is null or live. `out` is null or one writable `uint64_t`.
-HyphaStatus hypha_subscriber_missing_sequences(const struct HyphaSubscriber *subscriber,
-                                               uint64_t *out);
+// `HyphaInputState` whose `size` is initialised.
+HyphaStatus hypha_subscriber_state(const struct HyphaSubscriber *subscriber,
+                                   struct HyphaInputState *out);
 
 // Write the topic `subscriber` resolved at creation, and its length to `out_len`.
 // `TooLarge` when `capacity` is too small; `out_len` then holds the length.

@@ -67,7 +67,7 @@ fn a_schema_filtered_subscription_passes_matching_frames() {
     assert!(matches!(sample, Ok(Some(_))));
     let Ok(Some(sample)) = sample else { return };
     assert_eq!(sample.bytes(), Some(b"valid".as_slice()));
-    assert_eq!(subscriber.counters().read().schema_mismatch, 0);
+    assert_eq!(subscriber.state().read().transport.schema_mismatch, 0);
 }
 
 #[test]
@@ -92,5 +92,5 @@ fn a_version_skewed_publisher_is_another_stream_that_a_schema_subscription_never
     assert!(skew.publish(b"valid"));
     // The skewed frame travels on its own stream: no refusal, nothing counted.
     assert!(matches!(subscriber.try_receive(), Ok(None)));
-    assert_eq!(subscriber.counters().read().schema_mismatch, 0);
+    assert_eq!(subscriber.state().read().transport.schema_mismatch, 0);
 }

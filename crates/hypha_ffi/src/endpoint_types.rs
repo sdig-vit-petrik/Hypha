@@ -120,28 +120,94 @@ pub struct HyphaSubscriberOptions {
     pub qos: HyphaQos,
 }
 
-/// The counters of one subscriber, as `hypha_subscriber_counters` writes them: seven
-/// `uint64_t`, 56 bytes, owned by the caller, with nothing to destroy. Every counter but
-/// `loan_budget` and `loan_held` only grows, and wraps.
+/// Samples one input lost, by cause. Every count wraps. A plain value: nothing to destroy.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaSubscriberCounters {
-    /// `sequence_gap`: frames refused because their sequence was not newer
-    /// than the last accepted one of their publisher. A lost frame is not one.
-    pub sequence_gap: u64,
-    /// `invalid_frame`: frames whose layout is not an hypha frame.
+pub struct HyphaInputLoss {
+    /// Samples overwritten in the history before the input examined them.
+    pub overflow: u64,
+    /// Samples discarded by a queued work policy, newest-only passes included.
+    pub work_limit: u64,
+    /// Samples the transport lost, from sequence gaps. A subscriber counts every gap; a
+    /// cycle input counts them only when it needs every sample.
+    pub sequence: u64,
+}
+
+/// What the transport of one input counted: seven `uint64_t` of plain data, read one by
+/// one and not at one instant. Every counter but `loan_budget` and `loan_held` only grows,
+/// and wraps.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HyphaInputTransport {
+    /// Frames refused because their sequence was not newer than the last accepted one of
+    /// their publisher. A lost frame is not one: it counts in `HyphaInputLoss.sequence`.
+    pub not_newer: u64,
+    /// Frames whose layout is not an hypha frame.
     pub invalid_frame: u64,
-    /// `corrupt_payload`: frames whose CRC-32C does not match.
+    /// Frames whose CRC-32C does not match.
     pub corrupt_payload: u64,
-    /// `schema_mismatch`: frames whose header names another schema than the
-    /// stream they arrived on, a fault of their sender.
+    /// Frames whose header names another schema than the stream they arrived on, a fault
+    /// of their sender.
     pub schema_mismatch: u64,
-    /// `loan_budget`: the owning samples the subscriber may hold at once.
+    /// The owning samples the subscriber may hold at once.
     pub loan_budget: u64,
-    /// `loan_held`: the owning samples it holds now.
+    /// The owning samples it holds now.
     pub loan_held: u64,
-    /// `loan_refused`: owning receives refused because the budget was full.
+    /// Owning receives refused because the budget was full.
     pub loan_refused: u64,
+}
+
+/// What a cycle's last step captured from one input. A plain subscriber has none.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HyphaInputCapture {
+    /// The age the verdict compared with the silence limit, on the capture clock.
+    pub age_nanos: u64,
+    /// Samples the source had accepted at capture. Wraps.
+    pub received_total: u64,
+    /// The sequence of the held sample. Zero when `has_held` is 0.
+    pub held_sequence: u64,
+    /// Samples the step discarded as work-limit drops, and samples a newest-only trigger
+    /// passed.
+    pub work_limit_drops: u64,
+    /// Usable samples selected for the step.
+    pub sample_count: usize,
+    /// One of the `HYPHA_CYCLE_VERDICT_*` values.
+    pub verdict: u32,
+    /// 1 when a held sample exists, else 0.
+    pub has_held: u8,
+    /// 1 when the alive counter stood unchanged within the stagnation limit, else 0.
+    pub stagnant: u8,
+    /// 1 when no sample came within the silence limit, an input that never arrived and
+    /// has passed its limit included; else 0. It can stand beside a verdict of never
+    /// arrived. Always 0 for an unsupervised input.
+    pub late: u8,
+    /// 1 when the input is ok for its node: unwired, advisory, or usable and not
+    /// stagnant; else 0.
+    pub ok: u8,
+}
+
+/// The state of one input: what `hypha_subscriber_state` writes for a subscriber. The
+/// library fills every field; the caller sets `size` and nothing else, and owns the struct.
+/// There is nothing to destroy and no pointer in it.
+///
+/// `size` is `sizeof(HyphaInputState)` of the caller's header, and it must equal the
+/// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT` and nothing is written.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HyphaInputState {
+    /// Set by the caller to `sizeof(HyphaInputState)`; the library checks it exactly.
+    pub size: u32,
+    /// 1 when `capture` holds a cycle's capture, else 0. Always 0 for a subscriber.
+    pub has_capture: u8,
+    /// The last step's capture. Zero when `has_capture` is 0.
+    pub capture: HyphaInputCapture,
+    /// The samples the input never delivered.
+    pub loss: HyphaInputLoss,
+    /// Samples rejected because they were older than the silence limit. Wraps.
+    pub age_rejections: u64,
+    /// The counters of the input's subscriber.
+    pub transport: HyphaInputTransport,
 }
 
 impl HyphaQos {
@@ -184,16 +250,62 @@ impl From<&FrameIdentity<'_>> for HyphaSampleIdentity {
     }
 }
 
-impl From<hypha_node::Transport> for HyphaSubscriberCounters {
-    fn from(counters: hypha_node::Transport) -> Self {
+impl From<hypha_node::Transport> for HyphaInputTransport {
+    fn from(transport: hypha_node::Transport) -> Self {
         Self {
-            sequence_gap: counters.sequence_gap,
-            invalid_frame: counters.invalid_frame,
-            corrupt_payload: counters.corrupt_payload,
-            schema_mismatch: counters.schema_mismatch,
-            loan_budget: counters.loan_budget,
-            loan_held: counters.loan_held,
-            loan_refused: counters.loan_refused,
+            not_newer: transport.not_newer,
+            invalid_frame: transport.invalid_frame,
+            corrupt_payload: transport.corrupt_payload,
+            schema_mismatch: transport.schema_mismatch,
+            loan_budget: transport.loan_budget,
+            loan_held: transport.loan_held,
+            loan_refused: transport.loan_refused,
         }
     }
 }
+
+impl From<hypha_node::InputCapture> for HyphaInputCapture {
+    fn from(capture: hypha_node::InputCapture) -> Self {
+        Self {
+            age_nanos: capture.age_nanos,
+            received_total: capture.received_total,
+            held_sequence: capture.held_sequence.unwrap_or(0),
+            work_limit_drops: capture.work_limit_drops,
+            sample_count: capture.sample_count,
+            verdict: u32::from(capture.verdict.code()),
+            has_held: u8::from(capture.held_sequence.is_some()),
+            stagnant: u8::from(capture.stagnant),
+            late: u8::from(capture.late),
+            ok: u8::from(capture.ok),
+        }
+    }
+}
+
+impl From<hypha_node::InputState> for HyphaInputState {
+    /// The C view of `state`, with `size` set to the library's own. The identity of the
+    /// input (topic, type, MD5) is not in the C view: the caller holds the input.
+    fn from(state: hypha_node::InputState) -> Self {
+        Self {
+            size: INPUT_STATE_SIZE,
+            has_capture: u8::from(state.capture.is_some()),
+            capture: state.capture.map(HyphaInputCapture::from).unwrap_or_default(),
+            loss: HyphaInputLoss {
+                overflow: state.loss.overflow,
+                work_limit: state.loss.work_limit,
+                sequence: state.loss.sequence,
+            },
+            age_rejections: state.age_rejections,
+            transport: state.transport.into(),
+        }
+    }
+}
+
+/// `sizeof(HyphaInputState)`, as the caller must pass it in `size`.
+pub(crate) const INPUT_STATE_SIZE: u32 = {
+    let size = size_of::<HyphaInputState>();
+    assert!(size <= u32::MAX as usize);
+    #[expect(clippy::cast_possible_truncation, reason = "checked on the line above")]
+    {
+        size as u32
+    }
+};

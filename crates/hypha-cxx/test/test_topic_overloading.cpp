@@ -144,10 +144,11 @@ Command command(double target)
 }
 
 /// True when a subscriber refused no frame.
-bool refusedNothing(const hypha::SubscriberMetrics& metrics)
+bool refusedNothing(const hypha::InputState& state)
 {
-    return metrics.sequenceGap == 0 && metrics.invalidFrame == 0 && metrics.corruptPayload == 0
-        && metrics.schemaMismatch == 0;
+    const hypha::InputTransport& transport = state.transport;
+    return transport.notNewer == 0 && transport.invalidFrame == 0 && transport.corruptPayload == 0
+        && transport.schemaMismatch == 0;
 }
 
 /// Runs short slices of simulated time until @p done holds, or fails after a generous
@@ -475,7 +476,7 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
     }));
     EXPECT_EQ(secondVersion, std::vector<int>{20});
     EXPECT_EQ(cycle.reading.received(), 1U) << "version 1 reads version 1 alone";
-    EXPECT_TRUE(refusedNothing(v2Reader.metrics()));
+    EXPECT_TRUE(refusedNothing(v2Reader.state()));
 
     ::testing::internal::CaptureStderr();
     v1.reset();

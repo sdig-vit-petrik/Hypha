@@ -1,4 +1,4 @@
-//! A subscriber's counter handle reads its counts after the subscriber moved into a
+//! A subscriber's state handle reads its counts after the subscriber moved into a
 //! `WaitSet` attachment.
 
 use std::time::Duration;
@@ -19,7 +19,7 @@ fn the_missing_sequence_count_reads_after_the_subscriber_was_attached_to_a_waits
     let subscriber = bus
         .subscribe_raw_with_options(&topic, SubscriberOptions::default().keeping(1))
         .expect("subscriber");
-    let counters = subscriber.counters();
+    let counters = subscriber.state();
     let mut waitset = WaitSet::new(&bus).expect("waitset");
     waitset.attach_waking_subscription(subscriber, |_| Ok(())).expect("attach");
 
@@ -35,5 +35,5 @@ fn the_missing_sequence_count_reads_after_the_subscriber_was_attached_to_a_waits
     // A queue of one keeps the newest of the five: frames 1 to 4 are dropped.
     assert_eq!(counters.missing_sequences(), 4);
     // A dropped frame is a missing sequence, not a refused one: no frame came out of order.
-    assert_eq!(counters.read().sequence_gap, 0);
+    assert_eq!(counters.read().transport.not_newer, 0);
 }

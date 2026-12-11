@@ -40,7 +40,7 @@ pub struct FrameValidationStats {
     /// Schema expectation failures.
     pub schema_mismatch: u64,
     /// Duplicate or reordered sender sequences.
-    pub sequence_gap: u64,
+    pub not_newer: u64,
 }
 
 #[derive(Debug, Default)]
@@ -48,7 +48,7 @@ struct RejectionCounters {
     invalid_frame: AtomicU64,
     corrupt_payload: AtomicU64,
     schema_mismatch: AtomicU64,
-    sequence_gap: AtomicU64,
+    not_newer: AtomicU64,
 }
 
 /// Validates frames for one subscription.
@@ -141,7 +141,7 @@ impl FrameValidator {
             self.sent_before_first.store(sequences.sent_before_first(), Ordering::Release);
             return Ok(frame);
         }
-        self.counters.sequence_gap.fetch_add(1, Ordering::Relaxed);
+        self.counters.not_newer.fetch_add(1, Ordering::Relaxed);
         Err(FrameRejection::Sequence)
     }
 
@@ -152,7 +152,7 @@ impl FrameValidator {
             invalid_frame: self.counters.invalid_frame.load(Ordering::Acquire),
             corrupt_payload: self.counters.corrupt_payload.load(Ordering::Acquire),
             schema_mismatch: self.counters.schema_mismatch.load(Ordering::Acquire),
-            sequence_gap: self.counters.sequence_gap.load(Ordering::Acquire),
+            not_newer: self.counters.not_newer.load(Ordering::Acquire),
         }
     }
 

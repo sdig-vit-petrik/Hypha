@@ -118,9 +118,9 @@ pub struct InputCapture {
     pub verdict: InputVerdict,
     /// The alive counter stood unchanged within the stagnation limit.
     pub stagnant: bool,
-    /// The stale fault of the input's supervision. It can stand beside `NeverArrived`: an
-    /// input silent since the start is stale and never arrived. Zero when unsupervised.
-    pub stale: bool,
+    /// No sample within the silence limit, an input that never arrived and has passed its
+    /// limit included. It can stand beside `NeverArrived`. False when unsupervised.
+    pub late: bool,
     /// Whether the binding is ok for its node: unwired, advisory, or usable and not stagnant.
     pub ok: bool,
     /// The age the verdict compared with the silence limit, on the capture clock.
@@ -145,7 +145,7 @@ impl InputCapture {
     /// The `HYPHA_FAULT_*` bits of the capture, as `HyphaSupervisionReport` carries them.
     #[must_use]
     pub const fn faults(&self) -> u32 {
-        (if self.stale { HYPHA_FAULT_STALE } else { 0 })
+        (if self.late { HYPHA_FAULT_STALE } else { 0 })
             | (if self.stagnant { HYPHA_FAULT_STAGNANT } else { 0 })
     }
 }

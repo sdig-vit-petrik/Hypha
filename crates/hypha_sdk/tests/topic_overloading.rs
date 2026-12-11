@@ -160,14 +160,14 @@ fn the_frames_of_the_other_type_never_reach_a_typed_subscriber_and_nothing_is_co
     assert_eq!(seen.payloads.len(), 3);
     assert_eq!((seen.refusals, after.refusals), (0, 0));
     assert_eq!(after.payloads, vec![vec![3_u8, 0, 0, 0]], "only the sentinel followed");
-    let counters = first_in.counters().read();
+    let counters = first_in.state().read().transport;
     let refused = [
         counters.schema_mismatch,
-        counters.sequence_gap,
+        counters.not_newer,
         counters.invalid_frame,
         counters.corrupt_payload,
     ];
-    assert_eq!(refused, [0; 4], "schema_mismatch, sequence_gap, invalid_frame, corrupt_payload");
+    assert_eq!(refused, [0; 4], "schema_mismatch, not_newer, invalid_frame, corrupt_payload");
     assert_eq!(first_in.missing_sequences().expect("count"), 0);
 }
 
@@ -387,7 +387,7 @@ fn two_versions_of_one_type_share_a_topic_through_a_migration() {
     assert_in_order(&v2_seen, &VERSION_2);
     for (subscriber, seen) in [(&v1_in, &v1_seen), (&v2_in, &v2_seen)] {
         assert_eq!(seen.refusals, 0);
-        assert_eq!(subscriber.counters().read().schema_mismatch, 0);
+        assert_eq!(subscriber.state().read().transport.schema_mismatch, 0);
     }
 }
 

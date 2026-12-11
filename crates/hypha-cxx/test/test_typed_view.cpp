@@ -131,7 +131,7 @@ TEST_F(TypedViewFixture, AViewHeldPastItsCallbackOwnsACopyOfItsBytes)
         this->deliver();
     }
     ASSERT_EQ(kept.size(), 3U);
-    EXPECT_EQ(views.metrics().loanHeld, 0U) << "a callback keeps no slot past its return";
+    EXPECT_EQ(views.state().transport.loanHeld, 0U) << "a callback keeps no slot past its return";
     for (uint8_t seed = 1; seed <= 3; ++seed) {
         const Image expected = seed == 3 ? image(32, 16, 3) : image(64, 48, seed);
         EXPECT_EQ(unsequenced(*kept[seed - 1U]), expected) << "frame " << int(seed);

@@ -111,7 +111,7 @@ proptest! {
             }
         }
         let stats = validator.stats();
-        let counted = [stats.invalid_frame, stats.corrupt_payload, stats.schema_mismatch, stats.sequence_gap]
+        let counted = [stats.invalid_frame, stats.corrupt_payload, stats.schema_mismatch, stats.not_newer]
             .into_iter()
             .fold(0_u64, u64::saturating_add);
         prop_assert_eq!(counted, refused);

@@ -169,9 +169,9 @@ fault.**
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
-| Subscriber counters | What did this subscriber refuse, and what loans does it hold? | `Subscriber::metrics()`, `RawSubscriber::metrics()`, `hypha::SubscriberMetrics` (`raw.h`), `hypha_subscriber_counters`; Rust: `RawSubscriber::counters().read()` (no C ABI) | none yet |
+| Subscriber state | What did this subscriber lose, by cause, refuse and hold? | `Subscriber::state()`, `RawSubscriber::state()`, `hypha::InputState` (`raw.h`), `hypha_subscriber_state` (one `HyphaInputState`: `loss`, `transport`, `age_rejections`; the library checks `size` exactly); Rust: `RawSubscriber::state().read()` (no C ABI) | none yet |
 | Cycle health | How is this cycle and each binding doing? | `health()`, `bindingHealth()`, `hypha_cycle_health`, `hypha_cycle_binding` (one `HyphaCycleBindingView` per binding: health, held facts, supervision; `hypha_cycle_image_binding` inside the step) | app 3 |
-| Sequence gaps | Which samples did this subscriber miss? | `Subscriber::missingSequences()`, `RawSubscriber::missingSequences()`, `hypha_subscriber_missing_sequences`; Rust: `RawSubscriber::missing_sequences`, and `RawSubscriber::counters()`, a `SubscriberCounters` handle that still reads the count (and `read()`, the eight counters) after the subscriber moved into a `WaitSet` attachment (Rust SDK only, no C ABI) | tools |
+| Sequence gaps | Which samples did this subscriber miss? | `Subscriber::missingSequences()`, `RawSubscriber::missingSequences()` (the `loss.sequence` of `hypha_subscriber_state`); Rust: `RawSubscriber::missing_sequences`, and `RawSubscriber::state()`, a `SubscriberState` handle that still reads the count (and `read()`, the whole state) after the subscriber moved into a `WaitSet` attachment (Rust SDK only, no C ABI) | tools |
 | Supervision faults | Is this input stale or stagnant? | `stale()`, `stagnant()`, log lines | app 3 |
 
 ### 3.8 Logging

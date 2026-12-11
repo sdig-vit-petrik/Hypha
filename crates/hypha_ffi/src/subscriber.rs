@@ -5,14 +5,17 @@ use std::sync::Arc;
 
 use crate::HyphaStatus;
 use crate::boundary::{
-    borrow_str, handle_ref, read_in, require_non_null, try_guard, write_out, write_text,
+    borrow_str, handle_ref, read_in, require_non_null, require_size, try_guard, write_out,
+    write_text,
 };
-use crate::endpoint_types::{HyphaSampleIdentity, HyphaSubscriberCounters, HyphaSubscriberOptions};
+use crate::endpoint_types::{
+    HyphaInputState, HyphaSampleIdentity, HyphaSubscriberOptions, INPUT_STATE_SIZE,
+};
 use hypha_node::safe::SampleDelivery;
 use hypha_node::safe::read_declaration;
 use hypha_node::safe::{
     HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
-    subscriber_counters, subscriber_topic,
+    subscriber_state, subscriber_topic,
 };
 
 /// One taken sample of a work item. Its payload and topic are valid until the item is done.
@@ -121,45 +124,29 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
     })
 }
 
-/// Write the seven counters of `subscriber` to `*out`. Each is read atomically, the seven
-/// not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
-/// unwritten, when `subscriber` or `out` is null.
+/// Write the state of `subscriber` to `*out`: the frames it lost before it read them by
+/// cause (`loss`), the frames it refused and its loan budget (`transport`). It is a bare
+/// reader: `has_capture` is 0 and the age rejections are 0. Each counter is read
+/// atomically, the whole not at one instant. Any thread may call it. `*out` is caller
+/// storage of one `HyphaInputState`, with nothing to destroy; the caller sets
+/// `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`, with
+/// `*out` unwritten, when `subscriber` or `out` is null or `out->size` is another value.
 ///
 /// # Safety
 /// `subscriber` is null or live for the call. `out` is null or one writable
-/// `HyphaSubscriberCounters`.
+/// `HyphaInputState` whose `size` is initialised.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_subscriber_counters(
+pub unsafe extern "C" fn hypha_subscriber_state(
     subscriber: *const HyphaSubscriber,
-    out: *mut HyphaSubscriberCounters,
+    out: *mut HyphaInputState,
 ) -> HyphaStatus {
-    try_guard("hypha_subscriber_counters", || {
-        require_non_null(out)?;
+    try_guard("hypha_subscriber_state", || {
         // SAFETY: `subscriber` is null or live by the caller's contract.
         let endpoint = unsafe { handle_ref(subscriber) }?;
-        let counters = subscriber_counters(endpoint);
+        // SAFETY: `out` is null or readable for its `size` (`# Safety` of this function).
+        unsafe { require_size(out, INPUT_STATE_SIZE) }?;
         // SAFETY: `out` is non-null (checked above) and writable by the caller's contract.
-        unsafe { write_out(out, counters.into()) }
-    })
-}
-
-/// Write the cumulative count of frames this subscriber lost before it read them (the
-/// sequence values skipped between accepted frames, per publisher) to `out`.
-/// `InvalidArgument`, with `out` unwritten, when `subscriber` or `out` is null.
-///
-/// # Safety
-/// `subscriber` is null or live. `out` is null or one writable `uint64_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_subscriber_missing_sequences(
-    subscriber: *const HyphaSubscriber,
-    out: *mut u64,
-) -> HyphaStatus {
-    try_guard("hypha_subscriber_missing_sequences", || {
-        // SAFETY: `subscriber` is null or a live handle that nothing writes during the call (`#
-        // Safety` of this function).
-        let missing = unsafe { handle_ref(subscriber) }?.missing_sequences();
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, missing) }
+        unsafe { write_out(out, subscriber_state(endpoint).into()) }
     })
 }
 

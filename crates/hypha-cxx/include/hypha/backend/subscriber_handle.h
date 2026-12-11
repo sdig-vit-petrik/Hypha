@@ -27,10 +27,9 @@ class SubscriberHandle
     SubscriberHandle& operator=(SubscriberHandle&& other) noexcept;
     ~SubscriberHandle();
 
-    bool                     isValid() const;
-    HyphaSubscriber*         rawSubscriber() const;
-    uint64_t                 missingSequences() const;
-    hypha::SubscriberMetrics counters() const;
+    bool              isValid() const;
+    HyphaSubscriber*  rawSubscriber() const;
+    hypha::InputState state() const;
 
   private:
     void release();

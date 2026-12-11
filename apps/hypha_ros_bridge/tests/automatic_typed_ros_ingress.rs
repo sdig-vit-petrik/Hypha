@@ -429,7 +429,7 @@ where
 
 /// The frames the library refused because their schema hash was another one.
 fn schema_mismatches(subscriber: &RawSubscriber) -> u64 {
-    subscriber.counters().read().schema_mismatch
+    subscriber.state().read().transport.schema_mismatch
 }
 
 /// The body of the schema reader process. Without a topic it does nothing.

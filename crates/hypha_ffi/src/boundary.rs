@@ -53,6 +53,25 @@ pub(crate) unsafe fn write_out<T>(out: *mut T, value: T) -> Result<(), HyphaStat
     Ok(())
 }
 
+/// The `size` of a struct the library fills: its first field, a `uint32_t` that the caller
+/// sets to `sizeof` of its own header's struct. `InvalidArgument` for null, and for a size
+/// other than `expected`, with a reason that gives both. Nothing is written.
+///
+/// # Safety
+/// `out` must be null or point to a readable struct whose first field is a `uint32_t`.
+pub(crate) unsafe fn require_size<T>(out: *const T, expected: u32) -> Result<(), HyphaStatus> {
+    require_non_null(out)?;
+    // SAFETY: non-null by the check; the first field is a readable `uint32_t` by the caller.
+    let size = unsafe { out.cast::<u32>().read() };
+    if size == expected {
+        return Ok(());
+    }
+    Err(hypha_node::last_error::refuse(
+        HyphaStatus::InvalidArgument,
+        &format!("size is {size}: this library's struct is {expected} bytes"),
+    ))
+}
+
 /// Take back a handle that `Box::into_raw` made. `None` for null.
 ///
 /// # Safety

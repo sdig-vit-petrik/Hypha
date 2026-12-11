@@ -353,21 +353,9 @@ class Reporter
     void print(const char* kind) const
     {
         const double seconds = static_cast<double>(hypha::now().nanos()) / 1e9;
+        printSubscriber(kind, seconds, "imu", this->imuCounter_.received(), this->imu_.state());
         printSubscriber(
-            kind,
-            seconds,
-            "imu",
-            this->imuCounter_.received(),
-            this->imu_.missingSequences(),
-            this->imu_.metrics()
-        );
-        printSubscriber(
-            kind,
-            seconds,
-            "cloud",
-            this->cloudForwarder_.received(),
-            this->clouds_.missingSequences(),
-            this->clouds_.metrics()
+            kind, seconds, "cloud", this->cloudForwarder_.received(), this->clouds_.state()
         );
         const uint64_t timerMissed = this->timer_ != nullptr ? this->timer_->missedCount() : 0U;
         std::printf(
@@ -392,30 +380,30 @@ class Reporter
     }
 
     static void printSubscriber(
-        const char*                     kind,
-        double                          seconds,
-        const char*                     name,
-        uint64_t                        received,
-        uint64_t                        missing,
-        const hypha::SubscriberMetrics& metrics
+        const char*              kind,
+        double                   seconds,
+        const char*              name,
+        uint64_t                 received,
+        const hypha::InputState& state
     )
     {
+        const hypha::InputTransport& transport = state.transport;
         std::printf(
-            "%s t=%.3f %s received=%llu missing=%llu sequence_gap=%llu invalid_frame=%llu "
+            "%s t=%.3f %s received=%llu missing=%llu not_newer=%llu invalid_frame=%llu "
             "corrupt_payload=%llu schema_mismatch=%llu loan_budget=%llu "
             "loan_held=%llu loan_refused=%llu\n",
             kind,
             seconds,
             name,
             static_cast<unsigned long long>(received),
-            static_cast<unsigned long long>(missing),
-            static_cast<unsigned long long>(metrics.sequenceGap),
-            static_cast<unsigned long long>(metrics.invalidFrame),
-            static_cast<unsigned long long>(metrics.corruptPayload),
-            static_cast<unsigned long long>(metrics.schemaMismatch),
-            static_cast<unsigned long long>(metrics.loanBudget),
-            static_cast<unsigned long long>(metrics.loanHeld),
-            static_cast<unsigned long long>(metrics.loanRefused)
+            static_cast<unsigned long long>(state.loss.sequence),
+            static_cast<unsigned long long>(transport.notNewer),
+            static_cast<unsigned long long>(transport.invalidFrame),
+            static_cast<unsigned long long>(transport.corruptPayload),
+            static_cast<unsigned long long>(transport.schemaMismatch),
+            static_cast<unsigned long long>(transport.loanBudget),
+            static_cast<unsigned long long>(transport.loanHeld),
+            static_cast<unsigned long long>(transport.loanRefused)
         );
     }
 

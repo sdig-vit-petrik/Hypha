@@ -344,10 +344,10 @@ A subscriber counts the samples it lost before reading them, and the frames it r
 
 ```cpp
 const uint64_t lost = this->scan_.missingSequences();      // frames lost before they were read
-const hypha::SubscriberMetrics m = this->scan_.metrics();  // m.sequenceGap, m.invalidFrame, ...
+const hypha::InputState state = this->scan_.state();       // state.transport.notNewer, .invalidFrame, ...
 ```
 
-`missingSequences()` grows on a queue overflow. `m.sequenceGap` counts frames that arrived and were
+`missingSequences()` (the `state.loss.sequence`) grows on a queue overflow. `state.transport.notNewer` counts frames that arrived and were
 refused as not newer; a lost frame does not raise it. Both may be read from any thread while the node runs
 ([cpp-api.md](../cpp-api.md) §7).
 
@@ -424,7 +424,7 @@ timer, and one worker thread that owns the result publisher, looks the transform
 and publishes. Its replay recipe, `replay_check.sh`, runs the node on simulated time from a recorded
 fixture of 98296 bytes with `hypha play --clock` and `hypha record --sync`, and makes three checks:
 
-- Loss: the node prints each subscriber's `missingSequences()` and `metrics()`. A replay at `--rate 1`
+- Loss: the node prints each subscriber's `missingSequences()` and `state()`. A replay at `--rate 1`
   reports `missing=0`; slow mode (`[slow] enabled = true`) shows a growing count, live and in a replay,
   since nothing waits for an `ApplicationNode`.
 - Timer misses: the node prints `Timer::missedCount()`; slow mode's stalls show as misses.

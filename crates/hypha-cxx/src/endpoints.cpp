@@ -258,38 +258,28 @@ HyphaSubscriber* SubscriberHandle::rawSubscriber() const
     return this->subscription ? this->subscription->subscriber.get() : nullptr;
 }
 
-uint64_t SubscriberHandle::missingSequences() const
+hypha::InputState SubscriberHandle::state() const
 {
+    hypha::InputState      state{};
     const HyphaSubscriber* subscriber = this->rawSubscriber();
     if (subscriber == nullptr) {
-        return 0;
+        return state;
     }
-    uint64_t count = 0;
-    require(
-        Status(hypha_subscriber_missing_sequences(subscriber, &count)),
-        "subscriber missing sequences"
-    );
-    return count;
-}
-
-hypha::SubscriberMetrics SubscriberHandle::counters() const
-{
-    hypha::SubscriberMetrics metrics{};
-    const HyphaSubscriber*   subscriber = this->rawSubscriber();
-    if (subscriber == nullptr) {
-        return metrics;
-    }
-    static_assert(sizeof(HyphaSubscriberCounters) == 7 * sizeof(uint64_t));
-    HyphaSubscriberCounters raw{};
-    require(Status(hypha_subscriber_counters(subscriber, &raw)), "subscriber counters");
-    metrics.sequenceGap = raw.sequence_gap;
-    metrics.invalidFrame = raw.invalid_frame;
-    metrics.corruptPayload = raw.corrupt_payload;
-    metrics.schemaMismatch = raw.schema_mismatch;
-    metrics.loanBudget = raw.loan_budget;
-    metrics.loanHeld = raw.loan_held;
-    metrics.loanRefused = raw.loan_refused;
-    return metrics;
+    HyphaInputState raw{};
+    raw.size = sizeof(raw);
+    require(Status(hypha_subscriber_state(subscriber, &raw)), "subscriber state");
+    state.loss = {raw.loss.overflow, raw.loss.work_limit, raw.loss.sequence};
+    state.ageRejections = raw.age_rejections;
+    state.transport = {
+        raw.transport.not_newer,
+        raw.transport.invalid_frame,
+        raw.transport.corrupt_payload,
+        raw.transport.schema_mismatch,
+        raw.transport.loan_budget,
+        raw.transport.loan_held,
+        raw.transport.loan_refused,
+    };
+    return state;
 }
 
 void SubscriberHandle::release()

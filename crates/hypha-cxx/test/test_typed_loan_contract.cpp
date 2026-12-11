@@ -232,7 +232,7 @@ TEST_F(TypedLoanContract, AByteChangedThroughAStaleSpanAfterThePublishIsRejected
     stale[0] ^= std::byte{0xFF};  // after the publish, before the subscriber reads
     this->deliver();
     EXPECT_EQ(received, 1U);
-    EXPECT_EQ(sub.metrics().corruptPayload, 1U);
+    EXPECT_EQ(sub.state().transport.corruptPayload, 1U);
 }
 
 // A third loan while two are held is LoanLimit, and not a lost frame: every frame the driver

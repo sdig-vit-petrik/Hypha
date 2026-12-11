@@ -142,12 +142,12 @@ impl Survivors {
         self.drain();
         let expected: Vec<u64> = (0..self.next_to_send).collect();
         assert_eq!(self.survivor_frames, expected, "the surviving publisher's frames");
-        let counters = self.subscriber.counters().read();
+        let counters = self.subscriber.state().read().transport;
         let rejections = [
             counters.invalid_frame,
             counters.corrupt_payload,
             counters.schema_mismatch,
-            counters.sequence_gap,
+            counters.not_newer,
         ];
         assert_eq!(rejections, [0; 4], "the subscriber rejected frames: {counters:?}");
     }
