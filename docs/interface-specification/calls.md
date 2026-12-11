@@ -55,6 +55,12 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - Pointers may be null. Each function checks and returns
   `InvalidArgument`, or does nothing when it returns no status; it does not
   dereference blindly. Only `Ok` means an output parameter was filled.
+- An input verdict is one code in every call and message: `HYPHA_CYCLE_VERDICT_USABLE` (0),
+  `HYPHA_CYCLE_VERDICT_NEVER_ARRIVED` (1) and `HYPHA_CYCLE_VERDICT_STALE` (2), the values of
+  `hypha_msgs/RequiredInput`. Stagnation is not a verdict: it is `HYPHA_FAULT_STAGNANT` in a
+  `HyphaSupervisionReport`. `hypha_fieldbus_plan_health(plan, verdict, supervision)` reports
+  a route's bus input the same way; a null output is `InvalidArgument` and nothing is written.
+  The C++ SDK refuses a code it does not know with `InvalidState`.
 - Strings are pointer plus length, UTF-8, not NUL-terminated, and borrowed for
   the duration of the call only. A null pointer or text that is not UTF-8 is
   `InvalidArgument`. The header names the few calls that take NUL-terminated text,

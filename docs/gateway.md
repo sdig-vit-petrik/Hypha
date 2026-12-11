@@ -157,7 +157,9 @@ A TRDP driver gets each port's dataset as opaque bytes of a fixed size. The plan
 already written every field in the route's byte order, so the driver must not marshal.
 
 An outgoing route sends its newest dataset each cycle, only while its bus input is fresh
-under `[supervision]`. A bus message that the plan refuses drops the dataset: the route
+under `[supervision]`: the verdict of a cycle input (`NeverArrived`, `Stale` once the last
+message is older than `silence_ms`, else `Usable`) and no stagnation. Stagnation is judged
+apart from the verdict, so a silent input can be stagnant too. A bus message that the plan refuses drops the dataset: the route
 sends nothing until the next accepted message. A TRDP
 source stops sending while it is not, so the peer's timeout fires. On a CANopen bus fault
 the bridge reads and writes nothing and drops each outgoing route's cached dataset; after

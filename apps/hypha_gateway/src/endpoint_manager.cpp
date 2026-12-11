@@ -38,6 +38,17 @@ required(std::expected<Endpoint, Status>&& result, const fieldbus::Route& route,
     }
 }
 
+/// No message was accepted yet.
+constexpr fieldbus::Health kWaiting{.verdict = InputVerdict::NeverArrived, .stagnant = false};
+
+/// The health of an outgoing route's bus input: waiting while it holds no valid dataset. A
+/// health the library refuses (a verdict this build does not know) stands for no usable
+/// input, so the route forwards nothing and shows as waiting.
+fieldbus::Health healthOf(bool datasetValid, const fieldbus::Plan& plan)
+{
+    return datasetValid ? plan.health().value_or(kWaiting) : kWaiting;
+}
+
 }  // namespace
 
 std::expected<RouteId, fieldbus::Error> EndpointManager::add(const fieldbus::Route& route)
@@ -149,7 +160,7 @@ std::expected<std::span<const uint8_t>, fieldbus::Health> EndpointManager::outpu
 {
     Endpoint* endpoint = this->find(id);
     if (endpoint == nullptr || endpoint->inbox == nullptr) {
-        return std::unexpected(fieldbus::Health::Waiting);
+        return std::unexpected(kWaiting);
     }
     if (endpoint->inbox->fresh) {
         endpoint->inbox->fresh = false;
@@ -167,10 +178,9 @@ std::expected<std::span<const uint8_t>, fieldbus::Health> EndpointManager::outpu
             endpoint->counters.refused += 1;
         }
     }
-    const fieldbus::Health health =
-        endpoint->datasetValid ? endpoint->plan.health() : fieldbus::Health::Waiting;
-    if (health != fieldbus::Health::Fresh) {
-        if (health != fieldbus::Health::Waiting) {
+    const fieldbus::Health health = healthOf(endpoint->datasetValid, endpoint->plan);
+    if (!health.usable()) {
+        if (health.verdict != InputVerdict::NeverArrived) {
             endpoint->counters.stale += 1;
         }
         return std::unexpected(health);
@@ -236,13 +246,12 @@ hypha::HealthCheck EndpointManager::supervisionHealth() const
         if (endpoint->inbox == nullptr) {
             continue;
         }
-        const fieldbus::Health state =
-            endpoint->datasetValid ? endpoint->plan.health() : fieldbus::Health::Waiting;
-        if (state == fieldbus::Health::Silent) {
+        const fieldbus::Health state = healthOf(endpoint->datasetValid, endpoint->plan);
+        if (state.verdict == InputVerdict::Stale) {
             staleNames.push_back(endpoint->route.name + "(silent)");
-        } else if (state == fieldbus::Health::Stagnant) {
+        } else if (state.stagnant) {
             staleNames.push_back(endpoint->route.name + "(stagnant)");
-        } else if (state == fieldbus::Health::Waiting) {
+        } else if (state.verdict == InputVerdict::NeverArrived) {
             waitingNames.push_back(endpoint->route.name);
         }
     }

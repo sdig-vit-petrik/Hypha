@@ -268,3 +268,21 @@ fn a_latest_replay_cursor_does_not_move_back_after_a_rejection() {
     capture.capture_on(&history, latest, replay(35));
     assert_eq!(capture.lost_since_capture, 0, "the rejected sample was passed, not lost");
 }
+
+/// The code, the severity and the round trip of each verdict, and the codes that name none.
+#[test]
+fn a_verdict_has_one_code_one_severity_and_round_trips() {
+    let table = [
+        (InputVerdict::Usable, 0u8, 0u8),
+        (InputVerdict::NeverArrived, 1, 2),
+        (InputVerdict::Stale, 2, 1),
+    ];
+    for (verdict, code, severity) in table {
+        assert_eq!(verdict.code(), code, "{verdict:?}");
+        assert_eq!(verdict.severity(), severity, "{verdict:?}");
+        assert_eq!(InputVerdict::from_code(u32::from(code)), Some(verdict), "{verdict:?}");
+    }
+    for unknown in [3, 99, u32::from(u8::MAX) + 1, u32::MAX] {
+        assert_eq!(InputVerdict::from_code(unknown), None, "{unknown}");
+    }
+}

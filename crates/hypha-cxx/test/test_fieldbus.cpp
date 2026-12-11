@@ -71,14 +71,19 @@ TEST_F(Fieldbus, AnExampleRouteCompilesAgainstALiveStreamAndTranslatesBothWays)
     ASSERT_TRUE(plan.has_value()) << plan.error().reason;
     EXPECT_EQ(plan->rawType().dataType, "train_msgs/DoorCommand");
     EXPECT_EQ(plan->datasetSize(), 8U);
-    EXPECT_EQ(plan->health(), hypha::fieldbus::Health::Waiting);
+    EXPECT_EQ(
+        plan->health(),
+        (hypha::fieldbus::Health{.verdict = hypha::InputVerdict::NeverArrived, .stagnant = false})
+    );
 
     // door_id 0x0102, release true, life_sign 7, ROS 1 little-endian.
     const std::array<uint8_t, 7> message{0x02, 0x01, 1, 7, 0, 0, 0};
     std::array<uint8_t, 8>       dataset{};
     ASSERT_EQ(plan->transmit(message, dataset), 8U);
     EXPECT_EQ(dataset, (std::array<uint8_t, 8>{0x01, 0x02, 0x80, 0, 0, 0, 0, 7}));
-    EXPECT_EQ(plan->health(), hypha::fieldbus::Health::Fresh);
+    ASSERT_TRUE(plan->health().has_value());
+    EXPECT_TRUE(plan->health()->usable());
+    EXPECT_EQ(plan->health()->verdict, hypha::InputVerdict::Usable);
 
     std::array<uint8_t, 7> back{};
     ASSERT_EQ(plan->receive(dataset, back), 7U);

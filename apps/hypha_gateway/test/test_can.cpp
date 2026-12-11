@@ -167,7 +167,7 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     bridge.cycle();
     EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
     EXPECT_EQ(this->od->writes, writes);
-    EXPECT_EQ(endpoints.output(*commandId).error(), hypha::fieldbus::Health::Waiting);
+    EXPECT_EQ(endpoints.output(*commandId).error(), gateway_test::WAITING);
     ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
         return collector.seen->size() > published;
     }));

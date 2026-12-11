@@ -201,13 +201,20 @@ Plan::transmit(std::span<const uint8_t> message, std::span<uint8_t> dataset)
     return written;
 }
 
-Health Plan::health() const
+std::expected<Health, Status> Plan::health() const
 {
-    HyphaFieldbusHealth health = HYPHA_FIELDBUS_HEALTH_WAITING;
-    if (hypha_fieldbus_plan_health(this->owned.get(), &health) != HYPHA_STATUS_OK) {
-        return Health::Waiting;
+    uint32_t               verdict = HYPHA_CYCLE_VERDICT_USABLE;
+    HyphaSupervisionReport supervision{};
+    const ::HyphaStatus    status =
+        hypha_fieldbus_plan_health(this->owned.get(), &verdict, &supervision);
+    if (status != HYPHA_STATUS_OK) {
+        return std::unexpected(Status(status));
     }
-    return static_cast<Health>(health);
+    const std::expected<InputVerdict, ::HyphaStatus> known = detail::verdictFromRaw(verdict);
+    if (!known.has_value()) {
+        return std::unexpected(Status(known.error()));
+    }
+    return Health{.verdict = *known, .stagnant = (supervision.faults & HYPHA_FAULT_STAGNANT) != 0};
 }
 
 }  // namespace hypha::fieldbus

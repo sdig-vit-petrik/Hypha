@@ -21,17 +21,18 @@ macro_rules! same_as_node {
     };
 }
 
-/// Freshness verdict: no sample admitted since the binding was created.
-pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 = 0;
-same_as_node!(HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, cycle::types);
-
-/// The newest admitted sample is within the silence limit (for a latest binding with
-/// none retained, its held sample). A queued binding with no new sample is usable.
-pub const HYPHA_CYCLE_VERDICT_USABLE: u32 = 1;
+/// Freshness verdict: the newest admitted sample is within the silence limit (for a latest
+/// binding with none retained, its held sample). A queued binding with no new sample is
+/// usable. The three verdict codes are those of the `hypha_msgs/RequiredInput` verdict.
+pub const HYPHA_CYCLE_VERDICT_USABLE: u32 = 0;
 same_as_node!(HYPHA_CYCLE_VERDICT_USABLE, cycle::types);
 
-/// The newest admitted sample is older than the silence limit or stamped after the
-/// capture clock.
+/// Freshness verdict: no sample admitted since the binding was created.
+pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 = 1;
+same_as_node!(HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, cycle::types);
+
+/// Freshness verdict: the newest admitted sample is older than the silence limit or stamped
+/// after the capture clock.
 pub const HYPHA_CYCLE_VERDICT_STALE: u32 = 2;
 same_as_node!(HYPHA_CYCLE_VERDICT_STALE, cycle::types);
 

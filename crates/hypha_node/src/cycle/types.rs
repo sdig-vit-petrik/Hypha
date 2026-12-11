@@ -1,14 +1,15 @@
 //! The values of the cycle surface, as plain Rust types. `hypha_ffi` holds the C-layout copies.
 
-/// Freshness verdict: the capture clock has admitted no sample since the binding was
-/// created.
-pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 = 0;
-/// The newest admitted sample is within the silence limit (for a latest binding with
-/// none retained, its held sample). A queued binding with no new sample is usable.
-pub const HYPHA_CYCLE_VERDICT_USABLE: u32 = 1;
+/// Freshness verdict: the newest admitted sample is within the silence limit (for a latest
+/// binding with none retained, its held sample). A queued binding with no new sample is
+/// usable.
+pub const HYPHA_CYCLE_VERDICT_USABLE: u32 = hypha_cycle::InputVerdict::Usable.code() as u32;
+/// The capture clock has admitted no sample since the binding was created.
+pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 =
+    hypha_cycle::InputVerdict::NeverArrived.code() as u32;
 /// The newest admitted sample is older than the silence limit or stamped after the
 /// capture clock.
-pub const HYPHA_CYCLE_VERDICT_STALE: u32 = 2;
+pub const HYPHA_CYCLE_VERDICT_STALE: u32 = hypha_cycle::InputVerdict::Stale.code() as u32;
 
 /// Fault bit: the input is stale, its newest sample older than the silence limit.
 pub const HYPHA_FAULT_STALE: u32 = 1;
@@ -104,8 +105,9 @@ pub struct HyphaCycleHeldReport {
     pub held_sequence: u64,
 }
 
-/// Capture result for one input binding.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Capture result for one input binding. The default is the report of a binding that has not
+/// captured yet: never arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HyphaCycleBindingReport {
     /// One of the `HYPHA_CYCLE_VERDICT_*` values.
     pub verdict: u32,
@@ -123,6 +125,21 @@ pub struct HyphaCycleBindingReport {
     pub stale_since_capture: u64,
     /// Cumulative samples rejected by age for this binding.
     pub stale_total: u64,
+}
+
+impl Default for HyphaCycleBindingReport {
+    fn default() -> Self {
+        Self {
+            verdict: HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
+            sample_count: 0,
+            backlog_samples: 0,
+            work_limit_drops: 0,
+            lost_since_capture: 0,
+            lost_total: 0,
+            stale_since_capture: 0,
+            stale_total: 0,
+        }
+    }
 }
 
 /// Cumulative cycle outcomes.

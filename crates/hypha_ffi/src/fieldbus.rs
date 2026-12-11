@@ -6,7 +6,7 @@
 
 use std::os::raw::c_char;
 
-use crate::HyphaStatus;
+use crate::{HyphaStatus, HyphaSupervisionReport};
 use hypha_node::safe::{
     HyphaFieldbusManifest, HyphaFieldbusPlan, HyphaNode, fieldbus_endpoint_param_info,
     fieldbus_execute_rx, fieldbus_execute_tx, fieldbus_field_info, fieldbus_manifest_info,
@@ -15,8 +15,8 @@ use hypha_node::safe::{
 };
 
 use crate::fieldbus_types::{
-    HyphaFieldbusEndpointParamInfo, HyphaFieldbusFieldInfo, HyphaFieldbusHealth,
-    HyphaFieldbusManifestInfo, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
+    HyphaFieldbusEndpointParamInfo, HyphaFieldbusFieldInfo, HyphaFieldbusManifestInfo,
+    HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
 };
 
 use crate::boundary::{
@@ -266,21 +266,34 @@ pub unsafe extern "C" fn hypha_fieldbus_execute_tx(
     })
 }
 
-/// Write the health of the route's bus input at the framework clock's now to `out`:
-/// silence and stagnation against the manifest's `[supervision]`. `InvalidArgument` for
-/// a null argument.
+/// Write the health of the route's bus input at the framework clock's now: the verdict to
+/// `*verdict` and the supervision faults to `*supervision`, as a cycle input reports them.
+/// The verdict is one of the `HYPHA_CYCLE_VERDICT_*` values: never arrived while no
+/// message was accepted, stale when the last one is older than the manifest's
+/// `silence_ms`, else usable. `supervision.faults` is `HYPHA_FAULT_STALE` for a stale
+/// verdict, plus `HYPHA_FAULT_STAGNANT` when the alive field kept one value for longer than
+/// `stagnation_ms`, whatever the verdict. `Ok` means both outputs are written. A null
+/// argument is `InvalidArgument` and nothing is written.
 ///
 /// # Safety
-/// `plan` is null or a live plan. `out` is null or writable.
+/// `plan` is null or a live plan no other thread writes during the call. `verdict` is null
+/// or writable storage for one `uint32_t`, `supervision` for one `HyphaSupervisionReport`;
+/// the caller owns both, and the plan keeps no pointer to them.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_fieldbus_plan_health(
     plan: *const HyphaFieldbusPlan,
-    out: *mut HyphaFieldbusHealth,
+    verdict: *mut u32,
+    supervision: *mut HyphaSupervisionReport,
 ) -> HyphaStatus {
     try_guard("hypha_fieldbus_plan_health", || {
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
-        // SAFETY: `out` is null or writable (`# Safety` of this function).
-        unsafe { write_out(out, fieldbus_plan_health(plan).into()) }
+        require_non_null(verdict)?;
+        require_non_null(supervision)?;
+        let health = fieldbus_plan_health(plan);
+        // SAFETY: `verdict` is non-null and writable (`# Safety` of this function).
+        unsafe { write_out(verdict, u32::from(health.verdict.code())) }?;
+        // SAFETY: `supervision` is non-null and writable (`# Safety` of this function).
+        unsafe { write_out(supervision, HyphaSupervisionReport { faults: health.faults() }) }
     })
 }
