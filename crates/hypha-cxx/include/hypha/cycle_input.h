@@ -280,7 +280,15 @@ class Input : public Port
     }
 
     /// @brief The first bind opens the source of the port.
-    ::HyphaStatus ensureSource();
+    ::HyphaStatus ensureSource()
+    {
+        return detail::ensureSource(
+            this->slot_,
+            this->depth_,
+            {codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>()},
+            this->tableRefused_
+        );
+    }
 
     std::string portText() const
     {
@@ -291,7 +299,7 @@ class Input : public Port
     /// @throws std::invalid_argument when the depth exceeds the maxDepth of the policy.
     void claimDepth() const
     {
-        const detail::SourceSlot<M>& slot = this->slot_;
+        const detail::SourceSlot& slot = this->slot_;
         if (this->depth_ > slot.policy.maxDepth) {
             throw std::invalid_argument(
                 "hypha: " + this->portText() + ": a queue of " + std::to_string(this->depth_)
@@ -315,7 +323,7 @@ class Input : public Port
     friend class testing::StepHarness;
     friend class testing::McapReplay;
 
-    detail::SourceSlot<M> slot_;
+    detail::SourceSlot    slot_;
     detail::InputSettings settings_;
     uint32_t              depth_{0};
     InputVerdict          verdict_{InputVerdict::NeverArrived};
@@ -335,35 +343,5 @@ class Input : public Port
     std::function<uint64_t(const M&)> alive_;
     HyphaInputCapture                 heldReport_{};
 };
-
-}  // namespace hypha
-
-namespace hypha {
-
-/// The first bind opens the source of the port; a restart keeps it.
-template <typename M>
-::HyphaStatus Input<M>::ensureSource()
-{
-    detail::SourceSlot<M>& slot = this->slot_;
-    if (slot.source.valid()) {
-        return HYPHA_STATUS_OK;
-    }
-    const std::expected<std::string, Status> resolved = slot.topic.resolve();
-    if (!resolved) {
-        // A bad `topic` in the port's table: a restart cannot fix it.
-        this->tableRefused_ = true;
-        return static_cast<::HyphaStatus>(resolved.error());
-    }
-    std::expected<detail::InputSource, Status> opened = detail::openSource<M>(
-        backend::defaultWaitSet(),
-        *resolved,
-        backend::declaredSubscriberOptions(slot.policy, this->depth_)
-    );
-    if (!opened) {
-        return static_cast<::HyphaStatus>(opened.error());
-    }
-    slot.source = std::move(*opened);
-    return HYPHA_STATUS_OK;
-}
 
 }  // namespace hypha

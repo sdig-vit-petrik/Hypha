@@ -189,7 +189,7 @@ pub(crate) fn attach_framework_input(
         // stream; only a wildcard has none, and the input is then refused with InvalidState.
         return Err(Error::InvalidState);
     }
-    attach_framework(waitset, listeners, Trigger::Event, Target::FrameworkWake)
+    attach_framework(waitset, listeners, Trigger::Event, Target::WakeOnly)
 }
 
 /// Attach one framework registration with no caller context.

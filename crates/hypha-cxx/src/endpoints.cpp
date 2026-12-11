@@ -295,7 +295,7 @@ void SubscriberHandle::release()
         {
             ffi::Handlers&                    registry = ffi::handlers();
             const std::lock_guard<std::mutex> lock(registry.mutex);
-            registry.subscriptions.erase(this->subscription->executorId);
+            registry.byItem.erase({HYPHA_WORK_SAMPLE, this->subscription->executorId});
         }
         this->subscription->executorId = 0;
     }
@@ -406,7 +406,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     const Status                      registerStatus =
         hypha_waitset_attach_subscription(waitset, held->subscriber.get(), &held->executorId);
     if (registerStatus == HYPHA_STATUS_OK) {
-        registry.subscriptions.emplace(held->executorId, held);
+        registry.byItem.emplace(ffi::Handlers::Key{HYPHA_WORK_SAMPLE, held->executorId}, held);
     }
     if (registerStatus != HYPHA_STATUS_OK) {
         held->subscriber.reset();
@@ -491,7 +491,7 @@ void TimerHandle::release()
         {
             ffi::Handlers&                    registry = ffi::handlers();
             const std::lock_guard<std::mutex> lock(registry.mutex);
-            registry.timers.erase(this->timer->executorId);
+            registry.byItem.erase({HYPHA_WORK_TIMER, this->timer->executorId});
         }
         this->timer->executorId = 0;
     }
@@ -517,7 +517,7 @@ std::expected<TimerHandle, Status> createTimer(Duration period, std::function<vo
         held->active.store(false, std::memory_order_release);
         return std::unexpected(status);
     }
-    registry.timers.emplace(held->executorId, held);
+    registry.byItem.emplace(ffi::Handlers::Key{HYPHA_WORK_TIMER, held->executorId}, held);
     return TimerHandle(held);
 }
 

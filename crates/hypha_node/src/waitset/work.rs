@@ -260,12 +260,11 @@ impl CallbackDispatcher<'_> {
                 node.transport.replay_latched();
                 return Err(EventOutcome::Drained);
             }
-            // These are time-driven. A trigger wake only wakes the turn.
-            Target::FrameworkWake
+            // These are time-driven. A wake-only listener only wakes the turn.
+            Target::WakeOnly
             | Target::Timer { .. }
             | Target::Cycle { .. }
-            | Target::Triggered(_)
-            | Target::TriggerWake => return Err(EventOutcome::Drained),
+            | Target::Triggered(_) => return Err(EventOutcome::Drained),
         }
         let turn = BatchTurn::new(self.core.batch_size);
         self.core.state.phase =

@@ -47,15 +47,8 @@ namespace {
 /// The status is what the item answers: `HYPHA_STATUS_OK` goes on, a throw fails the run.
 ::HyphaStatus serveSample(const HyphaWork& work) noexcept
 {
-    SubscriptionPtr subscription;
-    {
-        Handlers&                         registry = handlers();
-        const std::lock_guard<std::mutex> lock(registry.mutex);
-        const auto                        found = registry.subscriptions.find(work.attachment);
-        if (found != registry.subscriptions.end()) {
-            subscription = found->second;
-        }
-    }
+    const SubscriptionPtr subscription =
+        handlers().find<SubscriptionPtr>(HYPHA_WORK_SAMPLE, work.attachment);
     if (!subscription) {
         return HYPHA_STATUS_OK;
     }
@@ -95,15 +88,7 @@ namespace {
 /// One due period of the attachment `work.attachment`, served by its timer's callback.
 ::HyphaStatus serveTimer(const HyphaWork& work) noexcept
 {
-    TimerPtr timer;
-    {
-        Handlers&                         registry = handlers();
-        const std::lock_guard<std::mutex> lock(registry.mutex);
-        const auto                        found = registry.timers.find(work.attachment);
-        if (found != registry.timers.end()) {
-            timer = found->second;
-        }
-    }
+    const TimerPtr timer = handlers().find<TimerPtr>(HYPHA_WORK_TIMER, work.attachment);
     if (!timer || !timer->active.load(std::memory_order_acquire)) {
         return HYPHA_STATUS_OK;
     }
@@ -123,15 +108,7 @@ namespace {
 /// One step of the cycle `work.cycle`, served by its runner. A cycle with no runner fails.
 ::HyphaStatus serveStep(const HyphaWork& work) noexcept
 {
-    CycleStepRunner run;
-    {
-        Handlers&                         registry = handlers();
-        const std::lock_guard<std::mutex> lock(registry.mutex);
-        const auto                        found = registry.cycles.find(work.cycle);
-        if (found != registry.cycles.end()) {
-            run = found->second;
-        }
-    }
+    const CycleStepRunner run = handlers().find<CycleStepRunner>(HYPHA_WORK_STEP, work.cycle);
     if (!run) {
         return HYPHA_STATUS_INVALID_STATE;
     }
@@ -358,9 +335,7 @@ void shutdown()
         ffi::Handlers&                    registry = ffi::handlers();
         ffi::Handlers                     gone;
         const std::lock_guard<std::mutex> lock(registry.mutex);
-        gone.subscriptions.swap(registry.subscriptions);
-        gone.timers.swap(registry.timers);
-        gone.cycles.swap(registry.cycles);
+        gone.byItem.swap(registry.byItem);
     }
     {
         const std::lock_guard<std::mutex> lock(state.mutex);
@@ -400,14 +375,14 @@ void registerCycle(uint64_t id, CycleStepRunner run)
 {
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    registry.cycles[id] = std::move(run);
+    registry.byItem[{HYPHA_WORK_STEP, id}] = std::move(run);
 }
 
 void unregisterCycle(uint64_t id)
 {
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    registry.cycles.erase(id);
+    registry.byItem.erase({HYPHA_WORK_STEP, id});
 }
 
 bool ok()
