@@ -35,8 +35,8 @@ impl TimelineSource for Replay {
         Ok(Box::new(timeline::SimTimeline::open(mode, setup)?))
     }
 
-    fn grid_clock(&self, timer: hypha_core::timer::Timer) -> Result<Box<dyn CycleClock>, Error> {
-        Ok(Box::new(grid::GridClock::new(timer)))
+    fn grid_clock(&self, cadence: hypha_time::Cadence) -> Result<Box<dyn CycleClock>, Error> {
+        Ok(Box::new(grid::GridClock::new(cadence)))
     }
 
     fn driver_clock(

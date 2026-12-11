@@ -64,6 +64,23 @@ pub fn refuse_rewind(subject: &str, now_nanos: i64) -> crate::status::Error {
     crate::status::Error::ClockRewound
 }
 
+/// Advance `cadence` to `now`. A rewind of simulated time ends the run: `subject` names
+/// the cycle or timer in its line (FSR-37).
+///
+/// # Errors
+/// `ClockRewound` when `now` is earlier than the latest time the cadence saw.
+pub fn observe_period(
+    cadence: &mut hypha_time::Cadence,
+    now: Time,
+    subject: impl FnOnce() -> String,
+) -> Result<hypha_time::Advance, Error> {
+    let advance = cadence.advance(now);
+    if advance.rewound {
+        return Err(refuse_rewind(&subject(), now.nanos()));
+    }
+    Ok(advance)
+}
+
 /// Map a clock change that the registry refused to an error.
 fn applied(applied: bool) -> Result<(), Error> {
     if applied {

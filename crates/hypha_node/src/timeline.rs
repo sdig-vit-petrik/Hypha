@@ -28,7 +28,8 @@ use crate::cycle::{Cycle, DriverSetup};
 use crate::node::HyphaNode;
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
-pub use crate::waitset::{StepRunner, Turn, observe_with_delta};
+pub use crate::waitset::{StepRunner, Turn};
+pub use hypha_cycle::timer_schedule::Wake;
 
 /// How the node's own clock runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,8 +161,10 @@ pub enum ClockTurn {
 /// `/clock` itself.
 ///
 /// A turn reads the clock once, observes every registration at that reading, and then
-/// runs the due ones in registration order.
-pub trait CycleClock: Send {
+/// runs the due ones in registration order. The [`Wake`] of a clock says when it wants the
+/// next step on host time, which step it has not run on simulated time, and whether a sliced
+/// turn left some.
+pub trait CycleClock: Wake + Send {
     /// Look at the clock at `now` for `cycle` of `node`, and say whether it has steps to run.
     ///
     /// # Errors
@@ -191,30 +194,10 @@ pub trait CycleClock: Send {
         decision
     }
 
-    /// Whether due steps are left over from a sliced turn: the next turn starts at once.
-    fn sliced(&self) -> bool {
-        false
-    }
-
     /// Whether the cycle replays: the progress reports its steps, and its inputs are
     /// drained after each turn.
     fn replays(&self) -> bool {
         false
-    }
-
-    /// The host monotonic deadline of the next step, which bounds the wait on host time.
-    // COVERAGE: only a clock on simulated time uses this default, and the node asks a clock
-    // for its host deadline on host time alone.
-    fn host_deadline(&self) -> Option<i64> {
-        None
-    }
-
-    /// The earliest step it has not run, for the progress report; `None` when it knows
-    /// of none.
-    // COVERAGE: only a host rate clock uses this default, and the progress report that asks
-    // for the next event runs on simulated time alone.
-    fn next_event(&self) -> Option<i64> {
-        None
     }
 }
 
@@ -269,11 +252,11 @@ pub trait TimelineSource: Sync {
         &SystemClock
     }
 
-    /// The clock of a cycle attached on simulated time, whose `timer` is on the epoch grid.
+    /// The clock of a cycle attached on simulated time, whose `cadence` is on the epoch grid.
     ///
     /// # Errors
     /// `NotAvailable` when the source has no simulated time.
-    fn grid_clock(&self, timer: hypha_core::timer::Timer) -> Result<Box<dyn CycleClock>, Error>;
+    fn grid_clock(&self, cadence: hypha_time::Cadence) -> Result<Box<dyn CycleClock>, Error>;
 
     /// The clock of `cycle` of `set`, which drives `/clock` as `setup` says, and the period
     /// of the wake it needs.
@@ -317,7 +300,7 @@ impl TimelineSource for HostOnly {
         Ok(Box::new(HostTime))
     }
 
-    fn grid_clock(&self, _timer: hypha_core::timer::Timer) -> Result<Box<dyn CycleClock>, Error> {
+    fn grid_clock(&self, _cadence: hypha_time::Cadence) -> Result<Box<dyn CycleClock>, Error> {
         Err(no_simulated_time("a cycle on simulated time"))
     }
 

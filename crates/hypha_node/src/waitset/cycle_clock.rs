@@ -1,7 +1,7 @@
 //! Timer cycles of a `WaitSet`: the view a [`CycleClock`] gets of the dispatcher while it
 //! decides the next step, and the clock of a rate cycle on host time.
 
-use hypha_cycle::timer_schedule::callback_deadline;
+use hypha_cycle::timer_schedule::{Wake, callback_deadline};
 
 use super::dispatch::{CallbackDispatcher, fail_with};
 use super::{AttachmentId, Progression, Registration, Target};
@@ -88,7 +88,7 @@ impl<'a> CallbackDispatcher<'a> {
 
 /// The clock of a rate cycle on host time: one step per expired period, for its deadline.
 pub(super) struct HostRate {
-    timer: hypha_core::timer::Timer,
+    cadence: hypha_time::Cadence,
     /// False until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
     run_anchored: bool,
@@ -97,8 +97,8 @@ pub(super) struct HostRate {
 }
 
 impl HostRate {
-    pub(super) const fn new(timer: hypha_core::timer::Timer, run_anchored: bool) -> Self {
-        Self { timer, run_anchored, due: None }
+    pub(super) const fn new(cadence: hypha_time::Cadence, run_anchored: bool) -> Self {
+        Self { cadence, run_anchored, due: None }
     }
 }
 
@@ -116,24 +116,19 @@ impl CycleClock for HostRate {
             return Ok(false);
         }
         let scheduled =
-            super::dispatch::anchor_at_first_run(&mut self.timer, &mut self.run_anchored, now);
-        let (hypha_core::timer::Observation { fired, rewound }, missed) =
-            super::dispatch::observe_with_delta(&mut self.timer, now);
-        if rewound {
-            // COVERAGE: the host clock goes back only when the system time is set back, which
-            // a test cannot do; the run then ends with ClockRewound.
-            return Err(crate::clock::refuse_rewind(
-                &format!("cycle '{}'", cycle.name()),
-                now.nanos(),
-            ));
-        }
-        if fired == 0 {
+            super::dispatch::anchor_at_first_run(&mut self.cadence, &mut self.run_anchored, now);
+        // COVERAGE: the host clock goes back only when the system time is set back, which a
+        // test cannot do; the run then ends with ClockRewound.
+        let advance = crate::clock::observe_period(&mut self.cadence, now, || {
+            format!("cycle '{}'", cycle.name())
+        })?;
+        if advance.fired() == 0 {
             return Ok(false);
         }
         // The step learns the deadline it runs for, as the argument of its call (#281).
-        let deadline = callback_deadline(scheduled, missed, self.timer.period().nanos())
+        let deadline = callback_deadline(scheduled, advance.missed, self.cadence.period().nanos())
             .ok_or(Error::InvalidState)?;
-        self.due = Some((deadline, missed));
+        self.due = Some((deadline, advance.missed));
         Ok(true)
     }
 
@@ -142,11 +137,13 @@ impl CycleClock for HostRate {
             // The one step of the turn has run, or `observe` found none due.
             return ClockTurn::End(Progression::Continue);
         };
-        let period_nanos = self.timer.period().nanos();
+        let period_nanos = self.cadence.period().nanos();
         ClockTurn::Step(StepRequest::Host { deadline_nanos, missed_periods, period_nanos })
     }
+}
 
-    fn host_deadline(&self) -> Option<i64> {
-        Some(self.timer.next_due().nanos())
+impl Wake for HostRate {
+    fn next_wake(&self) -> Option<i64> {
+        self.cadence.next_wake()
     }
 }

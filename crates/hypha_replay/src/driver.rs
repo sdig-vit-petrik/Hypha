@@ -11,6 +11,7 @@ use crate::rules::clock_barrier::{
 use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
 
+use hypha_cycle::timer_schedule::Wake;
 use hypha_node::cycle::{Cycle, DriverSetup};
 use hypha_node::node::HyphaNode;
 use hypha_node::status::Error;
@@ -101,6 +102,13 @@ impl DriverClock {
         hypha_node::clock::clock_enable_sim_time(setup.options.start_nanos)?;
         // From here a failure drops the driver, which turns simulated time off again.
         Ok(Self { schedule, lockstep, clock, progress, announce: None, stepped: false })
+    }
+}
+
+/// A driver is woken by the `/clock` listener, not by a deadline of its own.
+impl Wake for DriverClock {
+    fn next_wake(&self) -> Option<i64> {
+        None
     }
 }
 

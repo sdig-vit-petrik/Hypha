@@ -133,7 +133,7 @@ tests = [
 [[requirement]]
 id = "FSR-15"
 failure_modes = ["FM-33", "FM-95", "FM-104", "FM-106", "FM-111"]
-tests = ["hypha_core/timer_missed_count", "hypha_core/timer_reset", "hypha_time/cadence_policies"]
+tests = ["hypha_time/cadence_policies"]
 
 [[requirement]]
 id = "FSR-16"
@@ -267,7 +267,7 @@ tests = ["hypha_log/*", "cxx:test_log_*"]
 
 [[requirement]]
 id = "FSR-37"
-tests = ["hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_node/runtime"]
+tests = ["hypha_tools/playback_scenarios", "hypha_time/cadence_policies", "hypha_node/runtime"]
 
 [[requirement]]
 id = "FSR-38"
@@ -375,6 +375,6 @@ tests = [
   "hypha_wire/sequence_validator",
   "hypha_core/frame_validation",
   "hypha_core/identifier_allocation",
-  "hypha_core/timer_missed_count",
+  "hypha_time/cadence_policies",
   "hypha_cycle/cycle_history",
 ]

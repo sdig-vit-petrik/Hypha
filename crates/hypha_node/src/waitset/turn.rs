@@ -144,11 +144,7 @@ impl CallbackDispatcher<'_> {
     pub(super) fn next_event(&self) -> Option<i64> {
         self.registrations
             .iter()
-            .filter_map(|registration| match registration.target {
-                Target::Cycle { ref clock, .. } => clock.next_event(),
-                Target::Triggered(ref state) => state.schedule.frontier(&state.pending),
-                _ => None,
-            })
+            .filter_map(|registration| registration.target.wake()?.next_event())
             .min()
     }
 }

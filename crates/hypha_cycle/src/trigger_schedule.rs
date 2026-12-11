@@ -12,7 +12,7 @@
 use crate::TriggerPorts;
 use hypha_time::Time;
 
-use crate::timer_schedule::ScheduleError;
+use crate::timer_schedule::{ScheduleError, Wake};
 
 /// One step of a triggered cycle, at a framework time in nanoseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -491,6 +491,18 @@ impl TriggerSchedule {
     pub fn frontier(&self, pending: &[Vec<i64>]) -> Option<i64> {
         let head = pending.iter().filter_map(|stamps| stamps.first().copied()).min();
         [head, self.next_wake()].into_iter().flatten().min()
+    }
+}
+
+/// The schedule alone knows no pending sample, so its earliest step is its next wake;
+/// [`TriggerSchedule::frontier`] adds the pending triggers, which the node holds.
+impl Wake for TriggerSchedule {
+    fn next_wake(&self) -> Option<i64> {
+        Self::next_wake(self)
+    }
+
+    fn sliced(&self) -> bool {
+        self.capped
     }
 }
 

@@ -3,16 +3,15 @@
 use super::work::RunState;
 use super::{
     Answer, AttachmentId, Call, CallbackWarnings, EventOutcome, HyphaNode, HyphaWaitSet, Instant,
-    Progression, Registration, Target, Turn,
+    Progression, Registration, Target, Turn, Wake,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::CallbackBudget;
 
 mod timer_due;
-pub use timer_due::observe_with_delta;
+use timer_due::timer_due;
 pub(super) use timer_due::{anchor_at_first_run, before_first_clock};
-use timer_due::{host_deadline, timer_due};
 
 /// One timer firing of the current turn, in registration order.
 #[derive(Clone, Copy)]
@@ -362,18 +361,17 @@ impl CallbackDispatcher<'_> {
     /// reading before the wait. Under simulated time the timers hold no host deadline.
     pub(super) fn next_deadline(&mut self, now: hypha_time::Time) -> Option<hypha_time::Time> {
         // A replay cycle with deadlines its last slice did not reach goes on at once.
-        let sliced = self.registrations.iter().any(|registration| match registration.target {
-            Target::Cycle { ref clock, .. } => clock.sliced(),
-            Target::Triggered(ref state) => state.schedule.capped(),
-            _ => false,
-        });
+        let sliced = self
+            .registrations
+            .iter()
+            .any(|registration| registration.target.wake().is_some_and(Wake::sliced));
         if sliced || self.core.framework_backlog {
             return Some(now);
         }
         let host_timers = !self.node.on_sim_time();
         self.registrations
             .iter()
-            .filter_map(|r| host_deadline(&r.target, host_timers))
+            .filter_map(|r| r.target.wake().filter(|_| host_timers)?.next_wake())
             .min()
             .map(hypha_time::Time::from_nanos)
     }

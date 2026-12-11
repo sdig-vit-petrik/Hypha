@@ -10,15 +10,13 @@ use std::time::Instant;
 
 use crate::rules::replay_steps::{Step, Steps, Window, join_windows, window_steps};
 use hypha_cycle::timer_schedule::nth_deadline;
-use hypha_cycle::timer_schedule::replay_periods;
+use hypha_cycle::timer_schedule::{Wake, replay_periods};
 
 use hypha_cycle::TIME_BASE_BOUND_PERIODS;
 use hypha_node::cycle::Cycle;
 use hypha_node::node::HyphaNode;
 use hypha_node::status::Error;
-use hypha_node::timeline::{
-    ClockTurn, CycleClock, Progression, StepRequest, StepRunner, observe_with_delta,
-};
+use hypha_node::timeline::{ClockTurn, CycleClock, Progression, StepRequest, StepRunner};
 
 /// The most steps a replay cycle runs in one `WaitSet` turn.
 const MAX_STEPS_PER_TURN: u64 = 1024;
@@ -30,7 +28,7 @@ const STEP_SLICE_BUDGET: std::time::Duration = std::time::Duration::from_millis(
 /// The clock of a cycle attached on simulated time: its deadlines lie on the epoch grid
 /// (#282), and it steps once per expired deadline.
 pub(crate) struct GridClock {
-    timer: hypha_core::timer::Timer,
+    cadence: hypha_time::Cadence,
     /// Due deadlines a turn's slice did not reach, run first on the next turn.
     deferred: Option<Window>,
     /// The expired deadlines the last observation found: `periods` of them from
@@ -51,13 +49,13 @@ struct Walk {
 }
 
 impl GridClock {
-    /// The clock of a grid `timer`, with no deadline left over.
-    pub(crate) const fn new(timer: hypha_core::timer::Timer) -> Self {
-        Self { timer, deferred: None, due: None, walk: None }
+    /// The clock of a grid `cadence`, with no deadline left over.
+    pub(crate) const fn new(cadence: hypha_time::Cadence) -> Self {
+        Self { cadence, deferred: None, due: None, walk: None }
     }
 
     fn period_nanos(&self) -> i64 {
-        self.timer.period().nanos()
+        self.cadence.period().nanos()
     }
 
     /// Begin the turn on the `due` window: drain the inputs once, report the time base, and
@@ -104,26 +102,24 @@ impl CycleClock for GridClock {
     ) -> Result<bool, Error> {
         self.due = None;
         self.walk = None;
-        if self.timer.awaiting_anchor() {
+        if self.cadence.awaiting_anchor() {
             // Nothing fires before the first clock value sets the phase.
             if !hypha_time::sim_time_has_value() {
                 return Ok(false);
             }
-            self.timer.anchor_grid(now);
+            self.cadence.anchor_grid(now);
         }
-        let first_nanos = self.timer.next_due().nanos();
-        let (hypha_core::timer::Observation { fired, rewound }, missed) =
-            observe_with_delta(&mut self.timer, now);
-        if rewound {
-            let subject = format!("cycle '{}'", cycle.name());
-            return Err(hypha_node::clock::refuse_rewind(&subject, now.nanos()));
-        }
+        let first_nanos = self.cadence.next_deadline().nanos();
+        let advance = hypha_node::clock::observe_period(&mut self.cadence, now, || {
+            format!("cycle '{}'", cycle.name())
+        })?;
         // A sliced cycle runs the deadlines its last turn did not reach on a turn with no
         // new deadline.
-        if fired == 0 && self.deferred.is_none() {
+        if advance.fired() == 0 && self.deferred.is_none() {
             return Ok(false);
         }
-        self.due = Some(Window { first_nanos, periods: replay_periods(fired, missed) });
+        self.due =
+            Some(Window { first_nanos, periods: replay_periods(advance.fired(), advance.missed) });
         Ok(true)
     }
 
@@ -142,7 +138,7 @@ impl CycleClock for GridClock {
         let Some(walk) = self.walk.as_mut() else {
             return ClockTurn::End(Progression::Continue);
         };
-        let period_nanos = self.timer.period().nanos();
+        let period_nanos = self.cadence.period().nanos();
         let Some(step) = walk.steps.next() else {
             self.walk = None;
             return ClockTurn::End(Progression::Continue);
@@ -185,26 +181,28 @@ impl CycleClock for GridClock {
         decision
     }
 
-    fn host_deadline(&self) -> Option<i64> {
-        Some(self.timer.next_due().nanos())
+    fn replays(&self) -> bool {
+        true
+    }
+}
+
+impl Wake for GridClock {
+    fn next_wake(&self) -> Option<i64> {
+        self.cadence.next_wake()
     }
 
     fn sliced(&self) -> bool {
         self.deferred.is_some()
     }
 
-    fn replays(&self) -> bool {
-        true
-    }
-
     /// The next deadline: the first one a sliced turn did not reach. A cycle that has not
     /// seen the clock yet knows of none.
     fn next_event(&self) -> Option<i64> {
-        if self.timer.awaiting_anchor() {
+        if self.cadence.awaiting_anchor() {
             return None;
         }
         let sliced = self.deferred.map(|window| window.first_nanos);
-        Some(sliced.unwrap_or(self.timer.next_due().nanos()))
+        Some(sliced.unwrap_or(self.cadence.next_deadline().nanos()))
     }
 }
 

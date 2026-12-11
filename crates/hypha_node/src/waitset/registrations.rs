@@ -9,6 +9,7 @@ use super::{
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::timeline::CycleClock;
+use hypha_time::Cadence;
 
 /// How often a wildcard subscription, which has no event service, is read.
 const WILDCARD_POLL_PERIOD: Duration = Duration::from_millis(1);
@@ -184,12 +185,10 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let sim_time = set.node().on_sim_time();
             let wake = timer_wake(period, node_clock, sim_time);
             // A cycle on simulated time keeps its deadlines on the epoch grid.
-            let timer = match (cycle.is_some() && sim_time, hypha_time::sim_time_has_value()) {
-                (true, true) => {
-                    hypha_core::timer::Timer::on_grid(framework_period, hypha_time::now())
-                }
-                (true, false) => hypha_core::timer::Timer::awaiting_grid(framework_period),
-                (false, _) => hypha_core::timer::Timer::new(framework_period, clock_now(sim_time)),
+            let cadence = match (cycle.is_some() && sim_time, hypha_time::sim_time_has_value()) {
+                (true, true) => Cadence::on_grid(framework_period, hypha_time::now()),
+                (true, false) => Cadence::awaiting_grid(framework_period),
+                (false, _) => Cadence::new(framework_period, clock_now(sim_time)),
             };
             // A plain timer made before the first clock value starts on that value, not on
             // the placeholder zero. One made during a run is anchored now, not at the
@@ -202,18 +201,18 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             // The kind is fixed here (#282): a cycle runs at its rate, on the epoch grid when
             // it is attached on simulated time, which the node's timeline source steps.
             let target = match cycle {
-                None => Err(timer),
+                None => Err(cadence),
                 Some(cycle) => {
-                    let clock: Box<dyn CycleClock> = if timer.is_grid() {
-                        set.node().source.grid_clock(timer)?
+                    let clock: Box<dyn CycleClock> = if cadence.is_grid() {
+                        set.node().source.grid_clock(cadence)?
                     } else {
-                        Box::new(super::cycle_clock::HostRate::new(timer, run_anchored))
+                        Box::new(super::cycle_clock::HostRate::new(cadence, run_anchored))
                     };
                     Ok(Target::Cycle { cycle, clock })
                 }
             };
             let id = set.native_attach(Vec::new(), wake)?;
-            let target = target.unwrap_or_else(|timer| Target::Timer { timer, run_anchored });
+            let target = target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored });
             Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest } => {

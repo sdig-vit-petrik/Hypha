@@ -10,26 +10,15 @@ use hypha_core::dispatch::callback_budget;
 /// Start a host timer's periods at the first run turn, not at the attach, and return
 /// the deadline it is due at now.
 pub(crate) fn anchor_at_first_run(
-    timer: &mut hypha_core::timer::Timer,
+    cadence: &mut hypha_time::Cadence,
     run_anchored: &mut bool,
     now: hypha_time::Time,
 ) -> i64 {
     if !*run_anchored {
-        timer.reset(now);
+        cadence.reset(now);
         *run_anchored = true;
     }
-    timer.next_due().nanos()
-}
-
-/// Observe `timer` at `now`, with the periods this observation skipped: the `missed` of
-/// the callback, not the running total.
-pub fn observe_with_delta(
-    timer: &mut hypha_core::timer::Timer,
-    now: hypha_time::Time,
-) -> (hypha_core::timer::Observation, u64) {
-    let previous_missed = timer.missed_count();
-    let observation = timer.observe(now);
-    (observation, timer.missed_count().wrapping_sub(previous_missed))
+    cadence.next_deadline().nanos()
 }
 
 /// What the timer of registration `id` is due for at `now`: one call of a plain timer, or
@@ -47,8 +36,8 @@ pub(super) fn timer_due(
     now: hypha_time::Time,
 ) -> Result<Option<Due>, Error> {
     match *target {
-        Target::Timer { ref mut timer, ref mut run_anchored, .. } => {
-            plain_due(node, id, timer, run_anchored, now)
+        Target::Timer { ref mut cadence, ref mut run_anchored, .. } => {
+            plain_due(node, id, cadence, run_anchored, now)
         }
         Target::Cycle { cycle, ref mut clock } => {
             let cycle = find_cycle(cycles, cycle)?;
@@ -68,24 +57,21 @@ pub(crate) fn before_first_clock(node: &HyphaNode, run_anchored: bool) -> bool {
 fn plain_due(
     node: &HyphaNode,
     id: AttachmentId,
-    timer: &mut hypha_core::timer::Timer,
+    cadence: &mut hypha_time::Cadence,
     run_anchored: &mut bool,
     now: hypha_time::Time,
 ) -> Result<Option<Due>, Error> {
     if before_first_clock(node, *run_anchored) {
         return Ok(None);
     }
-    anchor_at_first_run(timer, run_anchored, now);
-    let (hypha_core::timer::Observation { fired, rewound }, missed_delta) =
-        observe_with_delta(timer, now);
+    anchor_at_first_run(cadence, run_anchored, now);
     // Time gone back is a rewind: the run ends and the process restarts (FSR-37).
-    if rewound {
-        return Err(refuse_timer_rewind(id, timer, now));
-    }
-    if fired == 0 {
+    let period = cadence.period().nanos();
+    let advance = crate::clock::observe_period(cadence, now, || timer_subject(id, period))?;
+    if advance.fired() == 0 {
         return Ok(None);
     }
-    Ok(Some(Due::Timer { attachment: id, missed: missed_delta }))
+    Ok(Some(Due::Timer { attachment: id, missed: advance.missed }))
 }
 
 impl super::CallbackDispatcher<'_> {
@@ -102,35 +88,14 @@ impl super::CallbackDispatcher<'_> {
             return false;
         };
         let Registration { ref target, ref mut warnings, .. } = *registration;
-        let Target::Timer { ref timer, .. } = *target else {
+        let Target::Timer { ref cadence, .. } = *target else {
             // COVERAGE: a `Due::Timer` item is built from a timer target only.
             return false;
         };
-        let period = timer.period().nanos();
+        let period = cadence.period().nanos();
         let budget = callback_budget(configured, Some(period.unsigned_abs()));
         slow_since(clock, warnings, started, Subject::Timer(period), budget)
     }
-}
-
-/// The monotonic deadline of a registration that runs on the host clock, or `None`.
-pub(super) fn host_deadline(target: &Target, host_timers: bool) -> Option<i64> {
-    match *target {
-        Target::Timer { ref timer, .. } if host_timers => Some(timer.next_due().nanos()),
-        Target::Cycle { ref clock, .. } if host_timers => clock.host_deadline(),
-        Target::Triggered(ref state) if host_timers => state.schedule.next_wake(),
-        _ => None,
-    }
-}
-
-/// The status that ends the run when the plain timer of registration `id` saw simulated
-/// time go back to `now`. Nothing rewinds in place: the run ends and the process restarts
-/// (FSR-37).
-fn refuse_timer_rewind(
-    id: AttachmentId,
-    timer: &hypha_core::timer::Timer,
-    now: hypha_time::Time,
-) -> Error {
-    crate::clock::refuse_rewind(&timer_subject(id, timer.period().nanos()), now.nanos())
 }
 
 /// How a rewind line names a plain timer: by its attachment id and period.

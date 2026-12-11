@@ -55,7 +55,7 @@ flowchart TD
 
     subgraph CORE_LAYER["Core Middleware Engine (memory-safe Rust, no backend)"]
         CYCLE["hypha_cycle<br/>cycle history, capture, supervision, schema cache, schedules"]
-        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>parameters, timers, input registry, port values"]
+        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>parameters, input registry, port values"]
         MSGS["hypha_msgs<br/>canonical ROS 1 messages"]
         MSGDEF["hypha_msgdef<br/>.msg and .srv parser, MD5 identity"]
         LOG["hypha_log<br/>logging engine"]
@@ -149,7 +149,7 @@ down.
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, timers, the subscriber and input-binding rows that the node state is judged from and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | `hypha_time`, `hypha_wire` and `toml` |
+| `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, the subscriber and input-binding rows that the node state is judged from and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | `hypha_time`, `hypha_wire` and `toml` |
 | `hypha_cycle` | Bounded sample history, capture, the held sample, input verdicts, supervision, queued-work budget, overflow discard, iteration order, output policy, replay fidelity, schema and identity caches (generic over `SchemaTransport`), port table rules, execution counters, and the timer and trigger schedules (`timer_schedule`, `trigger_schedule`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_time`, `hypha_wire`, `log` |
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |
 | `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor), the monotonic clock, the console's non-blocking writes to standard error, the free space of `/dev/shm`, the shared-memory mappings and wait words of `hypha_shm` (`shm`, `bell`) and the effective user id. `hypha_time`, `hypha_log`, `hypha_shm` and `hypha_node` use it. | `libc` |
