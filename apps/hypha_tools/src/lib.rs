@@ -20,6 +20,7 @@ pub mod echo_args;
 pub mod figures;
 pub mod following;
 pub mod foxglove;
+pub mod health;
 pub mod intercept_doc;
 pub mod intercept_relay;
 pub mod launch_cli;
