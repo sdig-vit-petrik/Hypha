@@ -25,7 +25,7 @@ pub use registrations::{
 pub mod run;
 pub use run::{
     Next, Work, WorkKind, mint_token, token_was_minted, waitset_done, waitset_next,
-    waitset_request_stop,
+    waitset_request_stop, waitset_run_acted,
 };
 
 use std::cell::{Ref, RefCell, RefMut};

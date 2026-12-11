@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod driver;
+#[cfg(feature = "testing")]
 pub mod executor;
 mod grid;
 mod progress;
