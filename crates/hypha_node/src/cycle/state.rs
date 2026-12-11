@@ -21,8 +21,8 @@ use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
 /// that `WaitSet`, live or destroyed.
 pub type CycleId = u64;
 
-/// What any thread may read of one cycle, while a step runs too. `hypha_cycle_health`
-/// and `hypha_cycle_binding` read it without the `WaitSet`.
+/// What any thread may read of one cycle, while a step runs too. `hypha_cycle_state`
+/// reads it without the `WaitSet`.
 #[derive(Default)]
 pub struct CycleSnapshots {
     pub(crate) name: String,
@@ -40,7 +40,7 @@ pub(crate) struct LastStep {
     pub(crate) inputs: Vec<InputState>,
 }
 
-// Another thread reads it during a run (`hypha_cycle_health`, `hypha_cycle_binding`).
+// Another thread reads it during a run (`hypha_cycle_state`).
 const _: () = {
     // COVERAGE: the compiler evaluates this function to check the bound and no test calls it;
     // the check fails the build, not a run.
@@ -230,22 +230,6 @@ pub fn cycle_expect_participant(
         setup.expected.push(name.to_owned());
     }
     Ok(())
-}
-
-/// The health counters of the cycle of `snapshots` now.
-#[must_use]
-pub fn cycle_health(snapshots: &CycleSnapshots) -> CycleHealth {
-    crate::locked(&snapshots.last_step).health
-}
-
-/// The state of input `binding_index` of the cycle of `snapshots` after its last step.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown binding.
-pub fn cycle_binding(snapshots: &CycleSnapshots, binding_index: u32) -> Result<InputState, Error> {
-    let index = hypha_cycle::widen(binding_index);
-    let last_step = crate::locked(&snapshots.last_step);
-    last_step.inputs.get(index).cloned().ok_or(Error::InvalidArgument)
 }
 
 /// The state of the cycle of `snapshots` after its last step: its health and every input.

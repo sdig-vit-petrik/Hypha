@@ -70,14 +70,14 @@ class Input : public Port
     ///        arrived for that long.
     bool stale() const
     {
-        return this->hasFault(HYPHA_FAULT_STALE);
+        return this->currentCapture().late;
     }
 
     /// @brief True when the sender publishes but its life sign (setAlive()) has not
     ///        changed for `stagnation_ms`.
     bool stagnant() const
     {
-        return this->hasFault(HYPHA_FAULT_STAGNANT);
+        return this->currentCapture().stagnant;
     }
 
     /// @brief True when the port has no time limit: tagged unsupervised, or `silence_ms = 0`
@@ -131,22 +131,12 @@ class Input : public Port
         return this->slot_.source.enabled() || this->headlessEnabled_;
     }
 
-    /// @brief The cumulative health of this binding with its supervision report: of this
-    ///        step in step(), else of the last finished step. InvalidState before start()
-    ///        and after the cycle stops.
-    std::expected<BindingHealth, Status> bindingHealth() const
+    /// @brief The state of this binding: its capture, loss and age rejections of this step in
+    ///        step(), else of the last finished step. The transport counters are those of the
+    ///        last finished step. InvalidState before start() and after the cycle stops.
+    std::expected<InputState, Status> state() const
     {
-        HyphaCycleBindingView view{};
-        const ::HyphaStatus   status = this->supervision_.view(this->liveCycle(), view);
-        if (status != HYPHA_STATUS_OK) {
-            return std::unexpected(Status(status));
-        }
-        const uint32_t faults = view.supervision.faults;
-        return BindingHealth{
-            view.health,
-            (faults & HYPHA_FAULT_STALE) != 0,
-            (faults & HYPHA_FAULT_STAGNANT) != 0,
-        };
+        return this->supervision_.state(this->liveCycle());
     }
 
   protected:
@@ -312,19 +302,15 @@ class Input : public Port
         }
     }
 
-    bool hasFault(uint8_t fault) const
+    /// @brief The capture of this step, else of the last finished step, else the facts last
+    ///        set.
+    InputCapture currentCapture() const
     {
-        const HyphaSupervisionReport report = this->currentView().supervision;
-        return (report.faults & fault) != 0;
-    }
-
-    /// @brief The binding view of this step, else of the last finished step, else the
-    ///        facts last set.
-    HyphaCycleBindingView currentView() const
-    {
-        HyphaCycleBindingView view{};
-        const ::HyphaStatus   read = this->supervision_.view(this->liveCycle(), view);
-        return read == HYPHA_STATUS_OK ? view : this->facts_;
+        if (this->supervision_.inStep()) {
+            return detail::captureOf(this->facts_);
+        }
+        const std::expected<InputState, Status> read = this->state();
+        return read ? read->capture : detail::captureOf(this->facts_);
     }
 
     friend class testing::StepHarness;

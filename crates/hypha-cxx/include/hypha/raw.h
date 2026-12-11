@@ -7,7 +7,9 @@
 #include "hypha/status.h"
 #include "hypha_base/clock.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -188,9 +190,68 @@ struct InputTransport
     bool operator==(const InputTransport&) const = default;
 };
 
-/// @brief The state of one input, as Subscriber::state() reads it.
+/// @brief What a step may do with an input. The values are the `HYPHA_CYCLE_VERDICT_*` codes,
+///        which are also the codes of the `hypha_msgs/RequiredInput` verdict.
+enum class InputVerdict : uint32_t {
+    /// The input is within its silence limit.
+    Usable = HYPHA_CYCLE_VERDICT_USABLE,
+    /// No sample has arrived, as of this step.
+    NeverArrived = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
+    /// The newest sample is older than the silence limit of the port.
+    Stale = HYPHA_CYCLE_VERDICT_STALE,
+};
+
+/// @brief The name of @p verdict, such as "Stale"; "Unknown" for any other value.
+constexpr std::string_view name(InputVerdict verdict)
+{
+    switch (verdict) {
+        case InputVerdict::NeverArrived:
+            return "NeverArrived";
+        case InputVerdict::Usable:
+            return "Usable";
+        case InputVerdict::Stale:
+            return "Stale";
+    }
+    return "Unknown";
+}
+
+/// @brief What a cycle's last step captured from one input.
+struct InputCapture
+{
+    /// The freshness verdict. NeverArrived before the first step.
+    InputVerdict verdict{InputVerdict::NeverArrived};
+    /// The life sign (setAlive()) stood unchanged for `stagnation_ms`.
+    bool stagnant{false};
+    /// No sample came within the silence limit, an input that never arrived and has passed
+    /// its limit included. It can stand beside a verdict of NeverArrived. False when the
+    /// input has no silence limit.
+    bool late{false};
+    /// The input is ok for its node: unwired, optional, or Usable and not stagnant.
+    bool ok{false};
+    /// The age the verdict compared with the silence limit, in nanoseconds.
+    uint64_t ageNanos{0};
+    /// Samples the source had accepted at the capture. Wraps.
+    uint64_t receivedTotal{0};
+    /// The sequence of the held sample, when there is one.
+    std::optional<uint64_t> heldSequence;
+    /// Usable samples selected for the step.
+    size_t sampleCount{0};
+    /// Samples the step dropped as work-limit drops, and samples a newestOnly port passed
+    /// for a newer one.
+    uint64_t workLimitDrops{0};
+
+    bool operator==(const InputCapture&) const = default;
+};
+
+/// @brief The state of one input: Subscriber::state() reads a subscriber's, and
+///        Input::state() a cycle input's.
 struct InputState
 {
+    /// True when `capture` is a cycle's capture. False for a subscriber, and for an input
+    /// before its cycle's first step.
+    bool hasCapture{false};
+    /// The last step's capture.
+    InputCapture capture;
     /// The samples the input never delivered.
     InputLoss loss;
     /// Samples rejected because they were older than the silence limit.

@@ -133,7 +133,7 @@ fault.**
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
-| Silence limit | Is this input too old to use? | `silence_ms` (required on every enabled input, advisory or not; `0` is no limit), `stale()`, `unsupervised` (the code's way to run without one), `cycle_supervision.h`, `hypha_cycle_bind_input_supervision`, `HyphaCycleBindingView.supervision` | app 3, mrs 3, ex 1 |
+| Silence limit | Is this input too old to use? | `silence_ms` (required on every enabled input, advisory or not; `0` is no limit), `stale()`, `unsupervised` (the code's way to run without one), `cycle_supervision.h`, `hypha_cycle_bind_input_supervision`, `HyphaInputCapture.late` and `.stagnant` of `hypha_cycle_state` | app 3, mrs 3, ex 1 |
 | Untimed input | Has this input no time limit (a ROS timeout of 0.0)? | `silence_ms = 0` or `unsupervised`, `Input::untimed()` (#238) | ex twist_mux |
 | Stagnation | Did the source behind a relay (driver, bridge, gateway) stop while the relay still sends? | `stagnation_ms`, `setAlive()`, `stagnant()` | app 1 |
 
@@ -170,7 +170,7 @@ fault.**
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
 | Subscriber state | What did this subscriber lose, by cause, refuse and hold? | `Subscriber::state()`, `RawSubscriber::state()`, `hypha::InputState` (`raw.h`), `hypha_subscriber_state` (one `HyphaInputState`: `loss`, `transport`, `age_rejections`; the library checks `size` exactly); Rust: `RawSubscriber::state().read()` (no C ABI) | none yet |
-| Cycle health | How is this cycle and each binding doing? | `health()`, `bindingHealth()`, `hypha_cycle_health`, `hypha_cycle_binding` (one `HyphaCycleBindingView` per binding: health, held facts, supervision; `hypha_cycle_image_binding` inside the step) | app 3 |
+| Cycle state | How is this cycle and each input doing? | `Cycle::health()`, `Input::state()` (`hypha::InputState`: `capture`, `loss`, `ageRejections`, `transport`), `hypha_cycle_state` (a `HyphaCycleState` head with `input_count` and the counters, and one `HyphaInputState` per input in binding order, with no names; `TooLarge` with the count when `capacity` is short; the library checks every `size` exactly); `hypha_cycle_image_binding` inside the step | app 3 |
 | Sequence gaps | Which samples did this subscriber miss? | `Subscriber::missingSequences()`, `RawSubscriber::missingSequences()` (the `loss.sequence` of `hypha_subscriber_state`); Rust: `RawSubscriber::missing_sequences`, and `RawSubscriber::state()`, a `SubscriberState` handle that still reads the count (and `read()`, the whole state) after the subscriber moved into a `WaitSet` attachment (Rust SDK only, no C ABI) | tools |
 | Supervision faults | Is this input stale or stagnant? | `stale()`, `stagnant()`, log lines | app 3 |
 
@@ -239,7 +239,7 @@ that move bytes of any type; a new application use needs the owner's approval.
 | Item | Notes |
 |---|---|
 | ABI folds for next wave | Pre-commit cycle setters (`hypha_cycle_set_class_based`, `_set_trigger`, `_set_clock_driver`, `_expect_participant`) stay separate. |
-| Input loss for applications | Applications should not re-derive transport loss from raw `bindingHealth()` counters (`overrun_total`, `work_limit_drops_total`, `age_rejections_total`); part of the reporting revision. |
+| Input loss for applications | Applications should not re-derive transport loss from the raw counters of `Input::state()` (`loss.overflow`, `loss.workLimit`, `ageRejections`); part of the reporting revision. |
 
 ### Decided (archive)
 | Item | Decision |

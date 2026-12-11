@@ -11,6 +11,7 @@
 #include "hypha/options.h"
 
 #include <cstdint>
+#include <expected>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -58,6 +59,12 @@ class InputSupervision
         return this->bound_;
     }
 
+    /// @brief True while a step holds the image that capture() kept.
+    bool inStep() const
+    {
+        return this->image_ != 0;
+    }
+
     /// @brief True once start() bound the port: untimed() is then the library's answer.
     bool decided() const
     {
@@ -70,10 +77,11 @@ class InputSupervision
         return this->untimed_;
     }
 
-    /// @brief The view of this binding: of this step in step(), as capture() kept it, else
-    ///        of the last finished step of @p cycle. InvalidState before start() and after
-    ///        the cycle stops.
-    ::HyphaStatus view(const HyphaCycle* cycle, HyphaCycleBindingView& out) const;
+    /// @brief The state of this binding: its capture, loss and rejections of this step in
+    ///        step(), as capture() kept them, else of the last finished step of @p cycle; its
+    ///        transport counters are those of the last finished step. InvalidState before
+    ///        start() and after the cycle stops.
+    std::expected<InputState, Status> state(const HyphaCycle* cycle) const;
 
     /// @brief Check, read and attach the limits of input @p index in one library call.
     ::HyphaStatus

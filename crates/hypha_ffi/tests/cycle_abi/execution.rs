@@ -116,7 +116,7 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         assert_eq!(seen.output_bind, Some(HyphaStatus::Ok), "inside a run");
         drop(seen);
         assert!(health(cycle).iterations >= 1);
-        assert_eq!(binding(cycle, 0).health.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
+        assert_eq!(binding(cycle, 0).capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
         hypha_cycle_destroy(cycle);
         hypha_cycle_destroy(pending);
         hypha_input_source_destroy(input);

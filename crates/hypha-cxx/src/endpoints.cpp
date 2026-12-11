@@ -260,26 +260,14 @@ HyphaSubscriber* SubscriberHandle::rawSubscriber() const
 
 hypha::InputState SubscriberHandle::state() const
 {
-    hypha::InputState      state{};
     const HyphaSubscriber* subscriber = this->rawSubscriber();
     if (subscriber == nullptr) {
-        return state;
+        return {};
     }
     HyphaInputState raw{};
     raw.size = sizeof(raw);
     require(Status(hypha_subscriber_state(subscriber, &raw)), "subscriber state");
-    state.loss = {raw.loss.overflow, raw.loss.work_limit, raw.loss.sequence};
-    state.ageRejections = raw.age_rejections;
-    state.transport = {
-        raw.transport.not_newer,
-        raw.transport.invalid_frame,
-        raw.transport.corrupt_payload,
-        raw.transport.schema_mismatch,
-        raw.transport.loan_budget,
-        raw.transport.loan_held,
-        raw.transport.loan_refused,
-    };
-    return state;
+    return toInputState(raw);
 }
 
 void SubscriberHandle::release()
@@ -557,6 +545,64 @@ createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber)
         return std::unexpected(status);
     }
     return UniqueInputSource(created);
+}
+
+hypha::InputState toInputState(const HyphaInputState& raw)
+{
+    hypha::InputState state{};
+    state.hasCapture = raw.has_capture != 0;
+    if (state.hasCapture) {
+        const HyphaInputCapture& capture = raw.capture;
+        state.capture = {
+            .verdict = static_cast<InputVerdict>(capture.verdict),
+            .stagnant = capture.stagnant != 0,
+            .late = capture.late != 0,
+            .ok = capture.ok != 0,
+            .ageNanos = capture.age_nanos,
+            .receivedTotal = capture.received_total,
+            .heldSequence =
+                capture.has_held != 0 ? std::optional(capture.held_sequence) : std::nullopt,
+            .sampleCount = capture.sample_count,
+            .workLimitDrops = capture.work_limit_drops,
+        };
+    }
+    state.loss = {raw.loss.overflow, raw.loss.work_limit, raw.loss.sequence};
+    state.ageRejections = raw.age_rejections;
+    state.transport = {
+        raw.transport.not_newer,
+        raw.transport.invalid_frame,
+        raw.transport.corrupt_payload,
+        raw.transport.schema_mismatch,
+        raw.transport.loan_budget,
+        raw.transport.loan_held,
+        raw.transport.loan_refused,
+    };
+    return state;
+}
+
+std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cycle)
+{
+    HyphaCycleState head{};
+    head.size = sizeof(head);
+    // A cycle with inputs answers the call without room with its count and TooLarge.
+    const ::HyphaStatus counted = hypha_cycle_state(cycle, &head, nullptr, 0);
+    if (counted != HYPHA_STATUS_OK && counted != HYPHA_STATUS_TOO_LARGE) {
+        return std::unexpected(counted);
+    }
+    std::vector<HyphaInputState> raw(head.input_count);
+    for (HyphaInputState& input : raw) {
+        input.size = sizeof(input);
+    }
+    const ::HyphaStatus read = hypha_cycle_state(cycle, &head, raw.data(), raw.size());
+    if (read != HYPHA_STATUS_OK) {
+        return std::unexpected(read);
+    }
+    CycleStateRead state{head.health, {}};
+    state.inputs.reserve(raw.size());
+    for (const HyphaInputState& input : raw) {
+        state.inputs.push_back(toInputState(input));
+    }
+    return state;
 }
 
 ::HyphaStatus cycleBindOutput(

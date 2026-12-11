@@ -28,16 +28,6 @@
 
 namespace hypha {
 
-/// @brief The cumulative health of one input binding: its counts and its supervision
-///        report, as `~/state` reports them.
-// Built only by aggregate initialization, which initializes the base (bindingHealth()).
-// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
-struct BindingHealth : ::HyphaCycleBindingHealth
-{
-    bool stale = false;  ///< The input is silent for longer than `silence_ms`.
-    bool stagnant = false;  ///< The life sign has not changed for `stagnation_ms`.
-};
-
 /// @brief The cumulative health of one cycle.
 using CycleHealth = ::HyphaCycleHealth;
 
@@ -58,31 +48,6 @@ class Hz
   private:
     double value_;
 };
-
-/// @brief What a step may do with an input. The values are the `HYPHA_CYCLE_VERDICT_*` codes,
-///        which are also the codes of the `hypha_msgs/RequiredInput` verdict.
-enum class InputVerdict : uint32_t {
-    /// The input is within its silence limit.
-    Usable = HYPHA_CYCLE_VERDICT_USABLE,
-    /// No sample has arrived, as of this step.
-    NeverArrived = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
-    /// The newest sample is older than the silence limit of the port.
-    Stale = HYPHA_CYCLE_VERDICT_STALE,
-};
-
-/// @brief The name of @p verdict, such as "Stale"; "Unknown" for any other value.
-constexpr std::string_view name(InputVerdict verdict)
-{
-    switch (verdict) {
-        case InputVerdict::NeverArrived:
-            return "NeverArrived";
-        case InputVerdict::Usable:
-            return "Usable";
-        case InputVerdict::Stale:
-            return "Stale";
-    }
-    return "Unknown";
-}
 
 /// @brief Thrown by `*port` and `port->` of a Latest input that is not usable in this
 ///        step: stale, or no sample yet.
@@ -250,6 +215,24 @@ template <typename M>
         return status;
     }
     return decodeView(view, output);
+}
+
+/// The capture of a step's own view of a binding, which is what the step's image reports.
+inline InputCapture captureOf(const HyphaCycleBindingView& view)
+{
+    const uint32_t faults = view.supervision.faults;
+    return {
+        .verdict = static_cast<InputVerdict>(view.health.capture.verdict),
+        .stagnant = (faults & HYPHA_FAULT_STAGNANT) != 0,
+        .late = (faults & HYPHA_FAULT_STALE) != 0,
+        .ok = view.ok != 0,
+        .ageNanos = view.age_nanos,
+        .receivedTotal = view.held.received_total,
+        .heldSequence =
+            view.held.has_held != 0 ? std::optional(view.held.held_sequence) : std::nullopt,
+        .sampleCount = view.health.capture.sample_count,
+        .workLimitDrops = view.health.capture.work_limit_drops,
+    };
 }
 
 /// The verdict the library reports; an unknown value is refused.

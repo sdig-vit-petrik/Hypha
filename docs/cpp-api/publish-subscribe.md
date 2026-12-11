@@ -241,7 +241,7 @@ sequence check. In a `StepHarness` sequence and publisher read zero; the send ti
 A `Subscriber<M>` keeps no message; its callback stores what it needs. Code that acts on a topic's
 newest value at a rate is a cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
 its registration commits, and `node.run()` serves it on the calling thread.
-`hypha::require(cycle.health())` and `hypha::require(port.bindingHealth())` read health without
+`hypha::require(cycle.health())` and `hypha::require(port.state())` read health without
 capturing. Reference: `hypha/cycle_runtime.h` (`Cycle`), `hypha/cycle.h` (`Hz`, `CycleTime`, health
 records).
 

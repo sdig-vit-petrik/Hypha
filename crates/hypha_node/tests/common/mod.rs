@@ -324,7 +324,7 @@ impl Cycle {
 
     /// The cycle's health after its last step.
     pub(crate) fn health(&self) -> CycleHealth {
-        safe::cycle_health(self.snapshots())
+        safe::cycle_state(self.snapshots()).health
     }
 
     /// Binding `index` as the last finished step saw it.
@@ -333,7 +333,11 @@ impl Cycle {
     }
 
     pub(crate) fn try_binding(&self, index: u32) -> Result<InputState, Error> {
-        safe::cycle_binding(self.snapshots(), index)
+        safe::cycle_state(self.snapshots())
+            .inputs
+            .get(index as usize)
+            .cloned()
+            .ok_or(Error::InvalidArgument)
     }
 
     /// Bind `input` in `mode`, taking `per_step` samples a step.

@@ -193,6 +193,34 @@ pub struct HyphaCycleHealth {
     pub overruns: u64,
 }
 
+/// The head of `hypha_cycle_state`: the number of inputs of the cycle and its cumulative
+/// outcomes as of the last finished step. The caller owns the struct, which holds no pointer
+/// and needs no destroy.
+///
+/// `size` is `sizeof(HyphaCycleState)` of the caller's header, set by the caller; it must
+/// equal the library's, or the call is `HYPHA_STATUS_INVALID_ARGUMENT`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HyphaCycleState {
+    /// Set by the caller to `sizeof(HyphaCycleState)`; the library checks it exactly.
+    pub size: u32,
+    /// The number of inputs of the cycle: the entries `hypha_cycle_state` fills, one per
+    /// binding, in binding order. Set also when the call is `HYPHA_STATUS_TOO_LARGE`.
+    pub input_count: u32,
+    /// The cycle's counters.
+    pub health: HyphaCycleHealth,
+}
+
+/// `sizeof(HyphaCycleState)`, as the caller must pass it in `size`.
+pub(crate) const CYCLE_STATE_SIZE: u32 = {
+    let size = size_of::<HyphaCycleState>();
+    assert!(size <= u32::MAX as usize);
+    #[expect(clippy::cast_possible_truncation, reason = "checked on the line above")]
+    {
+        size as u32
+    }
+};
+
 /// Cumulative outcomes for one input binding. Every count wraps.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

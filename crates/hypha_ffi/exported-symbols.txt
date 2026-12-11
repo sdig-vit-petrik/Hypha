@@ -18,7 +18,6 @@ T hypha_config_value
 T hypha_cycle_bind_input
 T hypha_cycle_bind_input_supervision
 T hypha_cycle_bind_output
-T hypha_cycle_binding
 T hypha_cycle_commit
 T hypha_cycle_create
 T hypha_cycle_destroy
@@ -29,7 +28,6 @@ T hypha_cycle_emission_return
 T hypha_cycle_emission_send
 T hypha_cycle_emission_set_deadline
 T hypha_cycle_expect_participant
-T hypha_cycle_health
 T hypha_cycle_image_alive
 T hypha_cycle_image_binding
 T hypha_cycle_image_held
@@ -38,6 +36,7 @@ T hypha_cycle_image_sample
 T hypha_cycle_set_class_based
 T hypha_cycle_set_clock_driver
 T hypha_cycle_set_trigger
+T hypha_cycle_state
 T hypha_fieldbus_endpoint_param_info
 T hypha_fieldbus_execute_rx
 T hypha_fieldbus_execute_tx

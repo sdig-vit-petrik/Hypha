@@ -167,11 +167,11 @@ explicitly to reach the code or the C `HyphaStatus`. A call that throws on failu
 | `hypha/options.h`, `hypha/qos.h` | The option tags; `Qos`, `QosOf`, `defaultQos`, `tfQos`, `imageQos`, `cloudQos`, `mapQos` |
 | `hypha/message_size.h` | `serializedSize(message)`, `serializedSize(head, loanedBytes)`: the bound of a payload |
 | `hypha/publisher.h`, `hypha/subscriber.h` | `Publisher<M>`, `Subscriber<M>`, `MessagePtr<M>` |
-| `hypha/cycle.h` | `Hz`, `CycleTime`, `InputVerdict`, `CycleHealth`, `BindingHealth` |
+| `hypha/cycle.h` | `Hz`, `CycleTime`, `CycleHealth` |
 | `hypha/cycle_node.h` | `CycleNode`; it includes `cycle_runtime.h` (`Cycle`), `cycle_latest.h`, `cycle_arrivals.h` (with `cycle_arrivals_merge.h`: `visitArrivalsInOrder`), `cycle_output.h`, `cycle_input.h`, `cycle_supervision.h`, `cycle_port.h` |
 | `hypha/testing.h` | `testing::StepHarness` |
 | `hypha/raw_publisher.h` | `RawPublisher`, `rawPublisher`, `LoanedBuffer`: publishes bytes under a type identity known at run time (a bridge, a test) |
-| `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`, `listTopics`; `RawSample`, `NodeInfo` (name, executable, pid, alive), `TopicInfo` (name, schema hash, publishers and subscribers outside this node), `SubscriberMetrics` |
+| `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`, `listTopics`; `RawSample`, `NodeInfo` (name, executable, pid, alive), `TopicInfo` (name, schema hash, publishers and subscribers outside this node), `InputVerdict`, `InputState` (with `InputCapture`, `InputLoss`, `InputTransport`) |
 | `hypha/status.h` | `Status`, `StatusError`, `ConfigError`, `require` |
 | `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`) and `constraints.h` (`constraints`) |
 | `hypha/introspection.h` | `nodeState`, `reportChecks`, `HealthCheck` |

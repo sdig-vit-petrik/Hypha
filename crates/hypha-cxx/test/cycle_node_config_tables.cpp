@@ -258,29 +258,29 @@ TEST_F(ComposedCycleOptions, AnOptionalTopicPortWithoutATableIsDisabled)
     EXPECT_FALSE(output.hasSubscribers());
 }
 
-/// What a step saw of an Arrivals port: its batch size and its binding health.
-struct HealthSeen
+/// What a step saw of an Arrivals port: its batch size and its input state.
+struct StateSeen
 {
-    size_t                  samples{0};
-    HyphaCycleBindingHealth health{};
+    size_t            samples{0};
+    hypha::InputState state;
 };
 
-struct RecordHealth
+struct RecordState
 {
     hypha::Arrivals<Float64>* arrivals;
-    std::vector<HealthSeen>*  seen;
+    std::vector<StateSeen>*   seen;
 
     void operator()(const hypha::CycleTime&) const
     {
-        const auto health = this->arrivals->bindingHealth();
-        if (!health) {
-            throw std::runtime_error("bindingHealth() failed in step()");
+        const auto state = this->arrivals->state();
+        if (!state) {
+            throw std::runtime_error("state() failed in step()");
         }
-        this->seen->push_back(HealthSeen{this->arrivals->samples().size(), *health});
+        this->seen->push_back(StateSeen{this->arrivals->samples().size(), *state});
     }
 };
 
-TEST_F(ComposedCycleOptions, BindingHealthInAStepCountsThisStepsWorkLimitDrops)
+TEST_F(ComposedCycleOptions, InputStateInAStepCountsThisStepsWorkLimitDrops)
 {
     const std::string topic = hypha_test::testTopic("/direct_input_health");
     auto              publisher = hypha::Node().advertise<Float64>(hypha::Topic{topic});
@@ -289,10 +289,10 @@ TEST_F(ComposedCycleOptions, BindingHealthInAStepCountsThisStepsWorkLimitDrops)
     hypha::Arrivals<Float64> arrivals{
         cycle, hypha::Topic{topic}, hypha::perStep(3), hypha::newestOnly, hypha::unsupervised
     };
-    EXPECT_EQ(arrivals.bindingHealth().error(), hypha::Status::InvalidState);
-    std::vector<HealthSeen> seen;
+    EXPECT_EQ(arrivals.state().error(), hypha::Status::InvalidState);
+    std::vector<StateSeen> seen;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node, RecordHealth{&arrivals, &seen}).has_value());
+    ASSERT_TRUE(cycle.start(*this->node, RecordState{&arrivals, &seen}).has_value());
 
     for (const double value : {1.0, 2.0, 3.0}) {
         ASSERT_TRUE(publisher.publish(Float64{value}));
@@ -303,20 +303,21 @@ TEST_F(ComposedCycleOptions, BindingHealthInAStepCountsThisStepsWorkLimitDrops)
     }
 
     ASSERT_FALSE(seen.empty());
-    const HealthSeen& first = seen.back();
+    const StateSeen& first = seen.back();
     ASSERT_EQ(first.samples, 1U);
     // Over the bound the oldest samples go: the step sees the newest.
     EXPECT_EQ(arrivals.samples().front().data, 3.0);
-    EXPECT_EQ(first.health.capture.work_limit_drops, 2U);
-    EXPECT_EQ(first.health.work_limit_drops_total, 2U);
-    EXPECT_EQ(first.health.age_rejections_total, 0U);
+    EXPECT_TRUE(first.state.hasCapture);
+    EXPECT_EQ(first.state.capture.workLimitDrops, 2U);
+    EXPECT_EQ(first.state.loss.workLimit, 2U);
+    EXPECT_EQ(first.state.ageRejections, 0U);
 
-    const auto between = arrivals.bindingHealth();
+    const auto between = arrivals.state();
     ASSERT_TRUE(between.has_value());
-    EXPECT_EQ(between->work_limit_drops_total, 2U);
+    EXPECT_EQ(between->loss.workLimit, 2U);
 }
 
-TEST_F(ComposedCycleOptions, ADisabledPortReportsZeroBindingHealth)
+TEST_F(ComposedCycleOptions, ADisabledPortReportsAZeroInputState)
 {
     hypha::Cycle             cycle("disabled_health_cycle");
     hypha::Arrivals<Float64> cabin{cycle, "cabin", hypha::optionalTopic};
@@ -324,9 +325,9 @@ TEST_F(ComposedCycleOptions, ADisabledPortReportsZeroBindingHealth)
     ASSERT_TRUE(cycle.start(*this->node, NoStep{}).has_value());
 
     ASSERT_FALSE(cabin.enabled());
-    const auto health = cabin.bindingHealth();
-    ASSERT_TRUE(health.has_value());
-    EXPECT_EQ(health->work_limit_drops_total, 0U);
+    const auto state = cabin.state();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->loss.workLimit, 0U);
 }
 
 struct CountSubscribers

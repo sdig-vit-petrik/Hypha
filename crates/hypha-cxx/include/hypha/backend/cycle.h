@@ -6,12 +6,14 @@
 
 #include "hypha/backend/handles.h"
 #include "hypha/hypha_ffi.h"
+#include "hypha/raw.h"
 
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hypha::backend {
 
@@ -39,6 +41,20 @@ createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber);
 ::HyphaStatus cycleBindOutput(
     HyphaCycle* cycle, HyphaPublisher* endpoint, uint32_t maxMessagesPerStep, uint32_t* outIndex
 );
+
+/// @brief One input's state as the C ABI reports it, in the SDK's types. An input that has not
+///        captured yet has the default capture.
+hypha::InputState toInputState(const HyphaInputState& raw);
+
+/// @brief The state of a cycle as of its last finished step.
+struct CycleStateRead
+{
+    HyphaCycleHealth               health{};
+    std::vector<hypha::InputState> inputs;  ///< One per binding, in binding order.
+};
+
+/// @brief Read the state of @p cycle: the count of its inputs first, then the inputs.
+std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cycle);
 
 /// @brief The arguments of one input's supervision binding, as the C ABI takes them.
 struct InputSupervisionRequest

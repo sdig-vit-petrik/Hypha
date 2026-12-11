@@ -41,7 +41,7 @@ its own.
 
 ## Counters
 
-A C or C++ program reads a cycle's counters with `hypha_cycle_health` (`Cycle::health()`),
+A C or C++ program reads a cycle's counters with `hypha_cycle_state` (`Cycle::health()`),
 its input and log counters in its `~/state` record (`hypha_node_state`,
 `hypha::nodeState()`) and a subscriber's with `hypha_subscriber_state`. The Rust SDK
 reads a subscriber's with `RawSubscriber::state().read()`. The node's callback counts
@@ -61,6 +61,21 @@ per-subscriber budget of owning samples, or for a subscriber a `WaitSet` dispatc
 deliveries its callbacks keep (1); `loan_held` is the number of samples the subscriber
 holds; `loan_refused` counts receives, or keeps of a delivery, refused because the budget
 was full.
+
+`hypha_cycle_state(cycle, head, inputs, capacity)` writes the state of a cycle as of its last
+finished step: a `HyphaCycleState` head and one `HyphaInputState` per input. Any thread may
+call it, also during a run. The caller owns both and sets the `size` of the head and of each
+entry exactly as for a subscriber. The head holds `input_count` and the cycle's counters
+(`health`). `inputs[i]` is the input the caller bound with index `i`; it has no name, and
+`~/state` names the inputs. An entry has `has_capture` 1 after its cycle's first step, and its
+`capture` holds the `HYPHA_CYCLE_VERDICT_*` verdict, the `stagnant` and `late` flags, `ok`,
+the age and the held sample. `late` is set when no sample came within the silence limit, also for an
+input that never arrived and has passed its limit; it is 0 for an input with no limit.
+`loss`, `age_rejections` and `transport` are those of `hypha_subscriber_state`, with the loss
+by cause of the cycle input. `inputs` may be null only with a `capacity` of 0. When `capacity`
+is below `input_count`, the call returns `TooLarge`, sets `head->input_count` and writes
+nothing else: call again with room for that many. Any wrong `size` is `InvalidArgument`,
+and nothing is written.
 
 ## Service limits and wildcards
 
@@ -329,8 +344,7 @@ delivery lock so subscribers always receive frames in strict sequence order. For
 real-time scheduling on a single publishing thread, hand data across threads through an
 application queue (`docs/features.md`, "Hand-over to the publishing thread"). The node
 observation calls (`hypha_node_ok`, `hypha_node_shutdown`) are safe to use while another
-thread runs a `WaitSet`, and so are the cycle snapshots `hypha_cycle_health` and
-`hypha_cycle_binding`. `hypha_node_set_checks` may be called from any thread, as the
+thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_set_checks` may be called from any thread, as the
 application's checks are read under a lock held for the copy only. Call `hypha_node_state`
 on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
 
