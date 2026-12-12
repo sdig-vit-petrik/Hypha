@@ -54,14 +54,14 @@ fn send_loan(mut loan: Loan, sequence: u64) {
 }
 
 /// `SHM-K3`: a unit is placed whole or not at all. A refusal of its region, of its chunk or
-/// of the chunk's rename (after the region was renamed into place) leaves no file of the try,
+/// of the region's rename (after the chunk was renamed into place) leaves no file of the try,
 /// no temporary, and the subscriber waiting with the cause stored; the next due try admits.
 #[test]
 fn a_unit_refused_at_any_file_leaves_no_file_of_it() {
     let rows: [(&str, fn()); 3] = [
         ("the region", || inject_refusals(1, GrowthStatus::NoSpace)),
         ("the chunk", || inject_refusal_after(1, GrowthStatus::NoSpace)),
-        ("the chunk's rename", || refuse_place_after(1)),
+        ("the region's rename", || refuse_place_after(1)),
     ];
     for (label, refuse) in rows {
         let clock = clock();
@@ -81,6 +81,16 @@ fn a_unit_refused_at_any_file_leaves_no_file_of_it() {
         send(&publisher, 1, 2).expect("a send whose loan admits");
         assert_eq!(sequences(&subscriber), [2], "{label}: admitted at the next due try");
         assert_eq!(port_files(&publisher).len(), before.len() + 2, "{label}: its two files");
+        let placed = crate::chunk::PLACED.with_borrow_mut(std::mem::take);
+        let names: Vec<String> = placed
+            .iter()
+            .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+            .collect();
+        let last = &names[names.len() - 2..];
+        assert!(
+            last[0].contains(".s") && last[1].contains(".g"),
+            "{label}: chunk, then region: {names:?}"
+        );
     }
 }
 
@@ -433,4 +443,266 @@ fn the_first_refusal_of_each_kind_warns() {
     let class = format!("topic '{topic}': the publisher cannot grow its slot class");
     assert_eq!(logged_count(log::Level::Warn, &admission), 1);
     assert_eq!(logged_count(log::Level::Warn, &class), 1);
+}
+
+/// §6.5 Failure, memory limit: a join whose unit does not fit the memory limit of the
+/// publisher's control group waits, refused as `NoSpace` naming the limit, on the usual
+/// retries; the admitted subscriber keeps every frame. A unit that can never fit is not
+/// tried again until the subscriber table changes, and its warning says so.
+#[test]
+fn a_unit_past_the_memory_limit_waits_and_one_that_never_fits_waits_for_a_change() {
+    install();
+    let clock = clock();
+    let name = unique_name("units_memory");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let bounded = spec(&topic, 4).with_payload_capacity(PayloadCapacity::Bounded(1 << 20));
+    let publisher = transport.publish(&bounded).expect("a publisher");
+    let admitted = transport.subscribe(&spec(&topic, 1)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send admits it");
+    let mut read = super::chunks::sequences(&admitted);
+    // 64 MiB, 40 used: a queue of 30 slots of 1 MiB does not fit beside the margin of 8 MiB;
+    // one of 63 is larger than the whole limit less its margin.
+    crate::chunk::fake_cgroup(Some(crate::chunk::tests::fake_limit("units", 64 << 20, 40 << 20)));
+    let refusals = || crate::chunk::ROOM_REFUSALS.load(Ordering::Relaxed);
+    let late = transport.subscribe(&spec(&topic, 28)).expect("a subscriber that does not fit");
+    let before = refusals();
+    send(&publisher, 1, 2).expect("a send");
+    read.extend(super::chunks::sequences(&admitted));
+    assert_eq!((late.waiting_publishers(), refusals() - before), (1, 1), "refused once");
+    let shared = publisher.shared();
+    assert_eq!(shared.control.status(shared.entry), Some(GrowthStatus::NoSpace));
+    assert_eq!(logged_count(log::Level::Warn, "does not fit the memory limit of 67108864"), 1);
+    drop(late);
+    let huge = transport.subscribe(&spec(&topic, 256)).expect("a subscriber that never fits");
+    send(&publisher, 1, 3).expect("a send");
+    let after = refusals();
+    read.extend(super::chunks::sequences(&admitted));
+    for sequence in 4..=40 {
+        advance(&clock, 10 * SECOND);
+        send(&publisher, 1, sequence).expect("a send");
+        read.extend(super::chunks::sequences(&admitted));
+    }
+    assert_eq!(refusals(), after, "no try of a unit that can never fit");
+    assert_eq!(logged_count(log::Level::Warn, "again when a subscriber joins or leaves"), 1);
+    let other = transport.subscribe(&spec(&topic, 1)).expect("a change of the table");
+    send(&publisher, 1, 41).expect("a send");
+    assert_eq!(refusals(), after + 1, "tried again at the change");
+    crate::chunk::fake_cgroup(None);
+    read.extend(super::chunks::sequences(&admitted));
+    assert_eq!(read, (1..=41).collect::<Vec<_>>(), "the admitted subscriber missed nothing");
+    drop((huge, other));
+}
+
+/// §6.5 Release, the cache: a port keeps at most one unowned unit chunk beyond those a waiting
+/// subscriber can adopt; the others go at the next tick, not 10 s later (review 5 measured
+/// 18 times the live bytes under churn).
+#[test]
+fn the_cache_keeps_one_unit_beyond_those_a_waiting_slot_can_adopt() {
+    let clock = clock();
+    let name = unique_name("units_cache");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let readers: Vec<Subscriber> = (2..=5)
+        .map(|depth| transport.subscribe(&spec(&topic, depth)).expect("a subscriber"))
+        .collect();
+    send(&publisher, 1, 1).expect("a send admits them");
+    drop(readers);
+    let unowned = |publisher: &Publisher| {
+        let chunks = publisher.chunks();
+        let mut slots: Vec<usize> =
+            chunks.iter().filter(|c| c.owners == 0 && !c.base_chunk).map(|c| c.slots).collect();
+        slots.sort_unstable();
+        slots
+    };
+    // A subscriber of depth 3 waits, its tries refused: the chunk of 5 slots is kept for it.
+    inject_refusals(u32::MAX, GrowthStatus::Backend);
+    let waiting = transport.subscribe(&spec(&topic, 3)).expect("a waiting subscriber");
+    publisher.housekeep();
+    assert_eq!(unowned(&publisher), [5, 7], "its chunk and the one unowned last");
+    inject_refusals(0, GrowthStatus::Backend);
+    drop(waiting);
+    publisher.housekeep();
+    assert_eq!(unowned(&publisher).len(), 1, "one unit beyond the waiting ones");
+}
+
+/// Place a subscriber entry of a node that is dead (its node file holds no lock) in the stream
+/// of `publisher`, as a reader killed after it joined leaves it.
+fn dead_reader(publisher: &Publisher, node: u64) {
+    let directory = publisher.shared().session.directory().to_path_buf();
+    let nodes = directory.join("nodes");
+    super::write_private(&nodes.join(format!("{node}.node")), b"dead\n4242\nexe\n");
+    let registry = crate::registry::Registry::lock(&directory, crate::registry::Access::Write)
+        .expect("the registry");
+    publisher
+        .shared()
+        .control
+        .place_subscriber(&registry, node, node, 4, "/dead")
+        .expect("an entry");
+}
+
+/// `SHM-K7` and Release on the loan path: a publisher whose node runs no `WaitSet` (a publish
+/// and sleep loop) probes a dead reader and releases its unit at its loans, at most once a
+/// second of steady time, and never waits for the registry: while another holder has it, the
+/// probe is skipped and due again at the next loan.
+#[test]
+fn a_publisher_with_no_waitset_reclaims_a_dead_reader_at_its_loans_without_waiting() {
+    let clock = clock();
+    let name = unique_name("units_loans");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    dead_reader(&publisher, 1 << 40);
+    send(&publisher, 1, 1).expect("a send admits it");
+    assert_eq!(publisher.admitted(), 0b1, "the dead reader was admitted");
+    let directory = publisher.shared().session.directory().to_path_buf();
+    let held = crate::registry::Registry::lock(&directory, crate::registry::Access::Write)
+        .expect("another holder");
+    advance(&clock, 5 * SECOND);
+    let waits = crate::registry::count::waits();
+    send(&publisher, 1, 2).expect("a send while the registry is held");
+    assert_eq!(crate::registry::count::waits(), waits, "the loan did not wait for it");
+    assert_eq!(publisher.admitted(), 0b1, "the probe was skipped");
+    drop(held);
+    advance(&clock, SECOND);
+    send(&publisher, 1, 3).expect("a send");
+    assert_eq!(publisher.admitted(), 0, "the next loan's probe reclaimed it");
+    assert!(publisher.regions().is_empty(), "and released its region");
+    for sequence in 4..=13 {
+        advance(&clock, SECOND);
+        send(&publisher, 1, sequence).expect("a send");
+    }
+    assert_eq!(publisher.chunks().len(), 1, "a loan released its chunk 10 s later");
+}
+
+/// A queue held below its depth by the 64 MiB a queue holds is warned of once per depth and
+/// slot class of the port, not at each admission of a churn, and the line names the slots.
+#[test]
+fn a_held_queue_is_warned_of_once_per_depth() {
+    install();
+    let name = unique_name("units_held_queue");
+    let transport = crate::Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let bounded = spec(&topic, 4).with_payload_capacity(PayloadCapacity::Bounded(1 << 20));
+    let publisher = transport.publish(&bounded).expect("a publisher");
+    for sequence in 1..=3 {
+        let reader = transport.subscribe(&spec(&topic, 100)).expect("a deep queue");
+        send(&publisher, 1, sequence).expect("a send admits it");
+        drop(reader);
+    }
+    let line =
+        format!("topic '{topic}': a queue of 100 samples is held to 63 in slots of 1048632 bytes");
+    assert_eq!(logged_count(log::Level::Warn, &line), 1);
+}
+
+/// `STATUS` names the cause of a refusal while any waiting slot's last try was refused: an
+/// admission of one slot leaves it set while another is refused, and the last clears it.
+#[test]
+fn status_is_cleared_only_once_no_slot_is_refused() {
+    let clock = clock();
+    let name = unique_name("units_status");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let bounded = spec(&topic, 4).with_payload_capacity(PayloadCapacity::Bounded(1 << 20));
+    let publisher = transport.publish(&bounded).expect("a publisher");
+    let status = || publisher.shared().control.status(publisher.shared().entry);
+    let _small = transport.subscribe(&spec(&topic, 2)).expect("a small queue");
+    let _large = transport.subscribe(&spec(&topic, 20)).expect("a large queue");
+    crate::chunk::refuse_above(1);
+    send(&publisher, 1, 1).expect("a send; both refused");
+    assert_eq!(status(), Some(GrowthStatus::NoSpace));
+    crate::chunk::refuse_above(10 << 20);
+    advance(&clock, SECOND);
+    send(&publisher, 1, 2).expect("a send admits the small one");
+    assert_eq!(publisher.waiting_slots(), [1]);
+    assert_eq!(status(), Some(GrowthStatus::NoSpace), "the large one is still refused");
+    crate::chunk::refuse_above(usize::MAX);
+    advance(&clock, 2 * SECOND);
+    send(&publisher, 1, 3).expect("a send admits the large one");
+    assert_eq!((publisher.waiting_slots(), status()), (Vec::new(), None));
+}
+
+/// `SHM-K4`: a receive whose chunk hint stood still does no file work; one whose hint moved
+/// looks at the files once.
+#[test]
+fn a_receive_looks_at_the_files_only_when_the_hint_moved() {
+    let name = unique_name("units_hint");
+    let transport = crate::Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send");
+    assert_eq!(super::chunks::sequences(&subscriber), [1]);
+    let work = || crate::subscriber::HINT_WORK.with(std::cell::Cell::get);
+    let before = work();
+    for _ in 0..50 {
+        assert!(subscriber.try_receive().expect("a receive").is_none());
+    }
+    assert_eq!(work(), before, "no file work while the hint stands");
+    publisher.shared().control.bump_chunks();
+    assert!(subscriber.try_receive().expect("a receive").is_none());
+    assert_eq!(work(), before + 1, "once when it moved");
+}
+
+/// A subscriber does not warn that a publisher that is not alive has not admitted it: here one
+/// whose node file is gone, which no probe reclaims (it may be a live node's) and which never
+/// admits it.
+#[test]
+fn no_waiting_warning_names_a_publisher_that_is_not_alive() {
+    install();
+    let clock = clock();
+    let name = unique_name("units_dead_wait");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    let node = 1_u64 << 41;
+    subscriber.with_entry(|table, _| {
+        let directory = crate::domain::directory().expect("the domain");
+        let registry = crate::registry::Registry::lock(directory, crate::registry::Access::Write)
+            .expect("the registry");
+        table.place_publisher(&registry, node, node).expect("a dead publisher's entry");
+    });
+    for _ in 0..3 {
+        assert!(subscriber.try_receive().expect("a receive").is_none());
+        advance(&clock, 2 * SECOND);
+    }
+    assert_eq!(logged_count(log::Level::Warn, &format!("topic '{topic}': the publisher of")), 0);
+}
+
+/// `SHM-K5`: the chunks of another build that a subscriber met are remembered, more than one:
+/// each is named once, however often its entries come back.
+#[test]
+fn each_chunk_of_another_build_is_named_once() {
+    install();
+    let name = unique_name("units_foreign_two");
+    let transport = crate::Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send admits it");
+    assert_eq!(super::chunks::sequences(&subscriber), [1]);
+    let shared = publisher.shared();
+    let paths: Vec<_> = [900, 901]
+        .map(|serial| {
+            crate::chunk::slot_chunk_path(shared.control.directory(), shared.port_id, serial)
+        })
+        .into();
+    for path in &paths {
+        super::write_private(path, &[0_u8; 128]);
+    }
+    for _ in 0..2 {
+        publisher
+            .with_ring(0, |ring| {
+                for serial in [900, 901] {
+                    ring.push(8, crate::layout::entry(serial, 0), |_| {});
+                }
+            })
+            .expect("its ring");
+        assert!(subscriber.try_receive().expect("a receive").is_none());
+    }
+    for path in &paths {
+        let named = format!("{}: has no slot chunk magic", path.display());
+        assert_eq!(logged_count(log::Level::Error, &named), 1, "{named}");
+    }
 }

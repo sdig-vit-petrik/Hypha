@@ -71,9 +71,10 @@ fn the_service_counts_exclude_the_own_node_and_freed_publishers() {
     for node in [own.id(), other.id(), third.id(), third.id()] {
         control.add_subscriber(&registry, node, 20, 1, "/odom").expect("subscriber");
     }
-    // Every active publisher admitted subscriber slots 1 and 2; only one admitted slot 3.
+    // Every active publisher admitted subscriber slots 1 and 2; only one admitted slots 0
+    // (this node's own subscriber) and 3.
     control.set_admitted(0, 0b1111);
-    control.set_admitted(1, 0b0111);
+    control.set_admitted(1, 0b0110);
     control.set_admitted(2, 0);
     drop(registry);
     let services = list_service_ports_in(&directory, Some(own.id())).expect("list");
@@ -89,6 +90,7 @@ fn the_service_counts_exclude_the_own_node_and_freed_publishers() {
     assert_eq!(service.waiting_subscribers, 1, "slot 3 waits; a freed entry admits none");
     let all = list_service_ports_in(&directory, None).expect("list");
     assert_eq!((all[0].publishers, all[0].subscribers), (2, 4));
+    assert_eq!(all[0].waiting_subscribers, 2, "this node's own waiting subscriber counts too");
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
@@ -495,6 +497,22 @@ fn a_stray_file_in_streams_does_not_block_reclaim() {
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
     reclaim_dead_nodes(&registry, "camera").expect("reclaim skips non-directory entries");
     assert!(!node_path(&directory, 90).exists());
+    drop(registry);
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A node whose file is gone (removed by hand, or by a cleaner of `/tmp`) may be alive: an
+/// added entry reclaims the entries of a dead node, never of a gone one.
+#[test]
+fn an_added_entry_leaves_the_ports_of_a_node_whose_file_is_gone() {
+    let directory = domain_directory("gone");
+    let registry = Registry::lock(&directory, Access::Write).expect("lock");
+    let alive = NodeFile::register(&registry, "camera").expect("node");
+    let control = open(&registry, &stream());
+    control.place_subscriber(&registry, 91, 21, 1, "/odom").expect("a gone node's entry");
+    control.add_subscriber(&registry, alive.id(), 22, 1, "/odom").expect("subscriber");
+    let ports: Vec<u64> = control.subscribers().map(|entry| entry.port).collect();
+    assert_eq!(ports, [21, 22], "the gone node's entry stays");
     drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");
 }

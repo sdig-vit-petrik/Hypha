@@ -76,11 +76,13 @@ pub(crate) struct Refused {
     pub(crate) status: GrowthStatus,
     pub(crate) error: PortError,
     pub(crate) reason: String,
+    /// True when the file can never fit: it is larger than the volume or the memory limit.
+    pub(crate) never: bool,
 }
 
 impl Refused {
     /// The refusal of a file operation `what` that failed with `cause`.
-    fn of(what: &str, cause: &std::io::Error) -> Self {
+    pub(crate) fn of(what: &str, cause: &std::io::Error) -> Self {
         use std::io::ErrorKind::{OutOfMemory, QuotaExceeded, StorageFull, WouldBlock};
         let status = match cause.kind() {
             StorageFull | QuotaExceeded => GrowthStatus::NoSpace,
@@ -97,8 +99,78 @@ impl Refused {
             GrowthStatus::Backend => PortError::Backend(crate::registry::BACKEND_REGISTRY),
             _ => PortError::ResourceLimit,
         };
-        Self { status, error, reason }
+        Self { status, error, reason, never: false }
     }
+}
+
+/// The memory a reservation leaves free under a memory limit of `limit` bytes: an eighth of
+/// it, at most 16 MiB, for the process's own pages.
+pub(crate) const fn memory_margin(limit: u64) -> u64 {
+    let eighth = limit / 8;
+    if eighth < 16 << 20 { eighth } else { 16 << 20 }
+}
+
+/// Refuse a reservation of `len` bytes in `stream` that its volume or the memory limit of
+/// this process cannot hold: a tmpfs page counts against the memory control group of the
+/// process that reserves it, and the kernel answers a reservation past that limit with the
+/// OOM killer, not an error. `limit` is that limit, if any. A file larger than the whole
+/// volume, or than the limit less its margin, can never fit.
+fn check_room(
+    stream: &Path,
+    len: usize,
+    limit: Option<hypha_sys::MemoryLimit>,
+) -> Result<(), Refused> {
+    let bytes = u64::try_from(len).unwrap_or(u64::MAX);
+    let volume = hypha_sys::filesystem_space(stream).map_or(u64::MAX, |space| space.total);
+    if bytes > volume {
+        let reason = format!(
+            "a file of {bytes} bytes can never fit {}, whose volume holds {volume} bytes in all",
+            stream.display()
+        );
+        return Err(Refused { never: true, ..Refused::with(GrowthStatus::NoSpace, reason) });
+    }
+    let Some(limit) = limit else { return Ok(()) };
+    let margin = memory_margin(limit.limit);
+    let never = bytes.saturating_add(margin) > limit.limit;
+    if !never && bytes.saturating_add(margin) <= limit.headroom {
+        return Ok(());
+    }
+    let reason = format!(
+        "a file of {bytes} bytes {} the memory limit of {} bytes of control group {} ({} bytes \
+         free, {margin} kept free): a page of {} counts against it, and the kernel would kill \
+         the process past it",
+        if never { "can never fit" } else { "does not fit" },
+        limit.limit,
+        limit.group.display(),
+        limit.headroom,
+        crate::domain::SHARED_MEMORY_ROOT
+    );
+    Err(Refused { never, ..Refused::with(GrowthStatus::NoSpace, reason) })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The `/proc/self/cgroup` text and the control group root this thread's reservations
+    /// read in place of the process's own ([`fake_cgroup`]).
+    static CGROUP: std::cell::RefCell<Option<(String, PathBuf)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Read the memory limit of this thread's reservations from `groups` and the tree at
+/// `root`, a fake control group; `None` reads the process's own again.
+#[cfg(test)]
+pub(crate) fn fake_cgroup(fake: Option<(String, PathBuf)>) {
+    CGROUP.set(fake);
+}
+
+/// The memory limit a reservation of this thread is charged to.
+fn memory_limit() -> Option<hypha_sys::MemoryLimit> {
+    #[cfg(test)]
+    if let Some(limit) = CGROUP.with_borrow(|fake| {
+        fake.as_ref().map(|(groups, root)| hypha_sys::memory_limit_in(groups, root))
+    }) {
+        return limit;
+    }
+    hypha_sys::memory_limit()
 }
 
 impl From<Refused> for PortError {
@@ -182,6 +254,16 @@ fn refuse_place() -> Option<Refused> {
     (skip == 0).then(|| Refused::with(GrowthStatus::Backend, "an injected rename refusal".into()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The files this thread placed, in order.
+    pub(crate) static PLACED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Reservations refused for the volume or the memory limit, a test's count.
+#[cfg(test)]
+pub(crate) static ROOM_REFUSALS: AtomicU64 = AtomicU64::new(0);
+
 /// Port files made by this process, a test's count of file creations.
 #[cfg(test)]
 pub(crate) static CREATED: AtomicU64 = AtomicU64::new(0);
@@ -227,6 +309,13 @@ fn prepare<T>(
     if let Some(refused) = refuse_injected(len) {
         return Err(refused);
     }
+    #[cfg(test)]
+    if let Err(refused) = check_room(stream, len, memory_limit()) {
+        ROOM_REFUSALS.fetch_add(1, Ordering::Relaxed);
+        return Err(refused);
+    }
+    #[cfg(not(test))]
+    check_room(stream, len, memory_limit())?;
     let path = stream.join(format!("t{port}-{}.new", NEXT.fetch_add(1, Ordering::Relaxed)));
     let file = match create_private(&path) {
         Ok(file) => file,
@@ -301,6 +390,8 @@ impl Placement {
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(cause) => return Err(Refused::of("cannot place a port file", &cause)),
         }
+        #[cfg(test)]
+        PLACED.with_borrow_mut(|placed| placed.push(target.clone()));
         self.placed.push(target);
         Ok(Some(mapped))
     }
@@ -466,23 +557,20 @@ pub(crate) struct ViewError {
 }
 
 impl ViewError {
-    /// A file `path` that cannot be opened or read now (no descriptor left, a transient
-    /// failure): a backend error.
-    fn quiet(path: &Path, cause: &std::io::Error) -> Self {
-        let text = format!("{}: {cause}", path.display());
-        Self { error: PortError::Backend(crate::registry::BACKEND_REGISTRY), text }
-    }
-
-    /// A mapping of `path` the system refused: a resource limit when the system is out of
-    /// memory or address space, or refuses to lock more (`HYPHA_MLOCK=1` locks each mapping
+    /// A file `path` that cannot be opened, read or mapped now: a resource limit when the
+    /// process or the system has no descriptor (`EMFILE`, `ENFILE`), memory or address space
+    /// left (`ENOMEM`), or refuses to lock more (`EAGAIN`: `HYPHA_MLOCK=1` locks each mapping
     /// against `RLIMIT_MEMLOCK` when it is made), else a backend error.
-    fn mapping(path: &Path, cause: &std::io::Error) -> Self {
+    pub(crate) fn quiet(path: &Path, cause: &std::io::Error) -> Self {
         use std::io::ErrorKind::{OutOfMemory, WouldBlock};
-        if matches!(cause.kind(), OutOfMemory | WouldBlock) {
-            Self { error: PortError::ResourceLimit, text: format!("{}: {cause}", path.display()) }
+        let limited = matches!(cause.kind(), OutOfMemory | WouldBlock)
+            || cause.raw_os_error().is_some_and(is_emfile);
+        let error = if limited {
+            PortError::ResourceLimit
         } else {
-            Self::quiet(path, cause)
-        }
+            PortError::Backend(crate::registry::BACKEND_REGISTRY)
+        };
+        Self { error, text: format!("{}: {cause}", path.display()) }
     }
 
     /// A file `path` a faulty peer or another build wrote, logged by [`corrupted`].
@@ -561,7 +649,7 @@ impl ChunkView {
             return Err(ViewError::corrupt(&path, "is shorter than its slots"));
         }
         let map =
-            ReadMapping::map(&file, 0, len).map_err(|cause| ViewError::mapping(&path, &cause))?;
+            ReadMapping::map(&file, 0, len).map_err(|cause| ViewError::quiet(&path, &cause))?;
         Ok(Some(Self { shape, map }))
     }
 
@@ -634,7 +722,7 @@ impl RegionView {
             return Err(ViewError::corrupt(&path, "is shorter than a region"));
         }
         let map =
-            AtomicMapping::map(&file, 0, len).map_err(|cause| ViewError::mapping(&path, &cause))?;
+            AtomicMapping::map(&file, 0, len).map_err(|cause| ViewError::quiet(&path, &cause))?;
         Ok(Some(Self { map }))
     }
 
@@ -668,122 +756,4 @@ pub(crate) fn remove_port_files(stream: &Path, port: u64) -> Result<(), String> 
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::{Path, PathBuf};
-
-    use hypha_core::port::PortError;
-
-    use super::{ChunkShape, Placement, RegionFile, SlotChunk, port_of_name, slot_chunk_path};
-    use crate::layout::{GrowthStatus, slot_size};
-    use crate::test_log::{install, logged};
-
-    fn stream_directory(label: &str) -> PathBuf {
-        let directory = Path::new(crate::domain::SHARED_MEMORY_ROOT)
-            .join(format!("hypha_shm_chunk_{label}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("create");
-        directory
-    }
-
-    fn shape(slots: usize, slot_size: usize) -> ChunkShape {
-        ChunkShape { serial: 4, base: 8, slots, slot_size, max_payload: 8 }
-    }
-
-    /// A chunk is made whole under a temporary name and renamed to `p<port>.s<serial>`; its
-    /// slots start after the 64-byte header, and no temporary stays.
-    #[test]
-    fn a_chunk_is_placed_whole_and_its_slots_follow_the_header() {
-        let directory = stream_directory("placed");
-        let made = SlotChunk::make(&directory, 7, shape(3, slot_size(8))).expect("make");
-        let chunk = made.expect("a stream");
-        let path = slot_chunk_path(&directory, 7, 4);
-        assert_eq!(std::fs::metadata(&path).expect("placed").len(), 64 + 3 * 64);
-        let names: Vec<String> = std::fs::read_dir(&directory)
-            .expect("list")
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, ["p7.s4"], "the chunk alone, no temporary");
-        let mut slot = chunk.pool.slot_mut(0).expect("slot 0");
-        slot.as_mut_bytes().fill(0xAB);
-        drop(slot);
-        let view = super::ChunkView::open(&directory, 7, 4).expect("open").expect("present");
-        assert_eq!(view.slot_bytes(8).map(|bytes| bytes[0]), Some(0xAB), "global index 8");
-        assert!(view.slot_bytes(7).is_none() && view.slot_bytes(11).is_none());
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    /// A chunk whose size the file system cannot hold at all is refused as a resource limit
-    /// (`NoSpace`), with the stream in the reason, and no file stays.
-    #[test]
-    fn a_chunk_of_an_impossible_size_is_refused_and_leaves_no_file() {
-        install();
-        let directory = stream_directory("impossible");
-        let refused =
-            SlotChunk::make(&directory, 5, shape(usize::MAX / 128, 64)).expect_err("too big");
-        assert_eq!(
-            (refused.error, refused.status),
-            (PortError::ResourceLimit, GrowthStatus::NoSpace)
-        );
-        assert!(refused.reason.contains(&directory.display().to_string()), "{}", refused.reason);
-        assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0);
-        let _logged: PortError = refused.into();
-        assert!(logged(log::Level::Error, "cannot size a port file"));
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    /// A stream removed under a chunk gives `None`: its files went with it.
-    #[test]
-    fn a_chunk_of_a_removed_stream_is_none() {
-        let directory = stream_directory("removed");
-        std::fs::remove_dir_all(&directory).expect("remove");
-        assert!(SlotChunk::make(&directory, 1, shape(1, 64)).expect("no refusal").is_none());
-    }
-
-    /// The names a reclaim reads: the port of a slot chunk, a region and a temporary.
-    #[test]
-    fn each_file_of_a_port_names_its_port() {
-        assert_eq!(port_of_name("p12.s3"), Some(12));
-        assert_eq!(port_of_name("p12.g63-9"), Some(12));
-        assert_eq!(port_of_name("t12-7.new"), Some(12));
-        for other in ["p12", "p12.x3", "p12.g3", "p12.gx-1", "p12.s", "t12.new", "t12-x.new", "ctl"]
-        {
-            assert_eq!(port_of_name(other), None, "{other}");
-        }
-    }
-
-    /// A placement that is refused a rename unlinks every file it placed and every temporary:
-    /// a reader unit is placed whole or not at all.
-    #[test]
-    fn a_refused_rename_leaves_no_file_of_the_unit() {
-        let directory = stream_directory("unit");
-        let region = RegionFile::prepare(&directory, 3, 0, 1).expect("region").expect("stream");
-        let chunk =
-            SlotChunk::prepare(&directory, 3, shape(2, 64)).expect("chunk").expect("stream");
-        super::refuse_place_after(1);
-        let mut placement = Placement::default();
-        assert!(placement.place(region).expect("the region is placed").is_some());
-        assert!(placement.place(chunk).is_err(), "the chunk's rename is refused");
-        drop(placement);
-        assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0, "no file stays");
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    /// A slot chunk whose header says it has no slot is another build's or a faulty peer's.
-    #[test]
-    fn a_chunk_of_no_slot_is_refused_as_corrupt() {
-        use std::os::unix::fs::FileExt as _;
-        install();
-        let directory = stream_directory("empty");
-        let chunk = SlotChunk::make(&directory, 7, shape(3, 64)).expect("make").expect("stream");
-        let path = slot_chunk_path(&directory, 7, 4);
-        let file = std::fs::OpenOptions::new().write(true).open(&path).expect("open");
-        let at = u64::try_from(8 * crate::layout::chunk::SLOTS).expect("an offset");
-        file.write_all_at(&0_u64.to_le_bytes(), at).expect("write");
-        let refused = super::ChunkView::open(&directory, 7, 4).expect_err("no slot");
-        assert_eq!(refused.error, PortError::Backend(crate::control::BACKEND_CORRUPTED));
-        assert!(refused.text.contains("has another layout"), "{}", refused.text);
-        drop(chunk);
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-}
+pub(crate) mod tests;

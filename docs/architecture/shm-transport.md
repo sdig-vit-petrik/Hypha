@@ -131,7 +131,10 @@ marks, `ctl.new`, and files whose port no entry names (a publisher killed betwee
 its first file, or between freeing its entry and its files). Adding a port to a stream under the
 registry write lock also probes each entry's node and frees entries and files of dead nodes;
 their node files stay until `hypha clean`. A publisher's housekeeping does the same for the
-subscribers it admitted (`SHM-K7`). A reclaimed subscriber entry gets a new generation when reused.
+subscribers it admitted, and a subscriber's for the publishers it reads (`SHM-K7`). A node is dead
+only when its node file exists and its lock can be taken: a node file that is gone gives no pid to
+check, so that node's entries stay until `hypha clean`. A reclaimed subscriber entry gets a new
+generation when reused.
 
 ## 6. Data plane
 
@@ -176,13 +179,17 @@ on 4 KiB pages, one page on 16 and 64 KiB pages), `ceil_P` a round-up to `P`:
 | `/dev/shm` of a port | slot chunks + `R·G` |
 
 These hold in steady state. A unit whose subscriber left counts until it is released (§6.5): 10 s,
-or at once when a growth needs room. A growable publisher's class growth holds the old class and
+or at once when a growth needs room; the cache keeps at most one such chunk beyond those a waiting
+subscriber can adopt, so a sizing adds one queue of the largest subscriber per port. Every file
+must also fit the memory limit of the publisher's control group (§6.5 Failure). A growable publisher's class growth holds the old class and
 the new one until the old drains: `hypha topic pool` prints both figures for a growable port. A
 subscriber maps the chunks its entries name, so it maps every subscriber's queue at most: a heavy
 topic can exceed a 32-bit address space in a subscriber that wants one sample. A port is at most
 `1 + 2R` files and mappings in its publisher, `R ≤ 64`, plus the old class during a growth; a host
 with many topics and endpoints can reach `vm.max_map_count` (65530 by default). Nothing is
-allocated on the heap on a loan, a send or a receive of an open port (`SHM-D3`).
+allocated on the heap on a loan, a send or a receive of an open port (`SHM-D3`), except by the
+housekeeping a loan or a receive runs (§6.5): at most once a second of steady time, and only when a
+file waits for its release or a probe is due.
 
 ### 6.2 Slot ownership
 
@@ -257,7 +264,7 @@ state exists: a waiting subscriber owns nothing.
 | Slot `Waiting{g, depth, retry}` | its own try time and backoff | `sync`: entry gone or regenerated (`→ Free` / `→ Waiting{g'}`); `admit`: unit installed (`→ Admitted`); a refusal backs off its `retry` | port; files made under the growth mutex with no port lock |
 | Slot `Admitted{g, depth, queue, unit}` | its unit, its ring of generation `g` | `sync`: entry gone, regenerated or node dead (`→ Free` / `→ Waiting{g'}`; its unit `→ Unowned`); a class growth swaps its unit's chunk | port |
 | Unit `Owned(j, g)` | region `g<j>-<g>`, a chunk of the class | installed by `admit`, or by a class growth | port |
-| Unit `Unowned(since)` | its chunk; its region is released at once | `sync` at a leave; `admit` hands its chunk to a new subscriber of the same size (`→ Owned`) | port |
+| Unit `Unowned(since)` | its chunk; its region is released at the next housekeeping (tick, graph event, or a loan's) | `sync` at a leave; `admit` hands its chunk to a new subscriber of the same size (`→ Owned`) | port |
 | Unit released | — | `release` at the tick or the graph event, or a growth that needs room | port, then the file unlinked with no lock |
 | Class `Current(s)` / old class | the slot class of loans / chunks that drain | `grow_class` | growth mutex, then port |
 
@@ -297,17 +304,23 @@ of their own.
   every waiting slot's next try due 1 s after its last. A waiting slot that leaves owns nothing and
   leaves nothing.
 - `SHM-K7` dead: the housekeeping probes the node lock of each admitted subscriber's node every 5 s
-  of steady time. For a dead one it takes the registry write lock and frees the dead node's entries,
-  as a reclaim does (§5.3); `sync` then sees the leave (`SHM-K6`). The loan path never takes the
-  registry lock.
+  of steady time, and a subscriber's housekeeping (its receive and the tick) the node of each
+  publisher it reads. For a dead one it tries the registry write lock without waiting and, when it
+  gets it, frees the dead node's entries and files, temporaries included, as a reclaim does
+  (§5.3); `sync` then sees the leave (`SHM-K6`), and a subscriber lets go of a dead publisher's
+  mappings once it has read its ring out. While another holder has the lock the probe is due again
+  at the next housekeeping. The probe holds neither the growth mutex nor the port lock.
 
 #### When each runs
 
 | Event | sync | admit (`SHM-K3`) | release | class growth |
 |---|---|---|---|---|
-| A loan | yes | the slots whose try is due; waits for another thread's growth | only what an admission's refusal needs | when the loan exceeds the class |
+| A loan | yes | the slots whose try is due; waits for another thread's growth | what an admission's refusal needs; and at most once a second of steady time, when a file waits for it or a probe is due, the `SHM-K7` probe and the release rule, skipped while another thread grows | when the loan exceeds the class |
 | A send | yes | no | no | no |
 | Graph event, housekeeping tick (each second while the node's `WaitSet` runs; `Transport::replay_latched`) | yes, after the `SHM-K7` probe | as a loan | yes, after the admission | no |
+
+A publisher whose node runs no `WaitSet` (a publish and sleep loop) therefore releases and probes at
+its loans; it never waits for the registry there.
 
 A send never makes, adopts or releases a file. A join therefore gets its first try at the joiner's
 graph event in the publisher's node, or at the publisher's next loan, whichever comes first; the
@@ -326,12 +339,14 @@ growth warning says that loans above the slot size fail until it grows.
 
 #### Release
 
-One rule, applied at the housekeeping tick and the graph event: a slot chunk that is `Unowned`, or of
-an old class, and free (`SHM-K2`) is released 10 s of steady time after it lost its owner (an old
+One rule, applied at each housekeeping (§When each runs): a slot chunk that is `Unowned`, or of an
+old class, and free (`SHM-K2`) is released 10 s of steady time after it lost its owner (an old
 class's at once), and at once when an admission or a class growth was refused for any cause but a
 backend error: space, memory, descriptors, an index range or the chunk table (the retention is a
-cache that yields under pressure: the refused growth is tried again right after, once). A region is released at the first tick or graph event after its subscriber left (`SHM-K6` has
-zeroed its hold bits). A
+cache that yields under pressure: the refused growth is tried again right after, once). The cache is
+capped: the port keeps the unowned chunks of the current class that a waiting slot can adopt, one
+each, and beyond those the one unowned last; the others go at the next housekeeping. A region is
+released at the first housekeeping after its subscriber left (`SHM-K6` reset its ring). A
 `since` that the steady source could not give is stamped at the next tick that reads one. A
 release drops the record, unlinks the file, unmaps it and bumps `CHUNKS` (`SHM-K4`). A subscriber
 that never drops its samples pins 2 slots: it alone stops, with `BorrowLimit`.
@@ -339,9 +354,10 @@ that never drops its samples pins 2 slots: it alone stops, with `BorrowLimit`.
 #### Class growth
 
 A growable publisher's loan above its slot size makes a new class of the next power of two that
-fits: a base chunk and, through the admission path, a unit chunk for each admitted subscriber at the
-new size. Regions and rings stay. All are reserved, then renamed; a refusal of any unlinks all, fails
-that loan with `ResourceLimit` and backs off the class retry. Once all exist, under the port lock,
+fits: a base chunk and a unit chunk for each admitted subscriber at the new size, planned under the
+port lock and made with none, all or none, as a unit is (`SHM-K3`). Regions and rings stay. All are
+reserved, then renamed; a refusal of any unlinks all, fails that loan with `ResourceLimit` and backs
+off the class retry. The chunk of a subscriber that left while they were made is installed unowned. Once all exist, under the port lock,
 each admitted subscriber's unit takes its new chunk and its queue becomes the new one: the next
 push evicts what its ring holds past it, counted. The old chunks only drain. No admission runs while
 a class growth makes its files. A bounded publisher sizes its base chunk and units from its payload
@@ -351,7 +367,16 @@ bound and never grows; removing class growth leaves the rest of this section as 
 
 A growth is refused for a refused `posix_fallocate` (full `/dev/shm`), `EMFILE`, `ENOMEM` (a 32-bit
 address space or `RLIMIT_AS`), `EAGAIN` (`RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`), no free index range
-or a full chunk table (128). Existing units keep serving every admitted subscriber; nothing mapped is
+or a full chunk table (128). It is also refused, as `NoSpace`, before any file is made, for a file
+that does not fit the memory limit of the publisher's control group: a tmpfs page counts against
+that group, and past its limit the kernel kills the process rather than refuse the reservation.
+Before each reservation (base chunk, unit, class growth) the publisher reads its group in
+`/proc/self/cgroup` and every ancestor with a limit (v1 `memory.limit_in_bytes` less
+`memory.usage_in_bytes`, v2 `memory.max` less `memory.current`), and refuses a file that does not
+fit the tightest headroom with a margin of an eighth of that limit, at most 16 MiB. No limit, or no
+readable group (macOS), means no check. A file larger than the whole volume or than a limit less its
+margin can never fit: its warning says so, and the slot (or the class) is tried again only when the
+subscriber table changes. Existing units keep serving every admitted subscriber; nothing mapped is
 touched. A subscriber that has waited for a live publisher for 2 s warns once, naming the topic, the
 publisher's node and the `STATUS` cause; one info line once admitted. A subscriber that cannot open
 or map a chunk or its region names the error text (`errno`) and the publisher's node once, and one

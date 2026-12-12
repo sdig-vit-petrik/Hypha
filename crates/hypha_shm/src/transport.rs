@@ -63,11 +63,18 @@ pub(crate) struct Session {
     pace: Pace,
     /// The native waits of the session's `WaitSet`s that were entered.
     native_waits: AtomicU64,
+    /// The streams the session's subscribers read, for the housekeeping tick.
+    readers: std::sync::Mutex<Vec<std::sync::Weak<crate::subscriber::StreamReader>>>,
 }
 
 impl Session {
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
+    }
+
+    /// Tend `reader` at the session's housekeeping tick while it lives.
+    pub(crate) fn watch_reader(&self, reader: &Arc<crate::subscriber::StreamReader>) {
+        locked(&self.readers).push(Arc::downgrade(reader));
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -172,6 +179,7 @@ impl Transport {
             steady,
             pace,
             native_waits: AtomicU64::new(0),
+            readers: std::sync::Mutex::new(Vec::new()),
         };
         Ok(Self { session: Arc::new(session), publishers: Mutex::new(Vec::new()) })
     }
@@ -227,12 +235,14 @@ impl Transport {
     /// The housekeeping of each publisher of this session (shm-transport §6.5): probe the
     /// admitted subscribers' nodes every 5 s, admit the subscribers whose try is due (make
     /// their units, hand them the last sample of a latched topic, wake them), then release
-    /// what the release rule lets go. The graph event of a session calls it, and the node's
-    /// `WaitSet` each second, so an idle publisher admits and shrinks too.
+    /// what the release rule lets go. Then each stream a subscriber of the session reads
+    /// probes its publishers' nodes every 5 s and lets go of a dead one's port (`SHM-K7`).
+    /// The graph event of a session calls it, and the node's `WaitSet` each second, so an
+    /// idle endpoint tends its ports too.
     pub fn replay_latched(&self) {
         // Each publisher is taken from the list and the list let go before its growth: a
         // growth makes files and may wait for the registry, and the session's other
-        // publishers are made meanwhile. No allocation: the run loop calls this each tick.
+        // publishers are made meanwhile.
         let mut at = 0;
         loop {
             let shared = {
@@ -246,6 +256,21 @@ impl Transport {
             at = at.saturating_add(1);
         }
         locked(&self.publishers).retain(|weak| weak.strong_count() > 0);
+        // The same for each stream a subscriber of the session reads: a publisher that died
+        // is reclaimed and its mappings go once read out, with no receive and no join.
+        let mut at = 0;
+        loop {
+            let reader = {
+                let readers = locked(&self.session.readers);
+                let Some(weak) = readers.get(at) else { break };
+                weak.upgrade()
+            };
+            if let Some(reader) = reader {
+                reader.housekeep();
+            }
+            at = at.saturating_add(1);
+        }
+        locked(&self.session.readers).retain(|weak| weak.strong_count() > 0);
     }
 
     /// Lists the streams of the domain with their endpoint counts, without this session's

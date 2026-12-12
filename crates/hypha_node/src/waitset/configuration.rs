@@ -226,3 +226,15 @@ fn control_service_name(node: &HyphaNode) -> String {
     let nanos = node.host_clock().try_wall().map_or(0, hypha_time::Time::nanos);
     format!("hypha/hk/waitset_ctl/{}_{nanos}_{ordinal}", std::process::id())
 }
+
+#[cfg(test)]
+mod tests {
+    /// The housekeeping of a `WaitSet` at the host's pace runs each second of steady time:
+    /// the retries (1, 2, 4 ... 32 s), the release after 10 s and the probe every 5 s are
+    /// counted in whole seconds. At the manual pace it runs each turn (`runtime`
+    /// `waitset_runs::an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_running`).
+    #[test]
+    fn the_housekeeping_runs_each_second_at_the_host_pace() {
+        assert_eq!(super::HOUSEKEEPING_PERIOD, std::time::Duration::from_secs(1));
+    }
+}

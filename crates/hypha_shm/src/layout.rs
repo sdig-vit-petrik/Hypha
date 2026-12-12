@@ -278,7 +278,10 @@ impl GrowthStatus {
     /// What the status says, for a log line.
     pub(crate) const fn cause(self) -> &'static str {
         match self {
-            Self::NoSpace => "the shared memory file system is full",
+            Self::NoSpace => {
+                "the shared memory file system, or the memory limit of the publisher's control \
+                 group, has no room"
+            }
             Self::NoDescriptor => "the publisher has no file descriptor left",
             Self::NoMemory => {
                 "the publisher's process has no memory or address space for the mapping, or \

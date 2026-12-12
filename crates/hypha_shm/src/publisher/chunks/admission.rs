@@ -27,33 +27,44 @@ fn try_growth(shared: &Shared) -> Option<MutexGuard<'_, ()>> {
 /// Before a loan of `size` bytes: grow the slot class when the loan needs it, then admit
 /// the subscribers whose try is due. A due admission makes the loan wait for the growth
 /// another thread runs: a frame sent meanwhile would miss a subscriber that was in the
-/// table before it.
+/// table before it. At most once a second of steady time, when something may go, the loan
+/// also probes and releases as the tick does, without waiting for the registry or another
+/// thread's growth: a publisher whose node runs no `WaitSet` tends its port too.
 ///
 /// # Errors
 /// The error of a class growth the loan needs and that was refused or is not due again.
 pub(in crate::publisher) fn prepare_loan(shared: &Shared, size: usize) -> Result<(), PortError> {
-    let (class, due) = {
+    let now = shared.now();
+    let (class, due, housekeep) = {
         let mut port = locked(&shared.port);
         port.sync(shared);
-        (size > port.max_payload, port.has_due(shared.now()))
+        (size > port.max_payload, port.has_due(now), port.housekeeping_due(now))
     };
     if class {
         grow_class(shared, size)?;
     }
+    if housekeep {
+        probe(shared, now);
+    }
+    let run = if housekeep { Run::Tick } else { Run::Loan };
     if due {
-        grow(shared, Wait::Yes, Run::Loan);
+        grow(shared, Wait::Yes, run);
+    } else if housekeep {
+        grow(shared, Wait::No, run);
     }
     Ok(())
 }
 
-/// The graph event and the housekeeping tick: admit the subscribers whose try is due,
-/// release what the release rule lets go and probe the admitted subscribers' nodes, so an
-/// idle publisher tends its port.
+/// The graph event and the housekeeping tick: probe the admitted subscribers' nodes, admit
+/// the subscribers whose try is due and release what the release rule lets go, so an idle
+/// publisher tends its port.
 pub(in crate::publisher) fn tend(shared: &Shared) {
+    let now = shared.now();
+    probe(shared, now);
     let due = {
         let mut port = locked(&shared.port);
         port.sync(shared);
-        port.has_due(shared.now())
+        port.has_due(now)
     };
     grow(shared, if due { Wait::Yes } else { Wait::No }, Run::Tick);
 }
@@ -118,9 +129,6 @@ pub(in crate::publisher) fn grow(shared: &Shared, wait: Wait, run: Run) {
         None => return,
     };
     let now = shared.now();
-    if run == Run::Tick {
-        probe(shared, now);
-    }
     let due = {
         let mut port = locked(&shared.port);
         port.sync(shared);
@@ -182,7 +190,7 @@ fn admit(shared: &Shared, due: Due, now: Option<u64>) {
 }
 
 /// Make the region of `due` and the chunk of `shape`, if any, all or none: both are
-/// reserved, then both placed; a refusal of either unlinks both. `None` when the stream is
+/// reserved, then both placed, the chunk first; a refusal of either unlinks both. `None` when the stream is
 /// gone.
 fn make_unit(
     shared: &Shared,
@@ -201,8 +209,9 @@ fn make_unit(
         },
         None => None,
     };
+    // The chunk is placed first: a subscriber opens its region by name, so a region that a
+    // refused chunk rolled back would have been mapped for nothing.
     let mut placement = Placement::default();
-    let Some(region) = placement.place(region)? else { return Ok(None) };
     let chunk = match chunk {
         Some(chunk) => match placement.place(chunk)? {
             Some(chunk) => Some(chunk),
@@ -210,6 +219,7 @@ fn make_unit(
         },
         None => None,
     };
+    let Some(region) = placement.place(region)? else { return Ok(None) };
     placement.commit();
     Ok(Some((region, chunk)))
 }
@@ -356,17 +366,24 @@ fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: Option<u64>, sl
         return;
     };
     retry.failed(now, refused.error);
-    let wait = retry.next_at.saturating_sub(retry.last_try) / SECOND;
+    retry.parked = refused.never;
+    let wait = if refused.never {
+        "when a subscriber joins or leaves".to_owned()
+    } else {
+        format!("in {} s", retry.next_at.saturating_sub(retry.last_try) / SECOND)
+    };
     shared.control.set_status(shared.entry, Some(refused.status));
     let throttle = if slot.is_some() { &shared.growth_warnings } else { &shared.class_warnings };
-    let Some(held_back) = throttle.due(now.unwrap_or(u64::MAX)) else { return };
+    // A refusal that can never fit is tried again only at a change of the table: each warns.
+    let held_back = if refused.never { Some(0) } else { throttle.due(now.unwrap_or(u64::MAX)) };
+    let Some(held_back) = held_back else { return };
     retry.warned = true;
     let cause = refused.status.cause();
     let Some(slot) = slot else {
         log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{}': the publisher cannot grow its slot class: {cause}: {}; loans \
-             above {} bytes fail until it grows. It tries again in {wait} s ({held_back} warnings \
-             held back)",
+             above {} bytes fail until it grows. It tries again {wait} ({held_back} warnings held \
+             back)",
             shared.topic, refused.reason, port.max_payload);
         return;
     };
@@ -383,7 +400,7 @@ fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: Option<u64>, sl
     log::warn!(target: "hypha/transport",
         "hypha_shm: topic '{}': the publisher cannot admit subscriber slot {slot}: {cause}: {}. \
          Every subscriber it admitted keeps every frame; {} subscribers wait to be admitted ({}). \
-         It tries slot {slot} again in {wait} s ({held_back} warnings held back)",
+         It tries slot {slot} again {wait} ({held_back} warnings held back)",
         shared.topic, refused.reason, needs.len(), needs.join(", "));
 }
 
@@ -436,15 +453,19 @@ fn release(shared: &Shared, pressure: bool) -> bool {
 
 /// Probe the nodes of the admitted subscribers every 5 s of steady time (`SHM-K7`): a dead
 /// one's entries are freed under the registry write lock, as a reclaim does, and the next
-/// `sync` sees it leave.
+/// `sync` sees it leave. It holds neither the growth mutex nor the port lock, and it never
+/// waits for the registry: while another holder has it, the probe is due again at the next
+/// call.
 fn probe(shared: &Shared, now: Option<u64>) {
     let Some(now) = now else { return };
     let nodes = locked(&shared.port).probe_due(now);
     let directory = shared.session.directory();
-    if nodes.iter().all(|node| crate::registry::probe(directory, *node) == Liveness::Alive) {
+    if nodes.iter().all(|node| crate::registry::probe(directory, *node) != Liveness::Dead) {
         return;
     }
-    if let Ok(registry) = Registry::lock(directory, Access::Write) {
-        shared.control.reclaim_dead(&registry);
+    match Registry::try_lock(directory, Access::Write) {
+        Ok(Some(registry)) => shared.control.reclaim_dead(&registry),
+        Ok(None) => locked(&shared.port).probe_again(),
+        Err(_) => {}
     }
 }

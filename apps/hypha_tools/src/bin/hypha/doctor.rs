@@ -156,7 +156,9 @@ fn check_once(bus: &Arc<BusNode>, cli: &Cli, stop: &AtomicBool) -> Result<Round,
             findings.push(Finding::of_node(Severity::Error, "NODE_MISSING", name, detail));
         }
     }
-    findings.extend(health::registry_findings(&nodes));
+    let domain = std::env::var("HYPHA_DOMAIN").unwrap_or_default();
+    let held = hypha_sdk::clean::domain_shared_memory(&domain).ok().flatten();
+    findings.extend(health::registry_findings(&nodes, held));
 
     let state_hash = state_schema_hash();
     let mut reporting = Vec::new();

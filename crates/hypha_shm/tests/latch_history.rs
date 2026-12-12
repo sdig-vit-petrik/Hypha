@@ -242,11 +242,11 @@ fn a_growable_latched_publisher_preserves_latched_sample_across_growth() {
     assert_eq!(sample.payload(), [42_u8; 16]);
 }
 
-/// A loan taken before a growth and sent after it follows the frame that caused the growth,
-/// as it was sent, and keeps no port: the retired port drains, and the next growth finds its
-/// table entry free (#743).
+/// A loan taken before a class growth and sent after it follows the frame that caused the
+/// growth, as it was sent, and keeps no chunk: the old class drains, and the next growth finds
+/// room for its chunks (#743).
 #[test]
-fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
+fn a_loan_sent_after_its_class_grew_does_not_keep_the_old_class() {
     let transport = transport("latch_late_send");
     let spec = TopicSpec::new(&unique_topic("latch_late_send"))
         .with_type("hypha_test/Data")
@@ -269,11 +269,10 @@ fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
 
     let early = tagged(64, 1);
     tagged(5_000, 2).send_frame(metadata(1), 0).expect("send on the grown port");
-    early.send_frame(metadata(2), 0).expect("send on the retired port");
+    early.send_frame(metadata(2), 0).expect("send in the old class");
     assert_eq!(drain(&mut subscriber), vec![2, 1], "the frames arrive in the order they were sent");
 
-    // The table holds two entries. A retired port that kept a latched slot would hold one
-    // for good, and this second growth would be refused.
+    // An old class that kept a latched slot would hold its chunks for good.
     tagged(12_000, 3).send_frame(metadata(3), 0).expect("a second growth");
     assert_eq!(drain(&mut subscriber), vec![3]);
 }

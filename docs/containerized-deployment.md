@@ -147,8 +147,10 @@ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 
 `hypha-shm` holds the chunks of each publisher's port (`architecture/shm-transport.md` §6.1): a
 base chunk of its latch and loans, one chunk of each current subscriber's queue plus 2 borrowed
-samples, and one region of each admitted subscriber (8 KiB on 4 KiB pages). A chunk whose
-subscriber left stays 10 s, unless a join or a growth needs its room. Each slot is the size of the topic's payload limit and 56 B of
+samples, and one region of each admitted subscriber (8 KiB on 4 KiB pages). Count one more queue
+of the largest subscriber per publisher for the cache: a publisher keeps at most one chunk whose
+subscriber left (beyond those a waiting subscriber can take), for 10 s, unless a join or a growth
+needs its room. Each slot is the size of the topic's payload limit and 56 B of
 frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 give 16 × (32 + 2) + 1
 + 2 = 547 slots. The table is for the 547 slots:
 
@@ -169,9 +171,18 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
 - **A full volume stops a join, never a send.** A publisher whose base chunk finds no room is
   refused with `ResourceLimit` and a line that names the stream. A subscriber whose queue finds no
   room waits: every subscriber already admitted keeps every frame, the publisher logs `the
-  publisher cannot admit a subscriber: the shared memory file system is full …`, at most once a
-  minute, with the bytes each waiting queue needs, and tries again after 1, 2, 4, 8, 16, then every
-  32 s. The subscriber logs once after 2 s and reports it in `waitingPublishers`; `hypha topic list
+  publisher cannot admit subscriber slot <j>: the shared memory file system, or the memory limit of
+  the publisher's control group, has no room: …`, at most once a minute, with the bytes each waiting
+  queue needs, and tries again after 1, 2, 4, 8, 16, then every 32 s. A queue larger than the whole
+  volume or the memory limit can never fit: the line says so, and it is tried again only when a
+  subscriber joins or leaves.
+- **A memory limit counts the volume's pages.** A tmpfs page counts against the memory control
+  group (`mem_limit`, cgroup v1 or v2) of the process that reserves it, and past the limit the
+  kernel kills that process instead of refusing the reservation. Before each reservation a
+  publisher reads its own group and every ancestor with a limit, and refuses a file that does not
+  fit under the tightest one with a margin of an eighth of the limit, at most 16 MiB, as a full
+  volume (`NoSpace`): `a file of <n> bytes does not fit the memory limit of <m> bytes of control
+  group <dir> …`. A process with no limit, or no readable group, is not checked. The subscriber logs once after 2 s and reports it in `waitingPublishers`; `hypha topic list
   -v` shows `(n waiting)`.
 - At creation a publisher whose port for its current subscribers exceeds the free space logs `a
   full publisher pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the
@@ -283,7 +294,8 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 | `hypha_shm: cannot open the registry lock: Permission denied (os error 13)` at node creation | a container runs with another `user:` | give every container of the domain the same numeric `user:` |
 | `no publisher connected to topic '<t>' in domain '<d>' after <n> ms` | the publisher is not running, runs in another domain, is on another `hypha-shm`, or sends another type or version of the type (another MD5) | check `HYPHA_DOMAIN` and that every container mounts the same `hypha-shm`; `hypha topic list -v` shows the types and MD5s published on the topic |
 | `<n> topics of another hypha build are in this domain: they are not visible to this build` | containers run hypha builds from before and after the streams of #209 | use one hypha build in all containers; reset the bus |
-| `the publisher cannot admit a subscriber: the shared memory file system is full`, or `cannot reserve <n> bytes of /dev/shm for a chunk` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its subscribers' queues; a waiting subscriber is admitted at the next try |
+| `the publisher cannot admit subscriber slot <j>: the shared memory file system, or the memory limit …, has no room`, with `cannot reserve <n> bytes of /dev/shm` or `does not fit the memory limit of <m> bytes` (`ResourceLimit`) | `hypha-shm` is full, or the publisher's container is at its memory limit | enlarge `size=` or `mem_limit`, or lower the topic's payload limit or its subscribers' queues; a waiting subscriber is admitted at the next try |
+| `a file of <n> bytes can never fit …` | one subscriber's queue is larger than the whole volume or the memory limit | lower that subscriber's queue or the topic's payload limit; it is tried again when a subscriber joins or leaves |
 | `topic '<t>': a queue of <n> samples is refused` (`InvalidArgument`) | a subscriber asks for a queue deeper than 256 | use a depth of 1 to 256, or 0 for the default 32 |
 | `topic '<t>' holds the 64 subscribers a topic admits` (`ResourceLimit`) | the stream has 64 subscribers | close a subscriber; tools and bridges count too |
 | `topic '<t>' refused a frame: CRC mismatch` | something writes into `hypha-shm` | see §5 |

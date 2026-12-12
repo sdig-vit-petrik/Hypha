@@ -64,7 +64,8 @@ impl Drop for StreamEntry {
                 {
                     self.control.remove_subscriber(&registry, self.index);
                 }
-                if !self.control.has_ports() {
+                // A stream made again at the path is another's: it is not removed.
+                if !self.control.has_ports() && self.control.is_current() {
                     crate::registry::step();
                     let _ = std::fs::remove_dir_all(self.control.directory());
                 }
@@ -79,7 +80,7 @@ impl Drop for StreamEntry {
 
 /// A stream and the ports read from it.
 #[derive(Debug)]
-struct StreamReader {
+pub(crate) struct StreamReader {
     entry: Arc<StreamEntry>,
     ports: Mutex<Ports>,
 }
@@ -93,8 +94,17 @@ enum Missed {
 }
 
 impl StreamReader {
-    fn new(entry: StreamEntry) -> Self {
-        Self { entry: Arc::new(entry), ports: Mutex::new(Ports::new()) }
+    /// The reader of `entry`, which its session tends at each housekeeping tick.
+    fn new(entry: StreamEntry) -> Arc<Self> {
+        let reader = Arc::new(Self { entry: Arc::new(entry), ports: Mutex::new(Ports::new()) });
+        reader.entry.session.watch_reader(&reader);
+        reader
+    }
+
+    /// The housekeeping of the stream: probe its publishers' nodes when due, and let go of
+    /// the ports of the publishers that left once read out.
+    pub(crate) fn housekeep(&self) {
+        locked(&self.ports).housekeep(&self.entry);
     }
 
     /// The next sample of this stream that is not history of an unlatched publisher.
@@ -321,7 +331,7 @@ impl Subscriber {
         Ok(locked(&self.streams)
             .readers
             .iter()
-            .map(StreamReader::live_publishers)
+            .map(|reader| reader.live_publishers())
             .fold(0, usize::saturating_add))
     }
 
@@ -333,7 +343,7 @@ impl Subscriber {
         locked(&self.streams)
             .readers
             .iter()
-            .map(StreamReader::waiting_publishers)
+            .map(|reader| reader.waiting_publishers())
             .fold(0, usize::saturating_add)
     }
 
@@ -507,3 +517,5 @@ mod chunks;
 mod follow;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use chunks::HINT_WORK;

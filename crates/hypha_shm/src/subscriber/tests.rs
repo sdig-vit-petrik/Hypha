@@ -23,6 +23,20 @@ thread_local! {
     static MATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    /// Run once on this thread after a wildcard listed its streams and before it locks the
+    /// registry to join them.
+    static BEFORE_JOIN_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run the hook of [`BEFORE_JOIN_LOCK`], once.
+pub(super) fn before_join_lock() {
+    if let Some(run) = BEFORE_JOIN_LOCK.with_borrow_mut(Option::take) {
+        run();
+    }
+}
+
 /// A wildcard subscriber matched its pattern against the domain's streams (on this thread).
 pub(super) fn count_match() {
     MATCHES.with(|count| count.set(count.get().saturating_add(1)));
@@ -269,4 +283,45 @@ fn a_wildcard_logs_a_later_stream_it_cannot_join_once() {
     assert_eq!(subscriber.topics_buffer_size(), 2, "the next stream is joined");
     assert_eq!(crate::test_log::logged_count(log::Level::Warn, &line), 1);
     drop(held);
+}
+
+/// #870: a stream removed while a wildcard subscriber waited for the registry lock to join it
+/// is not marked tried: made again later, it is joined and its frames are read.
+#[test]
+fn a_wildcard_joins_a_stream_made_again_after_it_was_removed_under_the_join() {
+    let transport = Transport::with_name(&unique_name("rejoin")).expect("transport");
+    let prefix = format!("/{}", unique_name("rejoin"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    let topic = TopicSpec::new(&format!("{prefix}/a")).with_type("hypha_test/Data");
+    let first = transport.publish(&topic).expect("a publisher");
+    BEFORE_JOIN_LOCK.with_borrow_mut(|hook| *hook = Some(Box::new(move || drop(first))));
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 0, "the stream went under the join");
+    let again = transport.publish(&topic).expect("the publisher again");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 2, "the stream made again is joined");
+    send_byte(&again, 7);
+    let sample = subscriber.try_receive().expect("receive").expect("its frame");
+    assert_eq!(sample.payload(), [7]);
+}
+
+/// #870: a wildcard whose steady source fails at a join leaves the epoch unseen, so the next
+/// poll joins the stream with no further change of the registry.
+#[test]
+fn a_wildcard_whose_clock_fails_joins_at_the_next_poll() {
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+    let transport = crate::fault_tests::clocked(&unique_name("rejoin_clock"), &clock);
+    let prefix = format!("/{}", unique_name("rejoin_clock"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    let _publisher = transport
+        .publish(&TopicSpec::new(&format!("{prefix}/a")).with_type("hypha_test/Data"))
+        .expect("a publisher");
+    clock.store(u64::MAX, Ordering::Release);
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 0, "no join without a steady time");
+    clock.store(2_000_000_000, Ordering::Release);
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 2, "joined at the next poll");
 }

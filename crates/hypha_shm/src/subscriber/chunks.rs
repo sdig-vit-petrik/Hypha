@@ -28,6 +28,15 @@ const MAP_RETRY_NANOS: u64 = 1_000_000_000;
 /// opened and named once.
 const MAX_REFUSED: usize = 16;
 
+#[cfg(test)]
+thread_local! {
+    /// The refreshes of this thread that looked at the files for a moved hint.
+    pub(crate) static HINT_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The steady nanoseconds between two probes of the publishers' nodes (`SHM-K7`).
+const PROBE_INTERVAL_NANOS: u64 = 5_000_000_000;
+
 /// The steady nanoseconds a subscriber waits for a publisher's admission before it warns.
 const WAIT_WARNING_NANOS: u64 = 2_000_000_000;
 
@@ -169,11 +178,14 @@ impl PortReader {
     }
 
     /// The name of the publisher's node, or its id when it has no node file now.
+    /// Read from the node's file alone, with no line of its own: a process out of
+    /// descriptors names the node by its id.
     fn node_name(&self, entry: &StreamEntry) -> String {
-        crate::registry::nodes(entry.session.directory())
+        let path = crate::registry::node_path(entry.session.directory(), self.node);
+        std::fs::read_to_string(path)
             .ok()
-            .and_then(|nodes| nodes.into_iter().find(|node| node.id == self.node))
-            .map_or_else(|| format!("node {}", self.node), |node| format!("node '{}'", node.name))
+            .and_then(|text| text.lines().next().map(str::to_owned))
+            .map_or_else(|| format!("node {}", self.node), |name| format!("node '{name}'"))
     }
 
     /// An open or a mapping succeeded: one line when one had failed.
@@ -340,11 +352,13 @@ pub(crate) struct Ports {
     hint: u64,
     /// Sorted by id. A port no longer in the table stays until its ring is empty.
     readers: Vec<PortReader>,
+    /// The steady time of the next probe of the publishers' nodes (`SHM-K7`).
+    probe_at: u64,
 }
 
 impl Ports {
     pub(super) const fn new() -> Self {
-        Self { epoch: u64::MAX, hint: u64::MAX, readers: Vec::new() }
+        Self { epoch: u64::MAX, hint: u64::MAX, readers: Vec::new(), probe_at: 0 }
     }
 
     /// The reader of port `id`.
@@ -357,6 +371,7 @@ impl Ports {
     /// the hint moved (`SHM-K4`). The hint is loaded once, before the files are looked at, so
     /// a chunk made after the look moves it again.
     fn refresh(&mut self, entry: &StreamEntry) {
+        self.probe(entry);
         let hint = entry.control.chunks_hint(entry.index);
         let moved = hint != self.hint;
         self.hint = hint;
@@ -379,6 +394,8 @@ impl Ports {
             }
         }
         if moved {
+            #[cfg(test)]
+            HINT_WORK.with(|work| work.set(work.get().saturating_add(1)));
             for reader in &mut self.readers {
                 // A region refused at this listing waits for its retry.
                 if reader.region.is_none() && !reader.refusing(entry) {
@@ -387,6 +404,45 @@ impl Ports {
                 reader.drop_released(entry);
             }
         }
+    }
+
+    /// Probe the nodes of the listed publishers every 5 s of steady time (`SHM-K7`): a dead
+    /// one's entries and files are freed under the registry write lock, as a reclaim does,
+    /// and the next refresh sees it leave. It never waits for the registry: while another
+    /// holder has it, the probe is due again at the next call.
+    fn probe(&mut self, entry: &StreamEntry) {
+        let Ok(now) = entry.session.steady_nanos() else { return };
+        if now < self.probe_at {
+            return;
+        }
+        self.probe_at = now.saturating_add(PROBE_INTERVAL_NANOS);
+        let directory = entry.session.directory();
+        let dead = self
+            .readers
+            .iter()
+            .filter(|reader| reader.listed)
+            .any(|reader| crate::registry::probe(directory, reader.node) == Liveness::Dead);
+        if !dead {
+            return;
+        }
+        match crate::registry::Registry::try_lock(directory, crate::registry::Access::Write) {
+            Ok(Some(registry)) => entry.control.reclaim_dead(&registry),
+            Ok(None) => self.probe_at = 0,
+            Err(_) => {}
+        }
+    }
+
+    /// Let go of the ports that left the table once their rings are read out: their
+    /// mappings go with them.
+    fn drop_departed(&mut self, entry: &StreamEntry) {
+        self.readers.retain(|reader| reader.listed || reader.has_entries(entry));
+    }
+
+    /// The housekeeping tick of the stream: the probe, the table read again, and the ports
+    /// that left and are read out let go of.
+    pub(super) fn housekeep(&mut self, entry: &StreamEntry) {
+        self.refresh(entry);
+        self.drop_departed(entry);
     }
 
     /// The next sample of the stream, in the order of the port ids.
@@ -414,7 +470,7 @@ impl Ports {
                  ({skipped} entries); another process of the domain wrote into it, and the entries \
                  are skipped", entry.topic);
         }
-        self.readers.retain(|reader| reader.listed || reader.has_entries(entry));
+        self.drop_departed(entry);
         match (taken, failed) {
             (Some(sample), _) => Ok(sample),
             (None, Some(cause)) => Err(Missed::Failed(cause)),

@@ -564,8 +564,9 @@ fn a_loan_waits_for_another_thread_s_admission_so_no_frame_misses_a_subscriber()
     assert_eq!(sequences(&subscriber), [1], "the frame reached the subscriber");
 }
 
-/// §6.5 Release: the region of a subscriber that left goes at the next tick, and a subscriber
-/// that takes its slot again maps a region of its own generation, never the old one.
+/// §6.5 Release: the region of a subscriber that left goes at the next housekeeping, here
+/// the loan that admits the next one, and a subscriber that takes its slot again maps a
+/// region of its own generation, never the old one.
 #[test]
 fn a_departed_region_goes_at_the_next_tick_and_a_new_generation_has_its_own() {
     let clock = clock();
@@ -578,16 +579,12 @@ fn a_departed_region_goes_at_the_next_tick_and_a_new_generation_has_its_own() {
     let [(slot, old)] = publisher.regions()[..] else { panic!("one region") };
     drop(first);
     let back = transport.subscribe(&spec(&topic, 4)).expect("it comes back");
-    send(&publisher, 1, 2).expect("a send that admits it");
-    let regions = publisher.regions();
-    assert_eq!(regions.len(), 2, "its new region and the departed one: {regions:?}");
-    let new = regions[0].1;
-    assert!(new != old && regions[0].0 == slot, "{regions:?}");
+    send(&publisher, 1, 2).expect("a send that admits it and releases");
+    let [(same, new)] = publisher.regions()[..] else { panic!("its region alone") };
+    assert!(new != old && same == slot, "a region of its own generation");
     let directory = directory_of(&publisher);
     let path =
         |generation| crate::chunk::region_path(&directory, publisher.port_id(), slot, generation);
-    publisher.housekeep();
-    assert_eq!(publisher.regions(), [(slot, new)], "the departed region went at the tick");
     assert!(!path(old).exists() && path(new).exists());
     assert_eq!(sequences(&back), [2], "it reads its own region");
 }

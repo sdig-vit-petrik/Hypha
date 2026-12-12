@@ -277,8 +277,11 @@ impl Control {
         })
     }
 
-    /// Free the entries of every node of this stream that is not alive, and unlink the
-    /// segments of its publisher ports (#678). Liveness is the node file's lock (SHM-C1).
+    /// Free the entries of every node of this stream that is dead, and unlink the segments
+    /// of its publisher ports (#678). Liveness is the node file's lock (SHM-C1): only a node
+    /// file whose lock can be taken says the node is dead. A node file that is gone (removed
+    /// by hand, or by a cleaner of `/tmp`) gives no pid to check, so its entries stay until
+    /// `hypha clean`: they may be a live node's.
     /// A subscriber's slots are cleared from every mask by the publishers at their next
     /// send (SHM-P4); a sample of a dead publisher's segment that a subscriber still holds
     /// stays readable (SHM-D1). Called before an entry is added, so a node that died never
@@ -292,7 +295,7 @@ impl Control {
         nodes.sort_unstable();
         nodes.dedup();
         for node in nodes {
-            if crate::registry::probe(registry.directory(), node) == Liveness::Alive {
+            if crate::registry::probe(registry.directory(), node) != Liveness::Dead {
                 continue;
             }
             log::info!(target: "hypha/transport",

@@ -395,3 +395,153 @@ fn t3_tmpfs_child() {
     assert_eq!(late.waiting_publishers(), 0, "admitted at the next due try");
     assert_eq!(whole_frame(&late.try_receive().expect("a receive").expect("a frame")).1, 2002);
 }
+
+/// The memory control group of this process that a test may make a child group in: the
+/// directory of its version 1 `memory` group, or of its version 2 group.
+fn own_memory_group() -> Option<(std::path::PathBuf, &'static str)> {
+    let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let root = std::path::Path::new("/sys/fs/cgroup");
+    let path = |wanted: &dyn Fn(&str) -> bool| {
+        groups.lines().find_map(|line| {
+            let mut fields = line.splitn(3, ':');
+            let (_, controllers, path) = (fields.next()?, fields.next()?, fields.next()?);
+            wanted(controllers).then(|| path.trim_start_matches('/').to_owned())
+        })
+    };
+    match path(&|controllers| controllers.split(',').any(|c| c == "memory")) {
+        Some(path) if root.join("memory").is_dir() => {
+            Some((root.join("memory").join(path), "memory.limit_in_bytes"))
+        }
+        _ => Some((root.join(path(&str::is_empty)?), "memory.max")),
+    }
+}
+
+/// §6.5 Failure on a real memory limit: a publisher in a control group of 64 MiB, whose tmpfs
+/// pages count against it, refuses a join whose unit would pass the limit, as `NoSpace`
+/// naming it, instead of reserving it and being killed by the kernel; its admitted
+/// subscriber keeps every frame. Needs the right to make a memory control group (root).
+#[test]
+#[ignore = "needs a memory control group it may make (qualification)"]
+fn cgroup_a_unit_past_the_memory_limit_is_refused_not_killed() {
+    let (parent, limit_file) = own_memory_group().expect("a memory control group");
+    let group = parent.join(format!("hypha_t_cgroup_{}", std::process::id()));
+    std::fs::create_dir(&group).expect("a child group (root)");
+    std::fs::write(group.join(limit_file), format!("{}", 64_u64 << 20)).expect("its limit");
+    let status = std::process::Command::new("sh")
+        .args([
+            "-c",
+            "echo $$ > \"$0/cgroup.procs\" && exec \"$1\" \
+            fault_tests::chunks_process::cgroup_child --exact --ignored --nocapture",
+        ])
+        .arg(&group)
+        .arg(std::env::current_exe().expect("the test binary"))
+        .env("HYPHA_DOMAIN", "t_chunks_cgroup")
+        .status()
+        .expect("sh runs");
+    std::fs::remove_dir(&group).expect("the child group goes");
+    assert!(status.success(), "the child in a 64 MiB group: {status}");
+}
+
+/// The child of [`cgroup_a_unit_past_the_memory_limit_is_refused_not_killed`], in its
+/// control group. Run alone it finds no limit of 64 MiB and does nothing.
+#[test]
+#[ignore = "the child of the cgroup test: it runs in a group of 64 MiB"]
+fn cgroup_child() {
+    crate::test_log::install();
+    if hypha_sys::memory_limit().is_none_or(|limit| limit.limit > 64 << 20) {
+        return;
+    }
+    let clock = Arc::new(AtomicU64::new(SECOND));
+    let transport = clocked("cgroup_node", &clock);
+    let topic = "/cgroup";
+    let bounded =
+        spec(topic, 2).with_payload_capacity(hypha_core::port::PayloadCapacity::Bounded(1 << 20));
+    let publisher = transport.publish(&bounded).expect("a publisher");
+    let admitted = transport.subscribe(&spec(topic, 2)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("the send that admits it");
+    let mut seen = Seen::default();
+    seen.drain(&admitted);
+    // A queue of 256 slots of 1 MiB is held to 63: a unit of 65 MiB.
+    let late = transport.subscribe(&spec(topic, 256)).expect("a subscriber past the limit");
+    for sequence in 2..=100 {
+        send(&publisher, 1, sequence).expect("every send succeeds");
+        seen.drain(&admitted);
+    }
+    assert_eq!((seen.received, seen.loss), (100, 0), "the admitted subscriber missed nothing");
+    assert_eq!(late.waiting_publishers(), 1, "the late one waits, refused");
+    let shared = publisher.shared();
+    assert_eq!(shared.control.status(shared.entry), Some(crate::layout::GrowthStatus::NoSpace));
+    assert!(crate::test_log::logged(
+        log::Level::Warn,
+        "can never fit the memory limit of 67108864"
+    ));
+}
+
+/// The child publisher of the `SHM-K7` test of a dead publisher: it publishes the topic its
+/// first line names, sends frames 1 to 4 when told `send`, and says `sent`.
+#[test]
+#[ignore = "the child of the chunk tests: it reads its commands from stdin"]
+fn publisher_child() {
+    let Some(script) = read_line() else { return };
+    let words: Vec<&str> = script.split_whitespace().collect();
+    let &[node, topic] = words.as_slice() else { return };
+    let transport = Transport::with_name(node).expect("a transport");
+    let publisher = transport.publish(&spec(topic, 4)).expect("a publisher");
+    say(&format!("published {}", publisher.port_id()));
+    while let Some(line) = read_line() {
+        if line.trim() != "send" {
+            return;
+        }
+        for sequence in 1..=4 {
+            send(&publisher, 1, sequence).expect("a send");
+        }
+        say("sent");
+    }
+}
+
+/// `SHM-K7` on the subscriber side: a publisher killed with SIGKILL is reclaimed by its
+/// subscriber's housekeeping, from the tick or from a receive, at the first probe 5 s of
+/// steady time after the last, with no join: its entry, its files and its temporaries go,
+/// and the subscriber lets go of its mappings once it read the port out.
+#[test]
+fn k7_a_killed_publisher_s_port_is_reclaimed_by_its_subscriber() {
+    type Tend = fn(&Transport, &crate::Subscriber);
+    let rows: [(&str, Tend); 2] = [
+        ("the tick", |transport, _| transport.replay_latched()),
+        ("a receive", |_, subscriber| {
+            assert!(subscriber.try_receive().expect("a receive").is_none());
+        }),
+    ];
+    for (label, tend) in rows {
+        let clock = Arc::new(AtomicU64::new(SECOND));
+        let name = unique_name("chunks_k7_pub");
+        let transport = clocked(&name, &clock);
+        let topic = format!("/{name}");
+        let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+        let mut child = Peer::start_test(
+            "fault_tests::chunks_process::publisher_child",
+            &format!("{} {topic}", unique_name("pub_child")),
+        );
+        let port: u64 = child.said("published").parse().expect("a port");
+        child.tell("send");
+        child.said("sent");
+        child.kill();
+        let directory =
+            subscriber.with_entry(|table, _| table.directory().to_path_buf()).expect("a stream");
+        super::write_private(&directory.join(format!("t{port}-9.new")), b"x");
+        assert_eq!(super::drain(&subscriber), [1, 2, 3, 4], "{label}: read out");
+        assert!(subscriber.maps_port(port), "{label}: mapped until the probe");
+        clock.fetch_add(5 * SECOND, Ordering::AcqRel);
+        tend(&transport, &subscriber);
+        tend(&transport, &subscriber);
+        assert!(!subscriber.maps_port(port), "{label}: its mappings went");
+        let left: Vec<_> = std::fs::read_dir(&directory)
+            .expect("the stream")
+            .flatten()
+            .filter(|file| {
+                crate::chunk::port_of_name(&file.file_name().to_string_lossy()) == Some(port)
+            })
+            .collect();
+        assert!(left.is_empty(), "{label}: its files went: {left:?}");
+    }
+}

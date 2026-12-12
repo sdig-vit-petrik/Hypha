@@ -81,7 +81,7 @@ impl Publisher {
     /// Run what the housekeeping tick runs: the admission of the waiting subscribers whose
     /// try is due, the release and the probe, at the session's steady time.
     pub(crate) fn housekeep(&self) {
-        super::chunks::grow(&self.shared, super::chunks::Wait::Yes, super::chunks::Run::Tick);
+        super::chunks::tend(&self.shared);
     }
 
     /// Grow the slot class for a loan of `size` bytes, as a loan that found it too small does.
@@ -233,7 +233,8 @@ fn a_base_chunk_that_cannot_be_made_refuses_the_publisher_and_leaves_no_entry() 
     assert_eq!(crate::chunk::injected_left(), 0);
     let table = keeper.with_entry(|control, _| control.publishers().count()).expect("a stream");
     assert_eq!(table, 0, "the refused publisher left no entry");
-    assert!(logged(log::Level::Error, "an injected refusal"));
+    let line = format!("topic '{topic}': the publisher is refused: its base chunk of");
+    assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
     assert!(transport.publish(&spec).is_ok(), "the next publisher is made");
 }
 
@@ -264,4 +265,40 @@ impl Port {
             masks[*at].unloan(*slot);
         }
     }
+}
+
+/// An endpoint whose stream was removed under it (its entry reclaimed) and made again at the
+/// same path by another endpoint does not remove the new stream when it drops (review 5).
+#[test]
+fn an_endpoint_does_not_remove_a_stream_made_again_at_its_path() {
+    let transport = Transport::with_name(&unique_name("remade_drop")).expect("transport");
+    let topic = format!("/{}", unique_name("remade_drop"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
+    let reclaim = |control: &crate::control::Control, publisher: Option<usize>, index: usize| {
+        let registry = crate::registry::Registry::lock(
+            crate::domain::directory().expect("the domain"),
+            crate::registry::Access::Write,
+        )
+        .expect("the lock");
+        match publisher {
+            Some(entry) => {
+                control.set_publisher_state(&registry, entry, crate::layout::PortState::Free);
+            }
+            None => control.remove_subscriber(&registry, index),
+        }
+        std::fs::remove_dir_all(control.directory()).expect("the stream goes");
+    };
+    let subscriber = transport.subscribe(&spec).expect("a subscriber");
+    subscriber.with_entry(|control, index| reclaim(control, None, index)).expect("an entry");
+    let publisher = transport.publish(&spec).expect("a publisher makes the stream again");
+    let directory = publisher.shared().control.directory().to_path_buf();
+    drop(subscriber);
+    assert!(directory.join("ctl").exists(), "the subscriber left the new stream");
+    let shared = std::sync::Arc::clone(publisher.shared());
+    reclaim(&shared.control, Some(shared.entry), 0);
+    drop(shared);
+    let again = transport.subscribe(&spec).expect("a subscriber makes it again");
+    drop(publisher);
+    assert!(directory.join("ctl").exists(), "the publisher left the new stream");
+    drop(again);
 }

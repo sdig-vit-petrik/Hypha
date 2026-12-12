@@ -218,13 +218,18 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
     {
         let topic = format!("/kill/subscriber/{step}");
         let node = format!("kill_subscriber_{step}");
-        let transport = Transport::with_name("kill_parent").expect("a transport");
+        // Steady time stands still: no loan's probe (`SHM-K7`) reclaims the dead subscriber
+        // before the node of its name does.
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+        let transport = super::clocked("kill_parent", &clock);
         let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
         let directory = crate::domain::directory().expect("the domain directory");
         let before = paths_under(directory);
 
         let mut peer = Peer::start(&format!("subscriber {node} {topic} {step} {held}"));
         peer.wait_for("subscribed");
+        // Admitted, and probed alive: the next probe is due 5 s of steady time later.
+        publisher.housekeep();
         for sequence in 1..=sent {
             send(&publisher, PARENT, sequence).expect("a send to a live subscriber");
         }
@@ -279,7 +284,10 @@ fn a_publisher_killed_at_any_step_leaves_only_whole_frames() {
     for (step, sent, expected) in cases {
         let topic = format!("/kill/publisher/{step}/{sent}");
         let node = format!("kill_publisher_{step}_{sent}");
-        let transport = Transport::with_name("kill_parent").expect("a transport");
+        // Steady time stands still: no loan's probe (`SHM-K7`) reclaims the dead subscriber
+        // before the node of its name does.
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+        let transport = super::clocked("kill_parent", &clock);
 
         let mut peer = Peer::start(&format!("publisher {node} {topic} {step} {sent}"));
         peer.wait_for("published");

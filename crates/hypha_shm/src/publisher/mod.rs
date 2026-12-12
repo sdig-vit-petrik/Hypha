@@ -323,7 +323,8 @@ impl Drop for Shared {
                     log::warn!(target: "hypha/transport",
                         "hypha_shm: topic '{}': {cause}; it stays until `hypha clean`", self.topic);
                 }
-                if !self.control.has_ports() {
+                // A stream made again at the path is another's: it is not removed.
+                if !self.control.has_ports() && self.control.is_current() {
                     crate::registry::step();
                     let _ = std::fs::remove_dir_all(self.control.directory());
                 }

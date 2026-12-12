@@ -117,11 +117,14 @@ struct Retry {
     cause: Option<PortError>,
     /// True once a refusal was warned of, until a growth succeeds.
     warned: bool,
+    /// True after a refusal of a file that can never fit: no try until the subscriber table
+    /// changes.
+    parked: bool,
 }
 
 impl Retry {
     fn due(&self, now: Option<u64>) -> bool {
-        self.failures == 0 || now.is_none_or(|now| now >= self.next_at)
+        !self.parked && (self.failures == 0 || now.is_none_or(|now| now >= self.next_at))
     }
 
     /// Record a refusal at `now`: the next try after 1, 2, 4, 8, 16, then 32 s.
@@ -183,6 +186,10 @@ pub(crate) struct Port {
     class_retry: Retry,
     /// The steady time of the next probe of the admitted subscribers' nodes.
     probe_at: u64,
+    /// The steady time before which a loan does not probe or release.
+    housekeep_at: u64,
+    /// The depths and slot sizes whose held queue was warned of.
+    held: Vec<(usize, usize)>,
 }
 
 impl Port {
@@ -200,9 +207,13 @@ impl Port {
             slot_size: slot_size(payload),
             max_payload: payload,
         };
-        let Some(file) = SlotChunk::make(settings.control.directory(), id, shape)? else {
-            return Ok(None);
-        };
+        let made = SlotChunk::make(settings.control.directory(), id, shape).map_err(|refused| {
+            log::error!(target: "hypha/transport",
+                "hypha_shm: topic '{}': the publisher is refused: its base chunk of {} bytes \
+                 cannot be made: {}", settings.topic, shape.bytes(), refused.reason);
+            refused.error
+        })?;
+        let Some(file) = made else { return Ok(None) };
         let mut chunks = Vec::with_capacity(MAX_CHUNKS);
         chunks.push(Chunk { file, owner: Owner::Base });
         Ok(Some(Self {
@@ -218,6 +229,8 @@ impl Port {
             base_slots: shape.slots,
             class_retry: Retry::default(),
             probe_at: 0,
+            housekeep_at: 0,
+            held: Vec::new(),
         }))
     }
 
@@ -268,6 +281,13 @@ impl Port {
             return;
         }
         self.epoch = epoch;
+        // A change of the table may make room: a try that could never fit is due again.
+        self.class_retry.parked = false;
+        for reader in &mut self.readers {
+            if let Reader::Waiting { retry, .. } = reader {
+                retry.parked = false;
+            }
+        }
         let mut now = None;
         for slot in 0..HOLDERS {
             let entry = shared.control.subscriber(slot);
@@ -436,15 +456,21 @@ impl Port {
             _ => Retry::default(),
         };
         self.push_latched(shared, due.slot, queue);
+        // A subscriber just admitted lives: the first probe of a port is due 5 s later.
+        if self.probe_at == 0 {
+            self.probe_at = now.map_or(0, |now| now.saturating_add(PROBE_INTERVAL_NANOS));
+        }
         self.admitted |= bit(due.slot);
         shared.control.set_admitted(shared.entry, self.admitted);
         shared.control.bump_chunks_of(due.slot);
-        if queue < depth {
+        // Once per depth and slot class of the port: a churn of subscribers warns once.
+        if queue < depth && !self.held.contains(&(depth, self.slot_size)) {
+            self.held.push((depth, self.slot_size));
             log::warn!(target: "hypha/transport",
-                "hypha_shm: topic '{}': the queue of {depth} samples of subscriber slot {} is held \
-                 to {queue} for messages of {} bytes: a queue holds at most {MAX_QUEUE_BYTES} bytes \
-                 of samples; a full queue drops its oldest sample, counted",
-                shared.topic, due.slot, self.max_payload);
+                "hypha_shm: topic '{}': a queue of {depth} samples is held to {queue} in slots of \
+                 {} bytes: a queue holds at most {MAX_QUEUE_BYTES} bytes of samples; a full queue \
+                 drops its oldest sample, counted",
+                shared.topic, self.slot_size);
         }
         shared.wake(due.slot);
         Some(retry)
@@ -584,10 +610,45 @@ impl Port {
         self.chunks.insert(at, Chunk { file, owner });
     }
 
+    /// The unowned chunks of the current class the cache keeps (§6.5 Release): one for each
+    /// waiting slot that can adopt it, and beyond those the one unowned last.
+    fn cache(&self) -> Vec<u64> {
+        let mut wanted: Vec<usize> = self
+            .readers
+            .iter()
+            .filter_map(|reader| match reader {
+                Reader::Waiting { depth, .. } => Some(unit_slots(*depth, self.slot_size)),
+                _ => None,
+            })
+            .collect();
+        let mut cached: Vec<(u64, u64, usize)> = self
+            .chunks
+            .iter()
+            .filter_map(|chunk| match chunk.owner {
+                Owner::Unowned(since) if chunk.file.shape.slot_size == self.slot_size => {
+                    Some((since.unwrap_or(u64::MAX), chunk.serial(), chunk.file.shape.slots))
+                }
+                _ => None,
+            })
+            .collect();
+        cached.sort_unstable_by(|a, b| b.cmp(a));
+        let mut kept = Vec::new();
+        cached.retain(|&(_, serial, slots)| {
+            let Some(at) = wanted.iter().position(|wanted| *wanted == slots) else { return true };
+            wanted.swap_remove(at);
+            kept.push(serial);
+            false
+        });
+        kept.extend(cached.first().map(|&(_, serial, _)| serial));
+        kept
+    }
+
     /// Take what the release rule lets go at `now` (§6.5 Release): every departed region,
-    /// and each free unowned chunk of an older class, or unowned 10 s, or at once under
-    /// `pressure`. An unowned time not read yet is stamped with `now`.
+    /// and each free unowned chunk of an older class, or unowned 10 s, or past the cache
+    /// ([`Self::cache`]), or at once under `pressure`. An unowned time not read yet is stamped
+    /// with `now`.
     fn releasable(&mut self, now: Option<u64>, pressure: bool) -> (Vec<Chunk>, Vec<RegionFile>) {
+        let kept = self.cache();
         let mut released = Vec::new();
         let mut at = 0;
         while let Some(chunk) = self.chunks.get(at) {
@@ -600,7 +661,8 @@ impl Port {
             let expired = since
                 .zip(now)
                 .is_some_and(|(since, now)| now.saturating_sub(since) >= SHRINK_AFTER_NANOS);
-            if (older || expired || pressure) && self.is_free(chunk) {
+            let capped = !kept.contains(&chunk.serial());
+            if (older || expired || capped || pressure) && self.is_free(chunk) {
                 released.push(self.chunks.remove(at));
                 continue;
             }
@@ -610,6 +672,24 @@ impl Port {
             at = at.saturating_add(1);
         }
         (released, std::mem::take(&mut self.departed))
+    }
+
+    /// Make the probe due at the next call: the registry was busy.
+    fn probe_again(&mut self) {
+        self.probe_at = 0;
+    }
+
+    /// True, at most once a second of steady time, when a loan should probe and release as
+    /// the tick does: a region or a chunk waits for the release, or a probe is due.
+    pub(super) fn housekeeping_due(&mut self, now: Option<u64>) -> bool {
+        let Some(now) = now.filter(|now| *now >= self.housekeep_at) else { return false };
+        let work = !self.departed.is_empty()
+            || self.chunks.iter().any(|chunk| matches!(chunk.owner, Owner::Unowned(_)))
+            || (self.admitted != 0 && now >= self.probe_at);
+        if work {
+            self.housekeep_at = now.saturating_add(SECOND);
+        }
+        work
     }
 
     /// The nodes of the admitted subscribers when their probe is due at `now` (`SHM-K7`).

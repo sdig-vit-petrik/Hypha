@@ -13,7 +13,7 @@ use crate::transport::Session;
 /// The streams a subscriber reads. A pattern gains streams while it lives; nothing else does.
 #[derive(Debug)]
 pub(super) struct Streams {
-    pub(super) readers: Vec<StreamReader>,
+    pub(super) readers: Vec<Arc<StreamReader>>,
     pub(super) follow: Option<Follow>,
 }
 
@@ -37,7 +37,7 @@ pub(super) struct Follow {
     pub(super) epoch: EpochView,
     /// The epoch the pattern was last matched at; `None` until one is read.
     pub(super) seen: Option<u64>,
-    /// The streams already matched: joined, or refused and logged.
+    /// The streams already matched: joined, or refused and logged; not one removed meanwhile.
     pub(super) tried: HashSet<(String, u64)>,
     /// True after a failed enumeration was logged, until one succeeds.
     pub(super) enumeration_failed: bool,
@@ -72,12 +72,11 @@ impl Follow {
     /// Join the streams that match and were not tried, if the epoch moved since the last
     /// match. A failed enumeration, or a registry that cannot be locked, keeps the streams
     /// read so far and is tried again when the epoch moves next.
-    pub(super) fn join_new(&mut self, readers: &mut Vec<StreamReader>) {
+    pub(super) fn join_new(&mut self, readers: &mut Vec<Arc<StreamReader>>) {
         let Some(epoch) = self.epoch.settled() else { return };
         if self.seen == Some(epoch) {
             return;
         }
-        self.seen = Some(epoch);
         #[cfg(test)]
         super::tests::count_match();
         let directory = self.session.directory();
@@ -93,6 +92,7 @@ impl Follow {
                          follows stay as they are until the registry changes again", self.spec.name);
                     self.enumeration_failed = true;
                 }
+                self.seen = Some(epoch);
                 return;
             }
         };
@@ -102,14 +102,19 @@ impl Follow {
             .filter(|stream| !self.tried.contains(&(stream.topic.clone(), stream.schema_hash)))
             .collect();
         if fresh.is_empty() {
+            self.seen = Some(epoch);
             return;
         }
+        // A steady source or a lock that fails leaves the epoch unseen: the next poll tries
+        // again. A lock that cannot be taken is logged by the lock itself.
         let Ok(created_nanos) = self.session.steady_nanos() else { return };
-        // A lock that cannot be taken is logged by the lock itself.
+        #[cfg(test)]
+        super::tests::before_join_lock();
         let Ok(registry) = Registry::lock(directory, Access::Write) else { return };
+        self.seen = Some(epoch);
         let mut joined = Vec::new();
         for stream in fresh {
-            self.tried.insert((stream.topic.clone(), stream.schema_hash));
+            let key = (stream.topic.clone(), stream.schema_hash);
             let topic = stream.topic.clone();
             let settings = EntrySettings {
                 session: &self.session,
@@ -118,12 +123,20 @@ impl Follow {
                 may_create: false,
                 created_nanos,
             };
+            // A stream removed while the follower waited for the lock (`NotAvailable`) is not
+            // tried: one made again later moves the epoch and is joined then (#870).
             match add_entry(&registry, settings) {
-                Ok(entry) => joined.push(entry),
+                Ok(entry) => {
+                    self.tried.insert(key);
+                    joined.push(entry);
+                }
                 Err(PortError::NotAvailable) => {}
-                Err(cause) => log::warn!(target: "hypha/transport",
-                    "hypha_shm: topic '{topic}' matches '{}' but cannot be joined ({cause:?}); it is \
-                     skipped for the life of the subscription", self.spec.name),
+                Err(cause) => {
+                    self.tried.insert(key);
+                    log::warn!(target: "hypha/transport",
+                        "hypha_shm: topic '{topic}' matches '{}' but cannot be joined ({cause:?}); \
+                         it is skipped for the life of the subscription", self.spec.name);
+                }
             }
         }
         drop(registry);

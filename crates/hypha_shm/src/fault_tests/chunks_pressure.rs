@@ -104,6 +104,8 @@ fn a_chunk_that_cannot_be_opened_for_want_of_descriptors_is_not_popped_and_holds
     assert!(!logged(log::Level::Warn, &format!("topic '{topic}': a ring named a chunk")));
     let lines = crate::test_log::logged_count(log::Level::Error, &format!("topic '{topic}'"));
     assert_eq!(lines, 1, "one line for the failure, not one per receive");
+    assert_eq!(failed, Some(PortError::ResourceLimit), "no descriptor is a resource limit");
+    assert!(!logged(log::Level::Error, "cannot list the nodes"), "the line built itself quietly");
 }
 
 /// §6.5: a region the subscriber cannot open for want of descriptors is tried again a second
@@ -185,10 +187,10 @@ fn a_chunk_of_a_port_that_left_the_table_is_no_peer_s_fault() {
     assert!(!subscriber.maps_port(publisher.port_id()), "its reader goes once read out");
 }
 
-/// §6.5 When each runs: a loan releases nothing (here a chunk a reader pins keeps an old
-/// class); the housekeeping tick runs the release once.
+/// §6.5 When each runs: a loan runs the release at most once a second of steady time (here
+/// a chunk a reader pins keeps an old class to release), the tick at each tick.
 #[test]
-fn a_loan_releases_nothing_and_the_tick_releases() {
+fn a_loan_releases_at_most_once_a_second() {
     let clock = clock();
     let name = unique_name("pressure_pinned");
     let transport = clocked(&name, &clock);
@@ -200,22 +202,27 @@ fn a_loan_releases_nothing_and_the_tick_releases() {
     send(&publisher, 1, 1).expect("a send");
     let held = holder.try_receive().expect("a receive").expect("a sample");
     super::storm::send_sized(&publisher, 1, 2, 1000).expect("a class growth");
-    let before = SHRINK_RUNS.load(Ordering::Relaxed);
+    advance(&clock, SECOND);
+    let runs = || SHRINK_RUNS.load(Ordering::Relaxed);
+    let before = runs();
     for sequence in 3..103 {
         send(&publisher, 1, sequence).expect("a send");
-        advance(&clock, SECOND);
     }
-    assert_eq!(SHRINK_RUNS.load(Ordering::Relaxed) - before, 0, "no loan released");
+    assert_eq!(runs() - before, 1, "one loan released, within the second");
+    advance(&clock, SECOND);
+    send(&publisher, 1, 103).expect("a send");
+    assert_eq!(runs() - before, 2, "and one a second later");
     publisher.housekeep();
-    assert_eq!(SHRINK_RUNS.load(Ordering::Relaxed) - before, 1, "the tick did");
+    assert_eq!(runs() - before, 3, "the tick releases at each tick");
     drop(held);
 }
 
-/// §6.5: after a class growth each subscriber owns a chunk of its own, so readers that leave
-/// and come back within 10 s adopt theirs and make their regions alone, and the port does not
-/// grow (review 3 measured a port that doubled at each such cycle).
+/// §6.5: after a class growth each subscriber owns a chunk of its own; when readers leave, the
+/// port keeps one unit for a comeback and releases the others, so readers that come back
+/// adopt that one and make the rest, and the port does not grow (review 3 measured a port
+/// that doubled at each such cycle).
 #[test]
-fn readers_that_leave_and_come_back_after_a_class_growth_reuse_their_chunks() {
+fn readers_that_leave_and_come_back_after_a_class_growth_do_not_grow_the_port() {
     let clock = clock();
     let name = unique_name("pressure_rejoin");
     let transport = clocked(&name, &clock);
@@ -242,7 +249,9 @@ fn readers_that_leave_and_come_back_after_a_class_growth_reuse_their_chunks() {
         send(&publisher, 1, 10 + cycle).expect("a send that admits them");
         assert!(publisher.waiting_slots().is_empty());
     }
-    assert_eq!(CREATED.load(Ordering::Relaxed), made + 3 * 4, "the comebacks made regions alone");
+    // Each comeback makes its 4 regions, and at most the 3 chunks past the one cached.
+    let made = CREATED.load(Ordering::Relaxed) - made;
+    assert!((3 * 4..=3 * (4 + 3)).contains(&made), "{made} files");
     assert!(size(&publisher) <= grown, "the port did not grow");
 }
 
@@ -446,4 +455,32 @@ fn a_refused_admission_does_not_fail_a_class_growth() {
         Ok(()),
         "the class grows"
     );
+}
+
+/// A class growth whose subscriber leaves while its chunks are made installs that subscriber's
+/// new chunk unowned, and the release lets it go: the port keeps no chunk for a slot that
+/// left.
+#[test]
+fn a_class_chunk_of_a_subscriber_that_left_meanwhile_is_released() {
+    let clock = clock();
+    let name = unique_name("pressure_class_left");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let growable =
+        spec(&topic, 4).with_payload_capacity(PayloadCapacity::Growable).with_initial_payload(64);
+    let publisher = transport.publish(&growable).expect("a publisher");
+    let stays = transport.subscribe(&spec(&topic, 4)).expect("a subscriber that stays");
+    let leaves = transport.subscribe(&spec(&topic, 6)).expect("a subscriber that leaves");
+    send(&publisher, 1, 1).expect("a send admits both");
+    after_make(move || drop(leaves));
+    super::storm::send_sized(&publisher, 1, 2, 1000).expect("a class growth");
+    let class = crate::layout::slot_size(1024);
+    let grown: Vec<_> = publisher.chunks().into_iter().filter(|c| c.slot_size == class).collect();
+    let left = grown.iter().find(|chunk| chunk.slots == 6 + 2).expect("the leaver's new chunk");
+    assert_eq!((left.owners, left.base_chunk), (0, false), "installed unowned");
+    assert_eq!(publisher.admitted(), 0b1);
+    advance(&clock, 10 * SECOND);
+    publisher.housekeep();
+    assert!(publisher.chunks().iter().all(|chunk| chunk.serial != left.serial), "released");
+    assert_eq!(sequences(&stays), [1, 2]);
 }

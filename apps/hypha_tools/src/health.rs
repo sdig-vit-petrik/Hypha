@@ -182,14 +182,24 @@ fn input_findings(node: &str, input: &RequiredInput, weight: Severity) -> Vec<Fi
     findings
 }
 
-/// The findings of the node registry: a node that died without leaving it.
+/// The findings of the node registry: a node that died without leaving it, with what keeps
+/// its ports' shared memory and how it goes. `domain_bytes` is the shared memory the domain
+/// holds, when it can be read.
 #[must_use]
-pub fn registry_findings(nodes: &[NodeInfo]) -> Vec<Finding> {
+pub fn registry_findings(nodes: &[NodeInfo], domain_bytes: Option<u64>) -> Vec<Finding> {
+    let held = domain_bytes.map_or_else(String::new, |bytes| {
+        format!(" The domain holds {bytes} bytes of shared memory in all.")
+    });
     nodes
         .iter()
         .filter(|node| !node.is_alive)
         .map(|node| {
-            let detail = format!("pid {} is gone", node.pid);
+            let detail = format!(
+                "pid {} is gone. Its ports keep their shared memory until an endpoint of their \
+                 topics probes it (within 5 s of steady time while it runs a WaitSet or sends), \
+                 a node named '{}' starts, or `hypha clean` runs with the domain stopped.{held}",
+                node.pid, node.name
+            );
             Finding::of_node(Severity::Error, "NODE_DEAD", &node.name, detail)
         })
         .collect()

@@ -12,6 +12,8 @@
 //!   how the console writes standard error without blocking.
 //! - [`filesystem_space`]: the free space of `/dev/shm`.
 //! - [`effective_uid`]: the user a domain directory must belong to.
+//! - [`memory_limit`]: the tightest memory limit of this process's control groups, which a
+//!   tmpfs reservation is charged to.
 //! - [`shm`]: the shared memory of the native transport `hypha_shm`: mappings, atomic and
 //!   slot views, pre-allocation.
 //! - [`bell`]: the wait word of a `WaitSet`, a futex (Linux) or `os_sync_wait_on_address`
@@ -40,4 +42,4 @@ pub use liveness::process_lives;
 #[cfg(target_os = "linux")]
 pub use process::set_parent_death_signal;
 pub use process::{Policy, Scheduling, fail_stop, lock_memory, set_scheduling};
-pub use resources::effective_uid;
+pub use resources::{MemoryLimit, effective_uid, memory_limit, memory_limit_in};

@@ -487,6 +487,26 @@ mod tests {
         assert_eq!(transport.wake_calls() - before, 2, "the WaitSet took the flag");
     }
 
+    /// `SHM-K3`: an admission wakes the subscriber it admits. An idle latched publisher admits a
+    /// subscriber that joined, at its housekeeping with no send, and its `WaitSet` is woken
+    /// once to read the latched sample.
+    #[test]
+    fn an_admission_wakes_the_subscriber_it_admits() {
+        let transport = Transport::with_name("wake_admit").expect("a transport");
+        let topic = "/wake_admit/topic";
+        let publisher = transport.publish(&spec(topic, 8).latched()).expect("a publisher");
+        send(&publisher, 1, 1).expect("the latched sample");
+        let subscriber = transport.subscribe(&spec(topic, 8)).expect("a subscriber");
+        let mut waitset = transport.waitset("wake_admit_ctl").expect("a WaitSet");
+        let listeners = subscriber.open_listeners().expect("listeners");
+        waitset.attach(listeners, Trigger::Event).expect("attach");
+        let mut drain = Drain(subscriber);
+        let _ = waitset.run_for(8, Duration::ZERO, &mut drain);
+        let before = transport.wake_calls();
+        publisher.housekeep();
+        assert_eq!(transport.wake_calls() - before, 1, "the admission woke it once");
+    }
+
     /// The graph event bumps its epoch, rings live watchers, and clears a dead (`SIGKILL`ed)
     /// watcher immediately (#771).
     #[test]

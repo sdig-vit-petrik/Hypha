@@ -41,6 +41,13 @@ pub(crate) fn clocked(
     crate::Transport::with_clock(name, steady, crate::waitset::Pace::Host).expect("a transport")
 }
 
+/// Write `bytes` to a new file `path` of mode 0600, as every file of a domain is.
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) {
+    use std::io::Write as _;
+    let mut file = crate::registry::create_private(path).expect("a private file");
+    file.write_all(bytes).expect("its bytes");
+}
+
 /// The steady clock now, in nanoseconds, for the send stamps of a test.
 fn steady_nanos() -> Result<u64, PortError> {
     u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| PortError::Backend(3))

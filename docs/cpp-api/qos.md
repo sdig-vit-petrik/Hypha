@@ -21,8 +21,8 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
 - A queue holds at most 64 MiB of samples in one publisher's port: a queue of `n` is held to
   `max(1, 64 MiB / sample)` samples, where a sample is the message bound plus 56 bytes, rounded up to
   8. A full held queue drops its oldest sample and counts it in `loss.sequence`, as any full queue.
-  The publisher logs once per subscriber and port that the queue of `n` is held to `m` for messages
-  of its size.
+  The publisher logs once per depth and slot size that a queue of `n` is held to `m` in slots of
+  its size.
 - `hypha::latched` keeps a publisher's last message for a late subscriber. The latched sample
   reaches only the subscriber that joined, so a join adds no `notNewer` rejection at a connected
   subscriber.
@@ -68,8 +68,12 @@ on the reference host, against 1.4 ms for a send), or the graph event and the on
 housekeeping of the publisher node's running `WaitSet`. A send never admits and makes no file: a
 subscriber that joins between a loan and its send gets frames from the next loan on. A subscriber
 that leaves keeps its chunk for 10 s, so one that comes back at the same queue makes its region
-alone; a join or a growth that finds no room releases such chunks at once and tries again. The
-housekeeping also finds a subscriber whose process died, within 5 s, and releases its unit.
+alone. A publisher keeps one such chunk, beyond those a waiting subscriber can take, and a join or a
+growth that finds no room releases them at once and tries again. The housekeeping also finds a
+subscriber or a publisher whose process died, within 5 s, and lets go of its port. A publisher
+whose node runs no `WaitSet` does the same at its loans, at most once a second, without waiting
+for the registry. A reservation must fit the memory limit of the publisher's control group
+(containerized-deployment.md §3).
 
 When `/dev/shm` is full, or the system refuses a mapping, a join waits; it never stops a send to a
 subscriber the publisher admitted. The subscriber's `InputState.transport.waitingPublishers` counts
