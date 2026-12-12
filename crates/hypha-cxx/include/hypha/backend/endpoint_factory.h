@@ -20,7 +20,7 @@ namespace hypha::backend {
     const std::optional<std::string>& dataType,
     const std::string&                md5,
     const std::string&                definition,
-    const HyphaSubscriberOptions&     qos,
+    const HyphaSubscriberOptions&     options,
     HyphaSubscriber**                 out
 );
 
@@ -30,23 +30,15 @@ LoanedRawSubscriberHandle openLoanedSubscriber(
     const std::string&            dataType,
     const std::string&            md5,
     const std::string&            definition,
-    const HyphaSubscriberOptions& qos
+    const HyphaSubscriberOptions& options
 );
 
-LoanedRawSubscriberHandle subscribeLoanedTypedWithQos(
-    const std::string&            pattern,
-    const std::string&            dataType,
-    const std::string&            md5,
-    const std::string&            definition,
-    const HyphaSubscriberOptions& qos
-);
-
-RawPublisherHandle publishRawWithQos(
+RawPublisherHandle publishRaw(
     const std::string&           topic,
     const std::string&           dataType,
     const std::string&           md5,
     const std::string&           definition,
-    const HyphaPublisherOptions& qos
+    const HyphaPublisherOptions& options
 );
 
 /// Attach a callback subscriber. An empty @p dataType means an untyped subscriber.
@@ -56,16 +48,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     const std::optional<std::string>&            dataType,
     const std::string&                           md5,
     const std::string&                           definition,
-    const HyphaSubscriberOptions&                qos
-);
-
-std::expected<SubscriberHandle, Status> subscribeTypedWithQos(
-    const std::string&                           pattern,
-    const std::string&                           dataType,
-    std::function<void(const hypha::RawSample&)> callback,
-    const std::string&                           md5,
-    const std::string&                           definition,
-    const HyphaSubscriberOptions&                qos
+    const HyphaSubscriberOptions&                options
 );
 
 }  // namespace hypha::backend

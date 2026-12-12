@@ -3,86 +3,53 @@
 
 use std::os::raw::c_char;
 
-use hypha_node::QosSettings;
 use hypha_node::safe::FrameIdentity;
 
-use crate::HyphaStatus;
-use crate::boundary::borrow_str;
-
-/// The service policy an endpoint declares, and the payload bound of a publisher.
-/// The struct holds no allocation and needs no destruction. The name is UTF-8, not
-/// NUL-terminated, borrowed for the call that receives it and copied before that call
-/// returns. A refused limit or name is `HYPHA_STATUS_INVALID_ARGUMENT`. A policy declared
-/// on a framework topic (`/clock`, `/clock_progress`) is checked for validity only.
+/// Endpoint options of a publisher, passed to `hypha_publish`. The caller owns the struct;
+/// it holds no pointer and needs no destruction. A topic's service is not configured: every
+/// topic admits 64 publishers and 64 subscribers, and a 65th is
+/// `HYPHA_STATUS_RESOURCE_LIMIT`.
+///
+/// `size` is `sizeof(HyphaPublisherOptions)` of the caller's header, and it must equal the
+/// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct HyphaQos {
-    /// The policy name bytes, or null when `name_len` is zero. The name is 1 to 32
-    /// letters, digits, `_`, `-` or `.`, starting with a letter or digit.
-    ///
-    /// `name_len == 0` declares no policy; the endpoint adopts the topic's service. A
-    /// publisher creates a missing service with hypha's `default` policy. A subscriber
-    /// gets `HYPHA_STATUS_NOT_AVAILABLE` until a publisher has opened a non-framework topic.
-    ///
-    /// `name_len > 0`: the service must carry the same name and limits, or the endpoint is
-    /// refused with `HYPHA_STATUS_QOS_MISMATCH`. A missing service is created with them.
-    pub name: *const c_char,
-    /// The byte count of `name`. Zero declares no policy.
-    pub name_len: usize,
-    /// Publishers the policy admits: 1 to 256 (`default`: 8; a framework topic: 32).
-    /// Ignored when `name_len` is zero.
-    pub max_publishers: u32,
-    /// Subscribers the policy admits: 1 to 256 (`default`: 16; a framework topic: 32).
-    /// Ignored when `name_len` is zero.
-    pub max_subscribers: u32,
-    /// The deepest queue a subscriber of the policy may ask for: 1 to 1024 (`default`
-    /// and a framework topic: 32). Ignored when `name_len` is zero.
-    pub max_depth: u32,
-    /// The payload bound of a publisher, in bytes, for a type whose size varies. Zero
-    /// means growable. A fixed-size type is bounded to its exact encoded size, and a
-    /// larger loan or publish than the bound is `HYPHA_STATUS_TOO_LARGE`. A subscriber
-    /// ignores it.
-    pub max_payload_dynamic: u64,
+pub struct HyphaPublisherOptions {
+    /// Set by the caller to `sizeof(HyphaPublisherOptions)`; the library checks it exactly.
+    pub size: u32,
+    /// 1: a late subscriber still receives the most recent sample; 0: it does not. Any other
+    /// value is `HYPHA_STATUS_INVALID_ARGUMENT`.
+    pub latch: u8,
+    /// Samples this publisher may hold on loan at once. Zero selects the framework
+    /// default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is
+    /// `HYPHA_STATUS_RESOURCE_LIMIT`.
+    pub loaned_samples: u32,
+    /// The payload bound, in bytes, of a type whose size varies. Zero means growable. A
+    /// fixed-size type is bounded to its exact encoded size. A bound that does not fit
+    /// `size_t` is `HYPHA_STATUS_INVALID_ARGUMENT`; a larger loan or publish fails with
+    /// `HYPHA_STATUS_TOO_LARGE` and sends nothing.
+    pub max_payload: u64,
     /// The first slot size, in bytes, of a growable publisher: a hint, not a bound. Zero
     /// takes the framework default (4096). A value that does not fit `size_t` is
     /// `HYPHA_STATUS_INVALID_ARGUMENT`.
     pub initial_payload: u64,
 }
 
-impl Default for HyphaQos {
-    /// An endpoint that declares no policy and has no payload bound.
+/// `sizeof(HyphaPublisherOptions)`, as the caller must pass it in `size`.
+pub(crate) const PUBLISHER_OPTIONS_SIZE: u32 = struct_size::<HyphaPublisherOptions>();
+
+impl Default for HyphaPublisherOptions {
+    /// A publisher that does not latch, holds the default loans and grows from the default
+    /// slot size, with `size` set to the library's own.
     fn default() -> Self {
         Self {
-            name: std::ptr::null(),
-            name_len: 0,
-            max_publishers: 0,
-            max_subscribers: 0,
-            max_depth: 0,
-            max_payload_dynamic: 0,
+            size: PUBLISHER_OPTIONS_SIZE,
+            latch: 0,
+            loaned_samples: 0,
+            max_payload: 0,
             initial_payload: 0,
         }
     }
-}
-
-/// Endpoint options of a publisher, passed to `hypha_publish_with_qos`.
-///
-/// The payload bound is `qos.max_payload_dynamic`: zero is growable, and a fixed-size
-/// type is bounded to its exact encoded size. A bound that does not fit `size_t` is
-/// `HYPHA_STATUS_INVALID_ARGUMENT`; a larger loan or publish fails with
-/// `HYPHA_STATUS_TOO_LARGE` and sends nothing. A growable publisher's first slot size is
-/// `qos.initial_payload`, 4096 bytes when zero.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct HyphaPublisherOptions {
-    /// 1 enables late-joiner replay, 0 does not. Any other value is
-    /// `HYPHA_STATUS_INVALID_ARGUMENT`.
-    pub latch: i32,
-    /// Samples this publisher may hold on loan at once. Zero selects the framework
-    /// default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is
-    /// `HYPHA_STATUS_RESOURCE_LIMIT`.
-    pub loaned_samples: u32,
-    /// The service policy this publisher declares, and its payload bound.
-    pub qos: HyphaQos,
 }
 
 /// Identity joined from the subscription topic and the frame header.
@@ -102,22 +69,35 @@ pub struct HyphaSampleIdentity {
     pub schema_hash: u64,
 }
 
-/// Endpoint and resource options of a subscriber, passed to `hypha_subscribe_typed`.
+/// Endpoint options of a subscriber, passed to `hypha_subscribe_typed`. The caller owns
+/// the struct; it holds no pointer and needs no destruction. Every subscriber of a topic is
+/// equal, and a subscriber may open a topic before its publishers: a topic admits 64
+/// subscribers, and a 65th is `HYPHA_STATUS_RESOURCE_LIMIT`.
 ///
-/// `qos` declares the service policy the topic must carry, or none. Its payload bound
-/// does not apply to a subscriber.
+/// `size` is `sizeof(HyphaSubscriberOptions)` of the caller's header, and it must equal the
+/// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct HyphaSubscriberOptions {
-    /// Number of pending samples retained for this subscriber. Zero selects the
-    /// service's maximum depth. A depth above the service's `max_depth` is refused
-    /// with `HYPHA_STATUS_RESOURCE_LIMIT`.
+    /// Set by the caller to `sizeof(HyphaSubscriberOptions)`; the library checks it exactly.
+    pub size: u32,
+    /// Number of pending samples retained for this subscriber: 1 to 256. Zero selects the
+    /// default, 32. A depth above 256 is `HYPHA_STATUS_INVALID_ARGUMENT`.
     pub depth: usize,
     /// Warn once after this many nanoseconds without a connected publisher. Zero disables it.
     /// A wildcard pattern never warns.
     pub no_publisher_warning_after_nanos: u64,
-    /// The service policy this subscriber declares, or none.
-    pub qos: HyphaQos,
+}
+
+/// `sizeof(HyphaSubscriberOptions)`, as the caller must pass it in `size`.
+pub(crate) const SUBSCRIBER_OPTIONS_SIZE: u32 = struct_size::<HyphaSubscriberOptions>();
+
+impl Default for HyphaSubscriberOptions {
+    /// A subscriber of the default queue that never warns, with `size` set to the library's
+    /// own.
+    fn default() -> Self {
+        Self { size: SUBSCRIBER_OPTIONS_SIZE, depth: 0, no_publisher_warning_after_nanos: 0 }
+    }
 }
 
 /// Samples one input lost, by cause. Every count wraps. A plain value: nothing to destroy.
@@ -210,32 +190,6 @@ pub struct HyphaInputState {
     pub transport: HyphaInputTransport,
 }
 
-impl HyphaQos {
-    /// The policy as `hypha_node` reads it. The name is not read when `name_len` is zero.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for a null or non-UTF-8 name.
-    ///
-    /// # Safety
-    /// `name` points to `name_len` readable bytes when that is not zero.
-    pub(crate) unsafe fn settings(&self) -> Result<QosSettings<'_>, HyphaStatus> {
-        let name = if self.name_len == 0 {
-            ""
-        } else {
-            // SAFETY: the caller guarantees `name_len` readable bytes at `name`.
-            unsafe { borrow_str(self.name, self.name_len) }?
-        };
-        Ok(QosSettings {
-            name,
-            max_publishers: self.max_publishers,
-            max_subscribers: self.max_subscribers,
-            max_depth: self.max_depth,
-            max_payload_dynamic: self.max_payload_dynamic,
-            initial_payload: self.initial_payload,
-        })
-    }
-}
-
 impl From<&FrameIdentity<'_>> for HyphaSampleIdentity {
     /// The C view of `identity`, which borrows its topic.
     fn from(identity: &FrameIdentity<'_>) -> Self {
@@ -301,11 +255,14 @@ impl From<hypha_node::InputState> for HyphaInputState {
 }
 
 /// `sizeof(HyphaInputState)`, as the caller must pass it in `size`.
-pub(crate) const INPUT_STATE_SIZE: u32 = {
-    let size = size_of::<HyphaInputState>();
+pub(crate) const INPUT_STATE_SIZE: u32 = struct_size::<HyphaInputState>();
+
+/// `sizeof(T)` as the `uint32_t` of a `size` field; the build fails for a larger struct.
+const fn struct_size<T>() -> u32 {
+    let size = size_of::<T>();
     assert!(size <= u32::MAX as usize);
     #[expect(clippy::cast_possible_truncation, reason = "checked on the line above")]
     {
         size as u32
     }
-};
+}

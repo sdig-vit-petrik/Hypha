@@ -67,7 +67,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_fieldbus_*` | 12 | tool | keep | gateway; they stay in `libhypha_ffi`, which is not split into a kernel and an extension library (owner, 2026-12-12); #659 step 2b-2: `_plan_health` reports verdict, `stagnant`, `late` |
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
 | `hypha_log_*` | 3 | SDK | keep | |
-| `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish_with_qos`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 may change the QoS options; needs the owner's approval |
+| `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 replaced `hypha_publish_with_qos` and its QoS options |
 | `hypha_graph_*` | 5 | SDK | keep | #668 replaced `hypha_list_nodes` and `hypha_list_topics` |
 | `hypha_step_cycle_*` | 12 | test | remove | #663, #669 |
 | `hypha_subscribe_typed`, `hypha_subscriber_*` | 4 | kernel | keep | #659 step 2a: `hypha_subscriber_state` replaced the counters and the missing-sequences read |

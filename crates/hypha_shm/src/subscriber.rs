@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosRequest, SchemaScope, TopicSpec};
+use hypha_core::port::{PortError, SchemaScope, TopicSpec};
 use hypha_sys::shm::ReadMapping;
 use hypha_wire::frame::{FrameHeader, TopicCode, message_bytes};
 
@@ -416,8 +416,8 @@ pub struct Subscriber {
 pub(crate) struct EntrySettings<'a> {
     pub(crate) session: &'a Arc<Session>,
     pub(crate) stream: Stream,
-    pub(crate) qos: &'a QosRequest,
-    pub(crate) buffer_size: Option<usize>,
+    /// The subscriber's queue, checked ([`crate::qos::queue_depth`]).
+    pub(crate) depth: usize,
     pub(crate) may_create: bool,
     pub(crate) created_nanos: u64,
 }
@@ -426,41 +426,9 @@ pub(crate) struct EntrySettings<'a> {
 fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamEntry, PortError> {
     let session = settings.session;
     let topic = settings.stream.topic.clone();
-    // Reject declared depth above declared policy before creating the stream (#764).
-    if let QosRequest::Declared(policy) = settings.qos
-        && let Some(depth) = settings.buffer_size.filter(|depth| *depth > policy.max_depth)
-    {
-        log::error!(target: "hypha/transport", "hypha_shm: topic '{topic}': depth {depth} exceeds the {} the \
-                 stream's QoS policy allows; ask for depth 0 to get that depth, or declare in every process that \
-                 may create the topic a policy with a deeper max_depth", policy.max_depth);
-        return Err(PortError::ResourceLimit);
-    }
-    let control = Control::open_or_create(
-        registry,
-        &settings.stream,
-        settings.qos,
-        settings.may_create,
-        session.name(),
-    )?;
-    let max_depth = control.max_depth();
-    if let Some(depth) = settings.buffer_size.filter(|depth| *depth > max_depth) {
-        control.remove_if_empty(registry);
-        log::error!(target: "hypha/transport", "hypha_shm: topic '{topic}': depth {depth} exceeds the {max_depth} the \
-                 stream's QoS policy allows; ask for depth 0 to get that depth, or declare in every process that \
-                 may create the topic a policy with a deeper max_depth");
-        return Err(PortError::ResourceLimit);
-    }
-    let depth = settings.buffer_size.unwrap_or(max_depth).clamp(1, max_depth);
-    let slots = match settings.qos {
-        QosRequest::Declared(_) => {
-            hypha_core::port::qos::subscriber_slots(&topic, settings.qos, control.policy())
-        }
-        QosRequest::Undeclared => hypha_core::port::qos::subscriber_slots(
-            &topic,
-            settings.qos,
-            &hypha_core::port::qos::default_policy(),
-        ),
-    };
+    let control =
+        Control::open_or_create(registry, &settings.stream, settings.may_create, session.name())?;
+    let depth = settings.depth.clamp(1, control.max_depth());
     let port = match registry.next_id() {
         Ok(port) => port,
         Err(cause) => {
@@ -469,7 +437,7 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
         }
     };
     let (index, generation) =
-        match control.add_subscriber(registry, session.node_id(), port, depth, slots, &topic) {
+        match control.add_subscriber(registry, session.node_id(), port, depth, &topic) {
             Ok(added) => added,
             Err(cause) => {
                 control.remove_if_empty(registry);
@@ -490,6 +458,20 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
     })
 }
 
+/// The queue of a subscriber of `spec` ([`crate::qos::queue_depth`]).
+///
+/// # Errors
+/// [`PortError::InvalidArgument`], with a line, for a depth above [`crate::qos::MAX_QUEUE`].
+pub(crate) fn subscriber_depth(spec: &TopicSpec) -> Result<usize, PortError> {
+    let Some(asked) = spec.buffer_size else { return Ok(crate::qos::DEFAULT_QUEUE) };
+    crate::qos::queue_depth(asked).inspect_err(|_| {
+        log::error!(target: "hypha/transport",
+            "hypha_shm: topic '{}': a queue of {asked} samples is refused; a subscriber's queue \
+             holds 1 to {} samples (0 for the default {})",
+            spec.name, crate::qos::MAX_QUEUE, crate::qos::DEFAULT_QUEUE);
+    })
+}
+
 impl Subscriber {
     /// The subscriber of the one stream of `spec`.
     pub(crate) fn single(
@@ -501,9 +483,9 @@ impl Subscriber {
         let settings = EntrySettings {
             session,
             stream,
-            qos: &spec.qos,
-            buffer_size: spec.buffer_size,
-            may_create: hypha_core::port::qos::subscriber_may_create(&spec.name, &spec.qos),
+            depth: subscriber_depth(spec)?,
+            // Every stream has one shape: a subscriber may create the stream it reads first.
+            may_create: true,
             // Taken before the entry exists, so a live sample is never older.
             created_nanos: session.steady_nanos()?,
         };
@@ -530,7 +512,8 @@ impl Subscriber {
             SchemaScope::Every => None,
             SchemaScope::Stream(hash) => Some(hash),
         };
-        let follow = Follow::open(session, spec, own_schema)?;
+        let depth = subscriber_depth(spec)?;
+        let follow = Follow::open(session, spec, own_schema, depth)?;
         let is_topic = follow.is_none();
         let registry = Registry::lock(session.directory(), Access::Write)?;
         let mut streams = Vec::new();
@@ -540,14 +523,8 @@ impl Subscriber {
                 continue;
             }
             tried.insert((stream.topic.clone(), stream.schema_hash));
-            let settings = EntrySettings {
-                session,
-                stream,
-                qos: &spec.qos,
-                buffer_size: spec.buffer_size,
-                may_create: false,
-                created_nanos,
-            };
+            let settings =
+                EntrySettings { session, stream, depth, may_create: false, created_nanos };
             match add_entry(&registry, settings) {
                 Ok(entry) => streams.push(entry),
                 Err(PortError::NotAvailable) => {}
@@ -647,7 +624,7 @@ impl Subscriber {
         locked(&self.streams)
             .readers
             .first()
-            .map_or(crate::qos::DEFAULT_MAX_DEPTH, |stream| stream.entry.depth)
+            .map_or(crate::qos::DEFAULT_QUEUE, |stream| stream.entry.depth)
     }
 
     /// The samples one publisher on each topic this subscriber follows can queue.
@@ -661,15 +638,13 @@ impl Subscriber {
     }
 
     /// The most samples this subscriber can hold queued: one queue of each stream's depth
-    /// for each publisher the stream admits.
+    /// for each publisher a stream admits.
     #[must_use]
     pub fn queue_capacity(&self) -> usize {
         locked(&self.streams)
             .readers
             .iter()
-            .map(|stream| {
-                stream.entry.control.policy().max_publishers.saturating_mul(stream.entry.depth)
-            })
+            .map(|stream| crate::qos::MAX_PUBLISHERS.saturating_mul(stream.entry.depth))
             .fold(0, usize::saturating_add)
     }
 

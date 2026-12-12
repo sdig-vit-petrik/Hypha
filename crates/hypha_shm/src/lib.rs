@@ -1,9 +1,9 @@
 //! The native shared-memory transport of hypha on Linux and macOS (`docs/architecture/shm-transport.md`).
 //!
 //! [`Transport`] is one session of one node. A stream is one topic name and one schema;
-//! [`stream_service_name`] names it. Each stream has a control segment with its policy
-//! stamp and port tables, and each publisher port a segment of its own: slot masks, one
-//! safely-overflowing ring per subscriber slot, and the payload slots. A subscriber maps a
+//! [`stream_service_name`] names it. Each stream has a control segment with its name and
+//! port tables, and each publisher port a segment of its own: slot masks, one
+//! safely-overflowing ring per subscriber slot it has a region for, and the payload slots. A subscriber maps a
 //! publisher's payload read-only. A `WaitSet` sleeps on a futex word (macOS: `os_sync_wait_on_address`) in a bell file of its own.
 //!
 //! The domain lives in `/dev/shm/hypha-<domain>/` (`/dev/shm/hypha/` for the domain

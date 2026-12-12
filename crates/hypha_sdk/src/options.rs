@@ -1,9 +1,8 @@
 //! Configuration options for endpoints and resources.
 
-pub use hypha_node::safe::{PayloadCapacity, QosPolicy};
+pub use hypha_node::safe::PayloadCapacity;
 
-/// `QoS` used when opening a raw publisher. Unless it declares a policy, the topic's
-/// service is adopted, or created with hypha's `default` policy.
+/// The options of a raw publisher: what is its own. A topic's service is not configured.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PublisherOptions {
     /// Whether late joiners receive retained samples.
@@ -11,9 +10,6 @@ pub struct PublisherOptions {
     /// The largest message. A fixed-size type is bounded to the exact size of its
     /// encoded form. A variable-size type is growable by default.
     pub max_payload: PayloadCapacity,
-    /// The service policy the publisher declares. `None` declares none: a service that
-    /// exists is adopted, and a missing one is created with hypha's `default` policy.
-    pub policy: Option<QosPolicy>,
 }
 
 impl PublisherOptions {
@@ -21,14 +17,6 @@ impl PublisherOptions {
     #[must_use]
     pub fn latched(mut self) -> Self {
         self.latch = true;
-        self
-    }
-
-    /// Declare `policy` for the topic's service: a service that exists must carry it,
-    /// and a missing one is created with it.
-    #[must_use]
-    pub fn declaring(mut self, policy: QosPolicy) -> Self {
-        self.policy = Some(policy);
         self
     }
 
@@ -65,10 +53,11 @@ impl PublisherOptions {
     }
 }
 
-/// `QoS` used when opening a raw subscriber.
+/// The options of a raw subscriber.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubscriberOptions {
-    /// Pending samples retained for this subscriber.
+    /// Pending samples retained for this subscriber: 1 to [`crate::MAX_QUEUE`]; 0 keeps
+    /// [`crate::DEFAULT_QUEUE`].
     pub depth: usize,
 }
 

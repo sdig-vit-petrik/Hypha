@@ -18,6 +18,7 @@
 #include "hypha/topic.h"
 #include "hypha_base/clock.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -105,13 +106,9 @@ class Subscriber
   private:
     friend class Node;
 
-    /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); StatusError for any other refusal.
-    Subscriber(
-        const detail::TopicSource&      source,
-        Callback                        callback,
-        const detail::EndpointSettings& settings
-    )
+    /// @throws ConfigError when its port table is missing or refused; StatusError for any
+    ///         other refusal.
+    Subscriber(const detail::TopicSource& source, Callback callback, std::size_t queueSize)
         : shared(std::make_shared<State>())
     {
         const std::string topic = source.resolveOrThrow();
@@ -125,10 +122,8 @@ class Subscriber
         }
         this->shared->topicName = topic;
         this->handle = std::make_shared<backend::SubscriberHandle>(require(
-            backend::subscribeWithQos<M>(
-                topic,
-                backend::declaredSubscriberOptions(backend::policyOf<M>(settings.qos), 0),
-                MessageForwarder{this->shared}
+            backend::subscribeMessages<M>(
+                topic, backend::subscriberOptions(queueSize), MessageForwarder{this->shared}
             ),
             source.describe()
         ));

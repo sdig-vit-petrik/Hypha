@@ -44,10 +44,9 @@ pub use crate::node_state::{NodeRecord, node_record, node_state};
 pub use crate::param_topic::param_topic;
 pub use crate::parameter_parse::{ParamRead, config_list_len, config_list_value, config_value};
 pub use crate::publisher::{
-    HyphaPublisher, PublisherSettings, publish_with_qos, publisher_min_subscriber_buffer,
+    HyphaPublisher, PublisherSettings, payload_capacity, publish, publisher_min_subscriber_buffer,
     publisher_subscriber_count,
 };
-pub use crate::qos::{Declaration, QosSettings, read_declaration};
 pub use crate::sample::{HyphaReceivedSample, sample_identity, sample_payload};
 pub use crate::schema::{schema_lookup, schema_resolve_hash, schema_resolve_hash_now};
 pub use crate::status::{CallbackAction, Error};
@@ -67,10 +66,11 @@ pub use crate::waitset::{
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
-pub use crate::backend::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
+pub use crate::backend::qos::{
+    DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS, PoolSize,
+};
 pub use hypha_core::port::{
-    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, is_cli_node_name,
-    topic_matches_pattern,
+    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, is_cli_node_name, topic_matches_pattern,
 };
 pub use hypha_core::{locked, message, parameters};
 pub use hypha_cycle::{HistorySample, ResolvedIdentity};
@@ -83,25 +83,29 @@ pub use hypha_wire::codec;
 pub use hypha_wire::ros_time::{RosDuration, RosTime};
 pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 
-/// The pool of one publisher of a topic whose policy has these limits, for messages of at most
-/// `payload` serialized bytes, holding `loaned_samples` loans: the rule of the transport
-/// (`qos::pool_size` of the backend), the numbers of the "may need" warning and of the
-/// start-up line of a publisher. The topic is an ordinary one: the subscribers include the
-/// slots reserved for observers.
+/// The pool of one publisher of a topic whose subscribers keep queues of `depths`, for
+/// messages of at most `payload` serialized bytes, holding `loaned_samples` loans: the rule
+/// of the transport (`qos::pool_size` of the backend), the numbers of the "may need" warning
+/// and of the start-up line of a publisher.
 ///
 /// # Errors
-/// A message that names the first limit outside what a policy admits.
+/// A message that names the first count outside what a topic admits: more than
+/// [`MAX_SUBSCRIBERS`] subscribers, or a queue of 0 or more than [`MAX_QUEUE`].
 pub fn pool_size(
-    max_publishers: usize,
-    max_subscribers: usize,
-    max_depth: usize,
+    depths: &[usize],
     loaned_samples: usize,
     payload: usize,
 ) -> Result<PoolSize, String> {
-    let policy =
-        hypha_core::port::QosPolicy::new("pool", max_publishers, max_subscribers, max_depth);
-    policy.validate()?;
-    Ok(crate::backend::qos::pool_size("/topic", &policy, loaned_samples, payload))
+    if depths.len() > MAX_SUBSCRIBERS {
+        return Err(format!(
+            "{} subscribers exceed the {MAX_SUBSCRIBERS} a topic admits",
+            depths.len()
+        ));
+    }
+    if let Some(depth) = depths.iter().find(|depth| !(1..=MAX_QUEUE).contains(*depth)) {
+        return Err(format!("a queue of {depth} is outside 1 to {MAX_QUEUE}"));
+    }
+    Ok(crate::backend::qos::pool_size(depths.iter().copied(), loaned_samples, payload))
 }
 
 #[cfg(test)]
@@ -109,18 +113,19 @@ mod tests {
     use super::pool_size;
 
     #[test]
-    fn a_pool_follows_its_policy_and_a_limit_outside_the_policy_is_named() {
-        let pool = pool_size(1, 2, 2, 2, 5_000_048).expect("a camera policy is valid");
-        assert_eq!(pool.samples, 23, "the samples of one publisher, two subscribers, two loans");
+    fn a_pool_follows_its_subscribers_and_a_count_outside_the_shape_is_named() {
+        let pool = pool_size(&[2, 2], 2, 5_000_048).expect("a camera's pool");
+        assert_eq!(pool.samples, 11, "two queues of 2 and their borrows, the latch, two loans");
         assert!(pool.sample_bytes > 5_000_048, "a sample holds the payload and its headers");
         let total = pool.samples.checked_mul(pool.sample_bytes);
         assert_eq!(total.and_then(|bytes| u64::try_from(bytes).ok()), Some(pool.bytes));
         let refused = [
-            ((0, 2, 2), "max_publishers must be at least 1"),
-            ((1, 2, 5_000), "max_depth 5000 exceeds the hard bound"),
+            (vec![2; 65], "65 subscribers exceed the 64 a topic admits"),
+            (vec![0], "a queue of 0 is outside 1 to 256"),
+            (vec![257], "a queue of 257 is outside 1 to 256"),
         ];
-        for ((publishers, subscribers, depth), message) in refused {
-            let error = pool_size(publishers, subscribers, depth, 2, 100).expect_err("refused");
+        for (depths, message) in refused {
+            let error = pool_size(&depths, 2, 100).expect_err("refused");
             assert!(error.contains(message), "{error}");
         }
     }

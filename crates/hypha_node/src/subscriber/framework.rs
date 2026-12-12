@@ -22,7 +22,6 @@ pub(crate) fn create_framework_subscriber(
 ) -> Result<Box<HyphaSubscriber>, Error> {
     let crate::timeline::FrameworkTopic { topic, data_type, md5 } = topic;
     let schema_hash = hypha_wire::schema_hash_from_md5(md5).ok_or(Error::InvalidSchema)?;
-    // A framework input declares no policy: it adopts the topic's service.
     let spec = TopicSpec::new(topic).keeping(depth).with_type(data_type).with_md5(md5);
     let port = transport.subscribe(&spec).map_err(Error::from)?;
     let budget = Arc::new(LoanBudget {

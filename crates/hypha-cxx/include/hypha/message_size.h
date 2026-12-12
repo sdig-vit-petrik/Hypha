@@ -3,10 +3,9 @@
 /// @file
 /// The serialized size of a message: the number a payload bound is made of.
 ///
-/// `maxPayloadDynamic(bytes)` and a policy's `maxPayloadDynamic` count serialized bytes, the
-/// whole message and not its large field. A message of a few fields and one array, an `Image`
-/// or a `PointCloud2`, is the size of the array plus a few dozen bytes of the other fields,
-/// which these functions count:
+/// `maxPayloadDynamic(bytes)` counts serialized bytes, the whole message and not its large
+/// field. A message of a few fields and one array, an `Image` or a `PointCloud2`, is the size
+/// of the array plus a few dozen bytes of the other fields, which these functions count:
 ///
 ///     sensor_msgs::Image head;                       // frame_id, encoding: what the node sends
 ///     head.header.frame_id = "camera";

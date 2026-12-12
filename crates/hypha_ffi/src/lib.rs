@@ -109,13 +109,11 @@ pub use node::{
 
 pub use endpoint_types::{
     HyphaInputCapture, HyphaInputLoss, HyphaInputState, HyphaInputTransport, HyphaPublisherOptions,
-    HyphaQos, HyphaSampleIdentity, HyphaSubscriberOptions,
+    HyphaSampleIdentity, HyphaSubscriberOptions,
 };
 pub use hypha_node::publisher::HyphaPublisher;
 pub use hypha_node::subscriber::HyphaSubscriber;
-pub use publisher::{
-    hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_subscriber_count,
-};
+pub use publisher::{hypha_publish, hypha_publisher_destroy, hypha_publisher_subscriber_count};
 pub use status::HyphaStatus;
 pub use step_cycle::{
     HYPHA_STEP_SET_NEVER_ARRIVED, HYPHA_STEP_SET_NOT_STAGNANT, HYPHA_STEP_SET_STAGNANT,

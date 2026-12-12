@@ -190,11 +190,7 @@ fn run_replay_cycle(
         expected_md5: Some(DATA_MD5),
         definition: DATA_DEFINITION,
     };
-    let settings = safe::SubscriberSettings {
-        depth: 4,
-        no_publisher_warning_after_nanos: 0,
-        request: hypha_node::safe::QosRequest::Undeclared,
-    };
+    let settings = safe::SubscriberSettings { depth: 4, no_publisher_warning_after_nanos: 0 };
     let subscriber =
         safe::subscribe_typed(&node, &feeder.topic, &identity, settings).expect("subscriber");
     let lease = safe::node_default_waitset(&node).expect("waitset");
@@ -317,11 +313,7 @@ fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
         expected_md5: Some(DATA_MD5),
         definition: DATA_DEFINITION,
     };
-    let settings = || safe::SubscriberSettings {
-        depth: 4,
-        no_publisher_warning_after_nanos: 0,
-        request: hypha_node::safe::QosRequest::Undeclared,
-    };
+    let settings = || safe::SubscriberSettings { depth: 4, no_publisher_warning_after_nanos: 0 };
     let lease = safe::node_default_waitset(&node).expect("waitset");
     let set = lease.waitset().expect("the lent waitset");
     let steps = Arc::new(AtomicUsize::new(0));

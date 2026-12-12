@@ -17,7 +17,7 @@ mod kill;
 mod limits;
 mod storm;
 
-use hypha_core::port::{PortError, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_wire::frame::{FrameMetadata, verify};
 
 use crate::{Publisher, Sample, Subscriber};
@@ -42,13 +42,9 @@ impl Schedule {
 /// The schema hash every frame of these tests is sealed with.
 const SCHEMA_HASH: u64 = 1;
 
-/// A topic of `depth`-deep queues, under the default policy that every endpoint declares,
-/// as a node's do: its subscribers are not the few slots kept for tools.
+/// A topic of `depth`-deep queues.
 pub(crate) fn spec(topic: &str, depth: usize) -> TopicSpec {
-    TopicSpec::new(topic)
-        .with_type("std_msgs/String")
-        .with_qos(QosRequest::Declared(hypha_core::port::qos::default_policy()))
-        .keeping(depth)
+    TopicSpec::new(topic).with_type("std_msgs/String").keeping(depth)
 }
 
 /// Send frame `sequence` of publisher `publisher_id`.

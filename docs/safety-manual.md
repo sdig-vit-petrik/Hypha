@@ -94,7 +94,7 @@ when a function has no mark or two, or when a marked function no longer exists.
 | ABI revision and status text | subset | `hypha_abi_revision` `hypha_last_error` |
 | Time | subset | `hypha_clock_now_nanos` `hypha_clock_steady_now_nanos` `hypha_clock_is_sim_time` |
 | Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` `hypha_topic_validate_public_name` |
-| Publisher and loans | subset | `hypha_publish_with_qos` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
+| Publisher and loans | subset | `hypha_publish` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
 | Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_state` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
 | WaitSet | subset | `hypha_node_default_waitset` `hypha_waitset_attach_subscription` `hypha_waitset_attach_timer` `hypha_waitset_detach` `hypha_waitset_next` `hypha_waitset_done` `hypha_waitset_request_stop` `hypha_waitset_request_failure` |
 | Cycle registration | subset | `hypha_cycle_create` `hypha_cycle_bind_input` `hypha_cycle_bind_input_supervision` `hypha_cycle_bind_output` `hypha_cycle_set_trigger` `hypha_cycle_commit` `hypha_cycle_destroy` `hypha_input_source_create` `hypha_input_source_destroy` |

@@ -204,13 +204,13 @@ TEST_F(HandleLifetimeFixture, ReplacedSubscriberHandleStopsItsOwnCallback)
     std::vector<int>                 replacedValues;
     std::vector<int>                 survivingValues;
     hypha::backend::SubscriberHandle replaced =
-        hypha::backend::subscribeWithQos<Reading>(
-            topic, hypha::backend::defaultSubscriberQos(8), ReadingCollector{&replacedValues}
+        hypha::backend::subscribeMessages<Reading>(
+            topic, hypha::backend::subscriberOptions(8), ReadingCollector{&replacedValues}
         )
             .value();
     hypha::backend::SubscriberHandle surviving =
-        hypha::backend::subscribeWithQos<Reading>(
-            topic, hypha::backend::defaultSubscriberQos(8), ReadingCollector{&survivingValues}
+        hypha::backend::subscribeMessages<Reading>(
+            topic, hypha::backend::subscriberOptions(8), ReadingCollector{&survivingValues}
         )
             .value();
     ASSERT_TRUE(replaced.isValid());
@@ -242,8 +242,8 @@ TEST_F(HandleLifetimeFixture, SubscriberHandleReplacedByAnEmptyHandleStops)
 
     std::vector<int>                 values;
     hypha::backend::SubscriberHandle subscriber =
-        hypha::backend::subscribeWithQos<Reading>(
-            topic, hypha::backend::defaultSubscriberQos(8), ReadingCollector{&values}
+        hypha::backend::subscribeMessages<Reading>(
+            topic, hypha::backend::subscriberOptions(8), ReadingCollector{&values}
         )
             .value();
     ASSERT_TRUE(subscriber.isValid());
@@ -282,8 +282,8 @@ TEST_F(HandleLifetimeFixture, TimerOfAnEarlierNodeDoesNotDetachASubscriptionOfTh
     this->node.emplace("handle_lifetime_second");
     auto             publisher = hypha::Node().advertise<Reading>(hypha::Topic{topic});
     std::vector<int> values;
-    auto             subscriber = hypha::backend::subscribeWithQos<Reading>(
-        topic, hypha::backend::defaultSubscriberQos(8), ReadingCollector{&values}
+    auto             subscriber = hypha::backend::subscribeMessages<Reading>(
+        topic, hypha::backend::subscriberOptions(8), ReadingCollector{&values}
     );
     ASSERT_TRUE(subscriber.has_value());
 
@@ -306,8 +306,8 @@ TEST_F(HandleLifetimeFixture, SubscriberOfAnEarlierNodeDoesNotDetachATimerOfTheN
     first.emplace("handle_lifetime_first");
     {
         auto publisher = first->advertise<Reading>(hypha::Topic{topic});
-        auto subscribed = hypha::backend::subscribeWithQos<Reading>(
-            topic, hypha::backend::defaultSubscriberQos(8), ReadingCollector{&staleValues}
+        auto subscribed = hypha::backend::subscribeMessages<Reading>(
+            topic, hypha::backend::subscriberOptions(8), ReadingCollector{&staleValues}
         );
         ASSERT_TRUE(subscribed.has_value());
         staleSubscriber = std::move(*subscribed);

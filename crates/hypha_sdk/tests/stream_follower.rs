@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use hypha_sdk::{BusNode, PublisherOptions, QosPolicy, StreamKey, StreamSelector};
+use hypha_sdk::{BusNode, StreamSelector};
 use hypha_testkit::unique_name;
 
 #[path = "support/following.rs"]
@@ -83,9 +83,8 @@ fn a_subscription_failure_is_reported() {
         .publish_raw(&topic, "std_msgs/Type", "d9d213e8c146065ec958333c617eb1a6", "")
         .expect("publisher");
     let mut subscribers = Vec::new();
-    // An undeclared subscriber (a tool) holds only the service's reserved observer slots:
-    // the one after them is refused.
-    for _ in 0..hypha_sdk::UNDECLARED_SUBSCRIBER_SLOTS {
+    // Every subscriber slot of the stream is taken: the one after them is refused.
+    for _ in 0..hypha_sdk::MAX_SUBSCRIBERS {
         subscribers.push(bus.subscribe_raw(&topic, 1).expect("subscriber"));
     }
 
@@ -138,29 +137,4 @@ fn missing_lists_the_names_that_have_no_followed_stream_with_a_publisher() {
     let missing = follower.missing(&wanted);
     assert!(missing.contains(&absent), "{missing:?}");
     assert!(!missing.contains(&present), "{missing:?}");
-}
-
-#[test]
-fn a_followed_stream_reports_the_policy_it_was_created_under() {
-    const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
-    let bus = BusNode::new(&unique_name("follow_policy_rt")).expect("bus node");
-    let topic = format!("/{}", unique_name("policy"));
-    let policy = QosPolicy::new("twist", 2, 4, 100);
-    let _publisher = bus
-        .publish_raw_configured(
-            &topic,
-            "std_msgs/Type",
-            MD5,
-            "",
-            PublisherOptions::default().declaring(policy.clone()),
-        )
-        .expect("publisher");
-
-    let mut follower = Following::new(&bus, vec![topic.clone()], StreamSelector::default(), 8);
-    follower.refresh(&bus).expect("refresh");
-    let stream = StreamKey {
-        topic: topic.clone(),
-        schema_hash: hypha_sdk::schema_hash_from_md5(MD5).expect("a valid md5"),
-    };
-    assert_eq!(follower.policy(&stream), Some(&policy));
 }

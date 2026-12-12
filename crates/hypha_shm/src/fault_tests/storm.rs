@@ -198,16 +198,32 @@ impl Survivors {
             .expect("the registry lock");
         crate::wake::remove_dead_bells(directory).expect("the dead bells are removed");
         drop(held);
-        Self {
+        let mut survivors = Self {
             _transport: transport,
             publisher,
             subscriber,
             order: Order::default(),
             sequence: 0,
             directory,
-            before: paths_under(directory),
+            before: std::collections::BTreeSet::new(),
             left_dead,
-        }
+        };
+        survivors.before = survivors.files();
+        survivors
+    }
+
+    /// The files of the domain but the segments of the survivor's publisher: it replaces its
+    /// port when a peer's subscriber takes a slot past its regions (#650).
+    fn files(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
+        let stream = self
+            .subscriber
+            .with_entry(|control, _| control.directory().to_path_buf())
+            .expect("the survivor's stream");
+        let mut files = paths_under(self.directory);
+        self.publisher.for_each_port(|port, _| {
+            files.remove(&crate::segment::segment_path(&stream, port));
+        });
+        files
     }
 
     /// Send a frame and receive what is pending, `steps` times: no send waits for a peer,
@@ -237,7 +253,7 @@ impl Survivors {
         self.work(1);
         assert_eq!(self.order.0.get(&1), Some(&self.sequence), "{round}: the survivors talk");
         drop(reclaimers);
-        let now = paths_under(self.directory);
+        let now = self.files();
         let left: Vec<_> = now.difference(&self.before).collect();
         let taken: Vec<_> = self.before.difference(&now).collect();
         assert!(

@@ -544,7 +544,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
         .expect("another output");
     let hash = hypha_sdk::schema_hash_from_md5(&md5).expect("hash");
     let tools = BusNode::new("rs_other_tools").expect("other tools");
-    let observers: Vec<_> = (0..hypha_sdk::UNDECLARED_SUBSCRIBER_SLOTS)
+    let observers: Vec<_> = (0..hypha_sdk::MAX_SUBSCRIBERS)
         .map(|_| {
             tools
                 .subscribe_raw_stream(OUTPUT_TOPIC, hash, hypha_sdk::SubscriberOptions::default())
@@ -562,7 +562,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains(OUTPUT_TOPIC) && text.contains("observer slots") && text.contains("--sync"),
+        text.contains(OUTPUT_TOPIC) && text.contains("subscriber slots") && text.contains("--sync"),
         "{text}"
     );
     assert!(!text.contains("cannot list"), "a refusal is not a listing failure: {text}");
@@ -588,7 +588,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     let errors = stderr_text(&mut recorder);
     drop(observers);
     assert!(status.success(), "{errors}");
-    assert!(errors.contains("observer slots") && errors.contains(OUTPUT_TOPIC), "{errors}");
+    assert!(errors.contains("subscriber slots") && errors.contains(OUTPUT_TOPIC), "{errors}");
     let messages = read_messages(&path);
     assert!(
         messages.iter().any(|(topic, _)| topic == other_topic),

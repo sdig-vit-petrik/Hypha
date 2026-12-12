@@ -166,14 +166,10 @@ fn a_preexisting_publisher_that_grows_is_not_reported_as_came_after() {
 /// retired rings wait to drain (#762).
 #[test]
 fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
-    use hypha_core::port::{QosPolicy, QosRequest};
-
     let transport = Transport::with_name(&unique_name("cap_multi_grow")).expect("transport");
     let topic = format!("/{}", unique_name("cap_multi_grow_topic"));
-    let policy = QosPolicy::new("one_pub", 1, 2, 4);
     let spec = TopicSpec::new(&topic)
         .with_type("hypha_test/Data")
-        .with_qos(QosRequest::Declared(policy))
         .with_payload_capacity(PayloadCapacity::Growable)
         .with_initial_payload(64);
     let publisher = transport.publish(&spec).expect("publish");

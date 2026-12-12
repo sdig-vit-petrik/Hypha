@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use hypha_core::port::PortError;
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosPolicy};
 
 use crate::control::{BACKEND_CORRUPTED, Control, stream_directories, stream_directory};
 use crate::layout::PortState;
@@ -47,8 +47,6 @@ pub struct DiscoveredService {
     pub publisher_nodes: Vec<String>,
     /// The names of the nodes that hold the counted subscribers, one per port, sorted.
     pub subscriber_nodes: Vec<String>,
-    /// The policy the stream was created with; `None` when its stamp cannot be read.
-    pub policy: Option<QosPolicy>,
 }
 
 /// Lists all nodes registered in the domain, alive or dead.
@@ -167,7 +165,6 @@ fn read_service_ports(
             subscribers: subscriber_nodes.len(),
             publisher_nodes,
             subscriber_nodes,
-            policy: Some(control.policy().clone()),
         });
     }
     Ok((services, foreign))

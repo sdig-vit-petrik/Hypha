@@ -1,26 +1,29 @@
-//! `hypha topic pool`: the shared memory a publisher's pool reserves for a policy and a
-//! message size, from the one rule of the transport.
+//! `hypha topic pool`: the shared memory a publisher's pool takes for the subscribers of a
+//! topic and a message size, from the one rule of the transport.
 
 use clap::Args;
-use hypha_sdk::{DEFAULT_LOANED_SAMPLES, PoolSize, UNDECLARED_SUBSCRIBER_SLOTS, pool_size};
+use hypha_sdk::{
+    DEFAULT_LOANED_SAMPLES, DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS, PoolSize,
+    pool_size,
+};
 use std::process::ExitCode;
 
-/// The limits of a policy and the size of a message. A limit not given is that of hypha's
-/// `default` policy.
+/// The endpoints of a topic and the size of a message. Every topic has one shape: up to
+/// 64 publishers and 64 subscribers, each subscriber with its own queue of 1 to 256.
 #[derive(Debug, Args)]
 pub(crate) struct PoolArgs {
     /// The largest message of the publisher, serialized, in bytes: what the port's
     /// `maxPayloadDynamic` says.
     #[arg(long, value_name = "bytes")]
     payload: usize,
-    /// Publishers the policy admits (the pool is the pool of each).
-    #[arg(long, value_name = "n", default_value_t = 8)]
+    /// Publishers of the topic (the pool is the pool of each), at most 64.
+    #[arg(long, value_name = "n", default_value_t = 1)]
     publishers: usize,
-    /// Subscribers the policy admits, the observer slots not counted.
-    #[arg(long, value_name = "n", default_value_t = 16)]
+    /// Subscribers of the topic, at most 64.
+    #[arg(long, value_name = "n", default_value_t = 1)]
     subscribers: usize,
-    /// The deepest queue a subscriber may ask for.
-    #[arg(long, value_name = "n", default_value_t = 32)]
+    /// The queue of each subscriber, 1 to 256.
+    #[arg(long, value_name = "n", default_value_t = DEFAULT_QUEUE)]
     depth: usize,
     /// Loans the publisher holds.
     #[arg(long, value_name = "n", default_value_t = DEFAULT_LOANED_SAMPLES)]
@@ -28,12 +31,11 @@ pub(crate) struct PoolArgs {
 }
 
 /// The text of the answer: the formula's terms, then the pool of one publisher and of the
-/// topic when every publisher of the policy runs.
+/// topic when every publisher runs.
 fn report(args: &PoolArgs, pool: &PoolSize) -> String {
     let total = pool.bytes.saturating_mul(u64::try_from(args.publishers).unwrap_or(u64::MAX));
     format!(
-        "policy: publishers {}, subscribers {} (+{UNDECLARED_SUBSCRIBER_SLOTS} observer slots), depth {}; \
-         loans {}; messages of {} bytes\n\
+        "topic: publishers {}, subscribers {}, depth {}; loans {}; messages of {} bytes\n\
          pool of one publisher: {} samples of {} bytes (the message, headers and alignment {}) = {}\n\
          the topic when all {} publishers run: {}\n",
         args.publishers,
@@ -59,8 +61,28 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
+/// The pool of `args`, or a message that names the first count outside the topic shape.
+fn pool_of(args: &PoolArgs) -> Result<PoolSize, String> {
+    if !(1..=MAX_PUBLISHERS).contains(&args.publishers) {
+        return Err(format!(
+            "{} publishers are outside 1 to the {MAX_PUBLISHERS} a topic admits",
+            args.publishers
+        ));
+    }
+    if args.subscribers > MAX_SUBSCRIBERS {
+        return Err(format!(
+            "{} subscribers exceed the {MAX_SUBSCRIBERS} a topic admits",
+            args.subscribers
+        ));
+    }
+    if !(1..=MAX_QUEUE).contains(&args.depth) {
+        return Err(format!("a depth of {} is outside 1 to {MAX_QUEUE}", args.depth));
+    }
+    pool_size(&vec![args.depth; args.subscribers], args.loans, args.payload)
+}
+
 pub(crate) fn run(args: &PoolArgs) -> ExitCode {
-    match pool_size(args.publishers, args.subscribers, args.depth, args.loans, args.payload) {
+    match pool_of(args) {
         Ok(pool) => {
             print!("{}", report(args, &pool));
             ExitCode::SUCCESS
@@ -83,15 +105,23 @@ mod tests {
     #[test]
     fn the_report_names_the_pool_of_a_camera() {
         let camera = args(1, 2, 2, 5_000_048);
-        let pool = pool_size(1, 2, 2, 2, 5_000_048).expect("a camera policy is valid");
+        let pool = pool_of(&camera).expect("a camera's pool");
         let text = report(&camera, &pool);
-        assert!(text.contains("23 samples of 5000104 bytes"), "{text}");
-        assert!(text.contains("115002392 bytes (109.67 MB)"), "{text}");
+        assert!(text.contains("11 samples of 5000104 bytes"), "{text}");
+        assert!(text.contains("55001144 bytes (52.45 MB)"), "{text}");
     }
 
     #[test]
-    fn a_limit_outside_a_policy_is_an_error() {
-        assert!(pool_size(0, 2, 2, 2, 100).is_err());
-        assert!(pool_size(1, 2, 5000, 2, 100).is_err());
+    fn a_count_outside_the_topic_shape_is_an_error() {
+        for (refused, message) in [
+            (args(0, 2, 2, 100), "0 publishers are outside 1 to the 64"),
+            (args(65, 2, 2, 100), "65 publishers are outside 1 to the 64"),
+            (args(1, 65, 2, 100), "65 subscribers exceed the 64"),
+            (args(1, 2, 0, 100), "a depth of 0 is outside 1 to 256"),
+            (args(1, 2, 257, 100), "a depth of 257 is outside 1 to 256"),
+        ] {
+            let error = pool_of(&refused).expect_err("refused");
+            assert!(error.contains(message), "{error}");
+        }
     }
 }

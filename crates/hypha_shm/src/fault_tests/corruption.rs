@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::frame_validation::FrameValidator;
 use hypha_core::port::PortError;
-use hypha_core::port::qos::DEFAULT_MAX_DEPTH;
+use hypha_core::port::qos::DEFAULT_QUEUE;
 use hypha_testkit::unique_name;
 
 use super::{SCHEMA_HASH, Schedule, send, spec};
@@ -111,14 +111,16 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             |p, s| ring_word(p, s, 0, |generation| generation ^ 0xFF),
             Expect { accepted: &[], ..INTACT },
         ),
-        // Every slot seems held: each loan is refused at once (FSR-06), never waited for.
+        // Every slot seems held: each loan is refused at once (FSR-06), never waited for. A
+        // later subscriber takes a slot past the port's regions: the next loan replaces the
+        // port, and the frame of the new port arrives.
         (
             "every mask bit set",
             |p, _| masks(p, u64::MAX),
             Expect {
                 send: Err(PortError::PoolExhausted),
                 accepted: &[1, 2],
-                newcomer: Ok(&[]),
+                newcomer: Ok(&[6]),
                 ..INTACT
             },
         ),
@@ -153,17 +155,19 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             Expect { failed_wakeups: 1, ..INTACT },
         ),
         // The table names a port that does not exist: a subscriber skips it, and no longer
-        // finds the publisher's own. Silence.
+        // finds the publisher's own. Silence, until a later subscriber takes a slot past the
+        // port's regions: the publisher places a new port, and its frame arrives.
         (
             "publisher port",
             |_, s| {
                 publisher_word(s, publisher_entry::PORT, u64::MAX);
                 header_word(s, control::PUBLISHER_EPOCH, |epoch| epoch.wrapping_add(1));
             },
-            Expect { accepted: &[], newcomer: Ok(&[]), ..INTACT },
+            Expect { accepted: &[], newcomer: Ok(&[6]), ..INTACT },
         ),
         // A subscriber maps a port at its first receive and checks its shape then: both
-        // subscribers skip this one with a warning. Silence.
+        // subscribers skip this one with a warning. Silence, until a later subscriber takes a
+        // slot past the port's regions: the next loan replaces the port, and its frame arrives.
         (
             "segment header",
             |p, _| {
@@ -171,7 +175,7 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             },
             Expect {
                 accepted: &[],
-                newcomer: Ok(&[]),
+                newcomer: Ok(&[6]),
                 warns: Some("cannot be read and is skipped"),
                 ..INTACT
             },
@@ -312,7 +316,7 @@ fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
     assert!(capacity > DEPTH, "the ring is deeper than the subscriber's queue");
     ring_entries(&publisher, &subscriber, |_| u64::MAX);
     ring_word(&publisher, &subscriber, 1, |_| 0);
-    ring_word(&publisher, &subscriber, 2, |_| word(DEFAULT_MAX_DEPTH));
+    ring_word(&publisher, &subscriber, 2, |_| word(DEFAULT_QUEUE));
 
     assert!(subscriber.try_receive().expect("a receive").is_none());
     let head = || {

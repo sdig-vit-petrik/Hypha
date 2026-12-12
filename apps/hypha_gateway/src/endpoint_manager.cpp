@@ -85,12 +85,6 @@ std::expected<RouteId, fieldbus::Error> EndpointManager::add(const fieldbus::Rou
         std::expected<RawSubscriber, Status> subscriber = subscribeRawOfType(
             route.shmTopic, endpoint->plan.rawType(), KeepNewest{endpoint->inbox}, route.qosDepth
         );
-        if (!subscriber.has_value() && subscriber.error() == Status::ResourceLimit
-            && route.qosDepth != 0U) {
-            subscriber = subscribeRawOfType(
-                route.shmTopic, endpoint->plan.rawType(), KeepNewest{endpoint->inbox}, 0U
-            );
-        }
         std::expected<RawSubscriber, fieldbus::Error> checked =
             required(std::move(subscriber), route, "cannot subscribe");
         if (!checked.has_value()) {

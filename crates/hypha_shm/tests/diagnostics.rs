@@ -1,5 +1,5 @@
 //! A refusal, or a damaged file of the domain, is reported in the log with what it names,
-//! and the endpoints go on: the publisher past its policy, a reserved topic name, a segment
+//! and the endpoints go on: a reserved topic name, a segment
 //! a subscriber cannot read, a schema record that cannot be removed.
 #![cfg(test)]
 
@@ -11,7 +11,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::{Publisher, Transport, stream_service_name};
 use hypha_testkit::unique_name;
 
@@ -43,23 +43,6 @@ fn segments_of(spec: &TopicSpec) -> Vec<PathBuf> {
                 .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
         })
         .collect()
-}
-
-/// A publisher past the publishers its policy admits is refused, and the line names the
-/// topic and the policy.
-#[test]
-fn a_publisher_past_its_policy_is_refused_with_the_policy_in_the_line() {
-    install();
-    let transport = Transport::with_name(&unique_name("limit")).expect("transport");
-    let topic = topic("policy_limit");
-    let policy = QosRequest::Declared(QosPolicy::new("one_only", 1, 2, 2));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(policy);
-    let first = transport.publish(&spec).expect("the first publisher");
-    let refused = transport.publish(&spec).err();
-    assert!(matches!(refused, Some(PortError::ResourceLimit)), "{refused:?}");
-    let line = format!("topic '{topic}' holds the 1 publishers its policy");
-    assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
-    drop(first);
 }
 
 /// A topic under `/hypha/` belongs to the framework: an endpoint of an application is

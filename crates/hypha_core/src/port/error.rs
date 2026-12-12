@@ -25,8 +25,6 @@ pub enum PortError {
     NotAvailable,
     /// A fixed endpoint or command limit was reached.
     ResourceLimit,
-    /// An endpoint requested static service settings that do not match.
-    QosMismatch,
     /// The topic name is empty or the transport refused it.
     InvalidTopic,
     /// The arguments cannot be used together.
@@ -64,7 +62,6 @@ impl fmt::Display for PortError {
             Self::Disconnected => write!(out, "the endpoint is closed"),
             Self::NotAvailable => write!(out, "the requested endpoint is not available"),
             Self::ResourceLimit => write!(out, "the endpoint resource limit was reached"),
-            Self::QosMismatch => write!(out, "the endpoint QoS does not match the service"),
             Self::InvalidTopic => write!(out, "the topic name was refused"),
             Self::InvalidArgument => write!(out, "the arguments cannot be used together"),
             Self::Timeout => write!(out, "the operation timed out"),

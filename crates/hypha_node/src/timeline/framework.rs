@@ -12,7 +12,6 @@ use crate::backend::waitset::WaitSet;
 
 use crate::node::HyphaNode;
 use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_frame_with};
-use crate::qos::Declaration;
 use crate::status::Error;
 use crate::subscriber::{BackendSample, HyphaSubscriber};
 use crate::waitset::HyphaWaitSet;
@@ -198,11 +197,7 @@ impl FrameworkOutput {
         definition: &str,
         capacity: PayloadCapacity,
     ) -> Result<Self, Error> {
-        let settings = PublisherSettings {
-            latch: false,
-            loaned_samples: 0,
-            declaration: Declaration::undeclared(capacity),
-        };
+        let settings = PublisherSettings::bounded_by(capacity);
         let FrameworkTopic { topic, data_type, md5 } = topic;
         let publisher = open_publisher(node, topic, data_type, md5, definition, settings)?;
         Ok(Self { publisher })

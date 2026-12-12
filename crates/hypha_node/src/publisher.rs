@@ -3,12 +3,11 @@
 use std::sync::Arc;
 
 use hypha_core::message::MessageIdentity;
-use hypha_core::port::TopicSpec;
+use hypha_core::port::{PayloadCapacity, TopicSpec};
 use hypha_msgs::hypha_msgs::NodeState;
 use hypha_wire::frame::MAX_PAYLOAD_LEN;
 
 use crate::node::HyphaNode;
-use crate::qos::Declaration;
 use crate::status::Error;
 
 pub(crate) type BackendPublisher = crate::backend::Publisher;
@@ -44,14 +43,38 @@ fn payload_bound(port_bound: Option<usize>) -> usize {
     port_bound.map_or(MAX_PAYLOAD_LEN, |bound| bound.min(MAX_PAYLOAD_LEN))
 }
 
-/// What `open_publisher` opens a publisher with, once the options are read.
+/// What `open_publisher` opens a publisher with, once the options are read. A topic's
+/// service has one shape for every topic: a publisher says only what is its own.
 pub struct PublisherSettings {
     /// True when the publisher latches its samples.
     pub latch: bool,
     /// Samples this publisher may hold on loan at once. Zero selects the default.
     pub loaned_samples: u32,
-    /// The service policy and payload bound of the publisher.
-    pub declaration: Declaration,
+    /// The largest message of a variable-size type; a fixed-size type is bounded to its
+    /// exact size.
+    pub payload: PayloadCapacity,
+    /// The first slot size, in bytes, of a growable publisher; zero is the default.
+    pub initial_payload: usize,
+}
+
+impl PublisherSettings {
+    /// A publisher that does not latch, holds the default loans and has the payload bound
+    /// `payload`.
+    #[must_use]
+    pub const fn bounded_by(payload: PayloadCapacity) -> Self {
+        Self { latch: false, loaned_samples: 0, payload, initial_payload: 0 }
+    }
+}
+
+/// The payload bound of `max_payload` bytes as the C ABI states it: zero is growable.
+///
+/// # Errors
+/// `InvalidArgument` for a bound that does not fit `usize`.
+pub fn payload_capacity(max_payload: u64) -> Result<PayloadCapacity, Error> {
+    if max_payload == 0 {
+        return Ok(PayloadCapacity::Growable);
+    }
+    usize::try_from(max_payload).map(PayloadCapacity::Bounded).map_err(|_| Error::InvalidArgument)
 }
 
 /// The node's own report topics and the one type each carries.
@@ -107,15 +130,13 @@ pub(crate) fn open_publisher(
         0 => hypha_core::port::PUBLISHER_LOANED_SAMPLES,
         count => usize::try_from(count).map_err(|_| Error::InvalidArgument)?,
     };
-    let Declaration { request, payload, initial_payload } = settings.declaration;
     let mut spec = TopicSpec::new(name)
         .with_type(data_type)
         .with_md5(md5)
         .with_definition(definition)
         .with_loaned_samples(loaned_samples)
-        .with_payload_capacity(payload)
-        .with_initial_payload(initial_payload)
-        .with_qos(request);
+        .with_payload_capacity(settings.payload)
+        .with_initial_payload(settings.initial_payload);
     if settings.latch {
         spec = spec.latched();
     }
@@ -144,11 +165,11 @@ pub(crate) fn open_publisher(
 }
 
 /// Publish `topic` of `node`, which may name the node (`~/x`), with the type identity
-/// and `settings`; see `hypha_publish_with_qos`. The publisher belongs to `node`.
+/// and `settings`; see `hypha_publish`. The publisher belongs to `node`.
 ///
 /// # Errors
 /// `InvalidTopic` for a refused name or type identity, and the transport's error.
-pub fn publish_with_qos(
+pub fn publish(
     node: &HyphaNode,
     topic: &str,
     data_type: &str,

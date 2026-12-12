@@ -101,12 +101,8 @@ fn hold(bus: &BusNode, topic: &str) -> ! {
 /// The node and a publisher of nine-byte frames on `topic`, through the functions
 /// behind the C ABI: they lend a frame without sending it, which the SDK does not.
 fn frame_publisher(node: &safe::HyphaNode, topic: &str) -> safe::HyphaPublisher {
-    let settings = safe::PublisherSettings {
-        latch: false,
-        loaned_samples: 0,
-        declaration: safe::Declaration::undeclared(PayloadCapacity::Growable),
-    };
-    safe::publish_with_qos(node, topic, "test/Bytes", MD5, "", settings).expect("publisher")
+    let settings = safe::PublisherSettings::bounded_by(PayloadCapacity::Growable);
+    safe::publish(node, topic, "test/Bytes", MD5, "", settings).expect("publisher")
 }
 
 /// Borrows a frame of `publisher` and writes `tag` and `counter` into it.

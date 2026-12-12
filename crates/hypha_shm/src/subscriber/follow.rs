@@ -23,7 +23,7 @@ pub(super) struct Streams {
 /// one atomic load, and matches the pattern again only when it moved since the last match
 /// (and no writer is changing the domain): matching lists every stream of the machine, so
 /// it never runs on a receive whose epoch stood still. A stream that matches is joined as at
-/// creation, with the same `QoS` and the same endpoint limits. One that refuses the subscriber
+/// creation, with the same queue depth. One that refuses the subscriber
 /// is logged and skipped for the life of the subscription: trying it again would take the
 /// registry lock, which moves the epoch, at every poll. A joined stream never disappears
 /// while the subscriber holds its entry, so the set only grows.
@@ -32,6 +32,8 @@ pub(super) struct Follow {
     pub(super) session: Arc<Session>,
     pub(super) spec: TopicSpec,
     pub(super) own_schema: Option<u64>,
+    /// The queue of each stream joined, checked at creation.
+    pub(super) depth: usize,
     pub(super) epoch: EpochView,
     /// The epoch the pattern was last matched at; `None` until one is read.
     pub(super) seen: Option<u64>,
@@ -49,6 +51,7 @@ impl Follow {
         session: &Arc<Session>,
         spec: &TopicSpec,
         own_schema: Option<u64>,
+        depth: usize,
     ) -> Result<Option<Self>, PortError> {
         if !spec.name.contains('*') {
             return Ok(None);
@@ -58,6 +61,7 @@ impl Follow {
             session: Arc::clone(session),
             spec: spec.clone(),
             own_schema,
+            depth,
             seen: epoch.settled(),
             epoch,
             tried: HashSet::new(),
@@ -110,8 +114,7 @@ impl Follow {
             let settings = EntrySettings {
                 session: &self.session,
                 stream,
-                qos: &self.spec.qos,
-                buffer_size: self.spec.buffer_size,
+                depth: self.depth,
                 may_create: false,
                 created_nanos,
             };

@@ -35,7 +35,7 @@ mode of class C, R or F there has at least one.
 | FSR-16 | FM-60, FM-62 | `hypha_time/clock`, `hypha_time/cross_process_monotonic`, `cxx:test_clock` |  |
 | FSR-17 |  | `hypha_node/runtime`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
 | FSR-18 | FM-70 | `hypha_core/parameters`, `hypha_core/parameter_constraints`, `hypha_node/runtime`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
-| FSR-45 | FM-42, FM-51, FM-52, FM-71, FM-90, FM-91, FM-98, FM-102 | `hypha_sdk/node_identity`, `hypha_shm/qos_policy`, `hypha_shm/resource_qos`, `cxx:abi_revision_mismatch_is_refused` | No test refuses a domain owned by another user (FM-91), a refused operating-system resource (FM-90, FM-102) or a registry held past the time limit (FM-98). |
+| FSR-45 | FM-42, FM-51, FM-52, FM-71, FM-90, FM-91, FM-98, FM-102 | `hypha_sdk/node_identity`, `hypha_shm/stream_shape`, `hypha_shm/resource_qos`, `cxx:abi_revision_mismatch_is_refused` | No test refuses a domain owned by another user (FM-91), a refused operating-system resource (FM-90, FM-102) or a registry held past the time limit (FM-98). |
 | FSR-19 |  | `run:check`; `scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_shm`, and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header |  |
 | FSR-20 |  | `cxx:*`, `hypha_sdk/*` |  |
 | FSR-21 |  | `hypha_msggen/*`, `hypha_msgs/messages`; the installed SDK flow (`scripts/test-installed-sdk.sh`) |  |

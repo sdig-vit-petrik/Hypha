@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::load::probe::PROBE_HEADER_BYTES;
 use crate::recorder::McapCompression;
-use hypha_sdk::DEFAULT_MAX_DEPTH;
+use hypha_sdk::DEFAULT_QUEUE;
 
-/// Subscribers a topic admits from processes that declare no subscriber policy, as
-/// `hypha load` workers and `hypha record` are; a further one is refused by the transport.
-pub use hypha_sdk::UNDECLARED_SUBSCRIBER_SLOTS;
+/// Subscribers a topic admits, `hypha load` workers and `hypha record` included; a further
+/// one is refused by the transport.
+pub use hypha_sdk::MAX_SUBSCRIBERS;
 
 /// The name the report gives the recorder's process, which no worker may take.
 pub const RECORDER_PROCESS: &str = "recorder";
@@ -302,8 +302,7 @@ impl fmt::Display for WorkloadError {
                 write!(
                     out,
                     "topic '{topic}' has {subscribers} subscriber(s){recorder}, but a topic \
-                     admits {UNDECLARED_SUBSCRIBER_SLOTS} subscribers that declare no policy, \
-                     as load workers and the recorder do"
+                     admits {MAX_SUBSCRIBERS} subscribers"
                 )
             }
             Self::PayloadTooSmall { topic, bytes } => write!(
@@ -460,7 +459,7 @@ impl Workload {
                 .filter(|subscriber| subscriber.process == process.name)
                 .map(|subscriber| {
                     let depth =
-                        if subscriber.depth == 0 { DEFAULT_MAX_DEPTH } else { subscriber.depth };
+                        if subscriber.depth == 0 { DEFAULT_QUEUE } else { subscriber.depth };
                     u64::try_from(depth).unwrap_or(u64::MAX).saturating_mul(subscriber.work_us)
                 })
                 .fold(0_u64, u64::saturating_add);
@@ -522,7 +521,7 @@ impl Workload {
         }
         let recorder = self.recorder_enabled();
         let taken = topic.subscribers.len().saturating_add(usize::from(recorder));
-        if taken > UNDECLARED_SUBSCRIBER_SLOTS {
+        if taken > MAX_SUBSCRIBERS {
             return Err(WorkloadError::TooManySubscribers {
                 topic: name.clone(),
                 subscribers: topic.subscribers.len(),

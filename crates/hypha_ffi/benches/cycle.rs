@@ -11,15 +11,15 @@ use std::ptr;
 use criterion::{Criterion, criterion_group, criterion_main};
 use hypha_ffi::{
     HYPHA_WORK_END, HyphaCycle, HyphaCycleBindingOptions, HyphaCycleInputMode,
-    HyphaCycleSampleView, HyphaNode, HyphaPublisher, HyphaPublisherOptions, HyphaQos, HyphaStatus,
-    HyphaStep, HyphaSubscriber, HyphaSubscriberOptions, HyphaWaitSet, HyphaWork, cycle_tick_close,
+    HyphaCycleSampleView, HyphaNode, HyphaPublisher, HyphaPublisherOptions, HyphaStatus, HyphaStep,
+    HyphaSubscriber, HyphaSubscriberOptions, HyphaWaitSet, HyphaWork, cycle_tick_close,
     cycle_tick_open, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
     hypha_cycle_bind_input, hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create,
     hypha_cycle_destroy, hypha_cycle_emission_commit, hypha_cycle_emission_reserve,
     hypha_cycle_image_sample, hypha_input_source_create, hypha_input_source_destroy,
     hypha_loan_send, hypha_node_create, hypha_node_default_waitset, hypha_node_destroy,
-    hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_loan_frame,
-    hypha_subscribe_typed, hypha_subscriber_destroy, hypha_waitset_next,
+    hypha_publish, hypha_publisher_destroy, hypha_publisher_loan_frame, hypha_subscribe_typed,
+    hypha_subscriber_destroy, hypha_waitset_next,
 };
 use hypha_node::safe::subscriber_receive;
 use hypha_testkit::unique_name;
@@ -67,11 +67,11 @@ fn pubsub(node: *mut HyphaNode, label: &str) -> (*mut HyphaPublisher, *mut Hypha
     let topic = c_text(&format!("/{}", unique_name(label)));
     let data_type = c_text(DATA_TYPE);
     let md5 = c_text(MD5);
-    let options = HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: HyphaQos::default() };
+    let options = HyphaPublisherOptions { latch: 0, loaned_samples: 0, ..Default::default() };
     let mut publisher = ptr::null_mut();
     // SAFETY: `node` is live; every text comes with its length; the outputs are locals.
     let publish_status = unsafe {
-        hypha_publish_with_qos(
+        hypha_publish(
             node,
             topic.as_ptr(),
             topic.as_bytes().len(),
@@ -89,7 +89,7 @@ fn pubsub(node: *mut HyphaNode, label: &str) -> (*mut HyphaPublisher, *mut Hypha
     let options = HyphaSubscriberOptions {
         depth: DEPTH,
         no_publisher_warning_after_nanos: 0,
-        qos: HyphaQos::default(),
+        ..Default::default()
     };
     let mut subscriber = ptr::null_mut();
     // SAFETY: as above; a null type name with length 0 accepts the publisher's type.

@@ -219,13 +219,15 @@ impl Segment {
 
     /// Open port `port`'s segment in the stream directory `stream` for subscriber slot
     /// `subscriber_slot`: maps only that subscriber's page-aligned control region writable and
-    /// the payload slots read-only (`SHM-D2`). `None` when the segment is gone.
+    /// the payload slots read-only (`SHM-D2`). `None` when the segment is gone, or has no
+    /// region for `subscriber_slot`: the port was sized before the slot was taken, and the
+    /// publisher's next port carries the subscriber's frames.
     ///
     /// # Errors
     /// [`PortError::ResourceLimit`] when the system has no memory or address space for a
     /// mapping (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`): the segment is sound and
     /// may open later. [`PortError::Backend`] with [`crate::control::BACKEND_CORRUPTED`] for
-    /// a segment that is not one of this build or states another shape than its stream, with
+    /// a segment that is not one of this build or states another shape than its stream allows, with
     /// the code of the registry for one that cannot be opened or mapped now.
     pub(crate) fn open(
         stream: &Path,
@@ -280,7 +282,8 @@ impl Segment {
             || shape.payload_offset() != word(segment::PAYLOAD_OFFSET)
             || shape.sub_region_bytes() != word(segment::SUB_REGION_BYTES)
             || shape.slot_size < FrameHeader::ENCODED_LEN
-            || shape.subscribers != subscribers
+            || shape.subscribers == 0
+            || shape.subscribers > subscribers
             || shape.ring_capacity != ring_capacity
         {
             return Err(corrupted(&path, "has another layout"));
@@ -291,6 +294,9 @@ impl Segment {
             .len();
         if file_len < u64::try_from(total_bytes).unwrap_or(u64::MAX) {
             return Err(corrupted(&path, "is shorter than its slots"));
+        }
+        if subscriber_slot >= shape.subscribers {
+            return Ok(None);
         }
         let sub_offset = shape
             .sub_offset(subscriber_slot)

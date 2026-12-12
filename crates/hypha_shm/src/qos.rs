@@ -1,44 +1,23 @@
-//! The policy of a topic. The rules are `hypha_core::port::qos`; this module sizes them in
-//! this transport's layout.
+//! The stream shape of a topic. The rules are `hypha_core::port::qos`; this module sizes
+//! them in this transport's layout.
 
-use hypha_core::port::{PayloadCapacity, PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PayloadCapacity, PortError, TopicSpec};
 
 pub use hypha_core::port::qos::{
-    DEFAULT_MAX_DEPTH, DEFAULT_MAX_PUBLISHERS, DEFAULT_MAX_SUBSCRIBERS, FRAMEWORK_MAX_DEPTH,
-    FRAMEWORK_MAX_PUBLISHERS, FRAMEWORK_MAX_SUBSCRIBERS, FRAMEWORK_TOPICS, PoolSize,
-    RESERVED_OBSERVER_SUBSCRIBERS, default_policy, framework_policy, is_framework_topic,
-    pool_samples, pool_samples_for, subscriber_capacity, undeclared_creation_policy,
+    DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS, PoolSize, pool_samples_for,
+    queue_depth, worst_case_pool_samples,
 };
 
-/// The pool of one publisher of `policy` whose messages are at most `payload` bytes,
-/// holding `loaned_samples` loans: [`pool_samples`] slots of the frame header and `payload`.
+/// The pool of one publisher for subscribers whose queues hold `depths` samples, whose
+/// messages are at most `payload` bytes, holding `loaned_samples` loans:
+/// [`pool_samples_for`] slots of the frame header and `payload`.
 #[must_use]
 pub fn pool_size(
-    topic: &str,
-    policy: &QosPolicy,
+    depths: impl IntoIterator<Item = usize>,
     loaned_samples: usize,
     payload: usize,
 ) -> PoolSize {
-    hypha_core::port::qos::pool_size(
-        topic,
-        policy,
-        loaned_samples,
-        crate::layout::slot_size(payload),
-    )
-}
-
-/// Checks the policy an endpoint declares.
-///
-/// # Errors
-/// [`PortError::InvalidArgument`] when the declared policy is outside the hard bounds.
-pub(crate) fn check_request(topic: &str, request: &QosRequest) -> Result<(), PortError> {
-    let QosRequest::Declared(policy) = request else {
-        return Ok(());
-    };
-    policy.validate().map_err(|cause| {
-        log::error!(target: "hypha/transport", "hypha_shm: topic '{topic}': {cause}");
-        PortError::InvalidArgument
-    })
+    hypha_core::port::qos::pool_size(depths, loaned_samples, crate::layout::slot_size(payload))
 }
 
 /// The payload capacity of a publisher of `spec`: the encoded size of a fixed-size type,
@@ -80,19 +59,31 @@ pub(crate) fn resolve_payload(spec: &TopicSpec) -> Result<PayloadCapacity, PortE
 
 /// The slots of a publisher's first port: what the subscribers of `control` need now
 /// ([`pool_samples_for`] of their depths), or with none yet what one subscriber of the
-/// stream's deepest queue needs, so the usual first subscriber grows nothing. Never more
-/// than the policy's worst case.
+/// default queue needs, so the usual first subscriber grows nothing.
 pub(crate) fn first_port_slots(control: &crate::control::Control, max_loans: usize) -> usize {
     let depths: Vec<usize> =
         control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
-    let depths = if depths.is_empty() { vec![control.max_depth()] } else { depths };
-    hypha_core::port::qos::pool_samples_for(depths, max_loans).min(
-        hypha_core::port::qos::pool_samples(
-            control.policy(),
-            control.subscriber_slots(),
-            max_loans,
-        ),
-    )
+    let depths = if depths.is_empty() { vec![DEFAULT_QUEUE] } else { depths };
+    pool_samples_for(depths, max_loans).min(worst_case_pool_samples(max_loans))
+}
+
+/// The pool of a publisher's first port ([`first_port_slots`]) of samples that carry
+/// `payload` bytes.
+pub(crate) fn first_port_pool(
+    control: &crate::control::Control,
+    max_loans: usize,
+    payload: usize,
+) -> PoolSize {
+    let samples = first_port_slots(control, max_loans);
+    let sample_bytes = crate::layout::slot_size(payload);
+    let bytes = u64::try_from(samples.saturating_mul(sample_bytes)).unwrap_or(u64::MAX);
+    PoolSize { samples, sample_bytes, bytes }
+}
+
+/// The subscriber regions of a publisher's first port: one for each subscriber slot of
+/// `control` up to the highest in use, and one at least.
+pub(crate) fn first_port_regions(control: &crate::control::Control) -> usize {
+    control.subscriber_extent().max(1)
 }
 
 #[cfg(test)]

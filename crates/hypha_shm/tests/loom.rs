@@ -349,16 +349,16 @@ fn entry_a_read_during_a_remove_and_re_add_is_never_a_mix() {
     use layout::subscriber_entry::{Snapshot, free, read, take};
     model(|| {
         let entry = words(8);
-        let first = take(&entry, 1, 10, 4, false);
-        let old = Snapshot { generation: first, node: 1, port: 10, depth: 4, observer: false };
+        let first = take(&entry, 1, 10, 4);
+        let old = Snapshot { generation: first, node: 1, port: 10, depth: 4 };
         let writer_entry = Arc::clone(&entry);
         let writer = thread::spawn(move || {
             free(&writer_entry);
-            take(&writer_entry, 2, 20, 8, true)
+            take(&writer_entry, 2, 20, 8)
         });
         let seen = read(&entry);
         let second = writer.join().expect("writer");
-        let new = Snapshot { generation: second, node: 2, port: 20, depth: 8, observer: true };
+        let new = Snapshot { generation: second, node: 2, port: 20, depth: 8 };
         assert!(seen.is_none() || seen == Some(old) || seen == Some(new), "a torn entry: {seen:?}");
         assert_eq!(read(&entry), Some(new));
     });

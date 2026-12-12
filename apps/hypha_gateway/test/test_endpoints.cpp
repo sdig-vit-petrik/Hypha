@@ -103,9 +103,7 @@ TEST_F(Endpoints, AnIncomingRoutePublishesItsDatasetAndCountsARefusal)
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     hypha::gateway::EndpointManager endpoints(*manifest);
     Collector                       collector;
-    auto                            subscriber = hypha::subscribeRawOfType(
-        topic, gateway_test::doorCommandType(), collector, 0, hypha::defaultQos
-    );
+    auto subscriber = hypha::subscribeRawOfType(topic, gateway_test::doorCommandType(), collector);
     ASSERT_TRUE(subscriber.has_value());
     auto id = endpoints.add(manifest->routes().front());
     ASSERT_TRUE(id.has_value()) << id.error().reason;
@@ -408,9 +406,7 @@ TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)
     EXPECT_EQ(route.fields.front().address, "p42:0");
 
     Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        topic, gateway_test::doorCommandType(), collector, 0, hypha::defaultQos
-    );
+    auto subscriber = hypha::subscribeRawOfType(topic, gateway_test::doorCommandType(), collector);
     ASSERT_TRUE(subscriber.has_value());
 
     hypha::gateway::EndpointManager endpoints(*manifest);
@@ -563,7 +559,7 @@ TEST_F(Endpoints, LiveStandardMessageAutoPacksWithoutFields)
         .definition = ros::message_traits::Definition<geometry_msgs::Twist>::value(),
     };
     Collector collector;
-    auto subscriber = hypha::subscribeRawOfType(topic, twistType, collector, 0, hypha::defaultQos);
+    auto      subscriber = hypha::subscribeRawOfType(topic, twistType, collector);
     ASSERT_TRUE(subscriber.has_value());
 
     hypha::gateway::EndpointManager endpoints(*loaded);
@@ -646,14 +642,10 @@ TEST_F(Endpoints, GatewayBindsBothDirectionsWhenATypedDriverJoinsLate)
         .md5 = "463afa8e607c5c1ba4db5cef92b85527",
         .definition = "uint16 door_id\nbool release\nuint32 life_sign\n",
     };
-    constexpr hypha::Qos customQos{
-        .name = "driver_tight", .publishers = 2, .subscribers = 2, .maxDepth = 2
-    };
-    auto driverPub = hypha::rawPublisher(cmdTopic, customCmd, customQos);
+    auto driverPub = hypha::rawPublisher(cmdTopic, customCmd);
     ASSERT_TRUE(driverPub.has_value());
     Collector driverSubInbox;
-    auto      driverSub =
-        hypha::subscribeRawOfType(statusTopic, customStatus, driverSubInbox, 0, customQos);
+    auto      driverSub = hypha::subscribeRawOfType(statusTopic, customStatus, driverSubInbox);
     ASSERT_TRUE(driverSub.has_value()) << driverSub.error().name();
 
     // Gateway retries between slices and automatically binds both directions.

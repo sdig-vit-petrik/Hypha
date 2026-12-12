@@ -20,10 +20,9 @@ fn a_pool_larger_than_the_free_shared_memory_costs_only_the_slots_it_uses() {
     install();
 
     let free = shm_free_bytes();
-    // The first port of a publisher with no subscriber yet: one queue of the policy's
-    // (undeclared: `default`) deepest, sized to twice the free space.
-    let policy = qos::default_policy();
-    let samples = qos::pool_samples_for([policy.max_depth], PUBLISHER_LOANED_SAMPLES);
+    // The first port of a publisher with no subscriber yet: one default queue, sized to
+    // twice the free space.
+    let samples = qos::pool_samples_for([qos::DEFAULT_QUEUE], PUBLISHER_LOANED_SAMPLES);
     let Some(payload) =
         usize::try_from(free.saturating_mul(2) / u64::try_from(samples).expect("samples fit u64"))
             .ok()

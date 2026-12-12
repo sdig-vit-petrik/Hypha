@@ -19,7 +19,7 @@ use crate::waitset::{Listener, Pace, WaitSet};
 use crate::wake::{Doorbell, Graph, Waker, open_bell_table};
 
 /// The longest node name accepted by [`Transport::with_name`] (#776): leaves room in a
-/// control segment's 1 KiB text area for a maximum-length stream name and policy stamp.
+/// control segment's 1 KiB text area for a maximum-length stream name.
 const MAX_NODE_NAME_BYTES: usize = 256;
 
 /// The first buffer size of a growable publisher that names none.
@@ -280,8 +280,9 @@ impl Transport {
     /// Create a publisher for `spec`.
     ///
     /// # Errors
-    /// [`PortError::InvalidTopic`] when the name is empty or refused, and the other
-    /// [`PortError`] values that refuse a policy or a stream.
+    /// [`PortError::InvalidTopic`] when the name is empty or refused,
+    /// [`PortError::ResourceLimit`] when the topic holds its publishers, and the other
+    /// [`PortError`] values that refuse a stream.
     pub fn publish(&self, spec: &TopicSpec) -> Result<Publisher, PortError> {
         refuse_overlong(spec)?;
         if !spec.has_valid_public_name() {
@@ -295,7 +296,6 @@ impl Transport {
             return Err(PortError::InvalidTopic);
         }
         let stream = Stream::of(spec)?;
-        crate::qos::check_request(&spec.name, &spec.qos)?;
         // Resolved before the stream exists, so a refused publisher creates none.
         let capacity = crate::qos::resolve_payload(spec)?;
         // Validate and build the schema record before creating any stream or port (#778).
@@ -337,11 +337,9 @@ impl Transport {
             // Declared before the lock, so on an early return it drops after it.
             let schema_release = crate::schema::SchemaRelease::new(stream);
             let registry = Registry::lock(self.session.directory(), Access::Write)?;
-            let control =
-                Control::open_or_create(&registry, stream, &spec.qos, true, self.session.name())?;
+            let control = Control::open_or_create(&registry, stream, true, self.session.name())?;
             let held = (attempt == UNLOCKED_ATTEMPTS).then_some(registry);
-            let policy = control.policy().clone();
-            announce_pool(spec, &policy, max_payload, initial_payload);
+            announce_pool(spec, &control, max_payload, initial_payload);
             let settings = PublisherSettings {
                 session: Arc::clone(&self.session),
                 control: Arc::new(control),
@@ -370,8 +368,10 @@ impl Transport {
     /// every schema, follows every matching stream that exists now, not later ones.
     ///
     /// # Errors
-    /// [`PortError::InvalidTopic`] when the name is empty or refused. The other
-    /// [`PortError`] values refuse a policy or a stream.
+    /// [`PortError::InvalidTopic`] when the name is empty or refused,
+    /// [`PortError::InvalidArgument`] for a queue deeper than [`crate::qos::MAX_QUEUE`],
+    /// [`PortError::ResourceLimit`] when the topic holds its subscribers. The other
+    /// [`PortError`] values refuse a stream.
     pub fn subscribe(&self, spec: &TopicSpec) -> Result<Subscriber, PortError> {
         if !spec.is_valid() {
             return Err(PortError::InvalidTopic);
@@ -387,7 +387,6 @@ impl Transport {
             if !is_valid_name {
                 return Err(PortError::InvalidTopic);
             }
-            crate::qos::check_request(&spec.name, &spec.qos)?;
             let subscriber = Subscriber::set(&self.session, spec)?;
             self.session.notify_graph();
             return Ok(subscriber);
@@ -399,7 +398,6 @@ impl Transport {
         if !spec.definition.is_empty() && !spec.has_valid_schema_identity() {
             return Err(PortError::InvalidTopic);
         }
-        crate::qos::check_request(&spec.name, &spec.qos)?;
         let schema_record = crate::schema::prepare_schema_record(spec)?;
         let stream = Stream::of(spec)?;
         let subscriber = Subscriber::single(&self.session, spec, stream)?;
@@ -432,21 +430,22 @@ fn refuse_reserved(topic: &str) {
     }
 }
 
-/// Log the pool a publisher of `spec` may reserve, and warn of a bounded one that `/dev/shm`
-/// cannot hold whole. Its slots are reserved as they are used.
+/// Log the pool the first port of a publisher of `spec` on the stream of `control` takes,
+/// and warn of a bounded one that `/dev/shm` cannot hold whole. Its slots are reserved as
+/// they are used, and the port grows when more subscribers join.
 fn announce_pool(
     spec: &TopicSpec,
-    policy: &hypha_core::port::QosPolicy,
+    control: &Control,
     max_payload: Option<usize>,
     initial_payload: usize,
 ) {
-    let pool = crate::qos::pool_size(&spec.name, policy, spec.loaned_samples, initial_payload);
+    let pool = crate::qos::first_port_pool(control, spec.loaned_samples, initial_payload);
     if let Some(payload) = max_payload {
         let level =
             if pool.bytes >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
         log::log!(target: "hypha/transport", level,
             "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory \
-             at most, reserved as slots are used; policy {policy}, {} loans",
+             for its subscribers now, reserved as slots are used and grown as subscribers join; {} loans",
             spec.name, pool.samples, pool.sample_bytes, pool.bytes, spec.loaned_samples);
         crate::shm_capacity::check(&spec.name, pool.samples, payload);
     } else {

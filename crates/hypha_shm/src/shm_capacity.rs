@@ -53,7 +53,7 @@ pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
         Fit::LargeShare => log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{topic}': a full publisher pool takes {need} bytes of the {total} bytes of \
              {SHM_DIR} ({samples} samples of {payload} bytes), more than {LARGE_SHARE_PERCENT} %, and the other \
-             topics of the domain share it. Lower the topic's payload limit or its policy's subscribers or depth, \
+             topics of the domain share it. Lower the topic's payload limit or its subscribers' queue depths, \
              or enlarge {SHM_DIR} (container: shm_size or the tmpfs volume)."),
         Fit::Shortfall => log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{topic}': a full publisher pool needs {need} bytes of shared memory \

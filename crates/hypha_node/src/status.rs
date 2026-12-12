@@ -37,8 +37,7 @@ pub enum Error {
     CorruptPayload = 15,
     /// Status code 16.
     SequenceGap = 16,
-    /// Status code 17.
-    QosMismatch = 17,
+    // Status code 17 is unused: it was `QosMismatch` (#650).
     /// Status code 18.
     Timeout = 18,
     /// Status code 20.
@@ -69,7 +68,6 @@ impl Error {
             13 => Self::ResourceLimit,
             15 => Self::CorruptPayload,
             16 => Self::SequenceGap,
-            17 => Self::QosMismatch,
             18 => Self::Timeout,
             20 => Self::InvalidState,
             22 => Self::ClockRewound,
@@ -143,7 +141,6 @@ impl From<PortError> for Error {
             PortError::Disconnected => Self::Disconnected,
             PortError::NotAvailable => Self::NotAvailable,
             PortError::ResourceLimit => Self::ResourceLimit,
-            PortError::QosMismatch => Self::QosMismatch,
             PortError::InvalidTopic => Self::InvalidTopic,
             PortError::Timeout => Self::Timeout,
             PortError::Backend(_) => Self::Backend,
@@ -181,7 +178,6 @@ impl Error {
             Self::ResourceLimit => "resource limit",
             Self::CorruptPayload => "corrupt payload",
             Self::SequenceGap => "sequence not newer than the last",
-            Self::QosMismatch => "QoS mismatch",
             Self::Timeout => "timeout",
             Self::InvalidState => "invalid state",
             Self::ClockRewound => "the clock went back",
@@ -216,7 +212,7 @@ mod error_code_tests {
 
     use super::Error;
 
-    const EVERY_ERROR: [Error; 21] = [
+    const EVERY_ERROR: [Error; 20] = [
         Error::InvalidArgument,
         Error::InvalidTopic,
         Error::PoolExhausted,
@@ -232,7 +228,6 @@ mod error_code_tests {
         Error::ResourceLimit,
         Error::CorruptPayload,
         Error::SequenceGap,
-        Error::QosMismatch,
         Error::Timeout,
         Error::InvalidState,
         Error::ClockRewound,
@@ -276,7 +271,6 @@ mod error_code_tests {
             (PortError::Disconnected, Error::Disconnected),
             (PortError::NotAvailable, Error::NotAvailable),
             (PortError::ResourceLimit, Error::ResourceLimit),
-            (PortError::QosMismatch, Error::QosMismatch),
             (PortError::InvalidTopic, Error::InvalidTopic),
             (PortError::Timeout, Error::Timeout),
             (PortError::Backend(3), Error::Backend),

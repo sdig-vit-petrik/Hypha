@@ -3,8 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use hypha_core::port::qos::SubscriberSlots;
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_testkit::unique_name;
 use hypha_wire::frame::FrameMetadata;
 
@@ -35,17 +34,13 @@ pub(super) fn count_match() {
     MATCHES.with(|count| count.set(count.get().saturating_add(1)));
 }
 
-fn declared() -> QosRequest {
-    QosRequest::Declared(QosPolicy::new("subscriber_unit", 2, 2, 2))
-}
-
 /// A wake-up address is written into the entry its subscriber still holds, and into no
 /// entry another subscriber took over in the meantime.
 #[test]
 fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
     let transport = Transport::with_name(&unique_name("takeover")).expect("transport");
     let topic = format!("/{}", unique_name("takeover"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let entry = &first_entry(&subscriber);
     let waker = |entry: &super::StreamEntry| {
@@ -62,7 +57,7 @@ fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
     entry.control.remove_subscriber(&registry, entry.index);
     let (index, generation) = entry
         .control
-        .add_subscriber(&registry, 99, 99, 1, SubscriberSlots::Unsplit, &topic)
+        .add_subscriber(&registry, 99, 99, 1, &topic)
         .expect("another subscriber takes the slot");
     drop(registry);
     assert_eq!(index, entry.index);
@@ -83,7 +78,7 @@ fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
     install();
     let transport = Transport::with_name(&unique_name("lock_held")).expect("transport");
     let topic = format!("/{}", unique_name("lock_held"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
     let directory = first_entry(&subscriber).session.directory().to_path_buf();
@@ -118,7 +113,7 @@ fn a_ring_entry_outside_the_pool_is_skipped_and_the_next_is_read() {
     install();
     let transport = Transport::with_name(&unique_name("bad_slot")).expect("transport");
     let topic = format!("/{}", unique_name("bad_slot"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
     let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
@@ -168,7 +163,7 @@ fn a_port_that_could_not_be_opened_is_opened_again_and_read() {
     install();
     let transport = Transport::with_name(&unique_name("reopen")).expect("transport");
     let topic = format!("/{}", unique_name("reopen"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
     let entry = &first_entry(&subscriber);
@@ -215,7 +210,7 @@ fn a_pool_that_cannot_be_mapped_fails_the_receive_until_it_can() {
     install();
     let transport = Transport::with_name(&unique_name("no_map")).expect("transport");
     let topic = format!("/{}", unique_name("no_map"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let _publisher = transport.publish(&spec).expect("publisher");
     let ctl = &first_entry(&subscriber).control;
@@ -317,10 +312,8 @@ fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_u
 
     let transport = Transport::with_name(&unique_name("unread_corrupt")).expect("transport");
     let topic = format!("/{}", unique_name("unread_corrupt"));
-    let policy = QosPolicy::new("unread_corrupt", 4, 4, 4);
     let spec = TopicSpec::new(&topic)
         .with_type("hypha_test/Data")
-        .with_qos(QosRequest::Declared(policy))
         .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
         .with_initial_payload(64)
         .keeping(4);
@@ -420,18 +413,12 @@ fn a_wildcard_logs_a_later_stream_it_cannot_join_once() {
         .subscribe(&TopicSpec::new(&pattern).with_type("hypha_test/Data").keeping(2))
         .expect("wildcard");
     let topic = format!("{prefix}/full");
-    let policy = QosRequest::Declared(crate::qos::default_policy());
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(policy);
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
     let _publisher = transport.publish(&spec).expect("publisher");
-    // The declared subscribers fill their policy, and the observers their reserved slots.
-    let observer = TopicSpec::new(&topic).with_type("hypha_test/Data");
-    let mut held: Vec<_> = (0..crate::qos::DEFAULT_MAX_SUBSCRIBERS)
-        .map(|_| transport.subscribe(&spec).expect("declared subscriber"))
+    // The subscribers fill every slot of the stream.
+    let held: Vec<_> = (0..crate::qos::MAX_SUBSCRIBERS)
+        .map(|_| transport.subscribe(&spec).expect("subscriber"))
         .collect();
-    held.extend(
-        (0..crate::qos::RESERVED_OBSERVER_SUBSCRIBERS)
-            .map(|_| transport.subscribe(&observer).expect("observer")),
-    );
     let line = format!("topic '{topic}' matches '{pattern}' but cannot be joined");
     assert!(subscriber.try_receive().expect("receive").is_none());
     assert_eq!(subscriber.topics_buffer_size(), 0, "the full stream is skipped");

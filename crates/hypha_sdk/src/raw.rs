@@ -14,7 +14,6 @@ pub use hypha_node::safe::is_cli_node_name;
 pub use hypha_node::safe::topic_matches_pattern;
 pub use publisher::RawPublisher;
 
-use crate::QosPolicy;
 use crate::ffi;
 use crate::loan::{RawSubscriber, StreamSubscribeError, subscribe_on, subscribe_stream_on};
 use crate::options::{PublisherOptions, SubscriberOptions};
@@ -55,8 +54,6 @@ pub struct TopicInfo {
     pub publisher_nodes: Vec<String>,
     /// The node of each subscriber outside the caller, sorted.
     pub subscriber_nodes: Vec<String>,
-    /// The service policy the stream was created with, `None` when it cannot be read.
-    pub policy: Option<QosPolicy>,
 }
 
 /// A session on the bus: the handle every endpoint is made from.
@@ -93,8 +90,9 @@ impl BusNode {
     /// streams that exist when it is created and joins each matching stream created later,
     /// at a later read; with no match yet it is still accepted. A literal topic reads the
     /// streams that exist when it is created and joins no later one; it is refused
-    /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps as
-    /// many samples as the topic's service policy allows.
+    /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps the
+    /// default queue, [`crate::DEFAULT_QUEUE`] samples; a depth above [`crate::MAX_QUEUE`]
+    /// is refused.
     /// # Errors
     /// Returns a message when the library refuses the subscription.
     pub fn subscribe_raw(
@@ -139,8 +137,8 @@ impl BusNode {
     /// no definition is read too. A stream that does not exist is `NotAvailable`.
     ///
     /// # Errors
-    /// [`StreamSubscribeError::SlotsTaken`] when other tools hold every observer slot of the
-    /// stream, and a message when the library refuses the subscription otherwise.
+    /// [`StreamSubscribeError::SlotsTaken`] when the stream holds the subscribers a topic
+    /// admits, and a message when the library refuses the subscription otherwise.
     pub fn subscribe_raw_stream(
         &self,
         topic: &str,
@@ -187,14 +185,11 @@ impl BusNode {
         let payload = options
             .checked_max_payload()
             .map_err(|cause| format!("cannot publish '{topic}': {cause}"))?;
-        let request =
-            options.policy.clone().map_or(ffi::QosRequest::Undeclared, ffi::QosRequest::Declared);
         let settings = ffi::PublisherSettings {
             latch: options.latch,
-            loaned_samples: 0,
-            declaration: ffi::Declaration { request, payload, initial_payload: 0 },
+            ..ffi::PublisherSettings::bounded_by(payload)
         };
-        ffi::publish_with_qos(&self.node, topic, data_type, md5, definition, settings)
+        ffi::publish(&self.node, topic, data_type, md5, definition, settings)
             .map(|publisher| RawPublisher { publisher })
             .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
     }

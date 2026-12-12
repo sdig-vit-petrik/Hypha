@@ -8,8 +8,8 @@ use hypha_wire::frame::FrameHeader;
 use crate::masks::{hold_words, pub_flag_words};
 use crate::ring::ring_words;
 
-/// The magic word of a control segment: `HYCTL002`.
-pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL002");
+/// The magic word of a control segment: `HYCTL003`.
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL003");
 
 /// The magic word of a publisher segment: `HYPUB002`.
 pub(crate) const PUBLISHER_MAGIC: u64 = u64::from_le_bytes(*b"HYPUB002");
@@ -21,11 +21,12 @@ pub(crate) const WORD: usize = 8;
 pub(crate) mod control {
     /// The magic word.
     pub(crate) const MAGIC: usize = 0;
-    /// Publishers the stream admits.
+    /// Entries of the publisher table: the publishers a stream admits and the headroom of
+    /// retired ports.
     pub(crate) const MAX_PUBLISHERS: usize = 1;
-    /// Subscriber slots the stream admits, observers included.
+    /// Subscriber slots the stream admits.
     pub(crate) const SUBSCRIBERS: usize = 2;
-    /// The deepest queue of the stream's policy: the capacity of every ring.
+    /// The deepest queue a subscriber may ask for: the capacity of every ring.
     pub(crate) const MAX_DEPTH: usize = 3;
     /// The schema hash of the stream.
     pub(crate) const SCHEMA_HASH: usize = 4;
@@ -33,7 +34,7 @@ pub(crate) mod control {
     pub(crate) const PUBLISHER_EPOCH: usize = 5;
     /// Bumped on every change of the subscriber table.
     pub(crate) const SUBSCRIBER_EPOCH: usize = 6;
-    /// The bytes of text: the stream name, the policy stamp and the creator, one a line.
+    /// The bytes of text: the stream name and the creator, one a line.
     pub(crate) const TEXT_LEN: usize = 7;
     /// Header words.
     pub(crate) const HEADER_WORDS: usize = 16;
@@ -116,8 +117,7 @@ pub(crate) mod subscriber_entry {
     pub(crate) const PORT: usize = 3;
     /// The depth of the subscriber's queues.
     pub(crate) const DEPTH: usize = 4;
-    /// 1 for an undeclared subscriber (an observer).
-    pub(crate) const OBSERVER: usize = 5;
+    // Word 5 is unused.
     /// The id of the `WaitSet` to wake, 0 for none.
     pub(crate) const WAKER: usize = 6;
     /// 1 while a wake-up is pending.
@@ -133,7 +133,6 @@ pub(crate) mod subscriber_entry {
         pub(crate) node: u64,
         pub(crate) port: u64,
         pub(crate) depth: u64,
-        pub(crate) observer: bool,
     }
 
     /// Read the entry in `words`, when active. Writers change an entry under the registry
@@ -148,11 +147,10 @@ pub(crate) mod subscriber_entry {
                 return None;
             }
             let (node, port, depth) = (read(NODE), read(PORT), read(DEPTH));
-            let observer = read(OBSERVER) != 0;
             // COVERAGE: only a remove and re-add during the read fails this check, which one
             // thread cannot stage; the loom model of that remove does. The read retries.
             if PortState::of(read(STATE)) == PortState::Active && read(GENERATION) == generation {
-                return Some(Snapshot { generation, node, port, depth, observer });
+                return Some(Snapshot { generation, node, port, depth });
             }
         }
         // COVERAGE: sixteen removes and re-adds during sixteen reads need a writer that does
@@ -165,13 +163,7 @@ pub(crate) mod subscriber_entry {
     /// is stored before the fields and the fields before `STATE`, so a reader that sees a
     /// new field sees the new generation, and one that sees the entry active sees the
     /// fields. Writers hold the registry lock, so the generation is not raced.
-    pub(crate) fn take(
-        words: &[AtomicU64],
-        node: u64,
-        port: u64,
-        depth: u64,
-        observer: bool,
-    ) -> u64 {
+    pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64, depth: u64) -> u64 {
         let generation = words.get(GENERATION).map_or(1, |word| {
             let next = word.load(Ordering::Acquire).wrapping_add(1).max(1);
             word.store(next, Ordering::Release);
@@ -181,7 +173,6 @@ pub(crate) mod subscriber_entry {
             (NODE, node),
             (PORT, port),
             (DEPTH, depth),
-            (OBSERVER, u64::from(observer)),
             (WAKER, 0),
             (PENDING, 0),
             (STATE, PortState::Active.word()),
@@ -271,7 +262,7 @@ pub(crate) mod segment {
     pub(crate) const SLOTS: usize = 1;
     /// Bytes of one slot.
     pub(crate) const SLOT_SIZE: usize = 2;
-    /// Subscriber slots of the stream.
+    /// Subscriber regions of the port: the stream's subscriber slots below this have one.
     pub(crate) const SUBSCRIBERS: usize = 3;
     /// Entries of each ring.
     pub(crate) const RING_CAPACITY: usize = 4;

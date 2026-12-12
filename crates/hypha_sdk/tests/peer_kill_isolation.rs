@@ -31,7 +31,7 @@ use pulled_run::run_pulled;
 const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
 const SURVIVOR_TAG: u8 = b's';
 const DEADLINE: Duration = Duration::from_secs(10);
-/// More frames than a publisher's segment has slots (547 for the `default` policy), so
+/// More frames than a publisher's segment has slots (37 for a first port of one default queue), so
 /// a slot that a killed reader kept for ever would show as a refused publish.
 const FRAMES_AFTER_THE_KILL: u64 = 2000;
 
@@ -322,11 +322,7 @@ fn bind_supervised_input(
         expected_md5: Some(MD5),
         definition: "",
     };
-    let settings = safe::SubscriberSettings {
-        depth: 8,
-        no_publisher_warning_after_nanos: 0,
-        request: hypha_node::safe::QosRequest::Undeclared,
-    };
+    let settings = safe::SubscriberSettings { depth: 8, no_publisher_warning_after_nanos: 0 };
     let subscriber = safe::subscribe_typed(node, topic, &identity, settings).expect("subscriber");
     let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
     let source = source.expect("input source");

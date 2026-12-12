@@ -4,15 +4,16 @@
 //! send hands it to every subscriber slot of the current generation and pushes it on their
 //! rings (SHM-R1..R4), then wakes their `WaitSet`s (SHM-W1). Before delivering, the port
 //! sets up the rings of new subscriber generations and reclaims the bits of gone ones
-//! (SHM-P4). A port holds the slots its subscribers need now, not its policy's worst case.
-//! A publisher replaces its port with a larger one when a loan does not fit or its
-//! subscribers need more slots, and retires the old one until it drains (§6.5).
+//! (SHM-P4). A port holds the slots and the subscriber regions its subscribers need now,
+//! not the stream's worst case. A publisher replaces its port with a larger one when a loan
+//! does not fit, its subscribers need more slots, or a subscriber takes a slot past its
+//! regions, and retires the old one until it drains (§6.5).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use hypha_core::port::qos::{pool_samples, pool_samples_for};
-use hypha_core::port::{PortError, QosPolicy};
+use hypha_core::port::PortError;
+use hypha_core::port::qos::{MAX_PUBLISHERS, pool_samples_for, worst_case_pool_samples};
 use hypha_sys::shm::{SlotMut, SlotPool};
 use hypha_wire::frame::{MAX_PAYLOAD_LEN, TopicCode};
 
@@ -31,7 +32,8 @@ use crate::transport::Session;
 struct PortSync {
     /// The subscriber epoch the rings were set up for; `u64::MAX` before the first scan.
     epoch: u64,
-    /// The depth of each subscriber slot's queue; 0 for a free slot.
+    /// The depth of each subscriber slot's queue; 0 for a free slot. A slot past the port's
+    /// regions has its depth here too, and gets no frame from this port.
     depths: Vec<usize>,
     /// Which payload slots this publisher has reserved (§6.1): a slot is reserved the first
     /// time it is claimed, and the lowest free slot is claimed first, so a pool costs the
@@ -55,18 +57,19 @@ pub(crate) struct Port {
 }
 
 impl Port {
-    /// Prepare a segment for a port of `slots` slots of `payload` bytes: size and reserve it
-    /// under a temporary name, with no registry lock held. `None` when the stream is gone.
+    /// Prepare a segment for a port of `slots` slots of `payload` bytes and `regions`
+    /// subscriber regions: size and reserve it under a temporary name, with no registry lock
+    /// held. `None` when the stream is gone.
     fn prepare(
         shared: &PortContext<'_>,
         payload: usize,
-        slots: usize,
+        (slots, regions): (usize, usize),
     ) -> Result<Option<Prepared>, PortError> {
         let control = shared.control;
         let shape = SegmentShape {
             slots,
             slot_size: slot_size(payload),
-            subscribers: control.subscriber_slots(),
+            subscribers: regions.clamp(1, control.subscriber_slots()),
             ring_capacity: control.max_depth(),
             page: usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096),
         };
@@ -114,8 +117,8 @@ impl Port {
                          subscribers have not drained earlier ports", shared.topic);
                 } else {
                     log::error!(target: "hypha/transport",
-                        "hypha_shm: topic '{}' holds the {} publishers its policy {} admits; this publisher \
-                         is refused", shared.topic, shared.policy.max_publishers, shared.policy);
+                        "hypha_shm: topic '{}' holds the {MAX_PUBLISHERS} publishers a topic admits; this \
+                         publisher is refused", shared.topic);
                 }
                 return Err(cause);
             }
@@ -140,13 +143,26 @@ impl Port {
         self.segment.shape().slots
     }
 
-    /// The slots the subscribers of this port need now ([`pool_samples_for`] of their
-    /// depths), after the port took the changes of the subscriber table.
-    fn needed_slots(&self, shared: &Shared) -> usize {
+    /// The subscriber regions of the port.
+    fn regions(&self) -> usize {
+        self.segment.shape().subscribers
+    }
+
+    /// The slots ([`pool_samples_for`] of their depths) and the regions (one past the
+    /// highest slot in use) the subscribers of this port need now, after the port took the
+    /// changes of the subscriber table.
+    fn needs(&self, shared: &Shared) -> (usize, usize) {
         let mut sync = locked(&self.sync);
         self.sync_subscribers(shared, &mut sync);
         let depths = sync.depths.iter().copied().filter(|depth| *depth > 0);
-        pool_samples_for(depths, shared.max_loans)
+        let regions =
+            sync.depths.iter().rposition(|depth| *depth > 0).map_or(0, |at| at.saturating_add(1));
+        (pool_samples_for(depths, shared.max_loans), regions)
+    }
+
+    /// True when this port holds what `needs` asks.
+    fn holds(&self, size: usize, (slots, regions): (usize, usize)) -> bool {
+        size <= self.max_payload() && slots <= self.slots() && regions <= self.regions()
     }
 
     /// Set up the rings of new subscriber generations and reclaim gone ones (SHM-P4); a
@@ -159,10 +175,12 @@ impl Port {
         sync.epoch = epoch;
         let Some(masks) = self.segment.masks() else { return };
         for (index, depth) in sync.depths.iter_mut().enumerate() {
+            let entry = shared.control.subscriber(index);
+            *depth = entry.map_or(0, |entry| entry.depth.clamp(1, shared.control.max_depth()));
+            // A slot past the port's regions waits for a grown port.
             let Some(ring) = self.segment.ring(index) else { continue };
-            if let Some(entry) = shared.control.subscriber(index) {
+            if let Some(entry) = entry {
                 {
-                    *depth = entry.depth.clamp(1, shared.control.max_depth());
                     if ring.generation() == entry.generation {
                         continue;
                     }
@@ -182,12 +200,9 @@ impl Port {
                         shared.wake(index);
                     }
                 }
-            } else {
-                *depth = 0;
-                if ring.generation() != 0 {
-                    masks.reclaim(index);
-                    ring.reset(0);
-                }
+            } else if ring.generation() != 0 {
+                masks.reclaim(index);
+                ring.reset(0);
             }
         }
     }
@@ -252,16 +267,17 @@ impl Port {
         let index = slot.index();
         drop(slot);
         self.sync_subscribers(shared, &mut sync);
-        let holders =
-            sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0).map(|(index, _)| index);
-        masks.hand_over(index, holders, shared.latched);
-        if shared.latched
-            && let Some(previous) = sync.latched.replace(index)
-        {
+        let previous = if shared.latched { sync.latched.replace(index) } else { None };
+        let regions = self.regions();
+        let reached =
+            || sync.depths.iter().enumerate().take(regions).filter(|(_, depth)| **depth > 0);
+        masks.hand_over(index, reached().map(|(index, _)| index), shared.latched);
+        if let Some(previous) = previous {
             masks.unlatch(previous);
         }
         let entry = u64::try_from(index).unwrap_or(u64::MAX);
-        for (index, depth) in sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0) {
+        for (index, depth) in reached() {
+            // COVERAGE: `reached` holds only slots below the port's regions, which have a ring.
             let Some(ring) = self.segment.ring(index) else { continue };
             let intact = ring.push(u64::try_from(*depth).unwrap_or(1), entry, |old| {
                 masks.clear(usize::try_from(old).unwrap_or(usize::MAX), index);
@@ -314,7 +330,8 @@ impl Port {
     ) {
         let Some(masks) = self.segment.masks() else { return };
         let mut sync = locked(&self.sync);
-        sync.epoch = old_sync.epoch;
+        // The epoch stays unread: the first sync below compares every slot's generation, so
+        // a subscriber the old port had no region for gets the latched frame too.
         sync.depths.clone_from(&old_sync.depths);
         for (index, &generation) in synced_generations.iter().enumerate() {
             if generation != 0
@@ -347,7 +364,7 @@ impl Port {
         if copied {
             masks.hand_over(0, [], true);
             sync.latched = Some(0);
-            // Any subscriber that joined after `old_sync.epoch` gets the latched replay now.
+            // Any subscriber whose ring the old port did not serve gets the latched replay now.
             self.sync_subscribers(shared, &mut sync);
         } else {
             masks.unloan(0);
@@ -364,14 +381,6 @@ impl Port {
             depth == 0 || self.segment.ring(index).is_none_or(|ring| ring.is_empty())
         })
     }
-
-    /// True when no slot is held: every ring is drained and every sample dropped.
-    #[cfg(test)]
-    fn is_drained(&self, shared: &Shared) -> bool {
-        let mut sync = locked(&self.sync);
-        self.sync_subscribers(shared, &mut sync);
-        self.segment.masks().is_some_and(|masks| masks.free_slots() == masks.slots())
-    }
 }
 
 /// What a publisher and its loans share.
@@ -383,7 +392,6 @@ pub(crate) struct Shared {
     publisher_id: u64,
     pub(crate) topic: String,
     pub(crate) topic_code: TopicCode,
-    pub(crate) policy: QosPolicy,
     pub(crate) latched: bool,
     /// `None` for a growable publisher.
     pub(crate) max_payload: Option<usize>,
@@ -463,15 +471,16 @@ impl Publisher {
         schema_release: crate::schema::SchemaRelease,
         held: Option<Registry>,
     ) -> Result<Option<Self>, PortError> {
-        let policy = settings.control.policy().clone();
         let context = PortContext {
             session: &settings.session,
             control: &settings.control,
             topic: &settings.topic,
-            policy: &policy,
         };
-        let slots = crate::qos::first_port_slots(&settings.control, settings.max_loans);
-        let prepared = match Port::prepare(&context, settings.initial_payload, slots) {
+        let shape = (
+            crate::qos::first_port_slots(&settings.control, settings.max_loans),
+            crate::qos::first_port_regions(&settings.control),
+        );
+        let prepared = match Port::prepare(&context, settings.initial_payload, shape) {
             Ok(Some(prepared)) => prepared,
             Ok(None) => {
                 drop(held);
@@ -509,7 +518,6 @@ impl Publisher {
             control: settings.control,
             publisher_id,
             topic: settings.topic,
-            policy,
             latched: settings.latched,
             max_payload: settings.max_payload,
             max_loans: settings.max_loans,
@@ -560,7 +568,7 @@ impl Publisher {
             return Err(PortError::LoanLimit);
         }
         // A subscriber that joined since the port was sized may hold the slot this loan
-        // needs: the second pass grows the port for it.
+        // needs, or have no region in it: the second pass grows the port for it.
         let mut claimed = None;
         let mut port = None;
         for _ in 0..2 {
@@ -591,10 +599,11 @@ impl Publisher {
         Ok(Loan::new(Arc::clone(shared), port, slot, size))
     }
 
-    /// The port a loan of `size` bytes is taken from: the current one, or for a growable
-    /// publisher whose slots are too small, a new larger one (§6.5). Retired ports whose rings
-    /// are empty are detached and unlinked on the way (#762). The registry lock is taken only
-    /// for those two changes, never with the `ports` mutex held.
+    /// The port a loan of `size` bytes is taken from: the current one, or a new larger one
+    /// when its slots are too small for a growable publisher, too few for its subscribers, or
+    /// a subscriber has no region in it (§6.5). Retired ports whose rings are empty are
+    /// detached and unlinked on the way (#762). The registry lock is taken only for those two
+    /// changes, never with the `ports` mutex held.
     fn port_for(&self, size: usize) -> Result<Arc<Port>, PortError> {
         let shared = &self.shared;
         let (current, drained) = {
@@ -611,70 +620,11 @@ impl Publisher {
         if !drained.is_empty() {
             remove_ports(shared, &drained);
         }
-        let needed = current.needed_slots(shared);
-        if size <= current.max_payload() && needed <= current.slots() {
+        let needs = current.needs(shared);
+        if current.holds(size, needs) {
             return Ok(current);
         }
-        self.grow(size, needed)
-    }
-
-    /// Replace the current port with one whose slots hold `size` bytes and that has at least
-    /// `needed` slots: a slot size grows to the next power of two, a slot count to twice the
-    /// old one, up to the policy's worst case. The segment is reserved with no lock; the
-    /// registry lock covers its id, entry and name. Loans of other threads go on with the
-    /// old port meanwhile.
-    fn grow(&self, size: usize, needed: usize) -> Result<Arc<Port>, PortError> {
-        let shared = &self.shared;
-        let _growing = locked(&shared.growth);
-        let current = Arc::clone(&locked(&shared.ports).current);
-        let fits = size <= current.max_payload();
-        let enough = needed <= current.slots();
-        if fits && enough {
-            // Another thread grew the pool while this one waited.
-            return Ok(current);
-        }
-        let payload = if fits {
-            current.max_payload()
-        } else {
-            size.checked_next_power_of_two().unwrap_or(size)
-        };
-        let slots = if enough {
-            current.slots()
-        } else {
-            let ceiling =
-                pool_samples(&shared.policy, shared.control.subscriber_slots(), shared.max_loans);
-            current.slots().saturating_mul(2).min(ceiling).max(needed)
-        };
-        let context = PortContext {
-            session: &shared.session,
-            control: &shared.control,
-            topic: &shared.topic,
-            policy: &shared.policy,
-        };
-        let gone = || failed("cannot grow a publisher", "its stream was removed");
-        let prepared = Port::prepare(&context, payload, slots)?.ok_or_else(gone)?;
-        let registry = Registry::lock(shared.session.directory(), Access::Write)?;
-        let placed = Port::place(prepared, &registry, &context, Some(shared.publisher_id));
-        let grown = match placed {
-            Ok(Some(port)) => Arc::new(port),
-            Ok(None) => return Err(gone()),
-            Err(cause) => return Err(cause),
-        };
-        shared.control.set_publisher_state(&registry, current.entry, PortState::Retired);
-        drop(registry);
-        if fits {
-            log::debug!(target: "hypha/transport",
-                "hypha_shm: topic '{}' grew its pool from {} to {slots} slots for its subscribers",
-                shared.topic, current.slots());
-        } else {
-            log::info!(target: "hypha/transport",
-                "hypha_shm: topic '{}' grew its slots to {payload} bytes for a loan of {size}", shared.topic);
-        }
-        let mut ports = locked(&shared.ports);
-        let old = std::mem::replace(&mut ports.current, Arc::clone(&grown));
-        old.retire_into(shared, &grown);
-        ports.retired.push(old);
-        Ok(grown)
+        grow(shared, size, needs)
     }
 
     fn observe_refusal(&self, refused: bool) {
@@ -696,32 +646,22 @@ impl Publisher {
     /// node is dead is not counted (#775).
     #[must_use]
     pub fn subscriber_count(&self) -> Option<usize> {
-        let directory = self.shared.session.directory();
-        Some(
-            self.shared
-                .control
-                .subscribers()
-                .filter(|entry| {
-                    crate::registry::probe(directory, entry.node)
-                        == crate::registry::Liveness::Alive
-                })
-                .count(),
-        )
+        Some(self.live_subscribers().count())
     }
 
     /// The smallest queue among the live subscribers of this topic, or `None` when it has
     /// none (#775).
     #[must_use]
     pub fn min_subscriber_buffer(&self) -> Option<usize> {
+        self.live_subscribers().map(|entry| entry.depth).min()
+    }
+
+    /// The subscriber entries of this topic whose node is alive.
+    fn live_subscribers(&self) -> impl Iterator<Item = crate::control::SubscriberEntry> + '_ {
         let directory = self.shared.session.directory();
-        self.shared
-            .control
-            .subscribers()
-            .filter(|entry| {
-                crate::registry::probe(directory, entry.node) == crate::registry::Liveness::Alive
-            })
-            .map(|entry| entry.depth)
-            .min()
+        self.shared.control.subscribers().filter(move |entry| {
+            crate::registry::probe(directory, entry.node) == crate::registry::Liveness::Alive
+        })
     }
 
     /// The topic this publisher sends on.
@@ -730,11 +670,17 @@ impl Publisher {
         &self.shared.topic
     }
 
-    /// Hand a latched sample to the subscribers that joined since the last call.
+    /// Hand a latched sample to the subscribers that joined since the last call. A subscriber
+    /// with no region in the current port gets it from a grown one.
     pub(crate) fn replay(shared: &Shared) {
         let current = Arc::clone(&locked(&shared.ports).current);
-        let mut sync = locked(&current.sync);
-        current.sync_subscribers(shared, &mut sync);
+        let needs = current.needs(shared);
+        // `grow` keeps a port that holds what its subscribers need.
+        if let Err(cause) = grow(shared, current.max_payload(), needs) {
+            log::warn!(target: "hypha/transport",
+                "hypha_shm: topic '{}': the latched sample does not reach a new subscriber: the \
+                 port cannot grow for it ({cause}); it gets the next sample", shared.topic);
+        }
     }
 
     /// The state latched replay needs.
@@ -748,7 +694,60 @@ struct PortContext<'a> {
     session: &'a Arc<Session>,
     control: &'a Arc<Control>,
     topic: &'a str,
-    policy: &'a QosPolicy,
+}
+
+/// Replace the current port of `shared` with one whose slots hold `size` bytes and that has
+/// at least the slots and the subscriber regions of `needs`: a slot size grows to the next
+/// power of two, a slot count to twice the old one up to the stream's worst case, and the
+/// regions to twice the old ones up to the stream's subscriber slots. The segment is
+/// reserved with no lock; the registry lock covers its id, entry and name. Loans of other
+/// threads go on with the old port meanwhile.
+fn grow(shared: &Shared, size: usize, needs: (usize, usize)) -> Result<Arc<Port>, PortError> {
+    let _growing = locked(&shared.growth);
+    let current = Arc::clone(&locked(&shared.ports).current);
+    if current.holds(size, needs) {
+        // Another thread grew the pool while this one waited.
+        return Ok(current);
+    }
+    let (needed_slots, needed_regions) = needs;
+    let fits = size <= current.max_payload();
+    let payload =
+        if fits { current.max_payload() } else { size.checked_next_power_of_two().unwrap_or(size) };
+    let doubled = |now: usize, ceiling: usize, needed: usize| {
+        if needed <= now { now } else { now.saturating_mul(2).min(ceiling).max(needed) }
+    };
+    let slots = doubled(current.slots(), worst_case_pool_samples(shared.max_loans), needed_slots);
+    let regions = doubled(
+        current.regions(),
+        shared.control.subscriber_slots(),
+        needed_regions.checked_next_power_of_two().unwrap_or(needed_regions),
+    );
+    let context =
+        PortContext { session: &shared.session, control: &shared.control, topic: &shared.topic };
+    let gone = || failed("cannot grow a publisher", "its stream was removed");
+    let prepared = Port::prepare(&context, payload, (slots, regions))?.ok_or_else(gone)?;
+    let registry = Registry::lock(shared.session.directory(), Access::Write)?;
+    let placed = Port::place(prepared, &registry, &context, Some(shared.publisher_id));
+    let grown = match placed {
+        Ok(Some(port)) => Arc::new(port),
+        Ok(None) => return Err(gone()),
+        Err(cause) => return Err(cause),
+    };
+    shared.control.set_publisher_state(&registry, current.entry, PortState::Retired);
+    drop(registry);
+    if fits {
+        log::debug!(target: "hypha/transport",
+            "hypha_shm: topic '{}' grew its pool from {} to {slots} slots and from {} to {regions} \
+             subscriber regions for its subscribers", shared.topic, current.slots(), current.regions());
+    } else {
+        log::info!(target: "hypha/transport",
+            "hypha_shm: topic '{}' grew its slots to {payload} bytes for a loan of {size}", shared.topic);
+    }
+    let mut ports = locked(&shared.ports);
+    let old = std::mem::replace(&mut ports.current, Arc::clone(&grown));
+    old.retire_into(shared, &grown);
+    ports.retired.push(old);
+    Ok(grown)
 }
 
 /// Remove `ports` from the table and their segments from the stream, under the registry.

@@ -5,7 +5,7 @@
 
 #include <hypha/hypha.h>
 
-#include "sensor_pipeline_qos.h"
+#include "sensor_pipeline_bounds.h"
 
 #include <geometry_msgs/TransformStamped.h>
 #include <sensor_msgs/Imu.h>
@@ -288,9 +288,15 @@ class SensorSourceNode final : public hypha::ApplicationNode
     {
         this->source_.emplace(
             this->settings_,
-            node.advertise<sensor_msgs::Imu>("imu"),
-            node.advertise<sensor_msgs::PointCloud2>("cloud", sensor_pipeline::CLOUD_QOS),
-            node.advertise<tf2_msgs::TFMessage>(hypha::Topic{"/tf"})
+            node.advertise<sensor_msgs::Imu>(
+                "imu", hypha::maxPayloadDynamic(sensor_pipeline::IMU_MAX_BYTES)
+            ),
+            node.advertise<sensor_msgs::PointCloud2>(
+                "cloud", hypha::maxPayloadDynamic(sensor_pipeline::CLOUD_MAX_BYTES)
+            ),
+            node.advertise<tf2_msgs::TFMessage>(
+                hypha::Topic{"/tf"}, hypha::maxPayloadDynamic(sensor_pipeline::TF_MAX_BYTES)
+            )
         );
         const hypha::Duration period =
             hypha::Duration::fromNanos(std::llround(1e9 / this->settings_.tickHz));

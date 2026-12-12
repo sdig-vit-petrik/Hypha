@@ -60,7 +60,7 @@ TEST(StatusErrorType, AConfigErrorIsAStatusError)
     EXPECT_EQ(plain.status(), hypha::Status::InvalidArgument);
     const hypha::StatusError& base = plain;
     EXPECT_EQ(std::string(base.what()), "refused");
-    const hypha::ConfigError qos("qos", hypha::Status::QosMismatch, "depth");
-    EXPECT_EQ(qos.status(), hypha::Status::QosMismatch);
-    EXPECT_EQ(qos.reason(), "depth");
+    const hypha::ConfigError limit("limit", hypha::Status::ResourceLimit, "subscribers");
+    EXPECT_EQ(limit.status(), hypha::Status::ResourceLimit);
+    EXPECT_EQ(limit.reason(), "subscribers");
 }

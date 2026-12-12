@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use hypha_core::port::{QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::TopicSpec;
 use hypha_shm::{Publisher, Subscriber, Transport};
 use hypha_testkit::unique_name as unique;
 use hypha_wire::frame::FrameMetadata;
@@ -39,9 +39,8 @@ fn drain(subscriber: &mut Subscriber) -> Vec<u8> {
 fn creating_a_subscriber_fires_the_graph_event() {
     let transport = Transport::with_name(&unique("graph_fires")).expect("transport");
     let watch = transport.graph_watch().expect("graph watch");
-    let spec = TopicSpec::new(&format!("/{}", unique("graph_fires_topic")))
-        .with_type("hypha_test/Data")
-        .with_qos(QosRequest::Declared(QosPolicy::new("default", 8, 16, 32)));
+    let spec =
+        TopicSpec::new(&format!("/{}", unique("graph_fires_topic"))).with_type("hypha_test/Data");
 
     let _subscriber = transport.subscribe(&spec).expect("subscribe");
 

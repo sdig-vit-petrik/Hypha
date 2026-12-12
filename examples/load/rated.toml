@@ -20,9 +20,9 @@
 #   diagnostics       8         25       1500            200        300,000
 #   total            46                                9,960     72,500,000
 #
-# Every reader keeps pace: no work per sample, the service's deepest queue (depth 0,
-# 32), at most two subscribers per topic (a topic admits three that declare no
-# policy), and no recorder, which NFR-04 does not name as a consumer.
+# Every reader keeps pace: no work per sample, the default queue (depth 0,
+# 32), at most two subscribers per topic, and no recorder, which NFR-04 does not name
+# as a consumer.
 #
 # Limits: NFR-03 latency_p99_us = 500, from the send call to callback entry; NFR-04
 # zero loss for every reader, every loss accounted, no refused publish; and no missed

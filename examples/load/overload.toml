@@ -16,11 +16,11 @@
 #   order of 10^5 messages a second, so a leak of one byte per message would grow far
 #   past it within the window.
 # - Written shared memory (Linux only): max_shm_growth_bytes = 1 MiB for the domain.
-#   A publisher of the `default` policy has a pool of 19 x (32 + 2) + 1 + 2 = 649
-#   samples (engineering-traps.md). Even if every send took a slot never written
-#   before, the slowest topic here, 100 messages a second, has written each of its 649
-#   slots after 6.5 s, inside the 10 s warm-up; the flood and the bursts take under a
-#   second. Freed slots are reused last-in first-out, so fewer are ever written. After
+#   A publisher's pool holds 32 + 2 samples for each subscriber with the default queue,
+#   plus 1 + 2 (engineering-traps.md): 71 samples for two subscribers. Even if every
+#   send took a slot never written before, the slowest topic here, 100 messages a
+#   second, has written each of its slots in under a second, inside the 10 s warm-up;
+#   the flood and the bursts take under a second too. Freed slots are reused last-in first-out, so fewer are ever written. After
 #   warm-up no slot is written for the first time, and the written memory must stay
 #   flat. This limit is unverified on Linux: no Linux run has confirmed it yet.
 # On macOS the written shared memory is not measured, and a limit that is not
@@ -34,7 +34,7 @@
 #
 # Never refused: a slow reader makes the publisher discard that reader's oldest sample
 # (safe overflow) and never empties its pool, which holds a full queue for every
-# subscriber slot; so no publish of the run may be refused. A publish call cannot
+# subscriber; so no publish of the run may be refused. A publish call cannot
 # block, and how long it takes is a speed, which this file does not limit.
 #
 # Every loss counted: every subscriber checks that the framework's missing-sequence

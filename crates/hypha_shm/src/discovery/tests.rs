@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use hypha_core::port::qos::SubscriberSlots;
+use hypha_core::port::PortError;
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosRequest};
 
 use super::{
     BACKEND_RECLAIM_FAILED, list_nodes_in, list_service_ports_in, live_publishers_in,
@@ -33,7 +32,7 @@ fn stream() -> Stream {
 }
 
 fn open(registry: &Registry, stream: &Stream) -> Control {
-    Control::open_or_create(registry, stream, &QosRequest::Undeclared, true, "t").expect("control")
+    Control::open_or_create(registry, stream, true, "t").expect("control")
 }
 
 #[test]
@@ -69,9 +68,8 @@ fn the_service_counts_exclude_the_own_node_and_retired_publishers() {
     control.add_publisher(&registry, other.id(), 11, 11, false).expect("publisher");
     let retired = control.add_publisher(&registry, third.id(), 12, 12, false).expect("publisher");
     control.set_publisher_state(&registry, retired, PortState::Retired);
-    let slots = SubscriberSlots::Unsplit;
     for node in [own.id(), other.id(), third.id(), third.id()] {
-        control.add_subscriber(&registry, node, 20, 1, slots, "/odom").expect("subscriber");
+        control.add_subscriber(&registry, node, 20, 1, "/odom").expect("subscriber");
     }
     drop(registry);
     let services = list_service_ports_in(&directory, Some(own.id())).expect("list");
@@ -84,7 +82,6 @@ fn the_service_counts_exclude_the_own_node_and_retired_publishers() {
     );
     assert_eq!(service.subscribers, 3);
     assert_eq!(service.subscriber_nodes, ["alpha", "alpha", "zeta"]);
-    assert_eq!(service.policy.as_ref(), Some(control.policy()));
     let all = list_service_ports_in(&directory, None).expect("list");
     assert_eq!((all[0].publishers, all[0].subscribers), (2, 4));
     std::fs::remove_dir_all(directory).expect("remove");
@@ -135,9 +132,7 @@ fn a_reclaim_removes_the_own_dead_run_and_dead_tools_only() {
     let control = open(&registry, &shared);
     control.add_publisher(&registry, alive.id(), 10, 10, false).expect("publisher");
     control.place_publisher(&registry, 90, 11, 11, false).expect("publisher");
-    control
-        .place_subscriber(&registry, 91, 21, 1, SubscriberSlots::Unsplit, "/odom")
-        .expect("subscriber");
+    control.place_subscriber(&registry, 91, 21, 1, "/odom").expect("subscriber");
     let solo = Stream { topic: "/solo".to_owned(), schema_hash: 1 };
     open(&registry, &solo).place_publisher(&registry, 90, 12, 12, false).expect("publisher");
     let shared_dir = stream_directory(&directory, &shared.service_name());
@@ -185,15 +180,11 @@ fn an_added_entry_frees_the_ports_of_any_dead_node() {
     let control = open(&registry, &shared);
     control.place_publisher(&registry, alive.id(), 10, 10, false).expect("publisher");
     control.place_publisher(&registry, 90, 11, 11, false).expect("publisher");
-    control
-        .place_subscriber(&registry, 90, 21, 1, SubscriberSlots::Unsplit, "/odom")
-        .expect("subscriber");
+    control.place_subscriber(&registry, 90, 21, 1, "/odom").expect("subscriber");
     let shared_dir = stream_directory(&directory, &shared.service_name());
     std::fs::write(crate::segment::segment_path(&shared_dir, 11), b"x").expect("segment");
 
-    control
-        .add_subscriber(&registry, alive.id(), 22, 1, SubscriberSlots::Unsplit, "/odom")
-        .expect("subscriber");
+    control.add_subscriber(&registry, alive.id(), 22, 1, "/odom").expect("subscriber");
 
     assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [10]);
     assert_eq!(control.subscribers().map(|entry| entry.port).collect::<Vec<_>>(), [22]);

@@ -28,7 +28,7 @@ fn subscribe(
     let options = HyphaSubscriberOptions {
         depth: 1,
         no_publisher_warning_after_nanos: 0,
-        qos: crate::common::test_qos(),
+        ..Default::default()
     };
     let mut subscriber = ptr::null_mut();
     let status = unsafe {

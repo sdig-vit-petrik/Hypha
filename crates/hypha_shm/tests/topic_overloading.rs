@@ -1,11 +1,11 @@
 //! Topic name overloading (#209): a topic name carries one stream for each schema, and
-//! each stream is a service of its own, with its own policy, queues and publishers.
+//! each stream is a service of its own, with its own queues and publishers.
 #![cfg(test)]
 
 mod support;
 use support::sealed_send;
 
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::Transport;
 use hypha_testkit::unique_name;
 
@@ -128,21 +128,4 @@ fn the_listing_has_one_entry_for_each_stream() {
     ];
     expected.sort_unstable();
     assert_eq!(hashes, expected);
-}
-
-#[test]
-fn two_schemas_of_a_name_keep_their_own_policies() {
-    let transport = Transport::with_name(&unique_name("overload_qos")).expect("transport");
-    let topic = format!("/{}", unique_name("overload_qos"));
-    let small = QosRequest::Declared(QosPolicy::new("small", 1, 2, 3));
-    let _first_out = transport.publish(&first(&topic).with_qos(small)).expect("first publisher");
-    let _second_out =
-        transport.publish(&second(&topic).with_qos(declared())).expect("second, on the default");
-
-    let refused = transport.publish(&first(&topic).with_qos(declared()));
-    assert!(matches!(refused, Err(PortError::QosMismatch)), "a stream keeps its own policy");
-}
-
-fn declared() -> QosRequest {
-    QosRequest::Declared(hypha_shm::qos::default_policy())
 }

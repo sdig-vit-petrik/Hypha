@@ -28,7 +28,6 @@ fn port_error_formats_each_variant() {
         (PortError::Disconnected, "the endpoint is closed"),
         (PortError::NotAvailable, "the requested endpoint is not available"),
         (PortError::ResourceLimit, "the endpoint resource limit was reached"),
-        (PortError::QosMismatch, "the endpoint QoS does not match the service"),
         (PortError::InvalidTopic, "the topic name was refused"),
         (PortError::InvalidArgument, "the arguments cannot be used together"),
         (PortError::Timeout, "the operation timed out"),

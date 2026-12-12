@@ -62,6 +62,15 @@ impl Publisher {
     }
 }
 
+impl Port {
+    /// True when no slot is held: every ring is drained and every sample dropped.
+    fn is_drained(&self, shared: &super::Shared) -> bool {
+        let mut sync = locked(&self.sync);
+        self.sync_subscribers(shared, &mut sync);
+        self.segment.masks().is_some_and(|masks| masks.free_slots() == masks.slots())
+    }
+}
+
 /// A publisher sizes and reserves its segment before it takes the registry lock, which it
 /// holds for the id, the table entry and the rename alone (#680).
 #[test]
@@ -90,11 +99,10 @@ fn a_port_is_prepared_while_the_registry_is_held_and_placed_after() {
         session: &shared.session,
         control: &shared.control,
         topic: &shared.topic,
-        policy: &shared.policy,
     };
     let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
     // A second lock of this process would wait 2 s and fail: the preparing takes none.
-    let prepared = Port::prepare(&context, 1 << 20, 8).expect("prepare").expect("a stream");
+    let prepared = Port::prepare(&context, 1 << 20, (8, 1)).expect("prepare").expect("a stream");
     let entries = shared.control.publishers().count();
     let port = Port::place(prepared, &held, &context, Some(1)).expect("place").expect("placed");
     assert_eq!(shared.control.publishers().count(), entries + 1, "placing adds the entry");
@@ -226,13 +234,9 @@ fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
     let shared = second.shared();
     assert!(shared.control.is_current());
     assert!(!stale.is_current(), "the old segment is another file at the same path");
-    let context = super::PortContext {
-        session: &shared.session,
-        control: &stale,
-        topic: &shared.topic,
-        policy: &shared.policy,
-    };
-    let prepared = Port::prepare(&context, 64, 8).expect("prepare").expect("a stream");
+    let context =
+        super::PortContext { session: &shared.session, control: &stale, topic: &shared.topic };
+    let prepared = Port::prepare(&context, 64, (8, 1)).expect("prepare").expect("a stream");
     let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
     let entries = shared.control.publishers().count();
     let placed = Port::place(prepared, &held, &context, None).expect("place");
@@ -241,39 +245,34 @@ fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
     assert_eq!(shared.control.publishers().count(), entries, "the new table is as it was");
 }
 
-/// A first port holds the slots one subscriber of the deepest queue needs, not the policy's
+/// A first port holds the slots one subscriber of the default queue needs, not the stream's
 /// worst case. Subscribers that join and never read make the port grow before a send could
 /// find the pool empty: every send goes out, and the port holds what its queues need (#650).
 #[test]
 fn a_port_grows_with_its_subscribers_and_no_send_is_refused() {
     use hypha_core::port::PUBLISHER_LOANED_SAMPLES;
-    use hypha_core::port::qos::{default_policy, pool_samples, pool_samples_for};
+    use hypha_core::port::qos::{DEFAULT_QUEUE, pool_samples_for, worst_case_pool_samples};
 
     let transport = Transport::with_name(&unique_name("grow_slots")).expect("transport");
     let topic = format!("/{}", unique_name("grow_slots"));
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
     let publisher = transport.publish(&spec).expect("publisher");
-    let policy = default_policy();
-    let first = pool_samples_for([policy.max_depth], PUBLISHER_LOANED_SAMPLES);
-    assert_eq!(publisher.pool(), (first, first), "the first port: one deepest queue");
-    let worst = pool_samples(
-        &policy,
-        hypha_core::port::qos::subscriber_capacity(&topic, &policy),
-        PUBLISHER_LOANED_SAMPLES,
-    );
+    let first = pool_samples_for([DEFAULT_QUEUE], PUBLISHER_LOANED_SAMPLES);
+    assert_eq!(publisher.pool(), (first, first), "the first port: one default queue");
+    let worst = worst_case_pool_samples(PUBLISHER_LOANED_SAMPLES);
     assert!(first < worst, "{first} slots, not the worst case of {worst}");
 
     let subscribers: Vec<_> = (0..3)
-        .map(|_| transport.subscribe(&spec.clone().keeping(policy.max_depth)))
+        .map(|_| transport.subscribe(&spec.clone().keeping(DEFAULT_QUEUE)))
         .collect::<Result<_, _>>()
         .expect("subscribers");
     // Each idle subscriber keeps a full queue: enough sends to fill every queue twice.
-    for sequence in 1..=policy.max_depth.saturating_mul(2) {
+    for sequence in 1..=DEFAULT_QUEUE.saturating_mul(2) {
         let sequence = u64::try_from(sequence).expect("a sequence");
         crate::fault_tests::send(&publisher, 1, sequence)
             .expect("a send never finds the pool empty");
     }
-    let needed = pool_samples_for([policy.max_depth; 3], PUBLISHER_LOANED_SAMPLES);
+    let needed = pool_samples_for([DEFAULT_QUEUE; 3], PUBLISHER_LOANED_SAMPLES);
     let (_, slots) = publisher.pool();
     assert!(
         slots >= needed && slots <= worst,
@@ -281,4 +280,44 @@ fn a_port_grows_with_its_subscribers_and_no_send_is_refused() {
     );
     assert!(publisher.grew(), "the port grew for its subscribers");
     drop(subscribers);
+}
+
+/// A first port holds one subscriber region, not one for each of the stream's 64 slots.
+/// A subscriber that takes a slot past the port's regions gets nothing from that port; the
+/// next loan grows the port to twice the regions, and the send reaches every subscriber.
+/// A subscriber past the regions of a latched publisher's port gets the latched frame from
+/// a port grown at the replay, with no new send (#650).
+#[test]
+fn a_port_grows_its_subscriber_regions_when_a_subscriber_joins_past_them() {
+    let transport = Transport::with_name(&unique_name("grow_regions")).expect("transport");
+    let topic = format!("/{}", unique_name("grow_regions"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
+    let publisher = transport.publish(&spec).expect("publisher");
+    let regions =
+        |publisher: &Publisher| publisher.with_segment(|segment| segment.shape().subscribers);
+    assert_eq!(regions(&publisher), 1, "a first port with no subscriber holds one region");
+
+    let subscribers: Vec<_> =
+        (0..3).map(|_| transport.subscribe(&spec)).collect::<Result<_, _>>().expect("subscribers");
+    assert_eq!(regions(&publisher), 1, "a subscriber that joins grows nothing by itself");
+    crate::fault_tests::send(&publisher, 1, 1).expect("a send");
+    assert_eq!(regions(&publisher), 4, "the loan doubled the regions, then reached three");
+    for subscriber in &subscribers {
+        let sample = subscriber.try_receive().expect("a receive").expect("the frame");
+        assert_eq!(sample.header().metadata.sequence, 1);
+        assert!(subscriber.try_receive().expect("a receive").is_none(), "one frame, once");
+    }
+
+    let latched_topic = format!("/{}", unique_name("grow_regions_latched"));
+    let latched_spec = TopicSpec::new(&latched_topic).with_type("hypha_test/Data").keeping(2);
+    let latched = transport.publish(&latched_spec.clone().latched()).expect("publisher");
+    let first = transport.subscribe(&latched_spec).expect("a subscriber in the first region");
+    crate::fault_tests::send(&latched, 1, 1).expect("a send");
+    let late = transport.subscribe(&latched_spec).expect("a subscriber past the regions");
+    transport.replay_latched();
+    assert_eq!(regions(&latched), 2, "the replay grew the port for the late subscriber");
+    let replayed = late.try_receive().expect("a receive").expect("the latched frame");
+    assert_eq!(replayed.header().metadata.sequence, 1);
+    assert!(first.try_receive().expect("a receive").is_some(), "the first got the send");
+    assert!(first.try_receive().expect("a receive").is_none(), "and no copy of it");
 }

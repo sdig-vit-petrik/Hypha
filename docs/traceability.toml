@@ -164,7 +164,7 @@ id = "FSR-45"
 failure_modes = ["FM-42", "FM-51", "FM-52", "FM-71", "FM-90", "FM-91", "FM-98", "FM-102"]
 tests = [
   "hypha_sdk/node_identity",
-  "hypha_shm/qos_policy",
+  "hypha_shm/stream_shape",
   "hypha_shm/resource_qos",
   "cxx:abi_revision_mismatch_is_refused",
 ]

@@ -1,6 +1,5 @@
 //! Tests for pure MCAP recording and replay core functionality across all compression modes.
 
-use hypha_sdk::QosPolicy;
 use hypha_tools::player::Player;
 use hypha_tools::recorder::{
     McapCompression, RUNTIME_DEFINITION_METADATA_KEY, RecordSample, Recorder,
@@ -36,7 +35,6 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &odom_bytes_a,
             log_time_nanos: 1_000_000,
             publish_time_nanos: 1_000_000,
-            policy: None,
         };
         rec.record(&sample_a).expect("the sample is recorded");
 
@@ -48,7 +46,6 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &odom_bytes_b,
             log_time_nanos: 1_500_000,
             publish_time_nanos: 1_500_000,
-            policy: None,
         };
         rec.record(&sample_b).expect("the sample is recorded");
 
@@ -60,7 +57,6 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &gripper_bytes,
             log_time_nanos: 1_200_000,
             publish_time_nanos: 1_200_000,
-            policy: None,
         };
         rec.record(&sample_sw).expect("the sample is recorded");
 
@@ -123,7 +119,6 @@ fn roundtrips_zstd_and_uncompressed() {
                 bytes: &[1, 2, 3, 4, 5],
                 log_time_nanos: 500_000,
                 publish_time_nanos: 500_000,
-                policy: None,
             };
             rec.record(&sample).expect("the sample is recorded");
             assert_eq!(rec.finish(), Ok(()));
@@ -161,7 +156,6 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[1],
             log_time_nanos: 10_000,
             publish_time_nanos: 10_000,
-            policy: None,
         };
         rec.record(&kept).expect("the sample is recorded");
 
@@ -173,7 +167,6 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[0],
             log_time_nanos: 10_100,
             publish_time_nanos: 10_100,
-            policy: None,
         };
         rec.record(&dropped).expect("the sample is recorded");
 
@@ -185,7 +178,6 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[1],
             log_time_nanos: 10_900,
             publish_time_nanos: 10_900,
-            policy: None,
         };
         rec.record(&kept_again).expect("the sample is recorded");
         assert_eq!(rec.finish(), Ok(()));
@@ -232,7 +224,6 @@ fn channels_are_listed_in_recording_order() {
                 bytes: &[0; 8],
                 log_time_nanos: time,
                 publish_time_nanos: time,
-                policy: None,
             })
             .expect("the sample is recorded");
         }
@@ -245,32 +236,6 @@ fn channels_are_listed_in_recording_order() {
     assert_eq!(listed, topics);
 
     let _ = fs::remove_file(path);
-}
-
-#[test]
-fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
-    let path = temp_mcap_path("policy", "mcap");
-    let definition = "float64 data\n";
-    let md5 = "fdb28210bfa9d7c91146260178d9a584";
-    let policy = QosPolicy::new("twist", 2, 4, 100);
-    {
-        let mut rec = Recorder::create(&path).expect("the recorder opens");
-        let sample = RecordSample {
-            topic: "/twist",
-            data_type: "std_msgs/Float64",
-            md5,
-            definition,
-            bytes: &[0; 8],
-            log_time_nanos: 1,
-            publish_time_nanos: 1,
-            policy: Some(&policy),
-        };
-        rec.record(&sample).expect("the sample is recorded");
-        assert_eq!(rec.finish(), Ok(()));
-    }
-    let player = Player::open(&path).expect("the recording opens");
-    assert_eq!(player.channels()[0].policy, Some(policy));
-    let _ = fs::remove_file(&path);
 }
 
 #[test]
@@ -293,7 +258,6 @@ fn padding_is_side_metadata_and_is_restored_for_playback() {
                 bytes: &[0x12, 0x78, 0x56, 0x34, 0x12],
                 log_time_nanos: 1,
                 publish_time_nanos: 1,
-                policy: None,
             })
             .expect("the sample is recorded");
         assert_eq!(recorder.finish(), Ok(()));
@@ -336,7 +300,6 @@ fn crc_is_side_metadata_and_is_restored_for_playback() {
                 bytes: &[0x42, 0, 0, 0, 0, 0x7E],
                 log_time_nanos: 1,
                 publish_time_nanos: 1,
-                policy: None,
             })
             .expect("the sample is recorded");
         assert_eq!(recorder.finish(), Ok(()));
@@ -371,7 +334,6 @@ fn malformed_padding_definition_is_refused_with_its_reason() {
         bytes: &[0; 4],
         log_time_nanos: 1,
         publish_time_nanos: 1,
-        policy: None,
     });
     assert!(
         refused.is_err_and(|error| error.contains("line 1")),
@@ -411,7 +373,6 @@ fn replay_reads_every_chunk_into_one_reused_buffer() {
                     bytes: &payload,
                     log_time_nanos: time,
                     publish_time_nanos: time,
-                    policy: None,
                 })
                 .expect("the sample is recorded");
             }

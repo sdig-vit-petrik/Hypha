@@ -94,10 +94,12 @@ fn a_latched_sample_reaches_a_late_subscriber_before_the_executor_is_idle() {
         reader_lease.waitset().expect("the WaitSet"),
     ];
     let topic = format!("/{}", hypha_testkit::unique_name("latched"));
-    let declaration = safe::Declaration::undeclared(safe::PayloadCapacity::Bounded(8));
-    let settings = safe::PublisherSettings { latch: true, loaned_samples: 0, declaration };
-    let publisher = safe::publish_with_qos(&writer.node, &topic, TYPE, MD5, "", settings)
-        .expect("a latched publisher");
+    let settings = safe::PublisherSettings {
+        latch: true,
+        ..safe::PublisherSettings::bounded_by(safe::PayloadCapacity::Bounded(8))
+    };
+    let publisher =
+        safe::publish(&writer.node, &topic, TYPE, MD5, "", settings).expect("a latched publisher");
     send(&publisher, &[42]);
     executor.run_until_idle(&sets, serve).expect("the writer settles");
     // The subscriber joins after the sample was sent: only a replay hands it the sample.

@@ -17,7 +17,7 @@ use hypha_ffi::*;
 fn publisher_and_subscriber_exchange_framed_samples() {
     assert_eq!(
         unsafe {
-            hypha_publish_with_qos(
+            hypha_publish(
                 ptr::null_mut(),
                 ptr::null(),
                 0,

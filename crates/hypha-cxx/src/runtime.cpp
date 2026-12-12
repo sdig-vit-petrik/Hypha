@@ -51,9 +51,6 @@ void throwFailure(std::string_view context, Status status)
 {
     std::string reason = backend::lastError();
     std::string text = failureText(context, status, reason);
-    if (status == Status::QosMismatch) {
-        throw ConfigError(text, status, std::move(reason));
-    }
     throw StatusError(status, text, std::move(reason));
 }
 
@@ -97,8 +94,19 @@ StopOnExit::~StopOnExit()
     this->source_.request_stop();
 }
 
+namespace {
+
+/// The largest `~/state` report, in serialized bytes: the 64 checks at their longest take
+/// 25 KB, and the rest holds about 200 inputs with 60-byte topic names. A larger report is
+/// TooLarge, never grown.
+constexpr uint64_t STATE_PAYLOAD_BOUND = 65536;
+
+}  // namespace
+
 NodeReport::NodeReport(Node& node)
-    : state_(node.advertise<hypha_msgs::NodeState>(Topic{"~/state"}))
+    : state_(node.advertise<hypha_msgs::NodeState>(
+          Topic{"~/state"}, maxPayloadDynamic(STATE_PAYLOAD_BOUND)
+      ))
     , timer_(node.timer(Duration::fromSeconds(1.0), Tick{this}))
 {
     this->publishState();
@@ -238,13 +246,13 @@ void CycleRunner::logThrow(const char* what) const noexcept
 
 namespace {
 
-/// Open a source on @p topic for messages of @p type with subscriber @p qos. An empty @p topic
+/// Open a source on @p topic for messages of @p type with subscriber @p options. An empty @p topic
 /// gives a disabled source.
 std::expected<InputSource, Status> openSource(
     HyphaWaitSet*                 waitset,
     const std::string&            topic,
     const MessageType&            type,
-    const HyphaSubscriberOptions& qos
+    const HyphaSubscriberOptions& options
 )
 {
     if (waitset == nullptr) {
@@ -256,9 +264,8 @@ std::expected<InputSource, Status> openSource(
         if (topicStatus != Status::Ok) {
             return std::unexpected(topicStatus);
         }
-        backend::LoanedRawSubscriberHandle opened = backend::subscribeLoanedTypedWithQos(
-            topic, type.dataType, type.md5, type.definition, qos
-        );
+        backend::LoanedRawSubscriberHandle opened =
+            backend::openLoanedSubscriber(topic, type.dataType, type.md5, type.definition, options);
         if (!opened.isValid()) {
             return std::unexpected(opened.status());
         }
@@ -289,12 +296,8 @@ ensureSource(SourceSlot& slot, uint32_t depth, const MessageType& type, bool& ta
         tableRefused = true;
         return static_cast<::HyphaStatus>(resolved.error());
     }
-    std::expected<InputSource, Status> opened = openSource(
-        backend::defaultWaitSet(),
-        *resolved,
-        type,
-        backend::declaredSubscriberOptions(slot.policy, depth)
-    );
+    std::expected<InputSource, Status> opened =
+        openSource(backend::defaultWaitSet(), *resolved, type, backend::subscriberOptions(depth));
     if (!opened) {
         return static_cast<::HyphaStatus>(opened.error());
     }
@@ -699,8 +702,7 @@ Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
     for (Port* port : this->ports_) {
         const ::HyphaStatus bound = port->bind(raw);
         if (bound != HYPHA_STATUS_OK) {
-            this->startRefusedByConfiguration_ =
-                bound == HYPHA_STATUS_QOS_MISMATCH || port->bindRefusedByConfiguration();
+            this->startRefusedByConfiguration_ = port->bindRefusedByConfiguration();
             return std::unexpected(
                 detail::cycleFailure(this->name_, port->describeFailure(), bound)
             );

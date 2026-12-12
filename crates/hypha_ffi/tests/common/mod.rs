@@ -20,29 +20,6 @@ static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
 /// take seconds, so a tighter bound would test the host's speed (#64, #391).
 pub(crate) const HANG_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The service policy every test publisher declares: 32 publishers, 32 subscribers and
-/// a queue depth of 32; the `default` policy admits 8 publishers and 16 subscribers.
-pub(crate) const TEST_POLICY: &str = "test_deep";
-
-/// The `HyphaQos` a test publisher passes: the test policy, with no payload bound.
-pub(crate) fn test_qos() -> hypha_ffi::HyphaQos {
-    hypha_ffi::HyphaQos {
-        name: TEST_POLICY.as_ptr().cast(),
-        name_len: TEST_POLICY.len(),
-        max_publishers: 32,
-        max_subscribers: 32,
-        max_depth: 32,
-        max_payload_dynamic: 0,
-        initial_payload: 0,
-    }
-}
-
-/// The `HyphaQos` a test publisher of `topic` passes; a framework topic declares nothing.
-pub(crate) fn qos_for_topic(topic: &str) -> hypha_ffi::HyphaQos {
-    let framework_topics = ["/clock", "/clock_progress"];
-    if framework_topics.contains(&topic) { hypha_ffi::HyphaQos::default() } else { test_qos() }
-}
-
 /// Stage one message of a cycle step: reserve, copy and commit. A reserve that answers
 /// `PoolExhausted` is a dropped message: nothing is written or committed, and the call returns
 /// `Ok`. Returns the first other status that is not `Ok`.

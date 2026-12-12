@@ -116,12 +116,11 @@ impl Harness {
         let topic = CString::new(format!("/{}", unique("emit_out"))).expect("topic");
         let data_type = CString::new("std_msgs/Emit").expect("type");
         let md5 = CString::new(MD5).expect("md5");
-        let qos =
-            HyphaPublisherOptions { latch: 0, loaned_samples, qos: crate::common::test_qos() };
+        let qos = HyphaPublisherOptions { latch: 0, loaned_samples, ..Default::default() };
         let mut publisher = ptr::null_mut();
         assert_eq!(
             unsafe {
-                hypha_publish_with_qos(
+                hypha_publish(
                     self.node,
                     topic.as_ptr(),
                     topic.as_bytes().len(),
