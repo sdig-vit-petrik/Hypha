@@ -7,9 +7,11 @@ The workspace is a fixed table, so no case depends on cargo metadata.
 
 from __future__ import annotations
 
+import io
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -157,6 +159,37 @@ class Plans(unittest.TestCase):
                 demo_cmds = [c for c, _ in affected.plan(["examples/demo/c.toml"], demo_ws).steps]
         self.assertIn("cargo nextest run --locked -p demo --test real_test", demo_cmds)
         self.assertFalse(any("--test mod" in c for c in demo_cmds), demo_cmds)
+
+
+class Run(unittest.TestCase):
+    """--run on a host that lacks a program: an optional tool is not run, any other fails."""
+
+    def run_steps(self, steps: list[tuple[str, str]], missing: str) -> tuple[int, str]:
+        which = lambda program: None if program == missing else f"/usr/bin/{program}"  # noqa: E731
+        plan = affected.Plan()
+        for command, why in steps:
+            plan.add(command, why)
+        out = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["affected.py", "--run", "x"]),
+            mock.patch.object(affected, "members", return_value={}),
+            mock.patch.object(affected, "plan", return_value=plan),
+            mock.patch.object(affected.shutil, "which", which),
+            mock.patch.object(affected.subprocess, "run") as run,
+            redirect_stdout(out),
+        ):
+            run.return_value.returncode = 0
+            return affected.main(), out.getvalue()
+
+    def test_a_missing_tool(self) -> None:
+        steps = [("claude plugin test scripts/claude-hud", "hud"), ("./check.sh", "style")]
+        status, out = self.run_steps(steps, "claude")
+        self.assertEqual(status, 0)
+        self.assertIn("not run: claude is not installed here", out)
+        self.assertIn("PASS · 1 checks, not run: claude plugin test scripts/claude-hud", out)
+        status, out = self.run_steps([("cargo-kani --version", "kani")], "cargo-kani")
+        self.assertEqual(status, 127)
+        self.assertIn("FAIL in cargo-kani --version (cargo-kani is not installed)", out)
 
 
 if __name__ == "__main__":
