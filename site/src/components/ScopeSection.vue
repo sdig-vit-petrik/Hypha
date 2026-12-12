@@ -12,7 +12,7 @@ const outOfScope = [
 <template>
   <section id="scope" class="snap-section page grid-12 content-center gap-y-10 py-[clamp(7rem,18vh,13rem)]">
     <div v-reveal class="col-span-12 md:col-span-4">
-      <SectionMark number="05" title="What it is not" />
+      <SectionMark number="06" title="What it is not" />
     </div>
     <div v-reveal="160" class="col-span-12 md:col-span-6 md:col-start-7">
       <p class="display text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.18] tracking-[-0.02em]">

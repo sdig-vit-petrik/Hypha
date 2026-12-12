@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 // The sections in page order; the rail marks the one at the middle of the view.
 const sections = [
   { id: 'top', label: 'Start' },
+  { id: 'purpose', label: 'What it is for' },
   { id: 'readings', label: 'Two readings' },
   { id: 'evidence', label: 'Evidence' },
   { id: 'code', label: 'Code' },

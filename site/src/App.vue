@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import SiteHeader from './components/SiteHeader.vue'
 import HeroSection from './components/HeroSection.vue'
+import LidarSection from './components/LidarSection.vue'
 import ReadingsSection from './components/ReadingsSection.vue'
 import EvidenceSection from './components/EvidenceSection.vue'
 import CodeSection from './components/CodeSection.vue'
@@ -38,6 +39,7 @@ onBeforeUnmount(() => {
     <SectionRail />
     <main>
       <HeroSection />
+      <LidarSection />
       <ReadingsSection />
       <EvidenceSection />
       <CodeSection />

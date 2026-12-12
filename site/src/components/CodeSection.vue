@@ -46,7 +46,7 @@ const notes = [
 <template>
   <section id="code" class="snap-section page grid-12 content-center gap-y-12 py-[clamp(7rem,18vh,13rem)]">
     <div v-reveal class="col-span-12">
-      <SectionMark number="03" title="What a node looks like" />
+      <SectionMark number="04" title="What a node looks like" />
     </div>
 
     <h2 v-reveal="80" class="col-span-12 text-[clamp(2rem,4vw,3.4rem)] leading-[1.05] tracking-[-0.02em] lg:col-span-7">

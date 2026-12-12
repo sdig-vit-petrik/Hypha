@@ -33,7 +33,7 @@ const readings = [
 <template>
   <section id="readings" class="snap-section page grid-12 content-center gap-y-14 py-[clamp(7rem,18vh,13rem)]">
     <div v-reveal class="col-span-12">
-      <SectionMark number="01" title="Two readings" />
+      <SectionMark number="02" title="Two readings" />
     </div>
 
     <article

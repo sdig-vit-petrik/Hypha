@@ -32,7 +32,7 @@ const groups = [
 <template>
   <section id="ports" class="snap-section page grid-12 content-center gap-y-12 border-t border-line py-[clamp(7rem,18vh,13rem)]">
     <div v-reveal class="col-span-12">
-      <SectionMark number="04" title="Ported, not rewritten" />
+      <SectionMark number="05" title="Ported, not rewritten" />
     </div>
 
     <div v-reveal="100" class="col-span-12 md:col-span-4">

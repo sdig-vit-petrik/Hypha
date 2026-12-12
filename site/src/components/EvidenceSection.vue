@@ -44,7 +44,7 @@ const stickers = {
   <section id="evidence" class="snap-section bg-surface/40 py-[clamp(7rem,18vh,13rem)]">
     <div class="page grid-12 gap-y-12">
       <div v-reveal class="col-span-12">
-        <SectionMark number="02" title="Evidence" />
+        <SectionMark number="03" title="Evidence" />
       </div>
 
       <h2 v-reveal="80" class="col-span-12 text-[clamp(2.2rem,4.8vw,4.2rem)] leading-[1.02] tracking-[-0.02em] lg:col-span-8">
