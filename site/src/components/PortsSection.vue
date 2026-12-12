@@ -36,7 +36,7 @@ const groups = [
     </div>
 
     <div class="col-span-12 md:col-span-4">
-      <p class="text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.2]">
+      <p class="display text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.18] tracking-[-0.02em]">
         Thirty-three upstream packages, their logic kept, their tests carried.
       </p>
       <p class="mt-6 leading-[1.65] text-ink-soft">

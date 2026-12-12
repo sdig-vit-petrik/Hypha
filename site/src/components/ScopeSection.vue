@@ -15,7 +15,7 @@ const outOfScope = [
       <SectionMark number="05" title="What it is not" />
     </div>
     <div class="col-span-12 md:col-span-6 md:col-start-7">
-      <p class="text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.2]">
+      <p class="display text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.18] tracking-[-0.02em]">
         Small on purpose.
         <VibeSticker class="ml-2 align-middle text-base" :tilt="-2" tone="moss">boundaries are healthy</VibeSticker>
       </p>

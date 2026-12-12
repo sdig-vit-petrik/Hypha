@@ -52,9 +52,9 @@ const rows = computed(() =>
       </li>
     </ul>
 
-    <p class="col-span-12 self-center text-[1.02rem] italic text-ink-soft md:col-span-2 md:col-start-11 md:text-right">
+    <p class="col-span-12 self-center display text-[1.05rem] text-ink-soft md:col-span-2 md:col-start-11 md:text-right">
       {{ metric.verdict }}
-      <span v-if="sticker" class="mt-3 block not-italic">
+      <span v-if="sticker" class="mt-3 block">
         <VibeSticker :tilt="delay % 280 ? 2 : -3">{{ sticker }}</VibeSticker>
       </span>
     </p>

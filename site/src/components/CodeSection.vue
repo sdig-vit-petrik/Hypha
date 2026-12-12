@@ -49,7 +49,7 @@ const notes = [
       <SectionMark number="03" title="What a node looks like" />
     </div>
 
-    <h2 class="col-span-12 text-[clamp(2rem,4vw,3.4rem)] leading-[1.08] tracking-[-0.012em] lg:col-span-7">
+    <h2 class="col-span-12 text-[clamp(2rem,4vw,3.4rem)] leading-[1.05] tracking-[-0.02em] lg:col-span-7">
       A step, its inputs and a file.
       <VibeSticker class="ml-2 align-middle text-base" :tilt="2" tone="sky">main character: step()</VibeSticker>
     </h2>

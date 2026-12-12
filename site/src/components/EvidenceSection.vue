@@ -34,7 +34,7 @@ const format = new Intl.NumberFormat('en-US')
 const stickers = {
   'CPU time': 'ate. left no crumbs.',
   Memory: 'lives rent-free in 102 MiB',
-  'Context switches': 'lowkey unbothered',
+  'Context switches': '6–7× vs multiprocess 🤲',
   Threads: 'one thread per node, no cap',
   'Time to ready': 'ready before the intro ends',
 }
@@ -47,7 +47,7 @@ const stickers = {
         <SectionMark number="02" title="Evidence" />
       </div>
 
-      <h2 class="col-span-12 text-[clamp(2.2rem,4.8vw,4.2rem)] leading-[1.05] tracking-[-0.015em] lg:col-span-8">
+      <h2 class="col-span-12 text-[clamp(2.2rem,4.8vw,4.2rem)] leading-[1.02] tracking-[-0.02em] lg:col-span-8">
         Autoware, measured twice.
         <VibeSticker class="ml-2 align-middle text-base" :tilt="-3" tone="amber">receipts 🧾</VibeSticker>
       </h2>
@@ -85,13 +85,13 @@ const stickers = {
       <!-- The pull figure: repeatability -->
       <figure class="col-span-12 mt-[clamp(5rem,14vh,10rem)] grid-12 gap-y-8">
         <p class="col-span-12 md:col-span-6">
-          <span class="tabular block text-[clamp(4.5rem,13vw,10.5rem)] leading-[0.9] tracking-[-0.03em] text-moss">
+          <span class="display tabular block text-[clamp(4.5rem,13vw,10.5rem)] leading-[0.9] font-[250] tracking-[-0.035em] text-moss">
             {{ repeatability.hypha.medianMm }}<span class="ml-2 text-[0.32em] tracking-normal text-ink-quiet">mm</span>
           </span>
         </p>
         <figcaption class="col-span-12 self-end md:col-span-5 md:col-start-8">
           <VibeSticker class="mb-5" :tilt="-2" tone="moss">understood the assignment</VibeSticker>
-          <p class="text-[clamp(1.4rem,2.2vw,1.85rem)] leading-[1.25]">The same drive, played again, gives the same answer.</p>
+          <p class="display text-[clamp(1.4rem,2.2vw,1.85rem)] leading-[1.22] tracking-[-0.02em]">The same drive, played again, gives the same answer.</p>
           <p class="mt-5 leading-[1.65] text-ink-soft">
             The fused pose of each run, against the first run of its own setup. Median distance
             {{ repeatability.hypha.medianMm }} mm on Hypha, {{ repeatability.composable.medianMm }} mm and
@@ -133,7 +133,7 @@ const stickers = {
             </thead>
             <tbody class="font-mono">
               <tr v-for="metric in metrics" :key="metric.name" class="border-b border-line/60">
-                <th scope="row" class="py-2 pr-4 font-serif font-normal">{{ metric.name }}</th>
+                <th scope="row" class="py-2 pr-4 font-normal">{{ metric.name }}</th>
                 <td v-for="layout in layouts" :key="layout.key" class="py-2 pr-4 text-right" :class="layout.key === 'hypha' ? 'text-moss' : 'text-ink-soft'">
                   {{ format.format(metric.values[layout.key]) }}
                 </td>

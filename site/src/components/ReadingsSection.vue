@@ -47,10 +47,10 @@ const readings = [
         <h2 :id="`reading-${reading.id}`" class="label text-moss">{{ reading.audience }}</h2>
         <VibeSticker :tilt="index === 0 ? -2 : 2" :tone="index === 0 ? 'amber' : 'sky'">{{ reading.sticker }}</VibeSticker>
       </div>
-      <p class="mt-6 text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.2] tracking-[-0.01em]">{{ reading.lede }}</p>
+      <p class="display mt-6 text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.18] tracking-[-0.02em]">{{ reading.lede }}</p>
       <dl class="mt-12 space-y-8">
         <div v-for="[term, text] in reading.points" :key="term" class="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-6">
-          <dt class="text-[1.05rem] italic">{{ term }}</dt>
+          <dt class="font-medium text-ink">{{ term }}</dt>
           <dd class="leading-[1.65] text-ink-soft">{{ text }}</dd>
         </div>
       </dl>
