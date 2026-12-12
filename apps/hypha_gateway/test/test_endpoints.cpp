@@ -238,11 +238,11 @@ TEST(RunGateway, RefusesBadArgumentsAndMissingManifestWithoutThrowing)
 namespace {
 
 /// A bridge for the endpoint kind `scripted` whose first route either is refused with
-/// @p refusal, or is accepted and ends the run: the run is then clean, at no time limit.
+/// @p refused, or is accepted and ends the run: the run is then clean, at no time limit.
 class ScriptedBridge final : public hypha::gateway::Bridge
 {
   public:
-    explicit ScriptedBridge(std::optional<hypha::Status> refusal) : refusal(refusal)
+    explicit ScriptedBridge(std::optional<hypha::Status> refused) : refusal(refused)
     {
     }
 
