@@ -1,33 +1,42 @@
 //! The rules of a restart after `/clock` went back: the run ends with `ClockRewound`, and
-//! the process builds its node again (`hypha::runNode` does). The new node reads no
-//! `/clock` sample of the old timeline.
+//! the process builds its node again (`hypha::runNode` does). The new node of the same
+//! name reads no `/clock` sample of the old timeline.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
-/// The rewind this process last refused and has not restarted for yet. A process keeps
-/// one, for its whole life.
+/// The rewinds this process refused, by node name, that no node of that name has
+/// restarted for yet.
 #[derive(Debug, Default)]
 pub struct RewindMarker {
-    /// The host send time of the `/clock` sample that went back, or zero for none: every
-    /// sample sent at or before it belongs to the old timeline.
-    sent_nanos: AtomicU64,
+    /// Each node name with the host send time of the `/clock` sample that went back, at
+    /// least one: every sample sent at or before it belongs to the old timeline.
+    rewound: Mutex<Vec<(String, u64)>>,
 }
 
 impl RewindMarker {
     /// No rewind refused.
     #[must_use]
     pub const fn new() -> Self {
-        Self { sent_nanos: AtomicU64::new(0) }
+        Self { rewound: Mutex::new(Vec::new()) }
     }
 
-    /// Record that the `/clock` sample sent at `sent_nanos` went back. The latest one counts.
-    pub fn note(&self, sent_nanos: u64) {
-        self.sent_nanos.fetch_max(sent_nanos.max(1), Ordering::SeqCst);
+    /// Record that `node` refused the `/clock` sample sent at `sent_nanos`. The latest one
+    /// counts.
+    pub fn note(&self, node: &str, sent_nanos: u64) {
+        let sent_nanos = sent_nanos.max(1);
+        let mut rewound = crate::locked(&self.rewound);
+        match rewound.iter_mut().find(|(name, _)| name == node) {
+            Some((_, sent)) => *sent = (*sent).max(sent_nanos),
+            None => rewound.push((node.to_owned(), sent_nanos)),
+        }
     }
 
-    /// The send time of the refused sample, once: the node created next restarts for it.
-    pub fn take(&self) -> Option<u64> {
-        Some(self.sent_nanos.swap(0, Ordering::SeqCst)).filter(|&sent| sent != 0)
+    /// The send time of the sample `node` refused, once: the node of that name created
+    /// next restarts for it. A node of another name does not.
+    pub fn take(&self, node: &str) -> Option<u64> {
+        let mut rewound = crate::locked(&self.rewound);
+        let index = rewound.iter().position(|(name, _)| name == node)?;
+        Some(rewound.swap_remove(index).1)
     }
 }
 
@@ -36,21 +45,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rewind_is_taken_once_by_the_node_created_next() {
+    fn a_rewind_is_taken_once_by_the_next_node_of_the_same_name() {
         let marker = RewindMarker::new();
-        assert_eq!(marker.take(), None, "no rewind, no restart");
-        marker.note(40);
-        assert_eq!(marker.take(), Some(40));
-        assert_eq!(marker.take(), None, "a later node of the process does not wait");
+        assert_eq!(marker.take("a"), None, "no rewind, no restart");
+        marker.note("a", 40);
+        assert_eq!(marker.take("b"), None, "a node of another name does not wait");
+        assert_eq!(marker.take("a"), Some(40));
+        assert_eq!(marker.take("a"), None, "a later node of the process does not wait");
     }
 
     #[test]
     fn the_latest_refused_sample_counts_and_a_zero_send_time_is_still_a_rewind() {
         let marker = RewindMarker::new();
-        marker.note(40);
-        marker.note(30);
-        assert_eq!(marker.take(), Some(40));
-        marker.note(0);
-        assert_eq!(marker.take(), Some(1));
+        marker.note("a", 40);
+        marker.note("a", 30);
+        marker.note("b", 20);
+        assert_eq!(marker.take("a"), Some(40));
+        assert_eq!(marker.take("b"), Some(20), "each node keeps its own rewind");
+        marker.note("a", 0);
+        assert_eq!(marker.take("a"), Some(1));
     }
 }

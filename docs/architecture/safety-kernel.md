@@ -57,7 +57,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_abi_revision`, `hypha_last_error` | 2 | kernel | keep | |
 | `hypha_clock_now_nanos`, `_steady_now_nanos`, `_is_sim_time` | 3 | kernel | keep | #647 injects the clock behind them |
 | `hypha_clock_enable_sim_time`, `_disable_`, `_set_`, `_advance_` | 4 | SDK | keep | owner decision on #647; #656 may move them onto a `Context` |
-| `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, three exceptions | #660 |
+| `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, one exception | #660 closed, not planned |
 | `hypha_cycle_create`, `_bind_*`, `_set_trigger`, `_commit`, `_destroy` | 7 | kernel | keep | #661 may reshape the registration |
 | `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647 |
 | `hypha_cycle_image_*` | 5 | kernel | keep | #659 step 2b-2: `_binding` and `_reject_sample` fill a `HyphaInputState` |
@@ -77,10 +77,10 @@ The exceptions, one by one:
 
 | Function | Verdict | Why |
 |---|---|---|
-| `hypha_config_ignore` | remove | One way to mark a key unused: `unused = [...]` in the file (#660) |
-| `hypha_config_create` | change | One way to open a file, with or without a node (#660) |
-| `hypha_param_topic` | change | Where topics are bound is an open owner question (#660, #650) |
+| `hypha_param_topic` | change | Where topics are bound is an open owner question (#650) |
+
+`hypha_config_ignore` and `hypha_config_create` stay: the owner kept `ignore()` for keys a run-time choice skips, and closed #660 (2026-12-12).
 
 No function of `hypha_ffi.h` takes a callback, and the header has no function-pointer type.
 
-The verdicts leave 93 of today's 106 functions: they remove `hypha_config_ignore` and the 12 `hypha_step_cycle_*` functions. That is against the target of #649 of under 40. The kernel-tier functions are 54 of them, and the cycle calls (19) are the largest group. #661 and #662 decide how far that group shrinks. This section does not judge the public C++ headers.
+The verdicts leave 94 of today's 106 functions: they remove the 12 `hypha_step_cycle_*` functions. That is against the target of #649 of under 40. The kernel-tier functions are 54 of them, and the cycle calls (19) are the largest group. #661 and #662 decide how far that group shrinks. This section does not judge the public C++ headers.

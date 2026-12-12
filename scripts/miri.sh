@@ -8,7 +8,8 @@
 # fails on undefined behaviour, a data race or a leak. Miri cannot run a node: it
 # calls getrlimit, opens shared memory and spawns peers.
 #
-# HYPHA_NIGHTLY overrides the nightly toolchain docker/rust-nightly names. The build
+# HYPHA_NIGHTLY overrides the nightly toolchain docker/rust-nightly names.
+# HYPHA_MIRI_PACKAGES narrows the crates (see below). The build
 # goes to target-miri/, so target/ is untouched.
 set -euo pipefail
 
@@ -28,6 +29,11 @@ export CARGO_INCREMENTAL=0
 
 packages=(hypha_time hypha_wire hypha_msgdef hypha_cycle hypha_core hypha_log
           hypha_msgs hypha_node hypha_sdk hypha_shm hypha_sys hypha_testing_mcap)
+# HYPHA_MIRI_PACKAGES, a space-separated list, runs a subset: the weekly job of
+# .github/workflows/memory-models.yml runs hypha_wire, hypha_shm and hypha_sys.
+if [[ -n "${HYPHA_MIRI_PACKAGES:-}" ]]; then
+  read -r -a packages <<<"$HYPHA_MIRI_PACKAGES"
+fi
 args=()
 for package in "${packages[@]}"; do
   args+=(-p "$package")
