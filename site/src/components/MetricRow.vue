@@ -31,7 +31,7 @@ const rows = computed(() =>
       <p class="mt-1 text-[0.92rem] leading-snug text-ink-quiet">{{ metric.unit }}</p>
     </div>
 
-    <ul class="col-span-12 space-y-3 md:col-span-6 md:col-start-5" role="list">
+    <ul class="col-span-12 space-y-3 md:col-span-9 md:col-start-4 lg:col-span-6 lg:col-start-5" role="list">
       <li v-for="(row, i) in rows" :key="row.key" class="grid grid-cols-[1fr_4.5rem] items-center gap-4">
         <span class="sr-only">{{ row.name }}:</span>
         <span class="relative block h-[3px] bg-raised/60" aria-hidden="true">
@@ -52,7 +52,7 @@ const rows = computed(() =>
       </li>
     </ul>
 
-    <p class="col-span-12 self-center display text-[1.05rem] text-ink-soft md:col-span-2 md:col-start-11 md:text-right">
+    <p class="col-span-12 self-center display text-[1.05rem] text-ink-soft md:col-span-9 md:col-start-4 lg:col-span-2 lg:col-start-11 lg:text-right">
       {{ metric.verdict }}
       <span v-if="sticker" class="mt-3 block">
         <VibeSticker :tilt="delay % 280 ? 2 : -3">{{ sticker }}</VibeSticker>

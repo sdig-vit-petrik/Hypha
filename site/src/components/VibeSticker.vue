@@ -14,7 +14,7 @@ const tones = {
 
 <template>
   <span
-    class="vibe-sticker inline-block rounded-full border px-3 py-1 font-mono font-normal tracking-normal text-[0.74rem] leading-none whitespace-nowrap lowercase select-none"
+    class="vibe-sticker inline-block max-w-full rounded-[0.85rem] border px-3 py-[0.3rem] text-left font-mono text-[0.74rem] leading-[1.3] font-normal tracking-normal text-balance lowercase select-none"
     :class="tones[tone]"
     :style="{ rotate: `${tilt}deg` }"
   ><slot /></span>
