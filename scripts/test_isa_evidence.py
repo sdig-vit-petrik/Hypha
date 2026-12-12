@@ -126,6 +126,12 @@ class UnsafeScan(unittest.TestCase):
         for name in ("tests.rs", "net_tests.rs", "fault_tests/a.rs"):
             self.assertEqual(isa.unsafe_uses(Path("crates/a/src") / name, SOURCE), [])
 
+    def test_leaves_out_the_crates_only_tests_use(self) -> None:
+        self.assertTrue(isa.test_only_crate("hypha_testkit/src/env.rs"))
+        self.assertTrue(isa.test_only_crate("hypha_testing_mcap/src/ffi.rs"))
+        self.assertFalse(isa.test_only_crate("hypha_ffi/src/lib.rs"))
+        self.assertFalse(isa.test_only_crate("hypha_testkit_extra/src/lib.rs"))
+
     def test_comment_must_be_the_block_directly_above(self) -> None:
         source = "fn f() {\n    // SAFETY: stale.\n    let a = 1;\n    unsafe { g() }\n}\n"
         self.assertFalse(uses(source)[0]["safety"])
@@ -144,6 +150,48 @@ class UnsafeScan(unittest.TestCase):
         self.assertTrue(isa.in_allowed_place("hypha_wire/src/crc32c/x86_64.rs", places))
         self.assertFalse(isa.in_allowed_place("hypha_wire/src/lib.rs", places))
         self.assertFalse(isa.in_allowed_place("hypha_ffi_extra/src/a.rs", places))
+
+
+class Qualification(unittest.TestCase):
+    HEAD = "a" * 40
+
+    def check(self, report: str | None, coverage: bool = True) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as holder:
+            root = Path(holder)
+            (root / "target" / "qualification").mkdir(parents=True)
+            (root / "coverage").mkdir()
+            if report is not None:
+                (root / "target" / "qualification" / "report.md").write_text(report)
+            if coverage:
+                for name in isa.COVERAGE_FILES:
+                    (root / name).write_text("")
+            saved = isa.REPO, isa.QUALIFICATION, isa.run
+            isa.REPO, isa.QUALIFICATION = root, root / "target" / "qualification"
+            isa.run = lambda command: (0, self.HEAD)
+            try:
+                return isa.check_qualification()
+            finally:
+                isa.REPO, isa.QUALIFICATION, isa.run = saved
+
+    def report(self, vehicle: str | None) -> str:
+        lines = [f"| Commit | {self.HEAD} |", "| Run | Result |", "|---|---|", "| check | pass |"]
+        if vehicle is not None:
+            lines.append(f"| vehicle | {vehicle} |")
+        return "\n".join(lines) + "\n"
+
+    def test_no_report_is_missing(self) -> None:
+        self.assertEqual(self.check(None)["status"], "missing")
+
+    def test_a_report_without_a_passed_vehicle_run_fails(self) -> None:
+        for vehicle in (None, "FAIL", "not run"):
+            self.assertEqual(self.check(self.report(vehicle))["status"], "fail", vehicle)
+
+    def test_a_report_with_a_passed_vehicle_run_passes(self) -> None:
+        self.assertEqual(self.check(self.report("pass"))["status"], "pass")
+
+    def test_coverage_files_still_missing_after_the_vehicle_run(self) -> None:
+        self.assertEqual(self.check(self.report("pass"), coverage=False)["status"], "missing")
+        self.assertEqual(self.check(self.report(None), coverage=False)["status"], "fail")
 
 
 class Dependencies(unittest.TestCase):
