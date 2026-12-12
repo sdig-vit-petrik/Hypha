@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 45
+#define HYPHA_ABI_REVISION 46
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -552,9 +552,9 @@ typedef struct HyphaInputLoss {
   uint64_t sequence;
 } HyphaInputLoss;
 
-// What the transport of one input counted: seven `uint64_t` of plain data, read one by
-// one and not at one instant. Every counter but `loan_budget` and `loan_held` only grows,
-// and wraps.
+// What the transport of one input counted: eight `uint64_t` of plain data, read one by
+// one and not at one instant. Every counter but `loan_budget`, `loan_held` and
+// `waiting_publishers` only grows, and wraps.
 typedef struct HyphaInputTransport {
   // Frames refused because their sequence was not newer than the last accepted one of
   // their publisher. A lost frame is not one: it counts in `HyphaInputLoss.sequence`.
@@ -572,6 +572,10 @@ typedef struct HyphaInputTransport {
   uint64_t loan_held;
   // Owning receives refused because the budget was full.
   uint64_t loan_refused;
+  // The live publishers of the subscriber's streams that have not admitted it yet: each
+  // waits for the chunk or the region its admission needs. A state, not a counter; the
+  // subscriber's stream from such a publisher starts at its admission.
+  uint64_t waiting_publishers;
 } HyphaInputTransport;
 
 // The state of one input: what `hypha_subscriber_state` writes for a subscriber. The

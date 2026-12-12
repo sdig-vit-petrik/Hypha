@@ -34,6 +34,7 @@ fn state(subscriber: *const HyphaSubscriber) -> HyphaInputState {
             loan_budget: u64::MAX,
             loan_held: u64::MAX,
             loan_refused: u64::MAX,
+            waiting_publishers: u64::MAX,
         },
         ..HyphaInputState::default()
     };
@@ -79,6 +80,10 @@ fn the_state_counts_a_provoked_loss_as_missing_sequences_not_as_refusals() {
     assert_eq!((after.loss.overflow, after.loss.work_limit), (0, 0));
     // `not_newer` counts a duplicate or reordered frame, which a loss is not.
     assert_eq!(after.transport.not_newer, 0);
+    assert_eq!(
+        after.transport.waiting_publishers, 0,
+        "the field is written: its publisher admitted it"
+    );
     assert_eq!(after.transport.loan_held, 0, "the owning receive returned its samples");
 
     // SAFETY: every handle is live and released once.

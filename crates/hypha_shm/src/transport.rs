@@ -114,8 +114,8 @@ impl Session {
 #[derive(Debug)]
 pub struct Transport {
     session: Arc<Session>,
-    /// The latched publishers of this session.
-    latched: Mutex<Vec<Weak<Shared>>>,
+    /// The publishers of this session, for the graph event.
+    publishers: Mutex<Vec<Weak<Shared>>>,
 }
 
 impl Transport {
@@ -173,7 +173,7 @@ impl Transport {
             pace,
             native_waits: AtomicU64::new(0),
         };
-        Ok(Self { session: Arc::new(session), latched: Mutex::new(Vec::new()) })
+        Ok(Self { session: Arc::new(session), publishers: Mutex::new(Vec::new()) })
     }
 
     /// How many native waits the `WaitSet`s of this session entered: a run under
@@ -224,12 +224,13 @@ impl Transport {
         self.session.graph_epoch()
     }
 
-    /// Hand the last sample of each latched topic to the subscribers that joined since the
-    /// last call, and wake them.
+    /// Admit the subscribers that joined each publisher of this session since the last call:
+    /// make the chunks and regions they need, hand them the last sample of a latched topic,
+    /// and wake them. The graph event of a session calls it.
     pub fn replay_latched(&self) {
-        locked(&self.latched).retain(|weak| {
+        locked(&self.publishers).retain(|weak| {
             let Some(shared) = weak.upgrade() else { return false };
-            Publisher::replay(&shared);
+            crate::publisher::on_graph_event(&shared);
             true
         });
     }
@@ -317,9 +318,7 @@ impl Transport {
         if let Some((hash, frame)) = schema_record {
             crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
         }
-        if spec.latch {
-            locked(&self.latched).push(Arc::downgrade(publisher.shared()));
-        }
+        locked(&self.publishers).push(Arc::downgrade(publisher.shared()));
         self.session.notify_graph();
         Ok(publisher)
     }
@@ -433,29 +432,38 @@ fn refuse_reserved(topic: &str) {
     }
 }
 
-/// Log the pool the first port of a publisher of `spec` on the stream of `control` takes,
-/// and warn of a bounded one that `/dev/shm` cannot hold whole. Its slots are reserved as
-/// they are used, and the port grows when more subscribers join.
+/// Log what a publisher of `spec` takes for the subscribers of `control` now, and warn of a
+/// bounded one whose port `/dev/shm` cannot hold for them. Each subscriber's queue is
+/// reserved when it is admitted.
 fn announce_pool(
     spec: &TopicSpec,
     control: &Control,
     max_payload: Option<usize>,
     initial_payload: usize,
 ) {
-    let pool = crate::qos::first_port_pool(control, spec.loaned_samples, initial_payload);
+    let mut depths: Vec<usize> =
+        control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
+    // With no subscriber yet, what the first of the default queue costs.
+    if depths.is_empty() {
+        depths.push(crate::qos::DEFAULT_QUEUE);
+    }
+    let port =
+        crate::qos::port_bytes(&depths, spec.loaned_samples, initial_payload, crate::chunk::page());
     if let Some(payload) = max_payload {
         let level =
-            if pool.bytes >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
+            if port.shm >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
         log::log!(target: "hypha/transport", level,
-            "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory \
-             for its subscribers now, reserved as slots are used and grown as subscribers join; {} loans",
-            spec.name, pool.samples, pool.sample_bytes, pool.bytes, spec.loaned_samples);
-        crate::shm_capacity::check(&spec.name, pool.samples, payload);
+            "hypha_shm: topic '{}' publisher port: {} slots of {} bytes, {} bytes of shared memory for \
+             {} subscribers (one of the default queue while it has none); each subscriber's queue is \
+             reserved when it is admitted; {} loans",
+            spec.name, port.slots, port.slot_bytes, port.shm, depths.len(), spec.loaned_samples);
+        crate::shm_capacity::check(&spec.name, port.slots, payload);
     } else {
         log::info!(target: "hypha/transport",
-            "hypha_shm: topic '{}' has a growable payload: its first port is {} samples of {} bytes ({} bytes); \
-             a larger loan replaces the port with one of twice the slot size. Name a payload bound to size the pool",
-            spec.name, pool.samples, pool.sample_bytes, pool.bytes);
+            "hypha_shm: topic '{}' has a growable payload: its slots start at {} bytes ({} bytes of \
+             shared memory for {} subscribers); a larger loan adds a chunk of slots of the next \
+             power of two. Name a payload bound to size the port",
+            spec.name, port.slot_bytes, port.shm, depths.len());
     }
 }
 

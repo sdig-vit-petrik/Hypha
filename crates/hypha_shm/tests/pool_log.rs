@@ -19,8 +19,8 @@ fn a_large_publisher_logs_its_pool_and_a_small_one_does_not_at_info() {
     let transport = Transport::with_name(&unique_name("pool_log")).expect("transport");
     let camera = format!("/{}", unique_name("pool_camera"));
     let tiny = format!("/{}", unique_name("pool_tiny"));
-    // The first port of a publisher with no subscriber: one default queue of 32 and its 2
-    // borrowed samples, the latch and 2 loans: 37 samples.
+    // A publisher with no subscriber names the port of one default subscriber: its queue of
+    // 32 and 2 borrowed samples, the latch and 2 loans: 37 slots.
     let _camera = transport
         .publish(
             &TopicSpec::new(&camera)
@@ -37,11 +37,13 @@ fn a_large_publisher_logs_its_pool_and_a_small_one_does_not_at_info() {
         .expect("tiny publisher");
 
     let text = std::fs::read_to_string(dir.join("pool.log")).expect("log file");
+    let page = usize::try_from(hypha_sys::shm::page_size()).expect("a page");
+    let port = hypha_shm::qos::port_bytes(&[32], 2, 50_000, page);
     let expected = format!(
-        "topic '{camera}' publisher pool: 37 samples of 50056 bytes, {} bytes of shared memory",
-        37 * 50_056
+        "topic '{camera}' publisher port: 37 slots of 50056 bytes, {} bytes of shared memory",
+        port.shm
     );
     assert!(text.contains(&expected), "log file holds: {text}");
-    assert!(!text.contains(&format!("topic '{tiny}' publisher pool")), "log file holds: {text}");
+    assert!(!text.contains(&format!("topic '{tiny}' publisher port")), "log file holds: {text}");
     std::fs::remove_dir_all(&dir).expect("remove log dir");
 }

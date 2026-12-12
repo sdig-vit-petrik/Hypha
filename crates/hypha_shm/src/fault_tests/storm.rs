@@ -108,7 +108,7 @@ fn churn_step(
                 send_sized(&publisher, publisher_id, *sequence, 8).expect("a send never waits");
             }
             if kind == 1 {
-                // A loan from the first port, sent after the growth retired it: its frame
+                // A loan of the first slot class, sent after a class growth: its frame
                 // follows the one that grew the port, under the publisher's own id.
                 let mut early = publisher.loan(8).expect("a loan");
                 *sequence = sequence.wrapping_add(1);
@@ -123,7 +123,7 @@ fn churn_step(
                     transport_sent_nanos: now,
                     framework_sent_nanos: now,
                 };
-                early.send_frame(metadata, 0).expect("a send of a loan from the retired port");
+                early.send_frame(metadata, 0).expect("a send of a loan of the older class");
             }
         }
         2 => {
@@ -212,16 +212,16 @@ impl Survivors {
         survivors
     }
 
-    /// The files of the domain but the segment of the survivor's current port: it replaces
-    /// its port when the peers' subscribers come and go (#650). A retired port is not left
-    /// out: one that drained is removed at the next loan, so a file it leaves is a leak.
+    /// The files of the domain but the chunks of the survivor's port: it adds a chunk and a
+    /// region for each peer subscriber it admits, and keeps them 10 s after the peer left so
+    /// a peer that comes back makes no file (§6.5). Every other file a peer leaves is a leak.
     fn files(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
-        let stream = self
-            .subscriber
-            .with_entry(|control, _| control.directory().to_path_buf())
-            .expect("the survivor's stream");
+        let port = self.publisher.port_id();
         let mut files = paths_under(self.directory);
-        files.remove(&crate::segment::segment_path(&stream, self.publisher.port_id()));
+        files.retain(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            crate::chunk::port_of_name(name) != Some(port)
+        });
         files
     }
 
@@ -249,8 +249,7 @@ impl Survivors {
         while !self.order.receive(&self.subscriber, 64).is_empty() {}
         let (free, slots) = self.publisher.pool();
         assert_eq!(free, slots, "{round}: a slot is held for a dead peer, in any port");
-        // The first loan may replace the port for the subscribers left; the second removes
-        // the drained port it retired.
+        // The first loan admits the subscribers left that wait, if any.
         self.work(2);
         assert_eq!(self.order.0.get(&1), Some(&self.sequence), "{round}: the survivors talk");
         drop(reclaimers);

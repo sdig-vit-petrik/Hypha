@@ -1,6 +1,7 @@
 // Subscriber::missingSequences() and Subscriber::state(), and the same on RawSubscriber.
 // Host time, on the real bus.
 
+#include "hypha/backend/cycle.h"
 #include "hypha/raw_api.h"
 
 #include "test_types.h"
@@ -86,6 +87,27 @@ TEST(SubscriberDiagnostics, AFreshSubscriberHasOnlyALoanBudget)
     expected.transport.loanBudget = state.transport.loanBudget;
     EXPECT_EQ(state, expected);
     EXPECT_EQ(subscriber.missingSequences(), 0U);
+}
+
+TEST(SubscriberDiagnostics, TheStateCopiesEveryTransportFieldOfTheLibrary)
+{
+    HyphaInputState raw{};
+    raw.size = sizeof(raw);
+    raw.transport = {
+        .not_newer = 1,
+        .invalid_frame = 2,
+        .corrupt_payload = 3,
+        .schema_mismatch = 4,
+        .loan_budget = 5,
+        .loan_held = 6,
+        .loan_refused = 7,
+        .waiting_publishers = 8,
+    };
+
+    const hypha::InputState state = hypha::backend::toInputState(raw);
+
+    EXPECT_EQ(state.transport, (hypha::InputTransport{1, 2, 3, 4, 5, 6, 7, 8}));
+    EXPECT_EQ(state.transport.waitingPublishers, 8U) << "publishers that have not admitted it";
 }
 
 TEST(SubscriberDiagnostics, ADisabledSubscriberReadsZeroEverywhere)

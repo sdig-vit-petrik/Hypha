@@ -17,6 +17,7 @@ fn stream(name: &str, schema_hash: u64, publishers: &[&str], subscribers: &[&str
         subscribers: subscribers.len(),
         publisher_nodes: names(publishers),
         subscriber_nodes: names(subscribers),
+        waiting_subscribers: 0,
     }
 }
 

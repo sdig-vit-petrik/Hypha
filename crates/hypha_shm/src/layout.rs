@@ -1,18 +1,18 @@
-//! The byte layout of a stream's control segment and of a publisher's segment
+//! The byte layout of a stream's control segment and of a publisher port's chunks
 //! (`docs/architecture/shm-transport.md` §5.2, §6.1). Every field is a little-endian 64-bit
-//! word; a segment is written whole into a fresh file before it is renamed into place, so
-//! no process maps a half-written one.
+//! word; a segment or chunk is written whole into a fresh file before it is renamed into
+//! place, so no process maps a half-written one.
 
 use hypha_wire::frame::FrameHeader;
 
-use crate::masks::{hold_words, pub_flag_words};
+use crate::masks::hold_words;
 use crate::ring::ring_words;
 
-/// The magic word of a control segment: `HYCTL003`.
-pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL003");
+/// The magic word of a control segment: `HYCTL004`.
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL004");
 
-/// The magic word of a publisher segment: `HYPUB002`.
-pub(crate) const PUBLISHER_MAGIC: u64 = u64::from_le_bytes(*b"HYPUB002");
+/// The magic word of a slot chunk: `HYSLT001`.
+pub(crate) const SLOT_CHUNK_MAGIC: u64 = u64::from_le_bytes(*b"HYSLT001");
 
 /// The bytes of a word.
 pub(crate) const WORD: usize = 8;
@@ -21,8 +21,7 @@ pub(crate) const WORD: usize = 8;
 pub(crate) mod control {
     /// The magic word.
     pub(crate) const MAGIC: usize = 0;
-    /// Entries of the publisher table: the publishers a stream admits and the headroom of
-    /// retired ports.
+    /// Entries of the publisher table: the publishers a stream admits.
     pub(crate) const MAX_PUBLISHERS: usize = 1;
     /// Subscriber slots the stream admits.
     pub(crate) const SUBSCRIBERS: usize = 2;
@@ -41,7 +40,7 @@ pub(crate) mod control {
     /// The words of the text area: 1 KiB.
     pub(crate) const TEXT_WORDS: usize = 128;
     /// The words of one publisher entry.
-    pub(crate) const PUBLISHER_WORDS: usize = 4;
+    pub(crate) const PUBLISHER_WORDS: usize = 5;
     /// The words of one subscriber entry.
     pub(crate) const SUBSCRIBER_WORDS: usize = 8;
 }
@@ -52,20 +51,24 @@ pub(crate) mod publisher_entry {
     pub(crate) const STATE: usize = 0;
     /// The node that owns the port.
     pub(crate) const NODE: usize = 1;
-    /// The port's id: its segment is `p<id>`.
+    /// The port's id: its chunks are `p<id>.*`.
     pub(crate) const PORT: usize = 2;
-    /// Stable logical publisher identity across pool growth (#761).
-    pub(crate) const PUBLISHER: usize = 3;
+    /// Bit `j` set while subscriber slot `j` is admitted at the generation the publisher saw
+    /// (`SHM-K3`). Written by the publisher without the registry lock.
+    pub(crate) const ADMITTED: usize = 3;
+    /// 0, or the [`crate::layout::GrowthStatus`] of the publisher's last failed growth.
+    /// Written by the publisher without the registry lock.
+    pub(crate) const STATUS: usize = 4;
 
     use super::PortState;
     use crate::atomic::{AtomicU64, Ordering};
 
-    /// Read the entry in `words`, when not free: its state, node, port, and publisher id.
-    /// Writers change an entry under the registry lock alone; this reader takes no lock. It
-    /// reads `PORT` and `STATE` before and after `NODE` and `PUBLISHER`, and reads again when
-    /// either changed, so an entry freed and taken for another port during the read never
-    /// gives a mix of the two. `None` after 16 changed reads.
-    pub(crate) fn read(words: &[AtomicU64]) -> Option<(PortState, u64, u64, u64)> {
+    /// Read the entry in `words`, when not free: its state, node and port. Writers change
+    /// an entry under the registry lock alone; this reader takes no lock. It reads `PORT`
+    /// and `STATE` before and after `NODE`, and reads again when either changed, so an entry
+    /// freed and taken for another port during the read never gives a mix of the two.
+    /// `None` after 16 changed reads.
+    pub(crate) fn read(words: &[AtomicU64]) -> Option<(PortState, u64, u64)> {
         let read = |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
         // COVERAGE: the retry runs out only when the entry changes between its two reads
         // sixteen times in a row, which needs another process that rewrites it without
@@ -77,20 +80,24 @@ pub(crate) mod publisher_entry {
                 return None;
             }
             let node = read(NODE);
-            let publisher = read(PUBLISHER);
             if PortState::of(read(STATE)) == state && read(PORT) == port {
-                return Some((state, node, port, publisher));
+                return Some((state, node, port));
             }
         }
         None
     }
 
-    /// Writer: take the free entry in `words` for `port` of logical `publisher` on `node`.
-    /// `STATE` is stored last, so a reader that sees the entry active sees all its fields.
-    pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64, publisher: u64) {
-        for (field, value) in
-            [(NODE, node), (PORT, port), (PUBLISHER, publisher), (STATE, PortState::Active.word())]
-        {
+    /// Writer: take the free entry in `words` for `port` on `node`, no subscriber admitted
+    /// and no failure. `STATE` is stored last, so a reader that sees the entry active sees
+    /// all its fields.
+    pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64) {
+        for (field, value) in [
+            (NODE, node),
+            (PORT, port),
+            (ADMITTED, 0),
+            (STATUS, 0),
+            (STATE, PortState::Active.word()),
+        ] {
             if let Some(word) = words.get(field) {
                 word.store(value, Ordering::Release);
             }
@@ -117,7 +124,9 @@ pub(crate) mod subscriber_entry {
     pub(crate) const PORT: usize = 3;
     /// The depth of the subscriber's queues.
     pub(crate) const DEPTH: usize = 4;
-    // Word 5 is unused.
+    /// The chunk hint: a publisher bumps it after it makes a region chunk or releases a slot
+    /// chunk (`SHM-K4`). Written by publishers without the registry lock.
+    pub(crate) const CHUNKS: usize = 5;
     /// The id of the `WaitSet` to wake, 0 for none.
     pub(crate) const WAKER: usize = 6;
     /// 1 while a wake-up is pending.
@@ -202,9 +211,6 @@ pub(crate) enum PortState {
     Free = 0,
     /// A live port.
     Active = 1,
-    /// A publisher port replaced by a larger one (growth): its queued samples are still
-    /// read, it sends no more.
-    Retired = 2,
 }
 
 impl PortState {
@@ -213,7 +219,6 @@ impl PortState {
         match self {
             Self::Free => 0,
             Self::Active => 1,
-            Self::Retired => 2,
         }
     }
 
@@ -221,8 +226,67 @@ impl PortState {
     pub(crate) const fn of(word: u64) -> Self {
         match word {
             1 => Self::Active,
-            2 => Self::Retired,
             _ => Self::Free,
+        }
+    }
+}
+
+/// Why a publisher's last growth failed: the `STATUS` word of its entry (§4.5, §5 of the
+/// chunk design). 0 is no failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GrowthStatus {
+    /// `/dev/shm` has no room for the chunk (`posix_fallocate` refused).
+    NoSpace = 1,
+    /// The process has no file descriptor left (`EMFILE`).
+    NoDescriptor = 2,
+    /// The system refuses the mapping (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`).
+    NoMemory = 3,
+    /// The port's index space has no free range for the chunk.
+    NoIndexRange = 4,
+    /// The port holds the most chunks it may.
+    TableFull = 5,
+    /// Another failure of a file of the domain.
+    Backend = 6,
+}
+
+impl GrowthStatus {
+    /// The word stored in `STATUS`.
+    pub(crate) const fn word(self) -> u64 {
+        match self {
+            Self::NoSpace => 1,
+            Self::NoDescriptor => 2,
+            Self::NoMemory => 3,
+            Self::NoIndexRange => 4,
+            Self::TableFull => 5,
+            Self::Backend => 6,
+        }
+    }
+
+    /// The status a word names; `None` for 0 and any unknown value.
+    pub(crate) const fn of(word: u64) -> Option<Self> {
+        match word {
+            1 => Some(Self::NoSpace),
+            2 => Some(Self::NoDescriptor),
+            3 => Some(Self::NoMemory),
+            4 => Some(Self::NoIndexRange),
+            5 => Some(Self::TableFull),
+            6 => Some(Self::Backend),
+            _ => None,
+        }
+    }
+
+    /// What the status says, for a log line.
+    pub(crate) const fn cause(self) -> &'static str {
+        match self {
+            Self::NoSpace => "the shared memory file system is full",
+            Self::NoDescriptor => "the publisher has no file descriptor left",
+            Self::NoMemory => {
+                "the publisher's process has no memory or address space for the mapping, or \
+                 RLIMIT_MEMLOCK refuses it under HYPHA_MLOCK=1"
+            }
+            Self::NoIndexRange => "the port's index space has no free range",
+            Self::TableFull => "the port holds the most chunks it may",
+            Self::Backend => "a file of the domain cannot be written",
         }
     }
 }
@@ -254,26 +318,98 @@ impl ControlShape {
     }
 }
 
-/// The header words of a publisher segment.
-pub(crate) mod segment {
+/// The header words of a slot chunk, `p<id>.s<serial>`: written before its rename and never
+/// changed. A subscriber reads them once with `read_exact_at`.
+pub(crate) mod chunk {
     /// The magic word.
     pub(crate) const MAGIC: usize = 0;
-    /// Slots in the pool.
-    pub(crate) const SLOTS: usize = 1;
+    /// The port's id.
+    pub(crate) const PORT: usize = 1;
+    /// The chunk's serial, from 1, never reused within the port.
+    pub(crate) const SERIAL: usize = 2;
+    /// The global index of the chunk's first slot.
+    pub(crate) const BASE: usize = 3;
+    /// Slots in the chunk.
+    pub(crate) const SLOTS: usize = 4;
     /// Bytes of one slot.
-    pub(crate) const SLOT_SIZE: usize = 2;
-    /// Subscriber regions of the port: the stream's subscriber slots below this have one.
-    pub(crate) const SUBSCRIBERS: usize = 3;
-    /// Entries of each ring.
-    pub(crate) const RING_CAPACITY: usize = 4;
-    /// The byte offset of the payload: the size of the control part.
-    pub(crate) const PAYLOAD_OFFSET: usize = 5;
-    /// Byte stride of each page-aligned per-subscriber control region (`HYPUB002`).
-    pub(crate) const SUB_REGION_BYTES: usize = 6;
+    pub(crate) const SLOT_SIZE: usize = 5;
     /// The largest payload a slot holds.
-    pub(crate) const MAX_PAYLOAD: usize = 7;
-    /// Header words.
-    pub(crate) const HEADER_WORDS: usize = 16;
+    pub(crate) const MAX_PAYLOAD: usize = 6;
+    /// The bytes of the header: slot 0 starts here.
+    pub(crate) const HEADER_BYTES: usize = 64;
+}
+
+/// The global indices of a port: every slot chunk takes a range of them.
+pub(crate) const INDEX_SPACE: usize = 32_768;
+
+/// The bits of a ring entry that hold the global index; the serial is above them.
+pub(crate) const INDEX_BITS: u32 = 16;
+
+/// The most chunks a port holds at once.
+pub(crate) const MAX_CHUNKS: usize = 128;
+
+/// The largest serial a ring entry carries.
+pub(crate) const MAX_SERIAL: u64 = (1_u64 << 48).saturating_sub(1);
+
+/// The ring entry that names global `index` of the chunk of `serial`; never 0.
+pub(crate) fn entry(serial: u64, index: usize) -> u64 {
+    let index = u64::try_from(index).unwrap_or(u64::MAX) & INDEX_MASK;
+    // The shift is a constant below 64: it never wraps.
+    serial.wrapping_shl(INDEX_BITS) | index
+}
+
+/// The bits of the index in a ring entry.
+const INDEX_MASK: u64 = (1_u64 << INDEX_BITS).saturating_sub(1);
+
+/// The serial and the global index a ring entry names.
+pub(crate) fn decode(entry: u64) -> (u64, usize) {
+    let index = usize::try_from(entry & INDEX_MASK).unwrap_or(usize::MAX);
+    (entry.wrapping_shr(INDEX_BITS), index)
+}
+
+/// The entries of every ring: the deepest queue a subscriber may ask for.
+pub(crate) const RING_CAPACITY: usize = 256;
+
+/// The words of a subscriber region: its ring, then its hold bitset over the index space.
+pub(crate) const REGION_WORDS: usize = RING_WORDS.saturating_add(hold_words(INDEX_SPACE));
+
+/// The words of a region before its hold bitset: the ring.
+pub(crate) const RING_WORDS: usize = ring_words(RING_CAPACITY);
+
+/// The region ranks of a port: rank `r` holds subscriber slots `[2^(r-1), 2^r)`, rank 0
+/// slot 0, so seven cover 64 slots.
+pub(crate) const RANKS: usize = 7;
+
+/// The bytes a subscriber region takes in its rank chunk on pages of `page` bytes: its
+/// words rounded up to a page.
+pub(crate) const fn region_stride(page: usize) -> usize {
+    let page = if page == 0 { WORD } else { page };
+    REGION_WORDS.saturating_mul(WORD).div_ceil(page).saturating_mul(page)
+}
+
+/// The first global index whose hold word lies past a region's first page, on pages of
+/// `page` bytes; [`INDEX_SPACE`] when the whole region is one page.
+pub(crate) const fn high_index(page: usize) -> usize {
+    let first = page.div_ceil(WORD).saturating_sub(RING_WORDS).saturating_mul(64);
+    if first > INDEX_SPACE { INDEX_SPACE } else { first }
+}
+
+/// The rank of subscriber slot `slot`.
+pub(crate) fn rank_of(slot: usize) -> usize {
+    usize::try_from(usize::BITS.saturating_sub(slot.leading_zeros())).unwrap_or(usize::MAX)
+}
+
+/// The first subscriber slot of rank `rank`.
+pub(crate) fn rank_base(rank: usize) -> usize {
+    if rank == 0 { 0 } else { rank_len(rank) }
+}
+
+/// The subscriber slots rank `rank` holds.
+pub(crate) fn rank_len(rank: usize) -> usize {
+    rank.checked_sub(1)
+        .and_then(|shift| u32::try_from(shift).ok())
+        .and_then(|shift| 1_usize.checked_shl(shift))
+        .unwrap_or(1)
 }
 
 /// The bytes of a slot that holds `payload` bytes: the frame header and the payload,
@@ -282,103 +418,17 @@ pub(crate) fn slot_size(payload: usize) -> usize {
     FrameHeader::ENCODED_LEN.saturating_add(payload).div_ceil(WORD).saturating_mul(WORD)
 }
 
-/// The shape of a publisher segment (`HYPUB002`: page-aligned publisher control + one
-/// page-aligned control region per subscriber + page-aligned payload).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SegmentShape {
-    pub(crate) slots: usize,
-    pub(crate) slot_size: usize,
-    pub(crate) subscribers: usize,
-    pub(crate) ring_capacity: usize,
-    /// The page size of the host: every region starts on a page boundary.
-    pub(crate) page: usize,
-}
-
-impl SegmentShape {
-    /// First word of publisher-private loan/latch flags (inside page 0).
-    #[expect(clippy::unused_self, reason = "read like the other offsets")]
-    pub(crate) const fn pub_flags_at(&self) -> usize {
-        segment::HEADER_WORDS
-    }
-
-    /// Words of publisher-private loan/latch flags (2 bits per slot).
-    pub(crate) const fn pub_flag_words(&self) -> usize {
-        pub_flag_words(self.slots)
-    }
-
-    /// Bytes of the publisher-private control region (header + `pub_flags`, rounded up to a
-    /// host page). Subscribers never map this region writable.
-    pub(crate) fn pub_region_bytes(&self) -> usize {
-        let words = self.pub_flags_at().saturating_add(self.pub_flag_words());
-        let bytes = words.saturating_mul(WORD);
-        let page = self.page.max(WORD);
-        bytes.div_ceil(page).saturating_mul(page)
-    }
-
-    /// Words of one subscriber's ring.
-    pub(crate) const fn ring_words(&self) -> usize {
-        ring_words(self.ring_capacity)
-    }
-
-    /// Words of one subscriber's private hold bitset (1 bit per slot).
-    pub(crate) const fn hold_words(&self) -> usize {
-        hold_words(self.slots)
-    }
-
-    /// Bytes of one subscriber's page-aligned control region (its ring + hold bitset).
-    pub(crate) fn sub_region_bytes(&self) -> usize {
-        let words = self.ring_words().saturating_add(self.hold_words());
-        let bytes = words.saturating_mul(WORD);
-        let page = self.page.max(WORD);
-        bytes.div_ceil(page).saturating_mul(page)
-    }
-
-    /// Words of one subscriber's page-aligned control region.
-    pub(crate) fn sub_region_words(&self) -> usize {
-        self.sub_region_bytes().checked_div(WORD).unwrap_or(0)
-    }
-
-    /// Byte offset of subscriber `index`'s isolated control region.
-    pub(crate) fn sub_offset(&self, index: usize) -> Option<usize> {
-        (index < self.subscribers)
-            .then(|| {
-                self.pub_region_bytes().checked_add(index.checked_mul(self.sub_region_bytes())?)
-            })
-            .flatten()
-    }
-
-    /// Word index of subscriber `index`'s ring inside the publisher's full control mapping.
-    #[cfg(test)]
-    pub(crate) fn sub_ring_word(&self, index: usize) -> Option<usize> {
-        self.sub_offset(index)?.checked_div(WORD)
-    }
-
-    /// Word index of subscriber `index`'s hold bitset inside the publisher's full control mapping.
-    #[cfg(test)]
-    pub(crate) fn sub_holds_word(&self, index: usize) -> Option<usize> {
-        self.sub_ring_word(index)?.checked_add(self.ring_words())
-    }
-
-    /// The byte offset of the payload: right after the last subscriber control region.
-    pub(crate) fn payload_offset(&self) -> usize {
-        self.pub_region_bytes()
-            .saturating_add(self.subscribers.saturating_mul(self.sub_region_bytes()))
-    }
-
-    /// The bytes of the payload part.
-    pub(crate) const fn payload_bytes(&self) -> usize {
-        self.slots.saturating_mul(self.slot_size)
-    }
-
-    /// The bytes of the whole segment.
-    pub(crate) fn total_bytes(&self) -> usize {
-        self.payload_offset().saturating_add(self.payload_bytes())
-    }
+/// The bytes of a slot chunk of `slots` slots of `slot_size` bytes: its header and slots.
+pub(crate) fn chunk_bytes(slots: usize, slot_size: usize) -> usize {
+    slots.saturating_mul(slot_size).saturating_add(chunk::HEADER_BYTES)
 }
 
 #[cfg(all(test, not(loom)))]
 mod tests {
-    use super::{ControlShape, SegmentShape, control, slot_size};
+    use super::{
+        ControlShape, INDEX_SPACE, REGION_WORDS, control, decode, entry, high_index, rank_base,
+        rank_len, rank_of, region_stride, slot_size,
+    };
 
     #[test]
     fn a_slot_holds_the_frame_header_and_the_payload_aligned_to_a_word() {
@@ -389,26 +439,44 @@ mod tests {
     }
 
     #[test]
-    fn the_tables_and_per_subscriber_regions_are_page_aligned() {
-        let shape = ControlShape { max_publishers: 8, subscribers: 19 };
+    fn the_control_segment_has_976_words() {
+        let shape = ControlShape { max_publishers: 64, subscribers: 64 };
         assert_eq!(shape.publishers_at(), control::HEADER_WORDS + control::TEXT_WORDS);
-        assert_eq!(shape.subscribers_at(), shape.publishers_at() + 8 * 4);
-        assert_eq!(shape.words(), shape.subscribers_at() + 19 * 8);
-        let segment = SegmentShape {
-            slots: 649,
-            slot_size: 64,
-            subscribers: 19,
-            ring_capacity: 32,
-            page: 4096,
-        };
-        // Header (16) + pub_flags (ceil(649/32) = 21) = 37 words = 296 bytes -> 1 page (4096).
-        assert_eq!(segment.pub_region_bytes(), 4096);
-        // Per subscriber: ring (36) + holds (ceil(649/64) = 11) = 47 words = 376 bytes -> 1 page.
-        assert_eq!(segment.sub_region_bytes(), 4096);
-        assert_eq!(segment.sub_offset(0), Some(4096));
-        assert_eq!(segment.sub_offset(18), Some(4096 + 18 * 4096));
-        assert_eq!(segment.sub_offset(19), None);
-        assert_eq!(segment.payload_offset(), 20 * 4096);
-        assert_eq!(segment.total_bytes(), 20 * 4096 + 649 * 64);
+        assert_eq!(shape.subscribers_at(), shape.publishers_at() + 64 * 5);
+        assert_eq!(shape.words(), 976);
+    }
+
+    /// A region is 6176 bytes: 8 KiB on 4 KiB pages, one page on 16 and 64 KiB pages; on 4
+    /// KiB pages the hold words of indices 16128 and above lie on its second page.
+    #[test]
+    fn a_region_is_its_ring_and_a_bitset_of_the_index_space_rounded_to_a_page() {
+        assert_eq!(REGION_WORDS * 8, 6176);
+        assert_eq!(region_stride(4096), 8192);
+        assert_eq!(region_stride(16_384), 16_384);
+        assert_eq!(region_stride(65_536), 65_536);
+        assert_eq!(high_index(4096), 16_128);
+        assert_eq!(high_index(16_384), INDEX_SPACE);
+    }
+
+    /// Rank 0 holds slot 0 and rank r the slots [2^(r-1), 2^r): seven ranks cover 64 slots.
+    #[test]
+    fn the_ranks_cover_the_subscriber_slots_once_each() {
+        let mut covered = Vec::new();
+        for rank in 0..7 {
+            for slot in rank_base(rank)..rank_base(rank) + rank_len(rank) {
+                assert_eq!(rank_of(slot), rank, "slot {slot}");
+                covered.push(slot);
+            }
+        }
+        assert_eq!(covered, (0..64).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_ring_entry_carries_the_serial_and_the_global_index() {
+        for (serial, index) in [(1, 0), (2, 32_767), ((1_u64 << 48) - 1, 16_128)] {
+            let word = entry(serial, index);
+            assert_ne!(word, 0, "entry 0 never occurs");
+            assert_eq!(decode(word), (serial, index));
+        }
     }
 }

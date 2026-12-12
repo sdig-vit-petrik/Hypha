@@ -15,7 +15,7 @@ fn md5(data_type: &str, definition: &str) -> String {
     hypha_msgdef::md5::md5_from_definition(data_type, definition).expect("md5")
 }
 
-/// Failed subscribe (`depth > MAX_QUEUE`) and failed publish (`Segment::prepare`) leave no
+/// Failed subscribe (`depth > MAX_QUEUE`) and failed publish (its base chunk) leave no
 /// empty ghost stream on disk (#764).
 #[test]
 fn failed_subscribe_and_publish_leave_no_ghost_stream() {

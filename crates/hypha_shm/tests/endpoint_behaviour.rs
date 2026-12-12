@@ -298,30 +298,29 @@ fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
     assert!(subscriber.try_receive().expect("empty").is_none());
 }
 
-/// Growable publishers whose retired ports, with unread rings, and current ports fill the
-/// whole publisher table: a growth first removes the grower's own retired port, so it is
-/// never refused (§6.5). The subscriber that never mapped that port loses its frame, and
-/// reads every other one.
+/// The 64 growable publishers a topic admits each grow their slot class twice while the
+/// subscriber reads nothing: a growth adds a chunk and moves nothing, so every frame each
+/// queued before and after its growths arrives, and no publisher is refused (§6.5).
 #[test]
-fn growth_with_a_full_table_removes_its_own_retired_port_and_is_not_refused() {
+fn growth_of_every_publisher_with_unread_frames_loses_nothing() {
     let transport = Transport::with_name(&unique_name("growth_full")).expect("transport");
     let topic = format!("/{}", unique_name("growth_full"));
     let spec =
-        TopicSpec::new(&topic).with_type("std_msgs/String").with_initial_payload(32).keeping(2);
+        TopicSpec::new(&topic).with_type("std_msgs/String").with_initial_payload(32).keeping(4);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let mut publishers: Vec<Publisher> = (0..hypha_shm::qos::MAX_PUBLISHERS)
         .map(|_| transport.publish(&spec).expect("publisher"))
         .collect();
-    // Each publisher queues a frame on its first port, then grows past it: a retired port
-    // with an unread ring each, and every table entry taken.
     for publisher in &mut publishers {
         send(publisher, &[1_u8; 32]);
         send(publisher, &[2_u8; 64]);
+        send(publisher, &[3_u8; 128]);
     }
-    let grower = publishers.first_mut().expect("a publisher");
-    assert!(grower.loan(128).is_ok(), "the growth removes the grower's retired port first");
-
-    let held: Vec<_> = std::iter::from_fn(|| subscriber.try_receive().expect("receive")).collect();
-    let lost = 1;
-    assert_eq!(held.len(), 2 * hypha_shm::qos::MAX_PUBLISHERS - lost, "one frame was removed");
+    let held: Vec<_> = std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
+        .map(|sample| sample.payload()[0])
+        .collect();
+    assert_eq!(held.len(), 3 * hypha_shm::qos::MAX_PUBLISHERS, "every frame arrives");
+    for frames in held.chunks(3) {
+        assert_eq!(frames, [1, 2, 3], "each publisher's frames in order");
+    }
 }

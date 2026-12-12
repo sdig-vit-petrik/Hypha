@@ -1,7 +1,8 @@
 //! A faulty peer writes into the shared words (#593 item 3, `docs/failure-analysis.md`,
-//! `docs/architecture/shm-transport.md`). Every subscriber maps a publisher's control part writable, and every endpoint the
-//! stream's control segment, so a faulty process of the domain can write any value there.
-//! The payload a subscriber maps read-only (SHM-D2).
+//! `docs/architecture/shm-transport.md`). Every subscriber maps its own region of a
+//! publisher's port writable, and every endpoint the stream's control segment, so a faulty
+//! process of the domain can write any value there. Slot chunks a subscriber maps read-only
+//! (SHM-D2); a peer with write access to `/dev/shm` can still rewrite a chunk's file.
 //!
 //! Each row writes one kind of word, then the publisher sends and the subscriber receives.
 //! The transport must return, give a bounded error, or lose samples; never panic, never
@@ -20,7 +21,8 @@ use hypha_testkit::unique_name;
 
 use super::{SCHEMA_HASH, Schedule, send, spec};
 use crate::layout::{
-    PUBLISHER_MAGIC, SegmentShape, control, publisher_entry, segment, subscriber_entry,
+    INDEX_SPACE, RING_WORDS, SLOT_CHUNK_MAGIC, chunk, control, entry, publisher_entry,
+    subscriber_entry,
 };
 use crate::ring::RING_HEADER_WORDS;
 use crate::{Publisher, Subscriber, Transport};
@@ -54,6 +56,9 @@ const INTACT: Expect = Expect {
     warns: None,
 };
 
+/// The warning of a ring entry that names no chunk or slot of its port (SHM-R5).
+const NO_CHUNK: &str = "a ring named a chunk or a slot its publisher does not hold";
+
 /// The warning of SHM-R5.
 const EMPTIED: Option<&str> = Some("held words no send or receive leaves");
 
@@ -75,34 +80,29 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             |p, s| ring_word(p, s, 2, |tail| tail.wrapping_add(1 << 40)),
             Expect { accepted: &[3, 4, 5], warns: EMPTIED, ..INTACT },
         ),
-        // A slot outside the pool is skipped; the slots of 1 and 2 stay held until the
-        // subscriber is reclaimed.
+        // A chunk the port does not hold is skipped; the slots of 1 and 2 stay held until
+        // the subscriber is reclaimed.
         (
-            "ring entries name no slot",
+            "ring entries name no chunk",
             |p, s| ring_entries(p, s, |_| u64::MAX),
-            Expect {
-                accepted: &[3, 4, 5],
-                warns: Some("a ring named a slot outside its pool"),
-                ..INTACT
-            },
+            Expect { accepted: &[3, 4, 5], warns: Some(NO_CHUNK), ..INTACT },
         ),
-        // The boundary: the first index past the pool is outside it too.
+        // The boundary: the first index past the base chunk is outside it.
         (
-            "ring entries name the first slot past the pool",
+            "ring entries name the first slot past their chunk",
             |p, s| {
-                let past = u64::try_from(p.pool().1).expect("the slot count");
-                ring_entries(p, s, move |_| past);
+                let base = p.chunks()[0];
+                ring_entries(p, s, move |_| entry(base.serial, base.slots));
             },
-            Expect {
-                accepted: &[3, 4, 5],
-                warns: Some("a ring named a slot outside its pool"),
-                ..INTACT
-            },
+            Expect { accepted: &[3, 4, 5], warns: Some(NO_CHUNK), ..INTACT },
         ),
         // Both entries name the slot of 1: its second delivery is a repetition.
         (
             "ring entries name one slot twice",
-            |p, s| ring_entries(p, s, |_| 0),
+            |p, s| {
+                let base = p.chunks()[0];
+                ring_entries(p, s, move |_| entry(base.serial, 0));
+            },
             Expect { accepted: &[1, 3, 4, 5], refused: 1, ..INTACT },
         ),
         // The subscriber reads only a ring set up for its generation: silence.
@@ -112,15 +112,14 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             Expect { accepted: &[], ..INTACT },
         ),
         // Every slot seems held: each loan is refused at once (FSR-06), never waited for. A
-        // later subscriber takes a slot past the port's regions: the next loan replaces the
-        // port, and the frame of the new port arrives.
+        // later subscriber's new chunk seems held too: the first region's bits cover it.
         (
             "every mask bit set",
-            |p, _| masks(p, u64::MAX),
+            |p, _| p.set_all_masks(u64::MAX),
             Expect {
                 send: Err(PortError::PoolExhausted),
                 accepted: &[1, 2],
-                newcomer: Ok(&[6]),
+                newcomer: Ok(&[]),
                 ..INTACT
             },
         ),
@@ -128,7 +127,7 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
         // and each second read is a repetition.
         (
             "every mask bit cleared",
-            |p, _| masks(p, 0),
+            |p, _| p.set_all_masks(0),
             Expect { accepted: &[3, 4, 5], refused: 2, ..INTACT },
         ),
         (
@@ -139,7 +138,7 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             },
             INTACT,
         ),
-        // The publisher sets the ring up for a generation the subscriber does not hold.
+        // The publisher admits a generation the subscriber does not hold: silence.
         (
             "subscriber generation",
             |_, s| {
@@ -154,31 +153,23 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             |_, s| entry_word(s, subscriber_entry::WAKER, 0xDEAD_BEEF),
             Expect { failed_wakeups: 1, ..INTACT },
         ),
-        // The table names a port that does not exist: a subscriber skips it, and no longer
-        // finds the publisher's own. Silence, until a later subscriber takes a slot past the
-        // port's regions: the publisher places a new port, and its frame arrives.
+        // The table names a port that does not exist: a subscriber finds no region of it,
+        // and no longer finds the publisher's own. Silence, for a later subscriber too.
         (
             "publisher port",
             |_, s| {
                 publisher_word(s, publisher_entry::PORT, u64::MAX);
                 header_word(s, control::PUBLISHER_EPOCH, |epoch| epoch.wrapping_add(1));
             },
-            Expect { accepted: &[], newcomer: Ok(&[6]), ..INTACT },
+            Expect { accepted: &[], newcomer: Ok(&[]), ..INTACT },
         ),
-        // A subscriber maps a port at its first receive and checks its shape then: both
-        // subscribers skip this one with a warning. Silence, until a later subscriber takes a
-        // slot past the port's regions: the next loan replaces the port, and its frame arrives.
+        // A subscriber maps a chunk at the first entry that names it and checks its header
+        // then: the entries of the base chunk are skipped with a warning; those of the
+        // subscriber's own chunk arrive.
         (
-            "segment header",
-            |p, _| {
-                p.with_segment(|segment| store(segment.control_words(), segment::SLOTS, u64::MAX));
-            },
-            Expect {
-                accepted: &[],
-                newcomer: Ok(&[6]),
-                warns: Some("cannot be read and is skipped"),
-                ..INTACT
-            },
+            "slot chunk header",
+            |p, _| chunk_word(p, chunk::SLOTS, u64::MAX),
+            Expect { accepted: &[4, 5], warns: Some(NO_CHUNK), ..INTACT },
         ),
         // A control segment is read by its shape at open: a later opener is refused (22).
         (
@@ -235,72 +226,82 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
     }
 }
 
-/// A segment of `shape` that is whole and sparse, as a faulty peer writes one: a header
-/// that agrees with itself and a file of the right length, nothing else.
-fn rogue_segment(directory: &std::path::Path, port: u64, shape: SegmentShape, max_payload: usize) {
+/// Write a slot chunk of port `port` and serial `serial` into `directory` as a faulty peer
+/// writes one: a header that agrees with itself where `header` says so, sparse.
+fn rogue_chunk(
+    directory: &std::path::Path,
+    port: u64,
+    serial: u64,
+    header: &[(usize, u64)],
+    len: u64,
+) {
     use std::os::unix::fs::FileExt as _;
 
-    let file = std::fs::File::create(directory.join(format!("p{port}"))).expect("a file");
-    file.set_len(u64::try_from(shape.total_bytes()).expect("a length")).expect("a sparse file");
-    let header = [
-        (segment::MAGIC, PUBLISHER_MAGIC),
-        (segment::SLOTS, word(shape.slots)),
-        (segment::SLOT_SIZE, word(shape.slot_size)),
-        (segment::SUBSCRIBERS, word(shape.subscribers)),
-        (segment::RING_CAPACITY, word(shape.ring_capacity)),
-        (segment::PAYLOAD_OFFSET, word(shape.payload_offset())),
-        (segment::SUB_REGION_BYTES, word(shape.sub_region_bytes())),
-        (segment::MAX_PAYLOAD, word(max_payload)),
-    ];
-    for (index, value) in header {
+    let path = crate::chunk::slot_chunk_path(directory, port, serial);
+    let file = std::fs::File::create(path).expect("a file");
+    file.set_len(len).expect("a sparse file");
+    for &(index, value) in header {
         let at = u64::try_from(index.saturating_mul(8)).expect("an offset");
         file.write_all_at(&value.to_le_bytes(), at).expect("a header word");
     }
 }
 
-/// A subscriber trusts no shape a publisher segment states about itself (#679): a segment
-/// whose subscriber slots or ring capacity differ from the stream's control segment is
-/// refused at its first read, however well its header agrees with its length. The sparse
-/// row would otherwise let one receive pop a ring of a million entries.
+/// A subscriber trusts no shape a slot chunk states about itself (#679): a chunk of another
+/// port or serial, past the index space, of slots smaller than a frame header, or shorter
+/// than its slots is refused at the entry that names it, which is skipped. The sparse rows
+/// would otherwise let a receive read past the mapping.
 #[test]
-fn a_segment_that_states_another_shape_than_its_stream_is_refused() {
+fn a_chunk_that_states_another_shape_is_refused() {
     let log = Log::capture();
     let run = unique_name("corruption_shape");
     let topic = format!("/{run}");
     let transport = Transport::with_name(&run).expect("a transport");
     let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
     let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
-    let (shape, max_payload) = publisher.with_segment(|s| (*s.shape(), s.max_payload()));
-    let rows = [
-        ("ring capacity above the depth", SegmentShape { ring_capacity: 1 << 20, ..shape }),
-        (
-            "ring capacity one above",
-            SegmentShape { ring_capacity: shape.ring_capacity + 1, ..shape },
-        ),
-        (
-            "ring capacity one below",
-            SegmentShape { ring_capacity: shape.ring_capacity - 1, ..shape },
-        ),
-        ("one subscriber slot fewer", SegmentShape { subscribers: shape.subscribers - 1, ..shape }),
-    ];
+    send(&publisher, 1, 1).expect("a send");
+    drop(subscriber.try_receive().expect("a receive"));
+    let port = publisher.port_id();
     let directory =
         subscriber.with_entry(|control, _| control.directory().to_owned()).expect("an entry");
-    for (offset, (name, rogue)) in (1_u64..).zip(rows) {
-        let port = publisher.port_id() + offset * 1000;
-        rogue_segment(&directory, port, rogue, max_payload);
-        subscriber.with_entry(|table, _| {
-            let at = control::HEADER_WORDS.saturating_add(control::TEXT_WORDS);
-            store(table.words(), at.saturating_add(publisher_entry::PORT), port);
-        });
-        header_word(&subscriber, control::PUBLISHER_EPOCH, |epoch| epoch.wrapping_add(1));
+    let index = subscriber.with_entry(|_, index| index).expect("an entry");
+    let whole = |serial: u64| {
+        vec![
+            (chunk::MAGIC, SLOT_CHUNK_MAGIC),
+            (chunk::PORT, port),
+            (chunk::SERIAL, serial),
+            (chunk::BASE, 0),
+            (chunk::SLOTS, 4),
+            (chunk::SLOT_SIZE, 64),
+            (chunk::MAX_PAYLOAD, 8),
+        ]
+    };
+    let changed = |serial: u64, field: usize, value: u64| {
+        let mut header = whole(serial);
+        header.retain(|(at, _)| *at != field);
+        header.push((field, value));
+        header
+    };
+    let rows: [(&str, usize, u64, u64); 6] = [
+        ("no magic", chunk::MAGIC, 0, 4096),
+        ("another port", chunk::PORT, port + 1, 4096),
+        ("another serial", chunk::SERIAL, 7, 4096),
+        ("past the index space", chunk::BASE, word(INDEX_SPACE), 4096),
+        ("slots smaller than a header", chunk::SLOT_SIZE, 8, 4096),
+        ("shorter than its slots", chunk::SLOTS, 4, 100),
+    ];
+    for (serial, (name, field, value, len)) in (900_u64..).zip(rows) {
+        rogue_chunk(&directory, port, serial, &changed(serial, field, value), len);
+        publisher.with_ring(index, |ring| ring.push(4, entry(serial, 0), |_| {})).expect("a ring");
         assert!(subscriber.try_receive().expect("a receive").is_none(), "{name}");
-        assert!(!subscriber.maps_port(port), "{name}: the segment is mapped");
-        let line = format!("publisher port {port} cannot be read and is skipped");
-        assert!(log.text().contains(&line), "{name}: no line holds '{line}'");
+        assert!(!subscriber.mapped_chunks(port).contains(&serial), "{name}: the chunk is mapped");
+    }
+    let lines = log.text();
+    for what in ["has no slot chunk magic", "has another layout", "is shorter than its slots"] {
+        assert!(lines.contains(what), "no line holds '{what}'");
     }
 }
 
-/// A ring full of entries that name no slot costs one receive at most as many pops as the
+/// A ring full of entries that name no chunk costs one receive at most as many pops as the
 /// subscriber's depth, and one line, not one line for each entry (SHM-R5, #679). The ring
 /// holds the whole capacity of the stream, deeper than the subscriber's queue.
 #[test]
@@ -312,7 +313,7 @@ fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
     let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
     let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send");
-    let capacity = publisher.with_segment(|segment| segment.shape().ring_capacity);
+    let capacity = crate::layout::RING_CAPACITY;
     assert!(capacity > DEPTH, "the ring is deeper than the subscriber's queue");
     ring_entries(&publisher, &subscriber, |_| u64::MAX);
     ring_word(&publisher, &subscriber, 1, |_| 0);
@@ -321,14 +322,10 @@ fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
     assert!(subscriber.try_receive().expect("a receive").is_none());
     let head = || {
         let index = subscriber.with_entry(|_, index| index).expect("an entry");
-        publisher.with_segment(|segment| {
-            let shape = segment.shape();
-            let at = shape.sub_ring_word(index).expect("ring offset");
-            segment.control_words()[at + 1].load(Ordering::Acquire)
-        })
+        publisher.with_region(index, |words| words[1].load(Ordering::Acquire)).expect("a ring")
     };
     assert_eq!(head(), word(DEPTH), "the pops of one receive");
-    let line = "a ring named a slot outside its pool";
+    let line = NO_CHUNK;
     let lines = log.text().lines().filter(|l| l.contains(line) && l.contains(&topic)).count();
     assert_eq!(lines, 1, "the lines of one receive");
 }
@@ -359,7 +356,7 @@ impl Log {
 }
 
 /// Any value in any shared word, from a fixed seed: a fuzz run that gives the same cases on
-/// every run. Each case writes up to four words of the publisher's control part or the
+/// every run. Each case writes up to four words of the subscriber's region or the
 /// stream's control segment, then sends, receives and subscribes again. Every call returns
 /// a result the API documents, and every frame the checks accept is a whole frame.
 #[test]
@@ -386,7 +383,8 @@ fn any_value_in_any_shared_word_gives_a_documented_result() {
                 store(words, usize::try_from(pick.below(length)).expect("an index"), value);
             };
             if in_segment {
-                publisher.with_segment(|segment| words(&mut schedule, segment.control_words()));
+                let index = subscriber.with_entry(|_, index| index).expect("an entry");
+                publisher.with_region(index, |region| words(&mut schedule, region));
             } else {
                 subscriber.with_entry(|table, _| words(&mut schedule, table.words()));
             }
@@ -465,48 +463,41 @@ fn store(words: &[AtomicU64], index: usize, value: u64) {
     words[index].store(value, Ordering::Release);
 }
 
-/// Change word `field` of the subscriber's ring in the publisher's segment: 0 the
-/// generation, 1 the head, 2 the tail.
+/// Change word `field` of the subscriber's ring in its region: 0 the generation, 1 the
+/// head, 2 the tail.
 fn ring_word(publisher: &Publisher, subscriber: &Subscriber, field: usize, change: fn(u64) -> u64) {
     let index = subscriber.with_entry(|_, index| index).expect("an entry");
-    publisher.with_segment(|segment| {
-        let shape = segment.shape();
-        let at = shape.sub_ring_word(index).expect("ring offset");
-        let word = &segment.control_words()[at.saturating_add(field)];
-        word.store(change(word.load(Ordering::Acquire)), Ordering::Release);
-    });
+    publisher
+        .with_region(index, |words| {
+            let word = &words[field];
+            word.store(change(word.load(Ordering::Acquire)), Ordering::Release);
+        })
+        .expect("a region");
 }
 
 /// Change every entry of the subscriber's ring.
 fn ring_entries(publisher: &Publisher, subscriber: &Subscriber, change: impl Fn(u64) -> u64) {
     let index = subscriber.with_entry(|_, index| index).expect("an entry");
-    publisher.with_segment(|segment| {
-        let shape = segment.shape();
-        let at = shape.sub_ring_word(index).expect("ring offset");
-        let entries = at.saturating_add(RING_HEADER_WORDS)..at.saturating_add(shape.ring_words());
-        for word in &segment.control_words()[entries] {
-            word.store(change(word.load(Ordering::Acquire)), Ordering::Release);
-        }
-    });
+    publisher
+        .with_region(index, |words| {
+            for word in &words[RING_HEADER_WORDS..RING_WORDS] {
+                word.store(change(word.load(Ordering::Acquire)), Ordering::Release);
+            }
+        })
+        .expect("a region");
 }
 
-/// Set every publisher flag word and every subscriber hold-bitset word to `value`.
-fn masks(publisher: &Publisher, value: u64) {
-    publisher.with_segment(|segment| {
-        let shape = segment.shape();
-        let words = segment.control_words();
-        let pub_flags =
-            shape.pub_flags_at()..shape.pub_flags_at().saturating_add(shape.pub_flag_words());
-        for word in &words[pub_flags] {
-            word.store(value, Ordering::Release);
-        }
-        for sub in 0..shape.subscribers {
-            let start = shape.sub_holds_word(sub).expect("holds offset");
-            for word in &words[start..start.saturating_add(shape.hold_words())] {
-                word.store(value, Ordering::Release);
-            }
-        }
-    });
+/// Write word `field` of the base chunk's header in its file, as a peer with write access
+/// to `/dev/shm` can.
+fn chunk_word(publisher: &Publisher, field: usize, value: u64) {
+    use std::os::unix::fs::FileExt as _;
+
+    let directory = publisher.shared().control.directory().to_path_buf();
+    let serial = publisher.chunks()[0].serial;
+    let path = crate::chunk::slot_chunk_path(&directory, publisher.port_id(), serial);
+    let file = std::fs::OpenOptions::new().write(true).open(path).expect("the chunk");
+    let at = u64::try_from(field.saturating_mul(8)).expect("an offset");
+    file.write_all_at(&value.to_le_bytes(), at).expect("a header word");
 }
 
 /// Set word `field` of the subscriber's own table entry.
@@ -532,63 +523,65 @@ fn header_word(subscriber: &Subscriber, index: usize, change: fn(u64) -> u64) {
     });
 }
 
-/// SHM-D2: a subscriber maps only its own page-aligned control region writable (`rw-s`) and
-/// the publisher's payload slots read-only (`r--s`). It maps neither page 0 (segment header +
-/// publisher loan/latch flags) nor any other subscriber's control page.
+/// SHM-D2: a subscriber maps only its own region of the port writable (`rw-s`), at its
+/// place in its rank's chunk, and each slot chunk read-only (`r--s`). It maps no other
+/// subscriber's region.
 // Linux only: reads mapping offsets and permissions from `/proc/self/maps`.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_subscriber_maps_only_its_own_control_page_writable_and_slots_read_only() {
+fn a_subscriber_maps_only_its_own_region_writable_and_slots_read_only() {
     let run = unique_name("corruption_maps");
     let topic = format!("/{run}");
     let transport = Transport::with_name(&run).expect("a transport");
     let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
+    let others: Vec<_> =
+        (0..2).map(|_| transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber")).collect();
     let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
-    let sub_index = subscriber.with_entry(|_, index| index).expect("an entry");
-    let file = format!("/p{}", publisher.port_id());
-    let (sub_offset, sub_bytes, payload_offset) = publisher.with_segment(|segment| {
-        let shape = segment.shape();
-        (
-            shape.sub_offset(sub_index).expect("sub offset"),
-            shape.sub_region_bytes(),
-            shape.payload_offset(),
-        )
-    });
-    let file_maps = || -> Vec<(usize, usize, String)> {
+    let slot = subscriber.with_entry(|_, index| index).expect("an entry");
+    assert_eq!(slot, 2, "the third slot: rank 2 holds slots 2 and 3");
+    let prefix = format!("/p{}.", publisher.port_id());
+    let file_maps = || -> Vec<(String, usize, usize, String)> {
         let maps = std::fs::read_to_string("/proc/self/maps").expect("the mappings");
         maps.lines()
-            .filter(|line| line.ends_with(&file))
             .filter_map(|line| {
                 let fields: Vec<&str> = line.split_whitespace().collect();
+                let path = *fields.get(5)?;
+                let name = &path[path.rfind(&prefix)?.saturating_add(1)..];
                 let (start, end) = fields.first()?.split_once('-')?;
                 let len = usize::from_str_radix(end, 16)
                     .ok()?
                     .saturating_sub(usize::from_str_radix(start, 16).ok()?);
                 let at = usize::from_str_radix(fields.get(2)?, 16).ok()?;
-                let perms = (*fields.get(1)?).to_owned();
-                Some((at, len, perms))
+                Some((name.to_owned(), at, len, (*fields.get(1)?).to_owned()))
             })
             .collect()
     };
-    let before = file_maps();
     send(&publisher, 1, 1).expect("a send");
+    for other in &others {
+        drop(other.try_receive().expect("a receive"));
+    }
+    let before = file_maps();
     let sample = subscriber.try_receive().expect("a receive").expect("a sample");
     let mut added = file_maps();
     for entry in &before {
-        let index = added.iter().position(|seen| seen == entry).expect("the publisher's map");
+        let index = added.iter().position(|seen| seen == entry).expect("an earlier map");
         added.remove(index);
     }
-    added.sort_by_key(|(at, _, _)| *at);
-    assert_eq!(added.len(), 2, "exactly two mappings added for subscriber: {added:?}");
+    added.sort();
+    let stride = crate::layout::region_stride(crate::chunk::page());
+    let serial = publisher.chunks()[0].serial;
+    let base_chunk = format!("p{}.s{serial}", publisher.port_id());
+    let region = format!("p{}.r2", publisher.port_id());
+    assert_eq!(added.len(), 2, "two mappings added for the subscriber: {added:?}");
     assert_eq!(
-        (added[0].0, added[0].1, added[0].2.as_str()),
-        (sub_offset, sub_bytes, "rw-s"),
-        "subscriber maps only its own control page(s) writable (not page 0 or peers)"
+        (added[0].0.as_str(), added[0].1, added[0].2, added[0].3.as_str()),
+        (region.as_str(), 0, stride, "rw-s"),
+        "its own region alone, the first of rank 2, writable"
     );
     assert_eq!(
-        (added[1].0, added[1].2.as_str()),
-        (payload_offset, "r--s"),
-        "subscriber maps payload slots read-only"
+        (added[1].0.as_str(), added[1].1, added[1].3.as_str()),
+        (base_chunk.as_str(), 0, "r--s"),
+        "the slot chunk read-only"
     );
     drop(sample);
 }

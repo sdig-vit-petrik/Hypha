@@ -266,34 +266,24 @@ Tests count, never time (#64); a test clock drives steady time. Loss is the read
 T3 needs unprivileged user namespaces and otherwise fails naming the sysctl. T8 and T4's `VmLck`
 part are Linux only. `RLIMIT_AS` in T4 stands for a 32-bit target.
 
-## 11. Migration from the current branch
+## 11. Status and deviations
 
-Goes: `publisher/growth.rs` except retry and warning state (`replace`, `build`, `remove`,
-`retire_into`, `adopt_latched`, `target`, `SHRINK_FACTOR`, `REGION_STEP`, `Backoff`, `MAX_BACKOFF`);
-`Ports.retired`, `PortSync.retired` and `reserved`; `removed_drops`, `stranded`;
-`PortState::Retired`; `MIN_RETIRED_HEADROOM`; the logical publisher id; `first_in_order`,
-`take_in_order`, `Unread::holds_back`; the growth models of `tests/loom/order.rs`;
-`qos::first_port_*`; `fault_tests/growth.rs`, rewritten as T1 to T7.
+Implemented in one change on #869; shm-transport §6.1, §6.2, §6.5 own the rules now. The owner
+answered §12: reserve at admission; the C ABI field and the tool output are approved; no base-chunk
+sharing on 64 KiB pages; T3 runs by injection in CI and on a real tmpfs as an ignored test.
 
-Comes: `chunk.rs` (make, open, release a chunk), admission in `publisher/`, a chunk cache in
-`subscriber/`, `Masks` over chunks, `qos::port_bytes`, and a first-slot offset in
-`hypha_sys::shm::SlotPool::map` (a shm-transport §8 change). Estimate: about 1,000 production
-lines out and 1,000 in, and 800 test lines rewritten. Steps, each green and its own pull request:
-
-1. Ring entry with serial, `Masks` over chunks, `SlotPool` offset, magics, loom; one chunk a port.
-2. Reader-owned slot chunks reserved whole, admission by `SHM-K3`; slot-size growth still replaces.
-3. Region chunks, `CHUNKS`, locked region release, class growth by chunks; replacement, the
-   128-entry table and `take_in_order` deleted.
-4. Shrink with hysteresis; retries on steady time.
-5. After approval: `ADMITTED`, `STATUS`, `waiting_publishers` in Rust, C, C++, and tool output.
-6. Docs (shm-transport §5.2, §6.1, §6.5, §6.6, AoU-24, FM-113, features.md, cpp-api/qos.md,
-   tools/observing.md); this note is deleted.
-
-## 12. Open questions for the owner
-
-1. §4.4 reserves a reader's queue at admission, for the full-`/dev/shm` guarantee. An idle topic
-   with readers then pays its queues up front. Accept?
-2. The C ABI field `waiting_publishers` and the output of `hypha topic list -v` and `pool`.
-3. On 64 KiB pages each chunk costs 64 KiB at least. Should a reader whose queue fits the base
-   chunk's last page get no chunk? Sizing would then depend on join order.
-4. T3 makes unprivileged user namespaces a test-host requirement.
+- Each subscriber gets a chunk of its own; a burst does not share one (§4.1). Sizes then follow
+  §7 whatever the order of joins, publisher first or subscribers first.
+- A class growth first releases the older classes' free chunks: their indices may be its room.
+- Only a full chunk table releases a free unowned chunk early; no index range waits for a retry.
+- `CHUNKS` is bumped on a region release too, and before an admission's wake-up.
+- A subscriber drops a released chunk's mapping only for a listed port; a departed publisher's
+  chunks stay mapped until its ring is read out (otherwise its queued frames are lost).
+- A chunk file of another build or shape is opened and named once (16 per port).
+- A publisher with no subscriber logs the port of one default subscriber, so a large topic is
+  still named at start.
+- Tests: T2's held sample across a release cannot happen (`SHM-K2`); T2 proves the release waits
+  for the hold and a held sample outlives its publisher. T4 runs by injection at the open of a
+  chunk (subscriber) and its creation (publisher); no child under a real `RLIMIT_MEMLOCK`. T8
+  checks `st_blocks` and the publisher's mappings, not a reader's `VmLck`. T9 is the crash test,
+  whose life includes joins and a class growth. T10 is in `control::tests` and `corruption`.

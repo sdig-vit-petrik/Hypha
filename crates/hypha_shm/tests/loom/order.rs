@@ -1,93 +1,92 @@
-//! Reader-order and concurrent-sender loom models (`docs/architecture/shm-transport.md` §6.5, §6.6).
+//! Chunk and concurrent-sender loom models (`docs/architecture/shm-transport.md` §6.5, §6.6).
 
+use loom::cell::UnsafeCell;
 use loom::sync::Arc;
 use loom::sync::atomic::Ordering;
 use loom::thread;
 
 use super::atomic::AtomicU64;
-use super::ring::{Ring, Taken, ring_words, take_in_order};
+use super::layout::{decode, entry};
+use super::masks::{HOLDERS, Holds, Masks, clear_hold, hold_words, pub_flag_words};
+use super::ring::{Ring, ring_words};
 use super::{model, words};
 
-/// The slot of an entry [`take`] skips, as a frame sent before the subscriber.
-const HISTORY: u64 = 9;
+/// The serial of the chunk of these models.
+const SERIAL: u64 = 3;
+/// The global index of the chunk's first slot.
+const BASE: usize = 64;
 
-/// One receive of the models below, as `StreamReader::receive` makes it: `take_in_order`
-/// over ports of the publishers `publishers`, with no reader at its borrow limit. The port it
-/// took from.
-fn take(rings: &[Arc<Vec<AtomicU64>>], publishers: &[u64]) -> Option<usize> {
-    let ring = |at: usize| Ring::new(rings.get(at).expect("a port")).expect("ring");
-    match take_in_order(
-        publishers,
-        &[],
-        2,
-        |at| !ring(at).is_empty(),
-        |_| false,
-        |at| ring(at).pop().map(|slot| (slot != HISTORY).then_some(at)),
-    ) {
-        Taken::Entry(at) => Some(at),
-        Taken::Empty | Taken::AtLimit => None,
-    }
-}
-
-/// A growth (§6.5): a frame goes out on the old port under the port's lock unless the port
-/// is retired, and the frame that grew the pool goes out on the new port after the
-/// retirement. The reader takes with `take_in_order`, as `StreamReader::receive` does: it
-/// never reads the new port's frame before the old port's, wherever the sends fall in its
-/// scan (#743). A reader that took the first ring with an entry, with no second look,
-/// fails this model.
+/// `SHM-K1`: a chunk is placed (its words written, here a flag that stands for the file and
+/// its header) before any ring entry names it. A subscriber that pops the entry finds the
+/// chunk and the slot's bytes: the push's `Release` store of `tail` orders them. A push
+/// before the placing fails this model.
 #[test]
-fn order_a_frame_of_a_retired_port_is_read_before_its_successors() {
+fn chunk_a_popped_entry_names_a_placed_chunk() {
     model(|| {
-        let rings: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(ring_words(2))).collect());
-        let retired = Arc::new(loom::sync::Mutex::new(false));
-        let (early_rings, early_retired) = (Arc::clone(&rings), Arc::clone(&retired));
-        let early = thread::spawn(move || {
-            let retired = early_retired.lock().expect("the port's lock");
-            if !*retired {
-                let old = early_rings.first().expect("the old port");
-                Ring::new(old).expect("ring").push(2, 0, |_| {});
+        let ring = words(ring_words(2));
+        let placed = words(1);
+        let bytes = Arc::new(UnsafeCell::new(0_u64));
+        let (sub_ring, sub_placed, sub_bytes) =
+            (Arc::clone(&ring), Arc::clone(&placed), Arc::clone(&bytes));
+        let subscriber = thread::spawn(move || {
+            let ring = Ring::new(&sub_ring).expect("ring");
+            if let Some(popped) = ring.pop() {
+                assert_eq!(decode(popped), (SERIAL, BASE), "the entry names the chunk");
+                let serial = sub_placed.first().expect("a word").load(Ordering::Relaxed);
+                assert_eq!(serial, SERIAL, "SHM-K1: the chunk is placed before its entry");
+                sub_bytes.with(|_| ());
             }
         });
-        let reader_rings = Arc::clone(&rings);
-        let reader = thread::spawn(move || {
-            let take = || take(&reader_rings, &[1, 1]);
-            [take(), take()].into_iter().flatten().collect::<Vec<_>>()
-        });
-        *retired.lock().expect("the port's lock") = true;
-        Ring::new(rings.get(1).expect("the new port")).expect("ring").push(2, 0, |_| {});
-        early.join().expect("the early sender");
-        let mut read = reader.join().expect("the reader");
-        read.extend(std::iter::from_fn(|| take(&rings, &[1, 1])));
-        assert!(read.windows(2).all(|pair| pair.first() <= pair.get(1)), "read {read:?}");
+        bytes.with_mut(|_| ());
+        placed.first().expect("a word").store(SERIAL, Ordering::Relaxed);
+        Ring::new(&ring).expect("ring").push(2, entry(SERIAL, BASE), |_| {});
+        subscriber.join().expect("subscriber");
     });
 }
 
-/// A publisher sends a frame on its old port (0), then one on its new port (2), while the
-/// reader skips a frame of another publisher's port (1) between them in id order, as history.
-/// The reader reads port 0's frame first, wherever the sends fall in its receive. A reader
-/// that went on from the port it skipped, with no look back, read port 2's frame first:
-/// the kill storm met it on Linux (#743).
+/// `SHM-K2`: a chunk is released only after `Acquire` reads of zero in its loan bit and in
+/// every region's hold bit of its slot. The subscriber pops the slot, reads its bytes and
+/// clears its hold bit (`Release`) while the publisher tries to release the chunk: the
+/// release (a write of the bytes, as the unmap and a reuse would be) happens after the read
+/// or not at all, and a popped entry never names a released chunk. A `Relaxed` hold read at
+/// the release, or a release before the read, fails this model.
 #[test]
-fn order_a_skipped_entry_lets_no_later_port_pass_an_earlier_one() {
+fn chunk_a_release_waits_for_the_hold_of_a_popped_slot() {
     model(|| {
-        let rings: Arc<Vec<_>> = Arc::new((0..3).map(|_| words(ring_words(2))).collect());
-        let push = |at: usize, slot| {
-            Ring::new(rings.get(at).expect("a port")).expect("ring").push(2, slot, |_| {});
-        };
-        push(1, HISTORY);
-        let reader_rings = Arc::clone(&rings);
-        let reader = thread::spawn(move || take(&reader_rings, &[1, 2, 1]));
-        push(0, 0);
-        push(2, 0);
-        let mut read: Vec<usize> = reader.join().expect("the reader").into_iter().collect();
-        read.extend(std::iter::from_fn(|| take(&rings, &[1, 2, 1])));
-        assert_eq!(read.len(), 2, "read {read:?}");
-        assert!(read.windows(2).all(|pair| pair.first() < pair.get(1)), "read {read:?}");
+        let flags = words(pub_flag_words(1));
+        let region = words(hold_words(BASE + 1));
+        let ring = words(ring_words(2));
+        let live = words(1);
+        let bytes = Arc::new(UnsafeCell::new(0_u64));
+        live.first().expect("a word").store(1, Ordering::Relaxed);
+        let (sub_region, sub_ring, sub_live, sub_bytes) =
+            (Arc::clone(&region), Arc::clone(&ring), Arc::clone(&live), Arc::clone(&bytes));
+        let mut holds: Holds<'_> = [None; HOLDERS];
+        holds[0] = Some(&region[..]);
+        let masks = Masks::new(&flags, BASE, 1, &holds).expect("masks");
+        assert!(masks.claim(0));
+        bytes.with_mut(|_| ());
+        masks.hand_over(0, [0], false);
+        Ring::new(&ring).expect("ring").push(2, entry(SERIAL, BASE), |_| {});
+        let subscriber = thread::spawn(move || {
+            let ring = Ring::new(&sub_ring).expect("ring");
+            if let Some(popped) = ring.pop() {
+                let (_, index) = decode(popped);
+                assert_eq!(sub_live.first().expect("a word").load(Ordering::Relaxed), 1, "SHM-K2");
+                sub_bytes.with(|_| ());
+                assert!(clear_hold(&sub_region, index), "the subscriber held the slot");
+            }
+        });
+        if masks.is_free(0) {
+            live.first().expect("a word").store(0, Ordering::Relaxed);
+            bytes.with_mut(|_| ());
+        }
+        subscriber.join().expect("subscriber");
     });
 }
 
 /// Two threads send on one publisher at once (#743): each assigns its sequence number at
-/// commit time inside `Port::deliver`'s `PortSync` lock right before pushing to the ring
+/// commit time inside the port's lock right before pushing to the ring
 /// (`Loan::send_frame_sequenced`). Both frames always arrive in strict ascending sequence
 /// order `[1, 2]`. Taking the sequence number before locking fails this model with `[2, 1]`.
 #[test]

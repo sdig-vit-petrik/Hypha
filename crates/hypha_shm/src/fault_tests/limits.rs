@@ -87,7 +87,7 @@ fn a_queue_of_depth_one_keeps_the_newest_frame_and_counts_the_rest() {
         send(&publisher, 1, sequence).expect("a send");
     }
     let index = subscriber.with_entry(|_, index| index).expect("an entry");
-    let drops = publisher.with_segment(|segment| segment.ring(index).map(|ring| ring.drops()));
+    let drops = publisher.with_ring(index, |ring: &crate::ring::Ring<'_>| ring.drops());
     assert_eq!(drops, Some(4));
     assert_eq!(drain(&subscriber), [5]);
 }

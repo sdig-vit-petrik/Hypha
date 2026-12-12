@@ -71,6 +71,8 @@ pub struct ListedServicePort<'a> {
     pub publisher_nodes: &'a [String],
     /// The node of each counted subscriber, sorted.
     pub subscriber_nodes: &'a [String],
+    /// The counted subscribers an active publisher has not admitted yet.
+    pub waiting_subscribers: usize,
 }
 
 /// Report every node registered on the bus to `emit`, in registry order. A node whose
@@ -124,6 +126,7 @@ pub fn list_service_ports(
             subscribers: service.subscribers,
             publisher_nodes: &service.publisher_nodes,
             subscriber_nodes: &service.subscriber_nodes,
+            waiting_subscribers: service.waiting_subscribers,
         });
     }
     if rejected {

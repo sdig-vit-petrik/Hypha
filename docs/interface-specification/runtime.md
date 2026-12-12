@@ -54,13 +54,15 @@ refuses any other value with `InvalidArgument`. Any thread may read it, also dur
 that dispatches the subscriber. A subscriber has no capture: `has_capture` and
 `age_rejections` are 0. `loss` counts the samples the subscriber never delivered, by cause;
 for a subscriber only `loss.sequence` is nonzero, the frames it lost before it read them.
-`transport` holds the seven transport counters, one `uint64_t` each. `transport.not_newer`
+`transport` holds the eight transport fields, one `uint64_t` each. `transport.not_newer`
 counts refused duplicate or reordered frames; a lost frame is counted in `loss.sequence`.
 `loan_budget` is the effective
 per-subscriber budget of owning samples, or for a subscriber a `WaitSet` dispatches, of
 deliveries its callbacks keep (1); `loan_held` is the number of samples the subscriber
 holds; `loan_refused` counts receives, or keeps of a delivery, refused because the budget
-was full.
+was full; `waiting_publishers` is the number of live publishers of the subscriber's streams that
+have not admitted it yet (a state, not a counter): its stream from each starts at admission
+([architecture/shm-transport.md](../architecture/shm-transport.md) §6.5).
 
 `hypha_cycle_state(cycle, head, inputs, capacity)` writes the state of a cycle as of its last
 finished step: a `HyphaCycleState` head and one `HyphaInputState` per input. Any thread may
@@ -85,8 +87,8 @@ subscriber asks for its own queue of 1 to 256 samples (`MAX_QUEUE`); 0 asks for 
 32 (`DEFAULT_QUEUE`). `hypha_sdk` re-exports the four constants. The 65th publisher or
 subscriber is refused with `ResourceLimit`, and a log line names the topic and the limit. A
 queue above 256 is `InvalidArgument`, and `hypha_last_error` says `a queue of <n> samples is
-refused`. The limits are ceilings, not reservations: a publisher's port holds what its current
-subscribers need and grows when more join
+refused`. The limits are ceilings, not reservations: a publisher's port holds a chunk for each
+current subscriber and adds one when another joins
 ([architecture/shm-transport.md](../architecture/shm-transport.md) §6.5). A stream has the
 same shape whatever the start order.
 
@@ -111,7 +113,7 @@ one of the 64 subscriber slots each. A subscriber may open a topic before its pu
 | `MAX_QUEUE_BYTES` | 64 MiB | The samples one queue holds in one publisher port: a queue of `n` is held to `max(1, 64 MiB / sample)`, with one warning per subscriber and port |
 | `MAX_LOANED_SAMPLES` | 64 | The loans one publisher may hold; more is `ResourceLimit` |
 | Overflow | oldest dropped | A full ring drops its oldest sample; a publisher never blocks |
-| Payload allocation | bounded or growable | A bounded publisher has its payload limit; a growable one moves to a port of twice the slot size when a loan does not fit |
+| Payload allocation | bounded or growable | A bounded publisher has its payload limit; a growable one adds a chunk of the next power of two that fits when a loan does not fit |
 
 A framework topic (`/clock`, `/clock_progress`) has the same shape: every node that subscribes
 `/clock` or reports on `/clock_progress` counts against its 64. After an upgrade run `hypha clean`

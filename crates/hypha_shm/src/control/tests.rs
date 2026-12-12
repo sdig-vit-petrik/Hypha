@@ -50,8 +50,15 @@ fn patch_text(ctl: &std::path::Path, text: &[u8]) {
 fn a_control_segment_that_is_not_of_this_build_is_refused_and_named() {
     install();
     let text_bytes = control::TEXT_WORDS * WORD;
-    let cases: [Damage<'_>; 11] = [
+    let cases: [Damage<'_>; 12] = [
         ("magic", &|ctl| patch_word(ctl, control::MAGIC, 0), "has no control magic"),
+        // The previous revision's segment (abi.revision 45), as an upgrade without
+        // `hypha clean` leaves it: refused with a line that names `hypha clean`.
+        (
+            "previous revision",
+            &|ctl| patch_word(ctl, control::MAGIC, u64::from_le_bytes(*b"HYCTL003")),
+            "has no control magic; another hypha build or a stale domain made it (run `hypha clean`",
+        ),
         (
             "empty",
             &|ctl| {
@@ -215,8 +222,7 @@ fn a_stale_ctl_new_is_replaced_whole() {
 }
 
 /// Every stream has the one shape: the 65th subscriber and the 65th publisher are refused
-/// with a line that names the topic and the limit, and a replacing port (growth) is not
-/// counted as a publisher.
+/// with a line that names the topic and the limit.
 #[test]
 fn the_sixty_fifth_endpoint_of_either_kind_is_refused_with_its_limit_named() {
     install();
@@ -229,18 +235,16 @@ fn the_sixty_fifth_endpoint_of_either_kind_is_refused_with_its_limit_named() {
         let port = u64::try_from(port).expect("a port");
         control.place_subscriber(&registry, 1, port, 1, "/limits").expect("a subscriber");
     }
-    assert_eq!(control.subscriber_extent(), qos::MAX_SUBSCRIBERS);
     let refused = control.place_subscriber(&registry, 1, 99, 1, "/limits");
     assert_eq!(refused.err(), Some(PortError::ResourceLimit));
     let line = "topic '/limits' holds the 64 subscribers a topic admits";
     assert!(logged(log::Level::Error, line), "no line holds '{line}'");
     for port in 0..qos::MAX_PUBLISHERS {
         let port = u64::try_from(port).expect("a port");
-        control.place_publisher(&registry, 1, port, port, false).expect("a publisher");
+        control.place_publisher(&registry, 1, port).expect("a publisher");
     }
-    let refused = control.place_publisher(&registry, 1, 99, 99, false);
+    let refused = control.place_publisher(&registry, 1, 99);
     assert_eq!(refused.err(), Some(PortError::ResourceLimit));
-    assert!(control.place_publisher(&registry, 1, 100, 0, true).is_ok(), "a growth is placed");
     drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");
 }

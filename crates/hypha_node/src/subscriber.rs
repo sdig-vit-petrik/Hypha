@@ -520,6 +520,9 @@ pub struct Transport {
     pub loan_held: u64,
     /// `loan_refused`: owning receives refused because the budget was full.
     pub loan_refused: u64,
+    /// `waiting_publishers`: the live publishers of the subscriber's streams that have not
+    /// admitted it yet; a state, not a counter. Its stream from each starts at admission.
+    pub waiting_publishers: u64,
 }
 
 impl Transport {
@@ -530,7 +533,7 @@ impl Transport {
     }
 }
 
-/// The counters of `endpoint`. Each counter is read atomically, the seven not at one instant.
+/// The counters of `endpoint`. Each counter is read atomically, the eight not at one instant.
 #[must_use]
 pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
     let validation = endpoint.validator.stats();
@@ -543,6 +546,7 @@ pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
         loan_budget: u64::try_from(endpoint.budget.budget.load(Ordering::Acquire)).unwrap_or(0),
         loan_held: u64::try_from(endpoint.budget.held.load(Ordering::Acquire)).unwrap_or(0),
         loan_refused: endpoint.budget.refused.load(Ordering::Acquire),
+        waiting_publishers: u64::try_from(endpoint.port.waiting_publishers()).unwrap_or(u64::MAX),
     }
 }
 

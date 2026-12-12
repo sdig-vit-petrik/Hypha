@@ -7,7 +7,7 @@ Part of [Command-line tools](../tools.md).
 ### `hypha topic` — what is being published
 
 ```text
-hypha topic list [-v]                     every topic of the bus, one line per type; -v: publishers and subscribers
+hypha topic list [-v]                     every topic of the bus, one line per type; -v: publishers and subscribers, and those waiting for a publisher
 hypha topic echo <topic> [-p] [--full] [--count <n>] [--type <type>] [--md5 <prefix>]
                                           print each message, decoded
 hypha topic hz <topic> [--window <n>] [--type <type>] [--md5 <prefix>]
@@ -19,7 +19,7 @@ hypha topic bw <topic> [--type <type>] [--md5 <prefix>]
 hypha topic pub <topic> ['<toml>'...] [--type <package/Name>] [--msg-path <dir>]... [--latched] [--rate <hz>] [--wait <s>]
                                           send a message given as TOML
 hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--depth <n>] [--loans <n>]
-                                          what a publisher's pool reserves
+                                          what a publisher's port maps and reserves
 ```
 
 `pub` sends one message and exits 0, as `ros2 topic pub --once` does (#413):
@@ -48,11 +48,17 @@ hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--dep
 
 `pool` joins no bus. `hypha topic pool --payload <bytes> --publishers N --subscribers N --depth N`
 describes a topic's endpoints: its publishers (1 to 64), its subscribers (0 to 64) and each
-subscriber's queue (1 to 256). The defaults are 1, 1 and 32. It prints the slots, slot size and
-shared memory of one full publisher pool, and of the topic when every publisher runs, from the rule
-the transport sizes with. A count outside these ranges exits 1. `hypha topic pool --payload 5038896
---subscribers 2 --depth 2` is a 5 MP mono8 camera read by two subscribers with queues of 2: 11 samples
-of 5038952 bytes, 55428472 bytes (cpp-api.md §7.1).
+subscriber's queue (1 to 256). The defaults are 1, 1 and 32. It prints, on the host's page size,
+the slots and slot size of one publisher's port, the bytes of its slot chunks, what the publisher
+maps, what each subscriber maps (and the stream's control segment once), what the port reserves of
+`/dev/shm`, and the topic's `/dev/shm` when every publisher runs. The figures come from
+`qos::port_bytes`, the function the transport sizes its chunks with, and equal what is mapped and
+reserved in steady state (architecture/shm-transport.md §6.1). A count outside these ranges exits
+1. `hypha topic pool --payload 5038896 --subscribers 2 --depth 2` is a 5 MP mono8 camera read by
+two subscribers with queues of 2: 11 slots of 5038952 bytes (cpp-api.md §7.1).
+
+`hypha topic list -v` adds, after the subscriber count, `(n waiting)` when a publisher of the stream
+has not admitted `n` of them: their queues found no room in `/dev/shm` or a mapping was refused.
 
 `list` reads the transport's service listing once and returns; it listens to nothing.
 

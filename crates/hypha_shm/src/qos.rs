@@ -5,7 +5,7 @@ use hypha_core::port::{PayloadCapacity, PortError, TopicSpec};
 
 pub use hypha_core::port::qos::{
     DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
-    PoolSize, effective_queue, pool_samples_for, queue_depth, worst_case_pool_samples,
+    PoolSize, effective_queue, pool_samples_for, queue_depth,
 };
 
 /// The pool of one publisher for subscribers whose queues hold `depths` samples, whose
@@ -60,39 +60,86 @@ pub(crate) fn resolve_payload(spec: &TopicSpec) -> Result<PayloadCapacity, PortE
     hypha_core::port::qos::resolve_payload(spec.payload_capacity, fixed)
 }
 
-/// The slots of a publisher's first port of slots of `slot_size` bytes: what the
-/// subscribers of `control` need now ([`pool_samples_for`] of their queues, each held to
-/// [`MAX_QUEUE_BYTES`] by [`effective_queue`]), or with none yet what one subscriber of the
-/// default queue needs, so the usual first subscriber grows nothing.
-pub(crate) fn first_port_slots(
-    control: &crate::control::Control,
-    max_loans: usize,
-    slot_size: usize,
-) -> usize {
-    let depths: Vec<usize> =
-        control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
-    let depths = if depths.is_empty() { vec![DEFAULT_QUEUE] } else { depths };
-    let queues = depths.into_iter().map(|depth| effective_queue(depth, slot_size));
-    pool_samples_for(queues, max_loans).min(worst_case_pool_samples(max_loans))
+/// What one publisher's port maps and reserves in steady state, on pages of `page` bytes
+/// (`docs/architecture/shm-transport.md` §6.5): the base chunk of the latch and the loans,
+/// one chunk of each subscriber's queue plus 2, the subscriber regions and the stream's
+/// control segment. A subscriber that leaves counts for 10 s, and a growable publisher's
+/// previous slot class until it drains; nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortBytes {
+    /// The page size of the figures.
+    pub page: usize,
+    /// Bytes of one slot: the frame header and the payload, aligned.
+    pub slot_bytes: usize,
+    /// Slots of the port: `1 + loans + Σ(q_i + 2)`.
+    pub slots: usize,
+    /// The regions the publisher maps, `W`: the next power of two at or above the highest
+    /// subscriber slot plus one.
+    pub regions: usize,
+    /// Bytes of the slot chunks, each rounded up to a page.
+    pub slot_chunks: u64,
+    /// Bytes of one subscriber region, `G`: its ring and hold bitset rounded up to a page.
+    pub region_bytes: u64,
+    /// Bytes of the stream's control segment, rounded up to a page; mapped once per stream.
+    pub control: u64,
+    /// What the publisher maps: the slot chunks, `W` regions and the control segment.
+    pub publisher_maps: u64,
+    /// What a subscriber maps of the port at most: the slot chunks and its region. The
+    /// control segment comes once per stream on top.
+    pub reader_maps: u64,
+    /// What the port reserves of `/dev/shm`: the slot chunks and the reserved part of the
+    /// regions (on 4 KiB pages one page of each until an index needs the second).
+    pub shm: u64,
 }
 
-/// The pool of a publisher's first port ([`first_port_slots`]) of samples that carry
-/// `payload` bytes.
-pub(crate) fn first_port_pool(
-    control: &crate::control::Control,
-    max_loans: usize,
+/// The [`PortBytes`] of a publisher holding `loaned_samples` loans whose messages are at most
+/// `payload` bytes, for subscribers in slots 0 up whose queues hold `depths`, on pages of
+/// `page` bytes.
+#[must_use]
+pub fn port_bytes(
+    depths: &[usize],
+    loaned_samples: usize,
     payload: usize,
-) -> PoolSize {
-    let sample_bytes = crate::layout::slot_size(payload);
-    let samples = first_port_slots(control, max_loans, sample_bytes);
-    let bytes = u64::try_from(samples.saturating_mul(sample_bytes)).unwrap_or(u64::MAX);
-    PoolSize { samples, sample_bytes, bytes }
-}
-
-/// The subscriber regions of a publisher's first port: one for each subscriber slot of
-/// `control` up to the highest in use, and one at least.
-pub(crate) fn first_port_regions(control: &crate::control::Control) -> usize {
-    control.subscriber_extent().max(1)
+    page: usize,
+) -> PortBytes {
+    use crate::layout::{chunk_bytes, high_index, region_stride, slot_size};
+    let page = page.max(crate::layout::WORD);
+    let round =
+        |bytes: usize| u64::try_from(bytes.div_ceil(page).saturating_mul(page)).unwrap_or(u64::MAX);
+    let slot_bytes = slot_size(payload);
+    let queues: Vec<usize> = depths
+        .iter()
+        .map(|depth| {
+            effective_queue(*depth, slot_bytes)
+                .saturating_add(hypha_core::port::qos::MAX_BORROWED_SAMPLES)
+        })
+        .collect();
+    let base = loaned_samples.saturating_add(hypha_core::port::qos::HISTORY_SIZE);
+    let slots = queues.iter().fold(base, |total, queue| total.saturating_add(*queue));
+    let slot_chunks = std::iter::once(base)
+        .chain(queues.iter().copied())
+        .map(|count| round(chunk_bytes(count, slot_bytes)))
+        .fold(0, u64::saturating_add);
+    let regions = if depths.is_empty() { 0 } else { depths.len().next_power_of_two() };
+    let stride = region_stride(page);
+    let region_bytes = u64::try_from(stride).unwrap_or(u64::MAX);
+    let reserved = if stride > page && slots <= high_index(page) { page } else { stride };
+    let count = u64::try_from(regions).unwrap_or(u64::MAX);
+    let control = round(crate::control::control_bytes());
+    let region_maps = count.saturating_mul(region_bytes);
+    PortBytes {
+        page,
+        slot_bytes,
+        slots,
+        regions,
+        slot_chunks,
+        region_bytes,
+        control,
+        publisher_maps: slot_chunks.saturating_add(region_maps).saturating_add(control),
+        reader_maps: slot_chunks.saturating_add(region_bytes),
+        shm: slot_chunks
+            .saturating_add(count.saturating_mul(u64::try_from(reserved).unwrap_or(u64::MAX))),
+    }
 }
 
 #[cfg(test)]
@@ -101,8 +148,33 @@ mod tests {
 
     use hypha_core::port::{PortError, TopicSpec};
 
-    use super::resolve_payload;
+    use super::{port_bytes, resolve_payload};
     use crate::test_log::{install, logged};
+
+    /// The figures of §7 of the chunk design: 64-byte messages, one default subscriber, 4
+    /// KiB pages. The base chunk is a page, the queue of 32 two pages, the region one page of
+    /// /dev/shm and two mapped, the control segment two pages.
+    #[test]
+    fn a_port_of_one_default_subscriber_takes_what_the_design_states() {
+        let idle = port_bytes(&[], 2, 64, 4096);
+        assert_eq!((idle.slot_chunks, idle.shm, idle.regions), (4096, 4096, 0));
+        assert_eq!(idle.publisher_maps, 4096 + 8192, "the base chunk and the control segment");
+        let one = port_bytes(&[32], 2, 64, 4096);
+        assert_eq!(one.slot_bytes, 120);
+        assert_eq!(one.slots, 3 + 34);
+        assert_eq!(one.slot_chunks, 4096 + 8192);
+        assert_eq!(one.shm, 4096 + 8192 + 4096, "a region reserves its first page");
+        assert_eq!(one.publisher_maps, 4096 + 8192 + 8192 + 8192);
+        assert_eq!(one.reader_maps, 4096 + 8192 + 8192);
+        let three = port_bytes(&[2, 2, 2], 2, 64, 4096);
+        assert_eq!(three.regions, 4, "slots 0 to 2 map ranks 0 to 2: four regions");
+        let large = port_bytes(&[256; 64], 2, 64, 4096);
+        assert_eq!(large.slots, 16_515);
+        assert_eq!(large.shm, large.slot_chunks + 64 * 8192, "past index 16128: whole regions");
+        let pages = port_bytes(&[256; 64], 2, 64, 65_536);
+        assert_eq!(pages.region_bytes, 65_536);
+        assert_eq!(pages.shm, pages.slot_chunks + 64 * 65_536);
+    }
 
     /// A chain of `levels` types, `p/T0` first, the last holding an `int32`.
     fn chain(levels: usize) -> String {

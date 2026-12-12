@@ -4,7 +4,7 @@
 //! A domain is one directory under `/dev/shm` (Linux) or `/tmp` (macOS): `hypha` for the
 //! domain without a name, `hypha-<domain>` for another (`domain.rs`). The directory is the
 //! domain's only resource, so removing it removes everything the domain holds: the registry,
-//! the stream and publisher segments, the bells and the schema records. The kernel tells
+//! the control segments and chunks of the streams, the bells and the schema records. The kernel tells
 //! whether a node lives: its process holds a lock on the node's file, which the kernel
 //! releases when the process ends (`registry.rs`).
 

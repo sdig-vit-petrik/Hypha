@@ -553,6 +553,7 @@ hypha::InputState toInputState(const HyphaInputState& raw)
         raw.transport.loan_budget,
         raw.transport.loan_held,
         raw.transport.loan_refused,
+        raw.transport.waiting_publishers,
     };
     return state;
 }

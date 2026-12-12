@@ -217,10 +217,11 @@ class Latest final : public Input<M>
             return status;
         }
         ::HyphaStatus held = this->captureHeld(image, view.capture);
-        // Reject undecodable held samples; each removes one, so the queue the subscriber
-        // holds bounds the loop.
-        const uint32_t rejectionsMax = this->heldQueueDepth() + 1;
-        for (uint32_t rejection = 0; rejection < rejectionsMax; ++rejection) {
+        // Reject undecodable held samples until one decodes or none is held. Each rejection
+        // takes a sample the source accepted, and no binding selects it again, so the count
+        // the source reports bounds the loop, whatever its queues, schemas or ports.
+        const uint64_t rejectionsMax = view.capture.received_total;
+        for (uint64_t rejection = 0; rejection < rejectionsMax; ++rejection) {
             const bool undecodable = held == HYPHA_STATUS_INVALID_FRAME;
             if (!undecodable) {
                 break;
@@ -230,6 +231,11 @@ class Latest final : public Input<M>
                 hypha_cycle_image_reject_sample(image, this->index_, sequence, &view);
             if (rejected != HYPHA_STATUS_OK) {
                 return rejected;
+            }
+            const bool heldAgain =
+                view.capture.has_held != 0 && view.capture.held_sequence == sequence;
+            if (heldAgain) {
+                return HYPHA_STATUS_INVALID_STATE;
             }
             held = this->captureHeld(image, view.capture);
         }

@@ -66,12 +66,12 @@ fn a_growable_publisher_sends_beyond_the_default_capacity() {
     assert_eq!(sample.payload().len(), size);
 }
 
-/// A publisher that grows retires its old port with frames still queued on it, before
-/// the subscriber has mapped that port: a subscriber maps a port at its first receive.
-/// The retired port stays in the table until it drains, so the subscriber still finds it
-/// and reads every frame.
+/// A publisher that grows its slot class with frames still queued in the old class's
+/// chunks, before the subscriber has mapped them: a subscriber maps a chunk at the first
+/// entry that names it. The old chunks stay until they drain, so it reads every frame, in
+/// order.
 #[test]
-fn frames_queued_on_a_retired_port_are_still_delivered() {
+fn frames_queued_in_an_older_slot_class_are_still_delivered() {
     let transport = Transport::with_name(&unique_name("cap_retired")).expect("transport");
     let topic = format!("/{}", unique_name("cap_retired_topic"));
     let spec = TopicSpec::new(&topic)
@@ -86,12 +86,11 @@ fn frames_queued_on_a_retired_port_are_still_delivered() {
         loan.as_mut_bytes().fill(fill);
         loan.send_frame(sealed_send::metadata(), 0).expect("send");
     }
-    let mut received: Vec<(usize, u8)> =
+    let received: Vec<(usize, u8)> =
         std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
             .map(|sample| (sample.payload().len(), sample.payload().first().copied().unwrap_or(0)))
             .collect();
-    received.sort_unstable_by_key(|&(_, fill)| fill);
-    assert_eq!(received, [(32, 1), (32, 2), (4096, 3)], "every frame, the retired port's too");
+    assert_eq!(received, [(32, 1), (32, 2), (4096, 3)], "every frame, in order");
 }
 
 #[test]
@@ -161,10 +160,10 @@ fn a_preexisting_publisher_that_grows_is_not_reported_as_came_after() {
     assert!(subscriber.publisher_came_after(&third), "publisher added after subscribe");
 }
 
-/// A growable publisher grows several times while a subscriber holds a borrowed sample of
-/// its first port and reads nothing (#762). It keeps one retired port: each growth removes
-/// the one before, and the frames those ports queued for the subscriber, which never
-/// mapped them, are lost; the borrowed sample stays valid (SHM-D1, §6.5).
+/// A growable publisher grows its slot class several times while a subscriber holds a
+/// borrowed sample of its first class and reads nothing (#762). Each growth adds a chunk
+/// and moves nothing: every frame arrives, in order, and the borrowed sample stays valid
+/// (SHM-D1, §6.5).
 #[test]
 fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
     let transport = Transport::with_name(&unique_name("cap_multi_grow")).expect("transport");
@@ -176,7 +175,7 @@ fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
     let publisher = transport.publish(&spec).expect("publish");
     let subscriber = transport.subscribe(&spec).expect("subscribe");
 
-    // Hold a borrowed sample from port 1 (its ring is empty, mask bit still held).
+    // Hold a borrowed sample of the first class (its ring is empty, its hold bit set).
     let mut l1 = publisher.loan(32).expect("loan 1");
     l1.as_mut_bytes().fill(11);
     l1.send_frame(sealed_send::metadata(), 0).expect("send 1");
@@ -196,6 +195,6 @@ fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
     let got: Vec<(usize, u8)> = std::iter::from_fn(|| subscriber.try_receive().expect("recv"))
         .map(|s| (s.payload().len(), s.payload()[0]))
         .collect();
-    assert_eq!(got, [(4096, 44), (16384, 55)], "the ports of 22 and 33 were removed unread");
+    assert_eq!(got, [(256, 22), (1024, 33), (4096, 44), (16384, 55)], "every frame arrives");
     drop(held_sample);
 }

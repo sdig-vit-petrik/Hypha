@@ -62,7 +62,6 @@ pub(crate) struct PublisherEntry {
     pub(crate) state: PortState,
     pub(crate) node: u64,
     pub(crate) port: u64,
-    pub(crate) publisher: u64,
 }
 
 /// One subscriber entry, as read.
@@ -197,6 +196,7 @@ impl Control {
     }
 
     /// The subscriber slots of the stream: [`qos::MAX_SUBSCRIBERS`].
+    #[cfg(test)]
     pub(crate) const fn subscriber_slots(&self) -> usize {
         self.shape.subscribers
     }
@@ -205,12 +205,6 @@ impl Control {
     #[expect(clippy::unused_self, reason = "read like the stream's other limits")]
     pub(crate) const fn max_depth(&self) -> usize {
         qos::MAX_QUEUE
-    }
-
-    /// One past the highest subscriber slot in use; 0 when the stream has no subscriber.
-    /// A publisher's port holds the rings of the slots below it.
-    pub(crate) fn subscriber_extent(&self) -> usize {
-        self.subscribers().last().map_or(0, |entry| entry.index.saturating_add(1))
     }
 
     fn header_word(&self, index: usize) -> Option<&AtomicU64> {
@@ -261,9 +255,8 @@ impl Control {
     /// The publisher entries that are not free.
     pub(crate) fn publishers(&self) -> impl Iterator<Item = PublisherEntry> + '_ {
         (0..self.shape.max_publishers).filter_map(|index| {
-            let (state, node, port, publisher) =
-                publisher_entry::read(self.publisher_words(index)?)?;
-            Some(PublisherEntry { index, state, node, port, publisher })
+            let (state, node, port) = publisher_entry::read(self.publisher_words(index)?)?;
+            Some(PublisherEntry { index, state, node, port })
         })
     }
 
@@ -305,36 +298,28 @@ impl Control {
             log::info!(target: "hypha/transport",
                 "hypha_shm: stream '{}': the ports of node {node} are reclaimed: it is dead", self.name);
             for port in self.remove_node(registry, node) {
-                let segment = crate::segment::segment_path(&self.directory, port);
-                crate::registry::step();
-                match std::fs::remove_file(&segment) {
-                    Ok(()) => {}
-                    Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(cause) => log::warn!(target: "hypha/transport",
-                        "hypha_shm: cannot remove {}: {cause}; it stays until `hypha clean`", segment.display()),
+                if let Err(cause) = crate::chunk::remove_port_files(&self.directory, port) {
+                    log::warn!(target: "hypha/transport",
+                        "hypha_shm: {cause}; it stays until `hypha clean`");
                 }
             }
         }
     }
 
-    /// Add a publisher port under the locked registry; its entry's index. A port
-    /// `replacing` an older port of its publisher (growth) is not counted against the
-    /// stream's active publishers and carries the same logical `publisher` id (#761, #762).
+    /// Add a publisher port under the locked registry; its entry's index. A publisher has
+    /// one port for life.
     ///
     /// # Errors
-    /// [`PortError::ResourceLimit`] when the stream holds [`qos::MAX_PUBLISHERS`] publishers
-    /// or all retired-port headroom slots are full.
+    /// [`PortError::ResourceLimit`] when the stream holds [`qos::MAX_PUBLISHERS`] publishers.
     pub(crate) fn add_publisher(
         &self,
         registry: &Registry,
         node: u64,
         port: u64,
-        publisher: u64,
-        replacing: bool,
     ) -> Result<usize, PortError> {
         crate::registry::step();
         self.reclaim_dead(registry);
-        self.place_publisher(registry, node, port, publisher, replacing)
+        self.place_publisher(registry, node, port)
     }
 
     /// [`Self::add_publisher`] without the reclaim of dead nodes' entries.
@@ -343,13 +328,7 @@ impl Control {
         _registry: &Registry,
         node: u64,
         port: u64,
-        publisher: u64,
-        replacing: bool,
     ) -> Result<usize, PortError> {
-        let active = self.publishers().filter(|entry| entry.state == PortState::Active).count();
-        if !replacing && active >= qos::MAX_PUBLISHERS {
-            return Err(PortError::ResourceLimit);
-        }
         let index = (0..self.shape.max_publishers)
             .find(|index| {
                 self.publisher_words(*index)
@@ -360,9 +339,61 @@ impl Control {
             })
             .ok_or(PortError::ResourceLimit)?;
         let words = self.publisher_words(index).ok_or(PortError::ResourceLimit)?;
-        publisher_entry::take(words, node, port, publisher);
+        publisher_entry::take(words, node, port);
         self.bump(control::PUBLISHER_EPOCH);
         Ok(index)
+    }
+
+    /// The `ADMITTED` word of publisher entry `index`: bit `j` set while subscriber slot `j`
+    /// is admitted (`SHM-K3`).
+    pub(crate) fn admitted(&self, index: usize) -> u64 {
+        self.publisher_word(index, publisher_entry::ADMITTED)
+            .map_or(0, |word| word.load(Ordering::Acquire))
+    }
+
+    /// Publisher: store `bits` in the `ADMITTED` word of its entry `index`, without the
+    /// registry lock: it changes no entry that exists (SHM-C2).
+    pub(crate) fn set_admitted(&self, index: usize, bits: u64) {
+        if let Some(word) = self.publisher_word(index, publisher_entry::ADMITTED) {
+            word.store(bits, Ordering::Release);
+        }
+    }
+
+    /// The `STATUS` word of publisher entry `index`: why its last growth failed.
+    pub(crate) fn status(&self, index: usize) -> Option<crate::layout::GrowthStatus> {
+        self.publisher_word(index, publisher_entry::STATUS)
+            .and_then(|word| crate::layout::GrowthStatus::of(word.load(Ordering::Acquire)))
+    }
+
+    /// Publisher: store `status` in its entry `index`, without the registry lock.
+    pub(crate) fn set_status(&self, index: usize, status: Option<crate::layout::GrowthStatus>) {
+        if let Some(word) = self.publisher_word(index, publisher_entry::STATUS) {
+            word.store(status.map_or(0, crate::layout::GrowthStatus::word), Ordering::Release);
+        }
+    }
+
+    fn publisher_word(&self, index: usize, field: usize) -> Option<&AtomicU64> {
+        self.publisher_words(index)?.get(field)
+    }
+
+    /// The chunk hint of subscriber entry `index` (`SHM-K4`).
+    pub(crate) fn chunks_hint(&self, index: usize) -> u64 {
+        self.subscriber_words(index)
+            .and_then(|words| words.get(subscriber_entry::CHUNKS))
+            .map_or(0, |word| word.load(Ordering::Acquire))
+    }
+
+    /// Publisher: bump the chunk hint of every active subscriber entry (`SHM-K4`), without
+    /// the registry lock.
+    pub(crate) fn bump_chunks(&self) {
+        for entry in self.subscribers() {
+            if let Some(word) = self
+                .subscriber_words(entry.index)
+                .and_then(|words| words.get(subscriber_entry::CHUNKS))
+            {
+                word.fetch_add(1, Ordering::AcqRel);
+            }
+        }
     }
 
     /// Set publisher entry `index`'s state under the locked registry (`Free` removes it).
@@ -458,21 +489,15 @@ impl Control {
     }
 }
 
-/// Minimum extra publisher table entries kept for draining retired ports (#762).
-const MIN_RETIRED_HEADROOM: usize = 16;
+/// The tables of every control segment: one entry per publisher a stream admits, one per
+/// subscriber.
+const STREAM_SHAPE: ControlShape =
+    ControlShape { max_publishers: qos::MAX_PUBLISHERS, subscribers: qos::MAX_SUBSCRIBERS };
 
-/// The tables of every control segment. Extra publisher entries hold the retired ports of
-/// growing publishers while slow subscribers drain their rings (#762).
-const STREAM_SHAPE: ControlShape = ControlShape {
-    max_publishers: qos::MAX_PUBLISHERS.saturating_add(
-        if qos::MAX_PUBLISHERS > MIN_RETIRED_HEADROOM {
-            qos::MAX_PUBLISHERS
-        } else {
-            MIN_RETIRED_HEADROOM
-        },
-    ),
-    subscribers: qos::MAX_SUBSCRIBERS,
-};
+/// The bytes of every control segment.
+pub(crate) const fn control_bytes() -> usize {
+    STREAM_SHAPE.words().saturating_mul(WORD)
+}
 
 /// Write the control segment of `stream` in `directory`, whole, then rename it into place.
 fn write_segment(

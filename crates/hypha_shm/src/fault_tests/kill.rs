@@ -178,6 +178,20 @@ impl Peer {
         }
     }
 
+    /// Read the child's output until it says `word`, then the rest of that line.
+    pub(super) fn said(&mut self, word: &str) -> String {
+        let said = format!("{SAYS}{word}");
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = self.output.read_line(&mut line).expect("the child's output");
+            assert!(read > 0, "the child ended before it said '{word}'");
+            if let Some(at) = line.find(&said) {
+                return line[at.saturating_add(said.len())..].trim().to_owned();
+            }
+        }
+    }
+
     /// Wait for the child to end by itself: how it ended.
     pub(super) fn ended(mut self) -> std::process::ExitStatus {
         self.process.wait().expect("a reaped child")
@@ -233,7 +247,18 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let mut expected = before;
         let id = reclaimer.node_id().and_then(|id| u64::try_from(id).ok());
         expected.insert(crate::registry::node_path(directory, id.expect("a node id")));
-        assert_eq!(paths_under(directory), expected, "{step}: nothing of the dead node is left");
+        // The publisher keeps the dead subscriber's chunk and region 10 s, for a reconnect.
+        let port = publisher.port_id();
+        let mut left = paths_under(directory);
+        left.retain(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            crate::chunk::port_of_name(name) != Some(port)
+        });
+        expected.retain(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            crate::chunk::port_of_name(name) != Some(port)
+        });
+        assert_eq!(left, expected, "{step}: nothing of the dead node is left");
 
         let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
         subscriber.with_entry(|_, index| assert_eq!(index, 0, "the reclaimed table slot"));

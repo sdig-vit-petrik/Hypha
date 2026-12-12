@@ -1,10 +1,11 @@
 //! Whether a bounded publisher's full pool fits into `/dev/shm`.
 //!
-//! A pool is sparse: each payload slot is reserved the first time it is used, so a pool
-//! that could not fit whole still works while it uses fewer slots, and a loan that finds no
-//! room fails then (`PortError::ResourceLimit`), without SIGBUS. The check warns at creation
-//! of a bounded publisher and at each growth of a port when the full pool cannot fit what is
-//! free, or takes more than half of the whole `/dev/shm`, which the topics of a domain share.
+//! A port reserves each chunk whole when it makes it: the base chunk at the publisher's
+//! creation, a subscriber's queue at its admission. A chunk that finds no room is refused
+//! (`PortError::ResourceLimit`, or a subscriber that waits), never a SIGBUS. The check warns
+//! at the creation of a bounded publisher when its port for its subscribers cannot fit what
+//! is free, or takes more than half of the whole `/dev/shm`, which the topics of a domain
+//! share.
 
 use std::path::Path;
 
@@ -57,9 +58,9 @@ pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
              or enlarge {SHM_DIR} (container: shm_size or the tmpfs volume)."),
         Fit::Shortfall => log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{topic}': a full publisher pool needs {need} bytes of shared memory \
-             ({samples} samples of {payload} bytes); {SHM_DIR} has {free} bytes free. Slots are reserved as they \
-             are used: a loan fails when none is left. Enlarge {SHM_DIR} (container: shm_size or the tmpfs \
-             volume) or lower the topic's payload limit."),
+             ({samples} samples of {payload} bytes); {SHM_DIR} has {free} bytes free. A subscriber whose queue \
+             finds no room waits and the publisher's sends go on. Enlarge {SHM_DIR} (container: shm_size or \
+             the tmpfs volume) or lower the topic's payload limit."),
     }
 }
 

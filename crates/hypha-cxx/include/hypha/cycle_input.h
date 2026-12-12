@@ -27,10 +27,6 @@ namespace hypha {
 
 namespace detail {
 
-/// @brief The queue a subscriber holds when it asks for depth zero: the default that
-///        hypha_ffi.h documents for HyphaSubscriberOptions::depth, which names no constant.
-inline constexpr uint32_t kDefaultSubscriberDepth = 32;
-
 /// @brief The alive value of a message: an integral member, read through a pointer to member.
 template <typename M, typename Counter>
 struct MemberCounter
@@ -163,13 +159,6 @@ class Input : public Port
             return 0;
         }
         return settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
-    }
-
-    /// @brief The queue the subscriber of this port holds: its depth, or the library's
-    ///        default for zero.
-    uint32_t heldQueueDepth() const
-    {
-        return this->depth_ == 0 ? detail::kDefaultSubscriberDepth : this->depth_;
     }
 
     static detail::TopicSource

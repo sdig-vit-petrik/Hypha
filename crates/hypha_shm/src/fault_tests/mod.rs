@@ -9,11 +9,12 @@
 //! A frame of these tests carries its sequence as its eight-byte payload and its publisher
 //! in `publisher_id`, so a receiver can check what it got against what was sent.
 
+mod chunks;
+mod chunks_process;
 mod churn;
 mod corruption;
 pub(crate) mod crash;
 mod exhaust;
-mod growth;
 mod kill;
 mod limits;
 mod storm;
@@ -22,6 +23,20 @@ use hypha_core::port::{PortError, TopicSpec};
 use hypha_wire::frame::{FrameMetadata, verify};
 
 use crate::{Publisher, Sample, Subscriber};
+
+/// A session whose steady time is the value of `clock`, in nanoseconds: a test drives the
+/// retries and the shrink of its publishers with it (#64).
+pub(crate) fn clocked(
+    name: &str,
+    clock: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+) -> crate::Transport {
+    let read = std::sync::Arc::clone(clock);
+    let steady = crate::transport::Steady::new(move || {
+        let nanos = read.load(std::sync::atomic::Ordering::Acquire);
+        hypha_time::Time::from_nanos(i64::try_from(nanos).unwrap_or(i64::MAX))
+    });
+    crate::Transport::with_clock(name, steady, crate::waitset::Pace::Host).expect("a transport")
+}
 
 /// The steady clock now, in nanoseconds, for the send stamps of a test.
 fn steady_nanos() -> Result<u64, PortError> {

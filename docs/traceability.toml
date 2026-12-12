@@ -87,7 +87,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-10"
-failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-96", "FM-114"]
+failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-96", "FM-115", "FM-116", "FM-117"]
 tests = [
   "hypha_core/frame_validation",
   "hypha_wire/sequence_validator",
@@ -102,7 +102,7 @@ gap = "The zero-copy window after the check is accepted (architecture §3.4). Th
 
 [[requirement]]
 id = "FSR-11"
-failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113"]
+failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113", "FM-114"]
 tests = [
   "hypha_cycle/input_supervision",
   "cxx:test_input_supervision",

@@ -56,20 +56,23 @@ bytes = slots x (message + 56, rounded up to a multiple of 8)
 
 The queue is the one held to 64 MiB (section 7). The 2 are the samples a subscriber holds at once (a
 callback, or a kept sample). The 1 is the latch. The loans are 2 by default, at most 64. `slots` is `qos::pool_samples_for` in Rust. The port also holds one
-page-aligned region for each subscriber slot in use. A first port with no subscriber holds what one
-default queue needs: 37 slots.
+subscriber region of 8 KiB on 4 KiB pages for each subscriber slot up to the next power of two. A
+publisher with no subscriber holds its latch and loans alone: 3 slots.
 
-When more subscribers join, the publisher replaces its port at the next loan with one sized to what
-they need: the slots above, and the regions in use rounded up to 4. When they need a quarter of what
-it holds, it replaces the port with a smaller one. It retires the old port until its readers drain
-it, and keeps one retired port at most: a second replacement removes the first retired port, and a
-reader that never mapped it loses what it queued, counted in `loss.sequence`. A replacement maps a new
-segment and allocates. A subscriber that the port cannot hold yet gets frames from the next port,
-from the next loan on. A replacement can fail, for a full `/dev/shm` or a refused mapping: the
-current port then keeps serving the subscribers it holds, the new one waits, the publisher warns
-once a second at most and tries again after 1, 2, 4 … up to 1024 loans. A slot is reserved in
-`/dev/shm` when it is first used, so a pool costs the slots it held at once. Each running publisher
-of a topic has its own pool. The design is in `docs/architecture/shm-transport.md` §6.5.
+A port is chunks, and grows by adding one: mapped memory never moves, and a reader keeps its queue,
+its queued samples and the samples it holds. When a subscriber joins, the publisher's next loan
+makes a chunk of that subscriber's queue plus 2 and its region, reserved whole in `/dev/shm`, then
+admits it: the subscriber's stream from that publisher starts there. A send never makes a file, so
+a subscriber that joins between a loan and its send gets frames from the next loan on. A subscriber
+that leaves keeps its chunk for 10 s, so one that comes back at the same queue makes no file.
+
+When `/dev/shm` is full, or the system refuses a mapping, a join waits; it never stops a send to a
+subscriber the publisher admitted. The subscriber's `InputState.transport.waitingPublishers` counts
+the publishers that have not admitted it, and it logs one warning after 2 s naming the publisher's
+node and the cause. The publisher warns once, then once a minute, and tries again after 1, 2, 4, 8,
+16, then every 32 s. A subscriber that cannot map a chunk fails its receives with `ResourceLimit`
+and tries again each second; what it misses meanwhile counts in `loss.sequence`. Each running
+publisher of a topic has its own port. The design is in `docs/architecture/shm-transport.md` §6.5.
 
 A large message needs a payload bound and short queues:
 
@@ -86,25 +89,28 @@ A large message needs a payload bound and short queues:
 
 3. Check the cost with `hypha topic pool` ([tools/observing.md](../tools/observing.md)).
 
-| Topic | Message | Readers and queue | One full pool |
+| Topic | Message | Readers and queue | Slots of one port |
 |---|---|---|---|
 | 5 MP mono8 camera, 2592 x 1944 | `serializedSize(head, 5'038'848)` = 5,038,896 | 2 of 2: 11 slots of 5,038,952 | 55,428,472 bytes (52.9 MiB) |
 | 5 MP rgb8 camera, 3 bytes a pixel | `serializedSize(head, 15'116'544)` = 15,116,591 | 2 of 2: 11 slots of 15,116,648 | 166,283,128 bytes (158.6 MiB) |
 | 64,000-point lidar, 26 bytes a point | `serializedSize(head, 64'000 * 26)` = 1,664,156 | 2 of 3: 13 slots of 1,664,216 | 21,634,808 bytes (20.6 MiB) |
 
 The same camera read by one `Latest` port, with the default queue of 32, has that queue held to 13
-samples (64 MiB): 18 slots, 86.5 MiB.
+samples (64 MiB): 18 slots, 86.5 MiB. `hypha topic pool` prints what the port maps and reserves
+exactly, with the page rounding of each chunk.
 
-A growable publisher reserves its first port at a slot size of 4096 bytes. A loan that does not fit
-replaces the port with one of the next power of two that fits. Each such port is checked against
-`/dev/shm` as a first port is, and a growth `/dev/shm` refuses fails that loan. Name the bound.
+A growable publisher starts at a slot size of 4096 bytes. A loan that does not fit adds one chunk
+of the next power of two that fits, for the latch, the loans and every admitted queue; the old
+chunks go once drained. A growth `/dev/shm` refuses fails that loan (`ResourceLimit`). Name the bound.
 
-Every publisher whose first pool is a megabyte or more logs it at start: `topic '/image' publisher
-pool: <n> samples of <b> bytes, <t> bytes of shared memory for its subscribers now, reserved as slots
-are used and grown as subscribers join; 2 loans`.
+Every bounded publisher whose port is a megabyte or more logs it at start: `topic '/image'
+publisher port: <n> slots of <b> bytes, <t> bytes of shared memory for <k> subscribers (one of the
+default queue while it has none); each subscriber's queue is reserved when it is admitted; 2
+loans`.
 
-`/dev/shm`: a domain's pools are files in `/dev/shm`. A loan that finds no room fails with
-`ResourceLimit`; no write raises SIGBUS. The sum of the full pools of a domain's topics must fit,
+`/dev/shm`: a domain's ports are files in `/dev/shm`, each chunk reserved whole when it is made. A
+publisher whose base chunk finds no room is refused with `ResourceLimit`; a subscriber whose queue
+finds none waits; no write raises SIGBUS. The sum of the full pools of a domain's topics must fit,
 with room for the rest of the system. In a container, `shm_size` is that sum and more. At start on
 Linux, a bounded publisher whose full pool exceeds the free space warns `needs <n> bytes of shared
 memory`, and one that takes more than half of `/dev/shm` warns with the share.

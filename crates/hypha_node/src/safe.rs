@@ -68,7 +68,7 @@ pub use crate::waitset::{
 // takes: it depends on `hypha_node` alone.
 pub use crate::backend::qos::{
     DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
-    PoolSize, effective_queue,
+    PoolSize, PortBytes, effective_queue,
 };
 pub use hypha_core::port::{
     PUBLISHER_LOANED_SAMPLES, PayloadCapacity, is_cli_node_name, topic_matches_pattern,
@@ -120,9 +120,37 @@ pub fn pool_size(
     Ok(crate::backend::qos::pool_size(depths.iter().copied(), loaned_samples, payload))
 }
 
+/// What one publisher's port maps and reserves on this host, for subscribers whose queues
+/// hold `depths`, messages of at most `payload` bytes and `loaned_samples` loans: the
+/// function the transport sizes its chunks with (`qos::port_bytes` of the backend), on the
+/// host's page size. `hypha topic pool` prints it.
+///
+/// # Errors
+/// As [`pool_size`].
+pub fn port_bytes(
+    depths: &[usize],
+    loaned_samples: usize,
+    payload: usize,
+) -> Result<PortBytes, String> {
+    pool_size(depths, loaned_samples, payload)?;
+    let page = usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096);
+    Ok(crate::backend::qos::port_bytes(depths, loaned_samples, payload, page))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::pool_size;
+    use super::{pool_size, port_bytes};
+
+    /// The port's figures come from the transport's own function, and a count outside the
+    /// shape is refused as for the pool.
+    #[test]
+    fn port_bytes_are_the_transport_s_and_refuse_what_the_pool_refuses() {
+        let page = usize::try_from(hypha_sys::shm::page_size()).expect("a page");
+        let port = port_bytes(&[32], 2, 64).expect("a port");
+        assert_eq!(port, crate::backend::qos::port_bytes(&[32], 2, 64, page));
+        assert_eq!(port.slots, 3 + 34);
+        assert!(port_bytes(&[0], 2, 64).is_err());
+    }
 
     #[test]
     fn a_pool_follows_its_subscribers_and_a_count_outside_the_shape_is_named() {

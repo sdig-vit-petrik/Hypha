@@ -115,9 +115,9 @@ pub struct HyphaInputLoss {
     pub sequence: u64,
 }
 
-/// What the transport of one input counted: seven `uint64_t` of plain data, read one by
-/// one and not at one instant. Every counter but `loan_budget` and `loan_held` only grows,
-/// and wraps.
+/// What the transport of one input counted: eight `uint64_t` of plain data, read one by
+/// one and not at one instant. Every counter but `loan_budget`, `loan_held` and
+/// `waiting_publishers` only grows, and wraps.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaInputTransport {
@@ -137,6 +137,10 @@ pub struct HyphaInputTransport {
     pub loan_held: u64,
     /// Owning receives refused because the budget was full.
     pub loan_refused: u64,
+    /// The live publishers of the subscriber's streams that have not admitted it yet: each
+    /// waits for the chunk or the region its admission needs. A state, not a counter; the
+    /// subscriber's stream from such a publisher starts at its admission.
+    pub waiting_publishers: u64,
 }
 
 /// What a cycle's last step captured from one input. A plain subscriber has none.
@@ -216,6 +220,7 @@ impl From<hypha_node::Transport> for HyphaInputTransport {
             loan_budget: transport.loan_budget,
             loan_held: transport.loan_held,
             loan_refused: transport.loan_refused,
+            waiting_publishers: transport.waiting_publishers,
         }
     }
 }

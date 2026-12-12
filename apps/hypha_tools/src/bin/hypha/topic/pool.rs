@@ -1,10 +1,11 @@
-//! `hypha topic pool`: the shared memory a publisher's pool takes for the subscribers of a
-//! topic and a message size, from the one rule of the transport.
+//! `hypha topic pool`: the shared memory a publisher's port maps and reserves for the
+//! subscribers of a topic and a message size, from the function the transport sizes its
+//! chunks with (`qos::port_bytes`).
 
 use clap::Args;
 use hypha_sdk::{
     DEFAULT_LOANED_SAMPLES, DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES,
-    MAX_SUBSCRIBERS, PoolSize, effective_queue, pool_size,
+    MAX_SUBSCRIBERS, PortBytes, effective_queue, port_bytes,
 };
 use std::process::ExitCode;
 
@@ -31,10 +32,11 @@ pub(crate) struct PoolArgs {
 }
 
 /// The text of the answer: the formula's terms, the queue a large message is held to, then
-/// the pool of one publisher and of the topic when every publisher runs.
-fn report(args: &PoolArgs, pool: &PoolSize) -> String {
-    let total = pool.bytes.saturating_mul(u64::try_from(args.publishers).unwrap_or(u64::MAX));
-    let queue = effective_queue(args.depth, pool.sample_bytes);
+/// what the port of one publisher maps and reserves in steady state, and the topic's
+/// `/dev/shm` when every publisher runs.
+fn report(args: &PoolArgs, port: &PortBytes) -> String {
+    let total = port.shm.saturating_mul(u64::try_from(args.publishers).unwrap_or(u64::MAX));
+    let queue = effective_queue(args.depth, port.slot_bytes);
     let held = if queue < args.depth {
         format!(
             "each queue of {} is held to {queue} samples: a queue holds at most {MAX_QUEUE_BYTES} \
@@ -45,18 +47,29 @@ fn report(args: &PoolArgs, pool: &PoolSize) -> String {
         String::new()
     };
     format!(
-        "topic: publishers {}, subscribers {}, depth {}; loans {}; messages of {} bytes\n{held}\
-         pool of one publisher: {} samples of {} bytes (the message, headers and alignment {}) = {}\n\
-         the topic when all {} publishers run: {}\n",
+        "topic: publishers {}, subscribers {}, depth {}; loans {}; messages of {} bytes; pages of {} bytes\n{held}\
+         port of one publisher: {} slots of {} bytes (the message, headers and alignment {}), {} subscriber regions of {}\n\
+         slot chunks: {}\n\
+         the publisher maps: {}\n\
+         each subscriber maps: {}, and the stream's control segment of {} once\n\
+         /dev/shm of the port: {}\n\
+         /dev/shm of the topic when all {} publishers run: {}, and the control segment\n",
         args.publishers,
         args.subscribers,
         args.depth,
         args.loans,
         args.payload,
-        pool.samples,
-        pool.sample_bytes,
-        pool.sample_bytes.saturating_sub(args.payload),
-        size_text(pool.bytes),
+        port.page,
+        port.slots,
+        port.slot_bytes,
+        port.slot_bytes.saturating_sub(args.payload),
+        port.regions,
+        size_text(port.region_bytes),
+        size_text(port.slot_chunks),
+        size_text(port.publisher_maps),
+        size_text(port.reader_maps),
+        size_text(port.control),
+        size_text(port.shm),
         args.publishers,
         size_text(total)
     )
@@ -71,8 +84,8 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
-/// The pool of `args`, or a message that names the first count outside the topic shape.
-fn pool_of(args: &PoolArgs) -> Result<PoolSize, String> {
+/// The port of `args`, or a message that names the first count outside the topic shape.
+fn pool_of(args: &PoolArgs) -> Result<PortBytes, String> {
     if !(1..=MAX_PUBLISHERS).contains(&args.publishers) {
         return Err(format!(
             "{} publishers are outside 1 to the {MAX_PUBLISHERS} a topic admits",
@@ -88,7 +101,7 @@ fn pool_of(args: &PoolArgs) -> Result<PoolSize, String> {
     if !(1..=MAX_QUEUE).contains(&args.depth) {
         return Err(format!("a depth of {} is outside 1 to {MAX_QUEUE}", args.depth));
     }
-    pool_size(&vec![args.depth; args.subscribers], args.loans, args.payload)
+    port_bytes(&vec![args.depth; args.subscribers], args.loans, args.payload)
 }
 
 pub(crate) fn run(args: &PoolArgs) -> ExitCode {
@@ -112,13 +125,22 @@ mod tests {
         PoolArgs { payload, publishers, subscribers, depth, loans: 2 }
     }
 
+    /// The rows are the transport's own figures: what a port of a camera maps and reserves.
     #[test]
-    fn the_report_names_the_pool_of_a_camera() {
+    fn the_report_prints_what_the_transport_maps_and_reserves() {
         let camera = args(1, 2, 2, 5_000_048);
-        let pool = pool_of(&camera).expect("a camera's pool");
-        let text = report(&camera, &pool);
-        assert!(text.contains("11 samples of 5000104 bytes"), "{text}");
-        assert!(text.contains("55001144 bytes (52.45 MB)"), "{text}");
+        let port = pool_of(&camera).expect("a camera's port");
+        assert_eq!(port, hypha_sdk::port_bytes(&[2, 2], 2, 5_000_048).expect("the transport's"));
+        let text = report(&camera, &port);
+        assert!(text.contains("11 slots of 5000104 bytes"), "{text}");
+        for (row, bytes) in [
+            ("slot chunks", port.slot_chunks),
+            ("the publisher maps", port.publisher_maps),
+            ("each subscriber maps", port.reader_maps),
+            ("/dev/shm of the port", port.shm),
+        ] {
+            assert!(text.contains(&format!("{row}: {bytes} bytes")), "{row}: {text}");
+        }
         assert!(!text.contains("is held to"), "{text}");
     }
 
@@ -126,10 +148,10 @@ mod tests {
     #[test]
     fn the_report_names_a_queue_held_to_64_mib() {
         let deep = args(1, 1, 256, 1 << 20);
-        let pool = pool_of(&deep).expect("a pool");
-        let text = report(&deep, &pool);
+        let port = pool_of(&deep).expect("a port");
+        let text = report(&deep, &port);
         assert!(text.contains("each queue of 256 is held to 63 samples"), "{text}");
-        assert!(text.contains("pool of one publisher: 68 samples"), "{text}");
+        assert!(text.contains("port of one publisher: 68 slots"), "{text}");
     }
 
     #[test]

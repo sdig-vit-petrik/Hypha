@@ -25,8 +25,7 @@ fn send(publisher: &Publisher, byte: u8) {
     loan.send_frame(sealed_send::metadata(), 0).expect("send");
 }
 
-/// The files of the stream of `spec` in this process's domain, beginning with `p`: the
-/// segments of its publisher ports.
+/// The slot chunks of the stream of `spec` in this process's domain, `p<port>.s<serial>`.
 fn segments_of(spec: &TopicSpec) -> Vec<PathBuf> {
     let stream = Stream::of(spec).expect("a stream");
     let name = stream_service_name(&stream.topic, stream.schema_hash);
@@ -40,7 +39,12 @@ fn segments_of(spec: &TopicSpec) -> Vec<PathBuf> {
             path.file_name()
                 .and_then(|name| name.to_str())
                 .and_then(|name| name.strip_prefix('p'))
-                .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+                .and_then(|name| name.split_once(".s"))
+                .is_some_and(|(id, serial)| {
+                    [id, serial].iter().all(|number| {
+                        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                })
         })
         .collect()
 }
@@ -59,8 +63,8 @@ fn a_reserved_topic_name_is_refused_and_explained() {
     assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
 }
 
-/// A publisher segment that is gone is skipped silently, as that publisher ended; one that
-/// is not a segment of this build is skipped with a line. The subscriber reads on.
+/// A slot chunk that is gone is skipped silently, as that publisher ended; one that is not
+/// a chunk of this build is skipped with a line. The subscriber reads on.
 #[test]
 fn a_subscriber_skips_a_publisher_segment_that_is_gone_or_damaged() {
     install();
@@ -83,8 +87,9 @@ fn a_subscriber_skips_a_publisher_segment_that_is_gone_or_damaged() {
     let file = std::fs::OpenOptions::new().write(true).open(segment).expect("open");
     file.write_all_at(&[0_u8; 8], 0).expect("overwrite the magic");
     let damaged_subscriber = transport.subscribe(&damaged).expect("subscriber");
+    send(&damaged_publisher, 2);
     assert!(damaged_subscriber.try_receive().expect("receive").is_none());
-    let line = format!("topic '{}': publisher port", damaged.name);
+    let line = format!("topic '{}': a ring named a chunk", damaged.name);
     assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
     drop((gone_publisher, damaged_publisher));
 }

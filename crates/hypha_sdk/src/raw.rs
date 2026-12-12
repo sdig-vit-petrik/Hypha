@@ -54,6 +54,9 @@ pub struct TopicInfo {
     pub publisher_nodes: Vec<String>,
     /// The node of each subscriber outside the caller, sorted.
     pub subscriber_nodes: Vec<String>,
+    /// The subscribers outside the caller that a publisher of the stream has not admitted
+    /// yet: each waits for the shared memory its queue needs.
+    pub waiting_subscribers: usize,
 }
 
 /// A session on the bus: the handle every endpoint is made from.

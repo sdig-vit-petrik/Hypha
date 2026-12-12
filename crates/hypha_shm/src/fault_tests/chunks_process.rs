@@ -1,0 +1,321 @@
+//! The chunked port across processes (`docs/design/chunked-ports.md` §10): a subscriber in a
+//! child process keeps every frame while the publisher grows and shrinks around it, keeps a
+//! held sample readable, and drops a released chunk's mapping. The child is this test
+//! binary again, running [`chunk_child`]; it reads commands from its stdin and answers on
+//! its stdout. The full `/dev/shm` of a real tmpfs is the ignored [`t3_tmpfs`] test.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use hypha_testkit::unique_name;
+
+use super::chunks::Seen;
+use super::kill::{Peer, read_line, say};
+use super::{clocked, send, spec, whole_frame};
+use crate::{Sample, Transport};
+
+const SECOND: u64 = 1_000_000_000;
+
+/// The child: a subscriber of the topic its first line names, then one command a line.
+///
+/// - `drain <sequence>`: receive until frame `<sequence>` arrived, each a whole frame later
+///   than the one before; say `drained <received> <loss>`, the subscriber's own count of
+///   missing sequences.
+/// - `hold`: take one sample and keep it; say `held <sequence>`.
+/// - `drop`: let the held samples go.
+/// - `maps <port>`: receive once, then say the serials of the chunks of `<port>` it maps.
+/// - `verify`: say whether each held sample is still a whole frame.
+#[test]
+#[ignore = "the child of the chunk tests: it reads its commands from stdin"]
+fn chunk_child() {
+    let Some(script) = read_line() else { return };
+    let words: Vec<&str> = script.split_whitespace().collect();
+    let &[node, topic, depth] = words.as_slice() else {
+        assert!(words.is_empty(), "the child knows no script '{script}'");
+        return;
+    };
+    let transport = Transport::with_name(node).expect("a transport");
+    let subscriber =
+        transport.subscribe(&spec(topic, depth.parse().expect("a depth"))).expect("a subscriber");
+    say("subscribed");
+    let mut seen = Seen::default();
+    let mut held: Vec<Sample> = Vec::new();
+    while let Some(line) = read_line() {
+        let command: Vec<&str> = line.split_whitespace().collect();
+        match command.as_slice() {
+            ["drain", last] => {
+                let last: u64 = last.parse().expect("a sequence");
+                // A frame that never comes fails the test with the counts, not a hang.
+                let mut empty = 0_u64;
+                while seen.last < last && empty < 50_000_000 {
+                    if let Some(sample) = subscriber.try_receive().expect("a receive") {
+                        let header = sample.header();
+                        hypha_wire::frame::verify(sample.topic_code(), &header, sample.payload())
+                            .expect("a whole frame");
+                        seen.take(header.metadata.sequence);
+                    } else {
+                        empty += 1;
+                        std::thread::yield_now();
+                    }
+                }
+                say(&format!("drained {} {}", seen.received, seen.loss));
+            }
+            ["hold"] => {
+                let sample = subscriber.try_receive().expect("a receive").expect("a sample");
+                let sequence = whole_frame(&sample).1;
+                seen.take(sequence);
+                held.push(sample);
+                say(&format!("held {sequence}"));
+            }
+            ["drop"] => {
+                held.clear();
+                say("dropped");
+            }
+            ["maps", port] => {
+                drop(subscriber.try_receive().expect("a receive"));
+                let serials = subscriber.mapped_chunks(port.parse().expect("a port"));
+                let text: Vec<String> = serials.iter().map(u64::to_string).collect();
+                say(&format!("maps {}", text.join(",")));
+            }
+            ["verify"] => {
+                let whole = held.iter().all(|sample| {
+                    hypha_wire::frame::verify(
+                        sample.topic_code(),
+                        &sample.header(),
+                        sample.payload(),
+                    )
+                    .is_ok()
+                });
+                say(&format!("verified {whole}"));
+            }
+            _ => return,
+        }
+    }
+}
+
+/// The child reader of `topic`, admitted by the publisher before this returns.
+fn child_reader(topic: &str, depth: usize, publisher: &crate::Publisher) -> Peer {
+    let mut child = Peer::start_test(
+        "fault_tests::chunks_process::chunk_child",
+        &format!("{} {topic} {depth}", unique_name("chunk_child")),
+    );
+    child.wait_for("subscribed");
+    publisher.housekeep();
+    assert!(publisher.waiting_slots().is_empty(), "the child is admitted");
+    child
+}
+
+/// T1: a child subscriber keeps up while 63 subscribers of this process join and leave in
+/// bursts, each burst a growth of the publisher's port: it receives every frame, in order,
+/// and its own count of missing sequences stays 0. A port that moved its readers, pushed
+/// before a chunk was placed, or dropped a reader's mapping would show here.
+#[test]
+fn t1_a_child_reader_misses_nothing_while_63_readers_join_and_leave_in_bursts() {
+    let name = unique_name("chunks_t1");
+    let transport = Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
+    let mut child = child_reader(&topic, 256, &publisher);
+    let mut joined: Vec<crate::Subscriber> = Vec::new();
+    let mut sequence = 0_u64;
+    for round in 0..16 {
+        let burst = if round % 4 == 3 { 0 } else { 21 };
+        if burst == 0 {
+            joined.clear();
+        }
+        while joined.len() < 63 && joined.len() < (round % 4 + 1) * burst {
+            joined.push(transport.subscribe(&spec(&topic, 8)).expect("a subscriber"));
+        }
+        for _ in 0..200 {
+            sequence += 1;
+            send(&publisher, 1, sequence).expect("a send");
+        }
+        for subscriber in &joined {
+            drop(super::drain(subscriber));
+        }
+        child.tell(&format!("drain {sequence}"));
+        let answer = child.said("drained");
+        assert_eq!(answer, format!("{sequence} 0"), "round {round}: received and missed");
+    }
+    assert!(publisher.chunks().len() > 60, "the port grew by chunks");
+    child.kill();
+}
+
+/// T2: a chunk is released only once no subscriber holds a slot of it and it was unowned
+/// for 10 s of steady time; then its file goes, and the child drops its mapping at its next
+/// receive. A sample the child holds stays a whole frame after the publisher is gone.
+#[test]
+fn t2_a_chunk_goes_after_its_last_hold_and_10_s_and_the_child_drops_its_mapping() {
+    let clock = Arc::new(AtomicU64::new(SECOND));
+    let name = unique_name("chunks_t2");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let leaver = transport.subscribe(&spec(&topic, 4)).expect("a subscriber in slot 0");
+    let mut child = child_reader(&topic, 4, &publisher);
+    let port = publisher.port_id();
+    // The base chunk's three slots hold 1 to 3; 4 takes the lowest free slot of the next
+    // chunk by index, the leaver's.
+    for sequence in 1..=4 {
+        send(&publisher, 1, sequence).expect("a send");
+    }
+    let leaver_chunk = publisher.chunks()[1];
+    assert_eq!(leaver_chunk.owners, 0b1, "the second chunk is the leaver's");
+    for _ in 1..=3 {
+        child.tell("hold");
+        child.said("held");
+        child.tell("drop");
+        child.said("dropped");
+    }
+    child.tell("hold");
+    assert_eq!(child.said("held"), "4", "the child holds frame 4, in the leaver's chunk");
+    drop(super::drain(&leaver));
+    drop(leaver);
+    let directory = publisher.shared().control.directory().to_path_buf();
+    let file = crate::chunk::slot_chunk_path(&directory, port, leaver_chunk.serial);
+
+    publisher.housekeep();
+    clock.fetch_add(10 * SECOND, Ordering::AcqRel);
+    publisher.housekeep();
+    assert!(file.exists(), "a slot the child holds keeps the chunk");
+    child.tell("drop");
+    child.said("dropped");
+    clock.fetch_add(1, Ordering::AcqRel);
+    publisher.housekeep();
+    assert!(!file.exists(), "released once free and unowned 10 s");
+    child.tell(&format!("maps {port}"));
+    let maps = child.said("maps");
+    assert!(!maps.split(',').any(|serial| serial == leaver_chunk.serial.to_string()), "{maps}");
+
+    send(&publisher, 1, 5).expect("a send");
+    child.tell("hold");
+    assert_eq!(child.said("held"), "5");
+    drop(publisher);
+    child.tell("verify");
+    assert_eq!(child.said("verified"), "true", "a held sample outlives its publisher");
+    child.kill();
+}
+
+/// T5: four threads send on one publisher while two threads join and leave; a child reads.
+/// Each round's frames reach the child strictly increasing and with no gap: delivery and
+/// sequencing share the port's lock, and a join never resets an admitted ring.
+#[test]
+fn t5_four_sender_threads_with_joins_and_leaves_keep_a_child_reader_gap_free() {
+    let name = unique_name("chunks_t5");
+    let transport = Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let publisher =
+        transport.publish(&spec(&topic, 8).with_loaned_samples(4)).expect("a publisher");
+    let mut child = child_reader(&topic, 256, &publisher);
+    let sequence = AtomicU64::new(0);
+    for round in 1..=10_u64 {
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..60 {
+                        let loan = publisher.loan(8).expect("a loan");
+                        let metadata = hypha_wire::frame::FrameMetadata {
+                            schema_hash: super::SCHEMA_HASH,
+                            publisher_id: 1,
+                            sequence: 0,
+                            transport_sent_nanos: super::steady_nanos().expect("a stamp"),
+                            framework_sent_nanos: 0,
+                        };
+                        loan.send_frame_sequenced(metadata, 0, || {
+                            sequence.fetch_add(1, Ordering::AcqRel).saturating_add(1)
+                        })
+                        .expect("a send");
+                    }
+                });
+            }
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    for _ in 0..6 {
+                        let joined = transport.subscribe(&spec(&topic, 2)).expect("a join");
+                        transport.replay_latched();
+                        drop(joined);
+                    }
+                });
+            }
+        });
+        let last = round * 240;
+        child.tell(&format!("drain {last}"));
+        assert_eq!(child.said("drained"), format!("{last} 0"), "round {round}");
+    }
+    child.kill();
+}
+
+/// T3 on a real full `/dev/shm`: a tmpfs of 4 MiB in a mount namespace of a child, with a
+/// file that fills it. Every send to the admitted subscriber succeeds and it misses no
+/// sequence; the new subscriber waits with one waiting publisher and one warning; once the
+/// file goes and the next try is due, it is admitted. Needs `unshare` and the right to make
+/// a user and mount namespace (`kernel.unprivileged_userns_clone`, or root).
+#[test]
+#[ignore = "needs a tmpfs mount (qualification)"]
+fn t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send() {
+    let binary = std::env::current_exe().expect("the test binary");
+    let status = std::process::Command::new("unshare")
+        .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+        .arg(
+            "mount -t tmpfs -o size=4m tmpfs /dev/shm && exec \"$0\" \
+             fault_tests::chunks_process::t3_tmpfs_child --exact --ignored --nocapture",
+        )
+        .arg(binary)
+        .env("HYPHA_DOMAIN", "t_chunks_tmpfs")
+        .status()
+        .expect("unshare runs: install util-linux, and allow unprivileged user namespaces (sysctl kernel.unprivileged_userns_clone=1)");
+    assert!(status.success(), "the child on a 4 MiB tmpfs: {status}");
+}
+
+/// The child of [`t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send`], inside its mount
+/// namespace. Run alone it finds no small tmpfs and does nothing.
+#[test]
+#[ignore = "the child of the tmpfs test: it runs on a tmpfs of 4 MiB"]
+fn t3_tmpfs_child() {
+    crate::test_log::install();
+    let space = hypha_sys::filesystem_space(std::path::Path::new("/dev/shm")).expect("statvfs");
+    if space.total > 8 << 20 {
+        return;
+    }
+    let clock = Arc::new(AtomicU64::new(SECOND));
+    let transport = clocked("tmpfs_node", &clock);
+    let topic = "/tmpfs";
+    let admitted = transport.subscribe(&spec(topic, 8)).expect("a subscriber");
+    let publisher = transport.publish(&spec(topic, 8)).expect("a publisher");
+    send(&publisher, 1, 1).expect("the send that admits it");
+    let mut seen = Seen::default();
+    seen.drain(&admitted);
+    let filler = std::path::Path::new("/dev/shm/filler");
+    let mut created = 0_u64;
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(filler).expect("a filler");
+        let block = vec![0xA5_u8; 64 << 10];
+        while file.write_all(&block).is_ok() {
+            created += 1;
+        }
+    }
+    assert!(created > 0, "the filler took the rest");
+    let late = transport.subscribe(&spec(topic, 8)).expect("a subscriber on a full /dev/shm");
+    let made = crate::chunk::CREATED.load(Ordering::Relaxed);
+    for sequence in 2..=2001 {
+        send(&publisher, 1, sequence).expect("every send succeeds");
+        seen.drain(&admitted);
+        if sequence % 10 == 0 {
+            clock.fetch_add(SECOND, Ordering::AcqRel);
+        }
+    }
+    assert_eq!((seen.received, seen.loss), (2001, 0), "the admitted subscriber missed nothing");
+    assert_eq!(late.waiting_publishers(), 1, "the new subscriber waits");
+    // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s, each a
+    // file whose reservation /dev/shm refused.
+    let tries = crate::chunk::CREATED.load(Ordering::Relaxed) - made;
+    assert_eq!(tries, 11, "the tries go by steady time, not by the loans");
+    let warning = "topic '/tmpfs': the publisher cannot grow its port";
+    assert_eq!(crate::test_log::logged_count(log::Level::Warn, warning), 4, "one a minute");
+    std::fs::remove_file(filler).expect("the filler goes");
+    clock.fetch_add(32 * SECOND, Ordering::AcqRel);
+    send(&publisher, 1, 2002).expect("a send whose loan admits it");
+    assert_eq!(late.waiting_publishers(), 0, "admitted at the next due try");
+    assert_eq!(whole_frame(&late.try_receive().expect("a receive").expect("a frame")).1, 2002);
+}
