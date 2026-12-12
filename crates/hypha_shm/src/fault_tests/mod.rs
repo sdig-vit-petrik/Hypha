@@ -10,6 +10,7 @@
 //! in `publisher_id`, so a receiver can check what it got against what was sent.
 
 mod chunks;
+mod chunks_pressure;
 mod chunks_process;
 mod churn;
 mod corruption;

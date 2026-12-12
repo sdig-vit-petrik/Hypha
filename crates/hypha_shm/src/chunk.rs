@@ -31,7 +31,7 @@ use crate::layout::{
     rank_len, rank_of, region_stride,
 };
 use crate::masks::{clear_hold, hold_words, pub_flag_words};
-use crate::registry::{create_private, failed};
+use crate::registry::create_private;
 use crate::ring::Ring;
 
 /// The path of slot chunk `serial` of port `port` in the stream directory `stream`.
@@ -126,6 +126,20 @@ pub(crate) fn inject_refusals(count: u32, status: GrowthStatus) {
     INJECTED.set((count, status));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Chunks of more bytes than this are refused on this thread, as a `/dev/shm` with that
+    /// much room left would ([`refuse_above`]).
+    static ABOVE: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// Refuse every chunk of this thread larger than `bytes` with a full `/dev/shm`; `usize::MAX`
+/// ends it.
+#[cfg(test)]
+pub(crate) fn refuse_above(bytes: usize) {
+    ABOVE.set(bytes);
+}
+
 /// The injected refusals of this thread still to come.
 #[cfg(test)]
 pub(crate) fn injected_left() -> u32 {
@@ -176,6 +190,10 @@ fn make<T>(
     #[cfg(test)]
     if let Some(refused) = refuse_injected() {
         return Err(refused);
+    }
+    #[cfg(test)]
+    if len > ABOVE.get() {
+        return Err(Refused::with(GrowthStatus::NoSpace, format!("no room for {len} bytes")));
     }
     let name = format!("p{}-{}.new", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
     let path = stream.join(name);
@@ -420,8 +438,16 @@ fn mapping_failed(what: &str, cause: &std::io::Error) -> PortError {
         log::debug!(target: "hypha/transport", "hypha_shm: {what}: {cause}");
         PortError::ResourceLimit
     } else {
-        failed(what, cause)
+        quiet(what, cause)
     }
+}
+
+/// The error of a file a subscriber cannot open or read now (no descriptor left, a transient
+/// failure): a backend error, logged at debug only. The subscriber names it once and tries
+/// again each second, so a failure that lasts writes no line per receive.
+fn quiet(what: &str, cause: &std::io::Error) -> PortError {
+    log::debug!(target: "hypha/transport", "hypha_shm: {what}: {cause}");
+    PortError::Backend(crate::registry::BACKEND_REGISTRY)
 }
 
 /// A slot chunk as a subscriber maps it: read-only, whole.
@@ -449,7 +475,7 @@ impl ChunkView {
         let file = match File::open(&path) {
             Ok(file) => file,
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(cause) => return Err(failed("cannot open a slot chunk", cause)),
+            Err(cause) => return Err(quiet("cannot open a slot chunk", &cause)),
         };
         let mut header = [0_u8; chunk::HEADER_BYTES];
         match file.read_exact_at(&mut header, 0) {
@@ -457,7 +483,7 @@ impl ChunkView {
             Err(cause) if cause.kind() == std::io::ErrorKind::UnexpectedEof => {
                 return Err(corrupted(&path, "is too short"));
             }
-            Err(cause) => return Err(failed("cannot read a slot chunk", cause)),
+            Err(cause) => return Err(quiet("cannot read a slot chunk", &cause)),
         }
         let word = |index: usize| {
             let at = index.saturating_mul(WORD);
@@ -489,7 +515,7 @@ impl ChunkView {
         }
         let len = shape.bytes();
         let file_len =
-            file.metadata().map_err(|cause| failed("cannot read a slot chunk", cause))?.len();
+            file.metadata().map_err(|cause| quiet("cannot read a slot chunk", &cause))?.len();
         if file_len < u64::try_from(len).unwrap_or(u64::MAX) {
             return Err(corrupted(&path, "is shorter than its slots"));
         }
@@ -554,14 +580,14 @@ impl RegionView {
         let file = match crate::registry::open_private(&path, false) {
             Ok(file) => file,
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(cause) => return Err(failed("cannot open a region chunk", cause)),
+            Err(cause) => return Err(quiet("cannot open a region chunk", &cause)),
         };
         let stride = region_stride(page());
         let Some(at) = slot.checked_sub(rank_base(rank)).and_then(|at| at.checked_mul(stride))
         else {
             return Ok(None);
         };
-        let len = file.metadata().map_err(|cause| failed("cannot read a region chunk", cause))?;
+        let len = file.metadata().map_err(|cause| quiet("cannot read a region chunk", &cause))?;
         if len.len() < u64::try_from(at.saturating_add(stride)).unwrap_or(u64::MAX) {
             return Err(corrupted(&path, "is shorter than its regions"));
         }

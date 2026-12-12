@@ -106,7 +106,7 @@ impl BusNode {
         self.subscribe_raw_with_options(topic_pattern, SubscriberOptions::default().keeping(depth))
     }
 
-    /// Subscribes with explicit queue and notification `QoS`, as
+    /// Subscribes with explicit options (the queue depth), as
     /// [`BusNode::subscribe_raw`] does.
     ///
     /// # Errors
@@ -173,7 +173,7 @@ impl BusNode {
         self.publish_raw_configured(topic, data_type, md5, definition, PublisherOptions::default())
     }
 
-    /// Publishes with explicit latch and notification `QoS`.
+    /// Publishes with explicit options (latch, payload limit, loans).
     ///
     /// # Errors
     /// Returns a message when the library refuses the publication.

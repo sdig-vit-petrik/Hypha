@@ -1,4 +1,4 @@
-//! The chunked port across processes (`docs/design/chunked-ports.md` §10): a subscriber in a
+//! The chunked port across processes (`docs/architecture/shm-transport.md` §6.6): a subscriber in a
 //! child process keeps every frame while the publisher grows and shrinks around it, keeps a
 //! held sample readable, and drops a released chunk's mapping. The child is this test
 //! binary again, running [`chunk_child`]; it reads commands from its stdin and answers on
@@ -309,9 +309,10 @@ fn t3_tmpfs_child() {
     assert_eq!(late.waiting_publishers(), 1, "the new subscriber waits");
     // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s, each a
     // file whose reservation /dev/shm refused.
-    let tries = crate::chunk::CREATED.load(Ordering::Relaxed) - made;
+    // Each try makes two files on its own, the region and the queue, both refused.
+    let tries = (crate::chunk::CREATED.load(Ordering::Relaxed) - made) / 2;
     assert_eq!(tries, 11, "the tries go by steady time, not by the loans");
-    let warning = "topic '/tmpfs': the publisher cannot grow its port";
+    let warning = "topic '/tmpfs': the publisher cannot admit a subscriber";
     assert_eq!(crate::test_log::logged_count(log::Level::Warn, warning), 4, "one a minute");
     std::fs::remove_file(filler).expect("the filler goes");
     clock.fetch_add(32 * SECOND, Ordering::AcqRel);

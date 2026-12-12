@@ -152,15 +152,17 @@ struct Plan {
     whole: bool,
     /// Slot chunks to make, and who owns each.
     chunks: Vec<(ChunkShape, Owner)>,
+    /// Free unowned chunks taken off a full table, to unlink outside the port lock.
+    released: Vec<Chunk>,
 }
 
 /// The owner a slot chunk is made for.
 #[derive(Debug, Clone, Copy)]
 enum Owner {
-    /// A waiting subscriber, at the generation it waits with.
+    /// A subscriber, at the generation it waits or is admitted with.
     Reader { slot: usize, generation: u64 },
-    /// A new slot class: the publisher and the admitted subscribers.
-    Class { readers: u64 },
+    /// The publisher's latch and loans in a new slot class.
+    Base,
 }
 
 /// The files a growth made.
@@ -195,7 +197,15 @@ pub(crate) struct Port {
     admitted: u64,
     /// True while a class growth is made: no subscriber is admitted meanwhile.
     growing_class: bool,
+    /// The slots of a base chunk: the latch and the loans.
+    base_slots: usize,
+    /// The steady time a loan next looks for something to release: a chunk that a reader
+    /// pins is not scanned at every loan.
+    shrink_check_at: u64,
+    /// The tries of the admission of waiting subscribers.
     retry: Retry,
+    /// The tries of a slot class growth, apart: a refused admission never fails a large loan.
+    class_retry: Retry,
 }
 
 impl Port {
@@ -232,7 +242,10 @@ impl Port {
             latched: None,
             admitted: 0,
             growing_class: false,
+            base_slots: shape.slots,
+            shrink_check_at: 0,
             retry: Retry::default(),
+            class_retry: Retry::default(),
         }))
     }
 
@@ -293,9 +306,20 @@ impl Port {
             if current.generation() == entry.map(|entry| entry.generation) {
                 continue;
             }
-            if matches!(current, Reader::Admitted { .. }) {
-                let now = *now.get_or_insert_with(|| shared.now().unwrap_or(u64::MAX));
-                self.leave(shared, slot, now);
+            match current {
+                Reader::Admitted { .. } => {
+                    let now = *now.get_or_insert_with(|| shared.now().unwrap_or(u64::MAX));
+                    self.leave(shared, slot, now);
+                }
+                // A waiting subscriber that leaves may free room for another.
+                Reader::Waiting { .. } => self.retry.left(),
+                Reader::Free => {}
+            }
+            // A rank with a subscriber again starts its idle time anew at its next leave.
+            if entry.is_some()
+                && let Some(idle) = self.rank_idle_since.get_mut(rank_of(slot))
+            {
+                *idle = None;
             }
             if let Some(reader) = self.readers.get_mut(slot) {
                 *reader = entry.map_or(Reader::Free, |entry| Reader::Waiting {
@@ -326,6 +350,16 @@ impl Port {
             }
         }
         self.retry.left();
+    }
+
+    /// Take each admitted subscriber's queue at the current slot size, after a class growth.
+    fn requeue(&mut self) {
+        let slot_size = self.slot_size;
+        for reader in &mut self.readers {
+            if let Reader::Admitted { depth, queue, .. } = reader {
+                *queue = effective_queue(*depth, slot_size);
+            }
+        }
     }
 
     /// True when subscriber slot `slot` owns a chunk of the current class.
@@ -526,7 +560,7 @@ impl Port {
     ///
     /// # Errors
     /// [`GrowthStatus::TableFull`] when no chunk can go.
-    fn make_room(&mut self, shared: &Shared, more: usize) -> Result<(), Refused> {
+    fn make_room(&mut self, more: usize, released: &mut Vec<Chunk>) -> Result<(), Refused> {
         while self.chunks.len().saturating_add(more) > MAX_CHUNKS {
             let oldest = self
                 .chunks
@@ -541,8 +575,7 @@ impl Port {
                     format!("the port holds the {MAX_CHUNKS} chunks it may"),
                 ));
             };
-            let chunk = self.chunks.remove(at);
-            release_chunk(shared, &chunk);
+            released.push(self.chunks.remove(at));
         }
         Ok(())
     }
@@ -558,14 +591,13 @@ impl Port {
     /// chunk that finds no index range or serial is left out and named in the refusal.
     fn plan(
         &mut self,
-        shared: &Shared,
         ranks: Vec<usize>,
         wanted: &[(usize, Owner)],
         slot_size: usize,
         max_payload: usize,
     ) -> (Plan, Option<Refused>) {
         let mut plan = Plan { regions: ranks, ..Plan::default() };
-        let mut refused = self.make_room(shared, wanted.len()).err();
+        let mut refused = self.make_room(wanted.len(), &mut plan.released).err();
         let mut taken: Vec<(usize, usize)> = Vec::new();
         if refused.is_none() {
             for &(slots, owner) in wanted {
@@ -611,11 +643,15 @@ impl Port {
         for (file, owner) in made.chunks {
             let (owners, base) = match owner {
                 Owner::Reader { slot, generation } => {
-                    let waits = matches!(self.readers.get(slot),
-                        Some(Reader::Waiting { generation: now_at, .. }) if *now_at == generation);
-                    (if waits { bit(slot) } else { 0 }, false)
+                    // The slot may have been taken again while the chunk was made: the new
+                    // subscriber gets a chunk of its own queue, not this one.
+                    let holds = self
+                        .readers
+                        .get(slot)
+                        .is_some_and(|reader| reader.generation() == Some(generation));
+                    (if holds { bit(slot) } else { 0 }, false)
                 }
-                Owner::Class { readers } => (readers & self.admitted, true),
+                Owner::Base => (0, true),
             };
             let at = self
                 .chunks
@@ -625,6 +661,17 @@ impl Port {
             let unowned_since = (owners == 0 && !base).then_some(now);
             self.chunks.insert(at, Chunk { file, owners, base, unowned_since });
         }
+    }
+}
+
+/// Unlink the files of chunks taken off the table, then bump `CHUNKS` (`SHM-K4`); each
+/// mapping goes when its chunk drops (`SHM-K2`).
+fn release_chunks(shared: &Shared, chunks: &[Chunk]) {
+    for chunk in chunks {
+        release_chunk(shared, chunk);
+    }
+    if !chunks.is_empty() {
+        shared.control.bump_chunks();
     }
 }
 
@@ -643,4 +690,8 @@ mod view;
 
 #[cfg(test)]
 pub(crate) use admission::GROWTH_WAITS;
-pub(super) use admission::{Wait, grow, prepare_loan};
+#[cfg(test)]
+pub(crate) use admission::{AFTER_MAKE, BEFORE_REGION_RELEASE, SHRINK_RUNS};
+#[cfg(test)]
+pub(super) use admission::{Wait, grow};
+pub(super) use admission::{prepare_loan, tend};

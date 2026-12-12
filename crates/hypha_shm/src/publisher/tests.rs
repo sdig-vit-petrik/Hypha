@@ -79,6 +79,19 @@ impl Publisher {
         super::chunks::grow(&self.shared, super::chunks::Wait::Yes);
     }
 
+    /// Take the changes of the subscriber table and admit what needs no file, as a send of
+    /// another thread does.
+    pub(crate) fn admit_now(&self) {
+        let mut port = locked(&self.shared.port);
+        port.sync(&self.shared);
+        port.admit_ready(&self.shared);
+    }
+
+    /// The subscriber slots admitted, from the table's `ADMITTED` word.
+    pub(crate) fn admitted(&self) -> u64 {
+        self.shared.control.admitted(self.shared.entry)
+    }
+
     /// Hold the growth mutex, as a thread that makes a chunk does.
     pub(crate) fn hold_growth(&self) -> std::sync::MutexGuard<'_, ()> {
         locked(&self.shared.growth)

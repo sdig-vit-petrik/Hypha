@@ -33,8 +33,8 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   faithful"). A node drains its inputs on every `/clock`, so under `hypha play` a queue holds one
   chunk, which the player splits to fit. An `Arrivals` port needs a `perStep()` of what the topic
   sends in one period of its cycle (`replay-flow-control.md` §6.7).
-- Shared topics: ports that share a topic read one subscriber with the deepest `perStep` among
-  them. A port with a smaller `perStep` drops a step's older samples as work-limit drops.
+- Shared topics: each port that reads a topic opens its own subscriber, with its own queue and
+  its own chunk in each publisher's port (`cycles.md`, "Ports on one topic").
 - Subscriber state: `sub.state()` returns a `hypha::InputState`. `loss.sequence` counts frames lost
   before they were read. A queue overflow adds to it. A loss before a publisher's first accepted
   frame counts only when the publisher came after the subscriber (`communication-integrity.md` §3).
@@ -60,11 +60,15 @@ subscriber region of 8 KiB on 4 KiB pages for each subscriber slot up to the nex
 publisher with no subscriber holds its latch and loans alone: 3 slots.
 
 A port is chunks, and grows by adding one: mapped memory never moves, and a reader keeps its queue,
-its queued samples and the samples it holds. When a subscriber joins, the publisher's next loan
-makes a chunk of that subscriber's queue plus 2 and its region, reserved whole in `/dev/shm`, then
-admits it: the subscriber's stream from that publisher starts there. A send never makes a file, so
-a subscriber that joins between a loan and its send gets frames from the next loan on. A subscriber
-that leaves keeps its chunk for 10 s, so one that comes back at the same queue makes no file.
+its queued samples and the samples it holds. When a subscriber joins, the publisher makes a chunk of
+that subscriber's queue plus 2 and its region, reserved whole in `/dev/shm`, then admits it: the
+subscriber's stream from that publisher starts there. The file is made by whichever comes first:
+the publisher's next loan, which then waits for it (a 65 MiB queue cost a loan 8.1 ms on the
+reference host, against 1.4 ms for a send), or the graph event and the once-a-second housekeeping of
+the publisher node's running `WaitSet`. A send makes no file: it admits a subscriber only when its
+region and a chunk of its size exist, as for one that comes back. A subscriber that joins between a
+loan and its send gets frames from the next loan on. A subscriber that leaves keeps its chunk for
+10 s, so one that comes back at the same queue makes no file.
 
 When `/dev/shm` is full, or the system refuses a mapping, a join waits; it never stops a send to a
 subscriber the publisher admitted. The subscriber's `InputState.transport.waitingPublishers` counts

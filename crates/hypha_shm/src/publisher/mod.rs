@@ -25,9 +25,9 @@ use crate::layout::subscriber_entry;
 use crate::locked;
 use crate::registry::{Access, Registry};
 use crate::transport::Session;
-#[cfg(test)]
-pub(crate) use chunks::GROWTH_WAITS;
 use chunks::Port;
+#[cfg(test)]
+pub(crate) use chunks::{AFTER_MAKE, BEFORE_REGION_RELEASE, GROWTH_WAITS, SHRINK_RUNS};
 
 /// What a publisher and its loans share.
 #[derive(Debug)]
@@ -257,7 +257,7 @@ impl Publisher {
     }
 
     /// The live subscribers of this topic this publisher has not admitted: each waits for a
-    /// chunk or a region its admission needs (§4.5 of the chunk design).
+    /// chunk or a region its admission needs (shm-transport §6.5).
     #[must_use]
     pub fn waiting_subscribers(&self) -> usize {
         let admitted = self.shared.control.admitted(self.shared.entry);
@@ -298,10 +298,11 @@ impl Publisher {
     }
 }
 
-/// Admit the subscribers that joined since the last call, making the chunks and regions
-/// they need, and hand them a latched sample: the graph event of the session.
+/// Admit the subscribers that joined since the last call or whose refused admission is due
+/// again, making the chunks and regions they need, hand them a latched sample, and release
+/// what may go: the graph event and the housekeeping tick of the session.
 pub(crate) fn on_graph_event(shared: &Shared) {
-    chunks::grow(shared, chunks::Wait::Yes);
+    chunks::tend(shared);
 }
 
 impl Drop for Shared {

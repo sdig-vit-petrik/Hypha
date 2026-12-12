@@ -326,8 +326,8 @@ impl Subscriber {
     }
 
     /// The live publishers of the streams this subscriber reads that have not admitted it:
-    /// each waits for a chunk or a region this subscriber's admission needs (§4.5 of the
-    /// chunk design). Its stream from such a publisher starts at admission.
+    /// each waits for a chunk or a region this subscriber's admission needs (shm-transport
+    /// §6.5). Its stream from such a publisher starts at admission.
     #[must_use]
     pub fn waiting_publishers(&self) -> usize {
         locked(&self.streams)

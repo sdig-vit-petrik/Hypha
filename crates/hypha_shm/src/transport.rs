@@ -224,15 +224,29 @@ impl Transport {
         self.session.graph_epoch()
     }
 
-    /// Admit the subscribers that joined each publisher of this session since the last call:
-    /// make the chunks and regions they need, hand them the last sample of a latched topic,
-    /// and wake them. The graph event of a session calls it.
+    /// Admit the subscribers that joined each publisher of this session since the last call,
+    /// or that a refused growth left waiting once its next try is due: make the chunks and
+    /// regions they need, hand them the last sample of a latched topic, and wake them. Then
+    /// release what a departed subscriber left, once its 10 s passed. The graph event of a
+    /// session calls it, and the node's `WaitSet` each second, so an idle publisher admits and
+    /// shrinks too.
     pub fn replay_latched(&self) {
-        locked(&self.publishers).retain(|weak| {
-            let Some(shared) = weak.upgrade() else { return false };
-            crate::publisher::on_graph_event(&shared);
-            true
-        });
+        // Each publisher is taken from the list and the list let go before its growth: a
+        // growth makes files and may wait for the registry, and the session's other
+        // publishers are made meanwhile. No allocation: the run loop calls this each tick.
+        let mut at = 0;
+        loop {
+            let shared = {
+                let publishers = locked(&self.publishers);
+                let Some(weak) = publishers.get(at) else { break };
+                weak.upgrade()
+            };
+            if let Some(shared) = shared {
+                crate::publisher::on_graph_event(&shared);
+            }
+            at = at.saturating_add(1);
+        }
+        locked(&self.publishers).retain(|weak| weak.strong_count() > 0);
     }
 
     /// Lists the streams of the domain with their endpoint counts, without this session's

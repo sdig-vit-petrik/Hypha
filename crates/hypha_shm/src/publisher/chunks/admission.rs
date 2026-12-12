@@ -8,9 +8,12 @@ use std::sync::{MutexGuard, TryLockError};
 use hypha_core::port::PortError;
 use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, effective_queue};
 
-use super::{Made, Owner, Plan, Port, Reader, Retry, SECOND, SHRINK_AFTER_NANOS, release_chunk};
-use crate::chunk::{Refused, RegionChunk, SlotChunk, page, region_chunk_path};
-use crate::layout::{GrowthStatus, RANKS, rank_base, rank_len, rank_of, slot_size};
+use super::{
+    Made, Owner, Plan, Port, Reader, Retry, SECOND, SHRINK_AFTER_NANOS, release_chunk,
+    release_chunks,
+};
+use crate::chunk::{Refused, RegionChunk, SlotChunk, page, region_chunk_path, slot_chunk_path};
+use crate::layout::{RANKS, rank_base, rank_len, rank_of, slot_size};
 use crate::locked;
 use crate::publisher::Shared;
 use crate::registry::{Access, Registry};
@@ -24,34 +27,44 @@ fn try_growth(shared: &Shared) -> Option<MutexGuard<'_, ()>> {
     }
 }
 
-/// Make the files of `plan` with no port lock held. What was made before a refusal is
-/// kept: a chunk made for a subscriber stays, counted.
+/// Make the files of `plan` with no port lock held, smallest chunk first. Each region and
+/// chunk is made on its own: a refusal leaves the others made, so a large queue that finds no
+/// room keeps no small one waiting. What was made before a refusal is kept: a chunk made for
+/// a subscriber stays, owned. The first refusal is returned.
 fn make(shared: &Shared, plan: &Plan) -> (Made, Option<Refused>) {
     let stream = shared.control.directory();
     let port = shared.port_id;
     let page = page();
     let mut made = Made::default();
+    let mut refused = None;
     for &rank in &plan.high_ranks {
-        if let Err(refused) = crate::chunk::reserve_high(stream, port, rank, page) {
-            return (made, Some(refused));
+        if let Err(cause) = crate::chunk::reserve_high(stream, port, rank, page) {
+            // No chunk may take an index past the first page of the regions.
+            return (made, Some(cause));
         }
     }
     made.high = !plan.high_ranks.is_empty() || plan.whole;
     for &rank in &plan.regions {
         match RegionChunk::make(stream, port, rank, page, plan.whole) {
             Ok(Some(region)) => made.regions.push(region),
-            Ok(None) => return (made, None),
-            Err(refused) => return (made, Some(refused)),
+            Ok(None) => return (made, refused),
+            Err(cause) => {
+                refused.get_or_insert(cause);
+            }
         }
     }
-    for &(shape, owner) in &plan.chunks {
+    let mut chunks: Vec<&(crate::chunk::ChunkShape, Owner)> = plan.chunks.iter().collect();
+    chunks.sort_by_key(|(shape, _)| shape.bytes());
+    for &&(shape, owner) in &chunks {
         match SlotChunk::make(stream, port, shape) {
             Ok(Some(file)) => made.chunks.push((file, owner)),
-            Ok(None) => return (made, None),
-            Err(refused) => return (made, Some(refused)),
+            Ok(None) => return (made, refused),
+            Err(cause) => {
+                refused.get_or_insert(cause);
+            }
         }
     }
-    (made, None)
+    (made, refused)
 }
 
 /// Before a loan of `size` bytes: grow the slot class when the loan needs it, admit the
@@ -62,22 +75,63 @@ fn make(shared: &Shared, plan: &Plan) -> (Made, Option<Refused>) {
 /// # Errors
 /// The error of a class growth the loan needs and that failed or is not due again yet.
 pub(in crate::publisher) fn prepare_loan(shared: &Shared, size: usize) -> Result<(), PortError> {
-    let (class, admit, shrink) = {
+    let class = {
         let mut port = locked(&shared.port);
         port.sync(shared);
-        port.admit_ready(shared);
-        let admit = port.has_waiting() && port.retry.due(shared.now());
-        (size > port.max_payload, admit, port.may_shrink())
+        size > port.max_payload
     };
     if class {
         grow_class(shared, size)?;
     }
+    tend(shared);
+    Ok(())
+}
+
+/// Admit the subscribers whose admission is due, waiting for a growth another thread runs,
+/// and release what may go, looking at most once a second of steady time: at a loan, at the
+/// graph event and at the `WaitSet`'s housekeeping tick, so an idle publisher tends its port.
+pub(in crate::publisher) fn tend(shared: &Shared) {
+    let (admit, shrink) = {
+        let mut port = locked(&shared.port);
+        port.sync(shared);
+        port.admit_ready(shared);
+        let admit = port.has_waiting() && port.retry.due(shared.now());
+        // A chunk a reader pins keeps `may_shrink` true: look once a second, not each loan.
+        let shrink = port.may_shrink()
+            && shared.now().is_some_and(|now| {
+                let due = now >= port.shrink_check_at;
+                if due {
+                    port.shrink_check_at = now.saturating_add(SECOND);
+                }
+                due
+            });
+        (admit, shrink)
+    };
     if admit {
         grow(shared, Wait::Yes);
     } else if shrink {
         grow(shared, Wait::No);
     }
-    Ok(())
+}
+
+/// A test's hook: run once on this thread at a seam of a growth.
+#[cfg(test)]
+type Hook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Run once on this thread after a growth made its files and before it installs them.
+    pub(crate) static AFTER_MAKE: Hook = std::cell::RefCell::new(None);
+    /// Run once on this thread before a region release takes the registry lock.
+    pub(crate) static BEFORE_REGION_RELEASE: Hook = std::cell::RefCell::new(None);
+}
+
+/// Run the hook in `hook`, once.
+#[cfg(test)]
+fn run_hook(hook: &'static std::thread::LocalKey<Hook>) {
+    if let Some(run) = hook.with(|hook| hook.borrow_mut().take()) {
+        run();
+    }
 }
 
 /// Whether a growth waits for one that another thread runs.
@@ -114,17 +168,23 @@ pub(in crate::publisher) fn grow(shared: &Shared, wait: Wait) {
         if !port.has_waiting() || !port.retry.due(now) {
             (Plan::default(), None)
         } else {
-            plan_admission(&mut port, shared)
+            plan_admission(&mut port)
         }
     };
+    release_chunks(shared, &plan.released);
     let (made, failed) = if plan.regions.is_empty() && plan.chunks.is_empty() {
         (Made::default(), None)
     } else {
         make(shared, &plan)
     };
+    #[cfg(test)]
+    run_hook(&AFTER_MAKE);
     let regions = !made.regions.is_empty();
     {
         let mut port = locked(&shared.port);
+        // A subscriber may have left, or its slot been taken again, while the files were
+        // made: the chunk goes to the subscriber that still waits at the planned generation.
+        port.sync(shared);
         port.install(made, now.unwrap_or(u64::MAX));
         if regions {
             // Before the admission wakes them, so a woken subscriber finds its region.
@@ -132,8 +192,10 @@ pub(in crate::publisher) fn grow(shared: &Shared, wait: Wait) {
         }
         port.admit_ready(shared);
         match failed.or(refused) {
-            Some(refused) => fail(shared, &mut port, refused, now),
-            None if !plan.chunks.is_empty() || regions => succeed(shared, &mut port),
+            Some(refused) => fail(shared, &mut port, refused, now, Growth::Admission),
+            None if !plan.chunks.is_empty() || regions => {
+                succeed(shared, &mut port, Growth::Admission);
+            }
             None => {}
         }
     }
@@ -141,7 +203,7 @@ pub(in crate::publisher) fn grow(shared: &Shared, wait: Wait) {
 }
 
 /// The plan of the regions and chunks the waiting subscribers lack.
-fn plan_admission(port: &mut Port, shared: &Shared) -> (Plan, Option<Refused>) {
+fn plan_admission(port: &mut Port) -> (Plan, Option<Refused>) {
     let mut ranks: Vec<usize> = Vec::new();
     let mut wanted: Vec<(usize, Owner)> = Vec::new();
     let waiting: Vec<(usize, u64, usize)> = port.waiting().collect();
@@ -156,12 +218,15 @@ fn plan_admission(port: &mut Port, shared: &Shared) -> (Plan, Option<Refused>) {
         }
     }
     let (slot_size, max_payload) = (port.slot_size, port.max_payload);
-    port.plan(shared, ranks, &wanted, slot_size, max_payload)
+    port.plan(ranks, &wanted, slot_size, max_payload)
 }
 
-/// Grow the slot class for a loan of `size` bytes: one chunk of the next power of two that
-/// fits, holding the base and every admitted subscriber's queue at the new size. Loans and
-/// sends of other threads go on in the old class meanwhile, whose chunks then only drain.
+/// Grow the slot class for a loan of `size` bytes: slots of the next power of two that fits,
+/// in a base chunk of the latch and the loans and a chunk of each admitted subscriber's queue
+/// at the new size, owned as at an admission: a subscriber that leaves releases its chunk and
+/// one that comes back adopts it. Loans and sends of other threads go on in the old class
+/// meanwhile, whose chunks then only drain. All or none: chunks made before a refusal are
+/// unlinked.
 fn grow_class(shared: &Shared, size: usize) -> Result<(), PortError> {
     if shared.max_payload.is_some() {
         return Ok(());
@@ -176,88 +241,127 @@ fn grow_class(shared: &Shared, size: usize) -> Result<(), PortError> {
             return Ok(());
         }
         port.sync(shared);
-        if !port.retry.due(now) {
-            return Err(port.retry.cause.unwrap_or(PortError::ResourceLimit));
+        if !port.class_retry.due(now) {
+            return Err(port.class_retry.cause.unwrap_or(PortError::ResourceLimit));
         }
         let payload = size.checked_next_power_of_two().unwrap_or(size);
         let slot_size = slot_size(payload);
-        let readers = port.admitted;
-        let slots = port
-            .readers
-            .iter()
-            .filter_map(|reader| match *reader {
-                Reader::Admitted { depth, .. } => {
-                    Some(effective_queue(depth, slot_size).saturating_add(MAX_BORROWED_SAMPLES))
-                }
-                _ => None,
-            })
-            .fold(shared.max_loans.saturating_add(1), usize::saturating_add);
-        let (plan, refused) =
-            port.plan(shared, Vec::new(), &[(slots, Owner::Class { readers })], slot_size, payload);
+        let mut wanted = vec![(port.base_slots, Owner::Base)];
+        wanted.extend(port.readers.iter().enumerate().filter_map(|(slot, reader)| match *reader {
+            Reader::Admitted { generation, depth, .. } => Some((
+                effective_queue(depth, slot_size).saturating_add(MAX_BORROWED_SAMPLES),
+                Owner::Reader { slot, generation },
+            )),
+            _ => None,
+        }));
+        let (plan, refused) = port.plan(Vec::new(), &wanted, slot_size, payload);
         port.growing_class = refused.is_none();
         (plan, refused, payload)
     };
-    if let Some(refused) = refused {
-        let error = refused.error;
-        fail(shared, &mut locked(&shared.port), refused, now);
-        return Err(error);
-    }
-    let (made, failed) = make(shared, &plan);
+    release_chunks(shared, &plan.released);
+    let (made, failed) =
+        if refused.is_none() { make(shared, &plan) } else { (Made::default(), None) };
+    #[cfg(test)]
+    run_hook(&AFTER_MAKE);
     let mut port = locked(&shared.port);
     port.growing_class = false;
-    let grown = made.chunks.iter().any(|(_, owner)| matches!(owner, Owner::Class { .. }));
-    if grown {
-        let now_at = now.unwrap_or(u64::MAX);
-        for chunk in &mut port.chunks {
-            if chunk.owned() {
-                chunk.owners = 0;
-                chunk.base = false;
-                chunk.unowned_since = Some(now_at);
-            }
+    port.sync(shared);
+    if let Some(refused) = refused.or(failed) {
+        drop(port);
+        // A class is made whole or not at all.
+        for (file, _) in &made.chunks {
+            crate::chunk::remove(&slot_chunk_path(
+                shared.control.directory(),
+                shared.port_id,
+                file.shape.serial,
+            ));
         }
-        let previous = port.max_payload;
-        port.slot_size = slot_size(payload);
-        port.max_payload = payload;
-        port.install(made, now_at);
-        succeed(shared, &mut port);
-        log::info!(target: "hypha/transport",
-            "hypha_shm: topic '{}' grew its slots from {previous} to {payload} bytes for a loan of {size}",
-            shared.topic);
-        return Ok(());
+        drop(made);
+        let error = refused.error;
+        fail(shared, &mut locked(&shared.port), refused, now, Growth::Class);
+        return Err(error);
     }
-    port.install(made, now.unwrap_or(u64::MAX));
-    let refused = failed.unwrap_or_else(|| {
-        Refused::with(GrowthStatus::Backend, "its stream was removed".to_owned())
-    });
-    let error = refused.error;
-    fail(shared, &mut port, refused, now);
-    Err(error)
+    if made.chunks.len() < plan.chunks.len() {
+        // The stream was removed meanwhile: nothing is installed.
+        return Err(PortError::Backend(crate::registry::BACKEND_REGISTRY));
+    }
+    let now_at = now.unwrap_or(u64::MAX);
+    for chunk in &mut port.chunks {
+        if chunk.owned() {
+            chunk.owners = 0;
+            chunk.base = false;
+            chunk.unowned_since = Some(now_at);
+        }
+    }
+    let previous = port.max_payload;
+    port.slot_size = slot_size(payload);
+    port.max_payload = payload;
+    port.install(made, now_at);
+    // Each admitted subscriber's queue is now the one its new chunk holds: the next push
+    // evicts what its ring holds past it, counted, so it never holds more slots than its
+    // chunk gives it.
+    port.requeue();
+    succeed(shared, &mut port, Growth::Class);
+    log::info!(target: "hypha/transport",
+        "hypha_shm: topic '{}' grew its slots from {previous} to {payload} bytes for a loan of {size}",
+        shared.topic);
+    Ok(())
+}
+
+/// Which tries a growth counts in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Growth {
+    /// The admission of waiting subscribers.
+    Admission,
+    /// A slot class growth, for a loan.
+    Class,
 }
 
 /// Record a failed growth: the next try's time, the `STATUS` word, and a warning at the
-/// first failure, then once a minute at most with the count held back.
-fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: Option<u64>) {
-    port.retry.failed(now, refused.error);
+/// first failure, then once a minute at most with the count held back. The warning names
+/// the bytes each waiting subscriber's queue needs.
+fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: Option<u64>, growth: Growth) {
+    let retry = if growth == Growth::Class { &mut port.class_retry } else { &mut port.retry };
+    retry.failed(now, refused.error);
+    let wait = retry.next_at.saturating_sub(retry.last_try) / SECOND;
     shared.control.set_status(shared.entry, Some(refused.status));
     let Some(held_back) = shared.growth_warnings.due(now.unwrap_or(u64::MAX)) else { return };
-    port.retry.warned = true;
-    let waiting = port.waiting().count();
-    let wait = port.retry.next_at.saturating_sub(port.retry.last_try) / SECOND;
+    if growth == Growth::Class {
+        port.class_retry.warned = true;
+    } else {
+        port.retry.warned = true;
+    }
+    let slot_size = port.slot_size;
+    let needs: Vec<String> = port
+        .waiting()
+        .map(|(slot, _, depth)| {
+            let slots = effective_queue(depth, slot_size).saturating_add(MAX_BORROWED_SAMPLES);
+            format!("slot {slot}: {} bytes", crate::layout::chunk_bytes(slots, slot_size))
+        })
+        .collect();
+    let what = if growth == Growth::Class {
+        "grow its slot class; the loan that needs it fails"
+    } else {
+        "admit a subscriber"
+    };
     log::warn!(target: "hypha/transport",
-        "hypha_shm: topic '{}': the publisher cannot grow its port: {}: {}. Every subscriber it \
-         admitted keeps every frame; {waiting} subscribers wait to be admitted. It tries again in \
-         {wait} s ({held_back} warnings held back)",
-        shared.topic, refused.status.cause(), refused.reason);
+        "hypha_shm: topic '{}': the publisher cannot {what}: {}: {}. Every subscriber it admitted \
+         keeps every frame; {} subscribers wait to be admitted ({}). It tries again in {wait} s \
+         ({held_back} warnings held back)",
+        shared.topic, refused.status.cause(), refused.reason, needs.len(), needs.join(", "));
 }
 
 /// Record a growth that succeeded after failures: one info line when one was warned of.
-fn succeed(shared: &Shared, port: &mut Port) {
-    if port.retry.failures == 0 {
+fn succeed(shared: &Shared, port: &mut Port, growth: Growth) {
+    let retry = if growth == Growth::Class { &mut port.class_retry } else { &mut port.retry };
+    if retry.failures == 0 {
         return;
     }
-    let (failures, warned) = (port.retry.failures, port.retry.warned);
-    port.retry = Retry::default();
-    shared.control.set_status(shared.entry, None);
+    let (failures, warned) = (retry.failures, retry.warned);
+    *retry = Retry::default();
+    if port.retry.failures == 0 && port.class_retry.failures == 0 {
+        shared.control.set_status(shared.entry, None);
+    }
     if warned {
         log::info!(target: "hypha/transport",
             "hypha_shm: topic '{}': the publisher grew its port after {failures} failed tries",
@@ -270,13 +374,13 @@ fn succeed(shared: &Shared, port: &mut Port) {
 /// caller holds the growth mutex.
 fn shrink(shared: &Shared, now: Option<u64>) {
     let Some(now) = now else { return };
+    #[cfg(test)]
+    SHRINK_RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut released = Vec::new();
     let mut idle_ranks = Vec::new();
     {
         let mut port = locked(&shared.port);
-        if !port.may_shrink() {
-            return;
-        }
+        // The idle timer of each rank is kept first, so a rank active again starts anew.
         for rank in 0..RANKS {
             let active = port.rank_active(rank);
             let has_region = port.regions.get(rank).is_some_and(Option::is_some);
@@ -291,6 +395,9 @@ fn shrink(shared: &Shared, now: Option<u64>) {
                     idle_ranks.push(rank);
                 }
             }
+        }
+        if !port.may_shrink() {
+            return;
         }
         let mut at = 0;
         while let Some(chunk) = port.chunks.get(at) {
@@ -316,12 +423,18 @@ fn shrink(shared: &Shared, now: Option<u64>) {
     }
 }
 
+/// Shrinks run, a test's count.
+#[cfg(test)]
+pub(crate) static SHRINK_RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Release the region chunks of `ranks` (`SHM-K6`): under the registry write lock, after the
 /// stream's table shows again that no slot of the rank is taken. True when one went.
 fn release_regions(shared: &Shared, ranks: &[usize]) -> bool {
     if ranks.is_empty() {
         return false;
     }
+    #[cfg(test)]
+    run_hook(&BEFORE_REGION_RELEASE);
     let Ok(registry) = Registry::lock(shared.session.directory(), Access::Write) else {
         return false;
     };

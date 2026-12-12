@@ -64,3 +64,15 @@ impl Port {
         self.waiting().map(|(slot, ..)| slot).collect()
     }
 }
+
+/// A failed growth's next try is due after its wait on steady time; with a steady source that
+/// failed it is due at once, so a refused subscriber is never left waiting for a clock.
+#[test]
+fn a_failed_try_is_due_after_its_wait_or_at_once_without_a_steady_time() {
+    let mut retry = super::Retry::default();
+    assert!(retry.due(Some(0)) && retry.due(None), "no failure: always due");
+    retry.failed(Some(10), hypha_core::port::PortError::ResourceLimit);
+    assert!(!retry.due(Some(10)), "not within its wait");
+    assert!(retry.due(Some(10 + super::SECOND)), "after a second");
+    assert!(retry.due(None), "a steady source that failed leaves it due");
+}

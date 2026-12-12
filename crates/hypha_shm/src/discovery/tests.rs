@@ -188,8 +188,15 @@ fn an_added_entry_frees_the_ports_of_any_dead_node() {
     control.place_subscriber(&registry, 90, 21, 1, "/odom").expect("subscriber");
     let shared_dir = stream_directory(&directory, &shared.service_name());
     std::fs::write(crate::chunk::slot_chunk_path(&shared_dir, 11, 1), b"x").expect("segment");
+    // A chunk the dead publisher was making when it was killed, named by its pid.
+    let temporary = shared_dir.join("p4242-3.new");
+    std::fs::write(&temporary, b"x").expect("a temporary");
+    let alive_pid = shared_dir.join(format!("p{}-3.new", std::process::id()));
+    std::fs::write(&alive_pid, b"x").expect("a live process's temporary");
 
     control.add_subscriber(&registry, alive.id(), 22, 1, "/odom").expect("subscriber");
+    assert!(!temporary.exists(), "the dead publisher's temporary goes with its port");
+    assert!(alive_pid.exists(), "a live process's temporary stays");
 
     assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [10]);
     assert_eq!(control.subscribers().map(|entry| entry.port).collect::<Vec<_>>(), [22]);

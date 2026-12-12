@@ -178,7 +178,7 @@ fn a_chunk_that_cannot_be_mapped_fails_the_receive_and_is_tried_each_second() {
         .map(|sample| sample.payload()[0])
         .collect();
     assert_eq!(read, [4, 5], "the queue of 2 kept the newest; 1 to 3 were evicted, counted");
-    let refused = format!("topic '{topic}': the system refuses to map a slot chunk");
+    let refused = format!("topic '{topic}': the system refuses to open or map a slot chunk");
     assert_eq!(crate::test_log::logged_count(log::Level::Error, &refused), 1, "one line");
     let again = format!("topic '{topic}': the chunks of publisher port");
     assert!(logged(log::Level::Info, &again), "no line holds '{again}'");

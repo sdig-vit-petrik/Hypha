@@ -151,7 +151,7 @@ mod tests {
     use super::{port_bytes, resolve_payload};
     use crate::test_log::{install, logged};
 
-    /// The figures of §7 of the chunk design: 64-byte messages, one default subscriber, 4
+    /// The figures of shm-transport §6.1: 64-byte messages, one default subscriber, 4
     /// KiB pages. The base chunk is a page, the queue of 32 two pages, the region one page of
     /// /dev/shm and two mapped, the control segment two pages.
     #[test]

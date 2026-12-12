@@ -1,5 +1,5 @@
 //! A port grows by adding a chunk and shrinks by releasing one; mapped memory never moves
-//! (`docs/architecture/shm-transport.md` §6.5, `docs/design/chunked-ports.md` §10). These
+//! (`docs/architecture/shm-transport.md` §6.5, §6.6). These
 //! tests run in one process: the cross-process ones are in `chunks_process`. Each drives
 //! steady time with a test clock and counts; loss is what the subscriber sees, the gaps in
 //! the sequences it receives.
@@ -116,7 +116,8 @@ fn t3_a_refused_growth_stops_a_join_never_a_send() {
                 advance(&clock, SECOND);
             }
         }
-        let tries = u32::MAX - injected_left();
+        // Each try makes two files on its own, the region and the queue, and both are refused.
+        let tries = (u32::MAX - injected_left()) / 2;
         // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s.
         assert_eq!(tries, 11, "{status:?}: the tries go by steady time, not by the loans");
         assert_eq!((seen.received, seen.loss), (2001, 0), "{status:?}: the admitted one");
@@ -125,7 +126,7 @@ fn t3_a_refused_growth_stops_a_join_never_a_send() {
         assert_eq!(publisher.waiting_subscribers(), 1);
         let status_word = publisher.shared().control.status(publisher.shared().entry);
         assert_eq!(status_word, Some(status), "the table names the cause");
-        let warning = format!("topic '{topic}': the publisher cannot grow its port");
+        let warning = format!("topic '{topic}': the publisher cannot admit a subscriber");
         assert_eq!(logged_count(log::Level::Warn, &warning), 4, "{status:?}: one a minute");
 
         inject_refusals(0, status);
@@ -155,7 +156,8 @@ fn t3_a_leave_makes_the_next_try_due_a_second_after_the_last() {
     send(&publisher, 1, 1).expect("a send");
     inject_refusals(u32::MAX, GrowthStatus::NoSpace);
     let late = transport.subscribe(&spec(&topic, 8)).expect("a later subscriber");
-    let tries = || u32::MAX - injected_left();
+    // Each try makes two files on its own, the region and the queue.
+    let tries = || (u32::MAX - injected_left()) / 2;
     send(&publisher, 1, 2).expect("a send");
     assert_eq!(tries(), 1, "a try at the join; the next after 1 s");
     advance(&clock, 7 * SECOND);
@@ -234,9 +236,12 @@ fn a_class_growth_adds_one_chunk_and_the_old_class_drains_and_goes() {
     let after = publisher.chunks();
     let grown: Vec<_> =
         after.iter().filter(|chunk| chunk.slot_size > before[0].slot_size).collect();
-    assert_eq!(grown.len(), 1, "one chunk of the new class: {after:?}");
-    assert_eq!(grown[0].slots, 3 + 3 * (4 + 2), "the base and every queue at the new size");
-    assert_eq!(grown[0].owners, 0b111, "owned by the three subscribers");
+    assert_eq!(grown.len(), 4, "a base and a queue each in the new class: {after:?}");
+    assert_eq!(grown.iter().filter(|chunk| chunk.base_chunk && chunk.slots == 3).count(), 1);
+    let owners: Vec<u64> =
+        grown.iter().filter(|chunk| !chunk.base_chunk).map(|c| c.owners).collect();
+    assert_eq!(owners, [0b1, 0b10, 0b100], "each queue owned by its subscriber");
+    assert!(grown.iter().all(|chunk| chunk.base_chunk || chunk.slots == 4 + 2));
     for subscriber in &subscribers {
         let sequences = sequences(subscriber);
         assert_eq!(sequences, [1, 2, 3], "every frame, in order, across the growth");
@@ -340,25 +345,29 @@ fn t7_a_slow_reader_s_loss_is_what_was_sent_less_what_it_received() {
 #[test]
 fn t8_a_port_reserves_and_maps_what_port_bytes_states() {
     let page = crate::chunk::page();
-    let cases: [(usize, usize, usize, bool); 7] = [
-        (0, 32, 64, false),
-        (1, 32, 64, false),
-        (1, 32, 64, true),
-        (3, 4, 1000, true),
-        (5, 256, 64, false),
-        (2, 2, 100_000, true),
-        (63, 256, 64, false),
+    // The last case's port ends one index past 16128: the second page of each region is
+    // reserved for it, and only for it.
+    let mut edge = vec![256; 62];
+    edge.push(128);
+    let cases: [(Vec<usize>, usize, bool); 8] = [
+        (vec![], 64, false),
+        (vec![32], 64, false),
+        (vec![32], 64, true),
+        (vec![4; 3], 1000, true),
+        (vec![256; 5], 64, false),
+        (vec![2; 2], 100_000, true),
+        (vec![256; 63], 64, false),
+        (edge, 64, true),
     ];
-    for (readers, depth, payload, readers_first) in cases {
+    for (depths, payload, readers_first) in cases {
+        let (readers, depth) = (depths.len(), depths.first().copied().unwrap_or(1));
         let clock = clock();
         let name = unique_name("chunks_size");
         let transport = clocked(&name, &clock);
         let topic = format!("/{name}");
         let bounded = spec(&topic, depth).with_payload_capacity(PayloadCapacity::Bounded(payload));
         let early: Vec<Subscriber> = if readers_first {
-            (0..readers)
-                .map(|_| transport.subscribe(&spec(&topic, depth)).expect("a subscriber"))
-                .collect()
+            depths.iter().map(|d| transport.subscribe(&spec(&topic, *d)).expect("a sub")).collect()
         } else {
             Vec::new()
         };
@@ -366,13 +375,14 @@ fn t8_a_port_reserves_and_maps_what_port_bytes_states() {
         let late: Vec<Subscriber> = if readers_first {
             Vec::new()
         } else {
-            (0..readers)
-                .map(|_| transport.subscribe(&spec(&topic, depth)).expect("a subscriber"))
-                .collect()
+            depths.iter().map(|d| transport.subscribe(&spec(&topic, *d)).expect("a sub")).collect()
         };
         drop(publisher.loan(1).expect("the loan that admits them"));
         assert!(publisher.waiting_slots().is_empty(), "every subscriber is admitted");
-        let expected = crate::qos::port_bytes(&vec![depth; readers], 2, payload, page);
+        let expected = crate::qos::port_bytes(&depths, 2, payload, page);
+        if depths.len() == 63 && depths.last() == Some(&128) {
+            assert_eq!(expected.slots, crate::layout::high_index(page) + 1, "just past the edge");
+        }
         let directory = directory_of(&publisher);
         let label = format!("{readers} of depth {depth}, {payload} bytes, first {readers_first}");
         let reserved: u64 =
@@ -450,11 +460,12 @@ fn t12_a_full_record_table_releases_the_oldest_free_unowned_chunk() {
     drop(reader);
 }
 
-/// T12, §4.2, §9 row 5: a class growth that finds no free range of the index space fails
-/// that loan alone, with the cause in the table, while the admitted subscribers keep every
-/// frame sent; once the samples that pinned the old class go, the next due try grows.
+/// T12, §4.2, §9 row 5: a class growth that finds no room (here the chunk table: two classes
+/// of 63 queues and an older one pinned by held samples) fails that loan alone, with the
+/// cause in the table, while the admitted subscribers keep every frame sent; once the samples
+/// that pinned the old class go, the next due try grows.
 #[test]
-fn t12_a_class_growth_with_no_free_index_range_fails_that_loan_alone() {
+fn t12_a_class_growth_with_no_room_fails_that_loan_alone() {
     let clock = clock();
     let name = unique_name("chunks_space");
     let transport = clocked(&name, &clock);
@@ -473,9 +484,9 @@ fn t12_a_class_growth_with_no_free_index_range_fails_that_loan_alone() {
         .collect();
     super::storm::send_sized(&publisher, 1, 3, 1000).expect("the first class growth");
     let refused = super::storm::send_sized(&publisher, 1, 4, 3000);
-    assert_eq!(refused, Err(PortError::ResourceLimit), "the second finds no range");
+    assert_eq!(refused, Err(PortError::ResourceLimit), "the second finds no room");
     let shared = publisher.shared();
-    assert_eq!(shared.control.status(shared.entry), Some(GrowthStatus::NoIndexRange));
+    assert_eq!(shared.control.status(shared.entry), Some(GrowthStatus::TableFull));
     super::storm::send_sized(&publisher, 1, 4, 1000).expect("a send that fits the class");
     let mut seen = Seen::default();
     seen.drain(&readers[0]);
@@ -572,4 +583,31 @@ fn a_loan_waits_for_another_thread_s_admission_so_no_frame_misses_a_subscriber()
         sender.join().expect("the sender");
     });
     assert_eq!(sequences(&subscriber), [1], "the frame reached the subscriber");
+}
+
+/// §6.5: a region whose rank had a subscriber again is kept 10 s from the rank's last leave,
+/// not from an earlier one: the idle timer starts again when the rank is active.
+#[test]
+fn a_region_is_kept_10_s_from_its_rank_s_last_leave() {
+    let clock = clock();
+    let name = unique_name("chunks_region_idle");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let first = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send");
+    drop(first);
+    publisher.housekeep();
+    advance(&clock, 5 * SECOND);
+    let back = transport.subscribe(&spec(&topic, 4)).expect("it comes back");
+    send(&publisher, 1, 2).expect("a send that admits it");
+    advance(&clock, SECOND);
+    drop(back);
+    publisher.housekeep();
+    advance(&clock, 5 * SECOND);
+    publisher.housekeep();
+    assert_eq!(publisher.ranks(), [0], "11 s after the first leave, 5 s after the last");
+    advance(&clock, 5 * SECOND);
+    publisher.housekeep();
+    assert!(publisher.ranks().is_empty(), "10 s after the last leave");
 }

@@ -162,6 +162,10 @@ pub fn node_default_waitset(node: &Arc<HyphaNode>) -> Result<WaitSetLease<'_>, E
     }
 }
 
+/// The period of the transport's housekeeping while a `WaitSet` runs: the admission tries
+/// and the shrink of its publishers are due on whole seconds of steady time.
+const HOUSEKEEPING_PERIOD: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Attach this node's own housekeeping to its default `WaitSet`.
 ///
 /// Latched replay progresses only while a `WaitSet` runs.
@@ -171,6 +175,14 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     let transport = &waitset.node().transport;
     let graph = transport.graph_listener().map_err(Error::from)?;
     attach_framework(waitset, vec![graph], Trigger::Event, Target::LatchReplay)?;
+    // The same each second with no event: a publisher that sends nothing still admits a
+    // subscriber whose refused growth is due again, and releases what one that left held.
+    attach_framework(
+        waitset,
+        Vec::new(),
+        Trigger::Periodic(HOUSEKEEPING_PERIOD),
+        Target::LatchReplay,
+    )?;
     transport.replay_latched();
 
     waitset.node().timeline.attach(waitset)

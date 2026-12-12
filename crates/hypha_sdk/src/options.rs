@@ -36,8 +36,9 @@ impl PublisherOptions {
     }
 
     /// Remove the payload limit, for a relay that forwards messages of unknown
-    /// size. Later segments are not checked against the free `/dev/shm`, and an
-    /// undersized `/dev/shm` can stop the process with SIGBUS.
+    /// size. A loan larger than the slots grows them to the next power of two, in a new
+    /// chunk for the latch, the loans and each subscriber's queue; a growth that
+    /// `/dev/shm` refuses fails that loan with a resource limit.
     #[must_use]
     pub fn growable(mut self) -> Self {
         self.max_payload = PayloadCapacity::Growable;
@@ -53,18 +54,12 @@ impl PublisherOptions {
     }
 }
 
-/// The options of a raw subscriber.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The options of a raw subscriber. The default depth is 0: the default queue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SubscriberOptions {
     /// Pending samples retained for this subscriber: 1 to [`crate::MAX_QUEUE`]; 0 keeps
     /// [`crate::DEFAULT_QUEUE`].
     pub depth: usize,
-}
-
-impl Default for SubscriberOptions {
-    fn default() -> Self {
-        Self { depth: 1 }
-    }
 }
 
 impl SubscriberOptions {

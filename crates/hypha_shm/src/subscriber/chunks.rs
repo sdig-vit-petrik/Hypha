@@ -51,6 +51,8 @@ pub(crate) struct PortReader {
     borrowed: Arc<AtomicUsize>,
     /// The steady time a refused mapping is tried again; `None` while none failed.
     retry_at: Option<u64>,
+    /// Why the last open or mapping failed: what each receive returns until the next try.
+    cause: PortError,
     /// The steady time the subscriber began to wait for its admission.
     waiting_since: Option<u64>,
     /// True once the wait was warned of.
@@ -77,6 +79,7 @@ impl PortReader {
             refused: Vec::new(),
             borrowed: Arc::new(AtomicUsize::new(0)),
             retry_at: None,
+            cause: PortError::ResourceLimit,
             waiting_since: None,
             warned: false,
         }
@@ -108,10 +111,15 @@ impl PortReader {
     /// Open the subscriber's region of the port, when the publisher made it.
     fn open_region(&mut self, entry: &StreamEntry) {
         match RegionView::open(entry.control.directory(), self.id, entry.index) {
-            Ok(region) => self.region = region.map(Arc::new),
-            Err(PortError::ResourceLimit) => self.refused(entry, "its region"),
-            // A file that cannot be opened now is opened again at the next hint.
-            Err(_) => {}
+            Ok(region) => {
+                self.region = region.map(Arc::new);
+                if self.region.is_some() {
+                    self.recovered(entry);
+                }
+            }
+            // No memory, no descriptor or a file that cannot be read now: tried again on the
+            // timer, not only at the next hint.
+            Err(cause) => self.refused(entry, "its region", cause),
         }
     }
 
@@ -137,26 +145,55 @@ impl PortReader {
         };
         let chunk = Arc::new(chunk);
         self.chunks.push(Arc::clone(&chunk));
-        if self.retry_at.take().is_some() {
-            log::info!(target: "hypha/transport",
-                "hypha_shm: topic '{}': the chunks of publisher port {} map again", entry.topic, self.id);
-        }
+        self.recovered(entry);
         Ok(Some(chunk))
     }
 
-    /// A mapping of `what` the system refused: tried again after a second, named once.
-    fn refused(&mut self, entry: &StreamEntry, what: &str) {
+    /// An open or a mapping of `what` failed with `cause`: tried again after a second of
+    /// steady time, named once.
+    fn refused(&mut self, entry: &StreamEntry, what: &str, cause: PortError) {
         // A steady source that failed leaves the next try due at the next receive.
         let next =
             entry.session.steady_nanos().map_or(0, |now| now.saturating_add(MAP_RETRY_NANOS));
         if self.retry_at.is_none() {
             log::error!(target: "hypha/transport",
-                "hypha_shm: topic '{}': the system refuses to map {what} of publisher port {} (no memory \
-                 or address space, or RLIMIT_MEMLOCK under HYPHA_MLOCK=1); its receives fail with a \
-                 resource limit, the mapping is tried again each second, and the frames it misses \
-                 meanwhile count as missing sequences", entry.topic, self.id);
+                "hypha_shm: topic '{}': the system refuses to open or map {what} of publisher port {} \
+                 ({cause}: no memory or address space, RLIMIT_MEMLOCK under HYPHA_MLOCK=1, or no file \
+                 descriptor left); its receives fail with this error, the open is tried again each \
+                 second, and the frames it misses meanwhile count as missing sequences",
+                entry.topic, self.id);
         }
         self.retry_at = Some(next);
+        self.cause = cause;
+    }
+
+    /// An open or a mapping succeeded: one line when one had failed.
+    fn recovered(&mut self, entry: &StreamEntry) {
+        if self.retry_at.take().is_some() {
+            log::info!(target: "hypha/transport",
+                "hypha_shm: topic '{}': the chunks of publisher port {} map again", entry.topic, self.id);
+        }
+    }
+
+    /// Let go of this subscriber's hold bit of global `index`, of an entry it popped and does
+    /// not take. The bit is cleared where it is known to lie on a reserved page: in a chunk
+    /// the port holds, or below the first index whose hold word may lie on a region's second
+    /// page; a faulty peer's index past that is left, never touching an unreserved page.
+    fn let_go(region: &RegionView, chunk: Option<&ChunkView>, index: usize) {
+        let reserved = chunk.is_some_and(|chunk| chunk.slot_bytes(index).is_some())
+            || index < crate::layout::high_index(crate::chunk::page());
+        if reserved {
+            region.release_hold(index);
+        }
+    }
+
+    /// True while the table still holds this port, active: a chunk of a port that left is
+    /// gone with it, which is no peer's fault.
+    fn in_table(&self, entry: &StreamEntry) -> bool {
+        entry
+            .control
+            .publishers()
+            .any(|port| port.port == self.id && port.state == PortState::Active)
     }
 
     /// True while a refused mapping waits for its next try.
@@ -233,30 +270,47 @@ impl PortReader {
             return Taken::AtLimit;
         }
         if self.refusing(entry) {
-            return Taken::Failed(PortError::ResourceLimit);
+            return Taken::Failed(self.cause);
         }
+        let corrupt = PortError::Backend(crate::control::BACKEND_CORRUPTED);
         for _ in 0..entry.depth.max(1) {
             let Some(head) = ring.peek() else { return Taken::Empty };
-            if let Err(PortError::ResourceLimit) = self.chunk(entry, decode(head).0) {
-                self.refused(entry, "a slot chunk");
-                return Taken::Failed(PortError::ResourceLimit);
+            // A chunk that cannot be opened or mapped now (no memory, no descriptor) is not
+            // popped: the entry waits for the next try, and the ring evicts meanwhile, counted.
+            // A chunk not of this build or shape is a faulty peer's: its entry is popped below.
+            match self.chunk(entry, decode(head).0) {
+                Err(cause) if cause != corrupt => {
+                    self.refused(entry, "a slot chunk", cause);
+                    return Taken::Failed(cause);
+                }
+                _ => {}
             }
             let Some(popped) = ring.pop() else { return Taken::Empty };
             let (serial, index) = decode(popped);
             let chunk = match self.chunk(entry, serial) {
                 Ok(Some(chunk)) if whole_slot(&chunk, index) => chunk,
-                // An eviction took the head meanwhile and the next entry's chunk cannot be
-                // mapped: the frame is lost, as an eviction, and seen as a missing sequence.
-                Err(PortError::ResourceLimit) => {
-                    region.release_hold(index);
+                // The chunk of a publisher that left before this subscriber mapped it: the
+                // frame went with it.
+                Ok(None) if !self.listed || !self.in_table(entry) => {
+                    self.listed = false;
+                    Self::let_go(&region, None, index);
                     continue;
                 }
-                // The chunk of a publisher that left before this subscriber mapped it: the
-                // frame went with it, and the next frame of a later publisher is not its.
-                Ok(None) if !self.listed => continue,
                 // An unknown serial, or an index outside its chunk: a faulty peer wrote it.
-                _ => {
+                Ok(found) => {
+                    Self::let_go(&region, found.as_deref(), index);
                     *skipped = skipped.saturating_add(1);
+                    continue;
+                }
+                Err(cause) if cause == corrupt => {
+                    Self::let_go(&region, None, index);
+                    *skipped = skipped.saturating_add(1);
+                    continue;
+                }
+                // An eviction took the head meanwhile and the next entry's chunk cannot be
+                // opened now: the frame is lost, as an eviction, and seen as a missing sequence.
+                Err(_) => {
+                    Self::let_go(&region, None, index);
                     continue;
                 }
             };

@@ -231,8 +231,8 @@ impl PortState {
     }
 }
 
-/// Why a publisher's last growth failed: the `STATUS` word of its entry (§4.5, §5 of the
-/// chunk design). 0 is no failure.
+/// Why a publisher's last growth failed: the `STATUS` word of its entry (shm-transport
+/// §6.5). 0 is no failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GrowthStatus {
     /// `/dev/shm` has no room for the chunk (`posix_fallocate` refused).

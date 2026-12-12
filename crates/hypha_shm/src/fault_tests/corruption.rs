@@ -169,7 +169,9 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
         (
             "slot chunk header",
             |p, _| chunk_word(p, chunk::SLOTS, u64::MAX),
-            Expect { accepted: &[4, 5], warns: Some(NO_CHUNK), ..INTACT },
+            // The skipped entries let go of their slots, so 5 and the later subscriber's 6 take
+            // base slots again.
+            Expect { accepted: &[4], newcomer: Ok(&[]), warns: Some(NO_CHUNK), ..INTACT },
         ),
         // A control segment is read by its shape at open: a later opener is refused (22).
         (

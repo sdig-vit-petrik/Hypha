@@ -297,11 +297,39 @@ impl Control {
             }
             log::info!(target: "hypha/transport",
                 "hypha_shm: stream '{}': the ports of node {node} are reclaimed: it is dead", self.name);
-            for port in self.remove_node(registry, node) {
+            let ports = self.remove_node(registry, node);
+            for &port in &ports {
                 if let Err(cause) = crate::chunk::remove_port_files(&self.directory, port) {
                     log::warn!(target: "hypha/transport",
                         "hypha_shm: {cause}; it stays until `hypha clean`");
                 }
+            }
+            if !ports.is_empty() {
+                self.remove_temporaries_of(registry, node);
+            }
+        }
+    }
+
+    /// Remove the chunk temporaries `p<pid>-<n>.new` of the dead node `node` from this stream:
+    /// what a publisher killed while it made a chunk leaves. The caller holds the registry
+    /// write lock; a pid a live node has now was reused, and its temporaries stay.
+    fn remove_temporaries_of(&self, registry: &Registry, node: u64) {
+        let Ok(nodes) = crate::registry::nodes(registry.directory()) else { return };
+        let Some(pid) = nodes.iter().find(|record| record.id == node).map(|record| record.pid)
+        else {
+            return;
+        };
+        if nodes.iter().any(|record| record.liveness == Liveness::Alive && record.pid == pid) {
+            return;
+        }
+        let Ok(entries) = crate::registry::entries_of(&self.directory) else { return };
+        for entry in entries {
+            let name = entry.file_name();
+            if name.to_str().and_then(crate::chunk::temporary_pid) == Some(pid)
+                && let Err(cause) = crate::registry::remove_file_if_present(&entry.path())
+            {
+                log::warn!(target: "hypha/transport",
+                    "hypha_shm: {cause}; it stays until `hypha clean`");
             }
         }
     }
