@@ -9,6 +9,7 @@ built from their documented field names only.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,20 @@ ENGINE = HERE / "hypha_hooks.py"
 sys.path.insert(0, str(HERE))
 import hypha_hooks  # noqa: E402
 
+# The hook runs with a home of its own, outside every path it allows (CI sets HOME=/tmp,
+# which it allows), and with one installed toolchain, so no test reads the host (#862).
+FAKE_HOME = Path("/hypha-hooks-test-home")
+RUSTUP = tempfile.TemporaryDirectory()
+INSTALLED_TOOLCHAIN = "1.98.0"
+(Path(RUSTUP.name) / "toolchains" / f"{INSTALLED_TOOLCHAIN}-x86_64-unknown-linux-gnu").mkdir(
+    parents=True
+)
+HOOK_ENV = {
+    **{key: value for key, value in os.environ.items() if key != "CARGO_HOME"},
+    "HOME": str(FAKE_HOME),
+    "RUSTUP_HOME": RUSTUP.name,
+}
+
 
 def hook(agent: str, event: str, payload: dict) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -30,6 +45,7 @@ def hook(agent: str, event: str, payload: dict) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
         check=False,
+        env=HOOK_ENV,
     )
 
 
@@ -178,7 +194,7 @@ class PreTool(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_blocked(claude("Bash", command=command), "blocked")
         for command in (
-            "cargo +1.98.0 --version",
+            f"cargo +{INSTALLED_TOOLCHAIN} --version",
             "rustup show",
             "rustup toolchain list",
             "cargo update -p rustix --precise 1.1.6",
@@ -261,7 +277,7 @@ class PreTool(unittest.TestCase):
             "cargo clean",
             "rm -rf target",
             "rm -rf ./build/",
-            "env FOO=1 cargo +1.98.0 clean",
+            f"env FOO=1 cargo +{INSTALLED_TOOLCHAIN} clean",
         ):
             with self.subTest(command=command):
                 self.assert_allowed(claude("Bash", command=command))
@@ -270,10 +286,10 @@ class PreTool(unittest.TestCase):
     def test_paths_outside_the_repository_are_blocked(self) -> None:
         sibling = REPO.parent / "sibling-repository" / "README.md"
         self.assert_blocked(claude("Read", file_path=str(sibling)), "outside the repository")
-        self.assert_blocked(claude("Grep", pattern="x", path=str(Path.home())), "outside")
-        self.assert_blocked(claude("Glob", pattern=str(Path.home() / "git/**/*.rs")), "outside")
+        self.assert_blocked(claude("Grep", pattern="x", path=str(FAKE_HOME)), "outside")
+        self.assert_blocked(claude("Glob", pattern=str(FAKE_HOME / "git/**/*.rs")), "outside")
         self.assert_blocked(
-            claude("Write", file_path=str(Path.home() / "x.txt"), content=""), "outside"
+            claude("Write", file_path=str(FAKE_HOME / "x.txt"), content=""), "outside"
         )
         self.assert_blocked(
             claude("Bash", command="cat ~/git/another-project/README.md"), "outside"
@@ -288,16 +304,16 @@ class PreTool(unittest.TestCase):
         self.assert_allowed(claude("Grep", pattern="unsafe"))
         self.assert_allowed(claude("Write", file_path="/tmp/hypha-scratch.txt", content=""))
         self.assert_allowed(claude("Read", file_path="/etc/hosts"))
-        self.assert_allowed(claude("Read", file_path=str(Path.home() / ".cargo/registry/x.rs")))
+        self.assert_allowed(claude("Read", file_path=str(FAKE_HOME / ".cargo/registry/x.rs")))
         self.assert_allowed(claude("Bash", command="ls /dev/shm 2>/dev/null"))
         self.assert_allowed(claude("Bash", command="/usr/bin/python3 -I -c 1"))
-        memory = hypha_hooks.BUILTIN_READ_WRITE[-1] / "MEMORY.md"
+        memory = FAKE_HOME / ".claude/projects" / str(REPO).replace("/", "-") / "memory/MEMORY.md"
         self.assert_allowed(claude("Edit", file_path=str(memory), old_string="a", new_string="b"))
 
     def test_read_only_paths_cannot_be_written(self) -> None:
         self.assert_blocked(claude("Write", file_path="/etc/hosts", content=""), "outside")
         self.assert_blocked(
-            claude("Write", file_path=str(Path.home() / ".cargo/config.toml"), content=""),
+            claude("Write", file_path=str(FAKE_HOME / ".cargo/config.toml"), content=""),
             "outside",
         )
 
@@ -321,21 +337,20 @@ class PreTool(unittest.TestCase):
                 self.assert_blocked(claude("Bash", command=command), "blocked")
 
     def test_the_allowlist_opens_a_path(self) -> None:
-        with tempfile.TemporaryDirectory(dir=Path.home()) as extra:
-            target = Path(extra) / "notes.md"
-            payload = claude("Read", file_path=str(target))
-            self.assert_blocked(payload, "outside")
-            listing = REPO / ".agent-allowed-paths.local"
-            existed = listing.exists()
-            previous = listing.read_text() if existed else ""
-            try:
-                listing.write_text(previous + f"\n{extra}  # test\n")
-                self.assert_allowed(payload)
-            finally:
-                if existed:
-                    listing.write_text(previous)
-                else:
-                    listing.unlink()
+        extra = FAKE_HOME / "notes"
+        payload = claude("Read", file_path=str(extra / "notes.md"))
+        self.assert_blocked(payload, "outside")
+        listing = REPO / ".agent-allowed-paths.local"
+        existed = listing.exists()
+        previous = listing.read_text() if existed else ""
+        try:
+            listing.write_text(previous + f"\n{extra}  # test\n")
+            self.assert_allowed(payload)
+        finally:
+            if existed:
+                listing.write_text(previous)
+            else:
+                listing.unlink()
 
     def test_the_fence_files_are_protected(self) -> None:
         for path in (

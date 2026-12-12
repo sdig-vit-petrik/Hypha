@@ -38,6 +38,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 HOME = Path.home()
+# Where rustup and cargo keep the toolchains; the builder image moves both out of HOME.
+RUSTUP_HOME = Path(os.environ.get("RUSTUP_HOME") or HOME / ".rustup")
+CARGO_HOME = Path(os.environ.get("CARGO_HOME") or HOME / ".cargo")
 # Every pull request body follows it: gh pr create/edit take the body from a file that has
 # its section headings and an issue reference.
 PR_TEMPLATE = REPO / ".github" / "PULL_REQUEST_TEMPLATE.md"
@@ -65,8 +68,8 @@ BUILTIN_READ_ONLY = (
     Path("/proc"),
     Path("/sys"),
     Path("/etc"),
-    HOME / ".cargo",
-    HOME / ".rustup",
+    CARGO_HOME,
+    RUSTUP_HOME,
 )
 
 # Files that make up the fence. No agent edits them; the owner does.
@@ -609,7 +612,7 @@ def command_rule(words: list[str], is_subagent: bool) -> str | None:
 def toolchain_installed(name: str) -> bool:
     """Whether rustup has `name` (`1.98.0`, `nightly`). True when that cannot be told."""
     try:
-        installed = [entry.name for entry in (HOME / ".rustup" / "toolchains").iterdir()]
+        installed = [entry.name for entry in (RUSTUP_HOME / "toolchains").iterdir()]
     except OSError:
         return True
     return any(entry == name or entry.startswith(name + "-") for entry in installed)
