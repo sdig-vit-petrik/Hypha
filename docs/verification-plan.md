@@ -3,7 +3,7 @@
 What the verification of the item ([safety-manual.md](safety-manual.md) §1) runs, and
 what each run must show, for a claim of SIL 1 on Linux (IEC 61508-3 7.9, the techniques
 of Annex A and B). One author wrote it; nobody else has reviewed it, and no one
-independent of the author verifies yet (#598).
+independent of the author verifies yet (#855).
 
 Readers: an assessor, and the engineer who changes a check or a test.
 
@@ -54,4 +54,4 @@ Its exit status is in the header of `scripts/qualify.sh`. A release needs status
 
 | Item | Issue |
 |---|---|
-| Independent verification | #598 |
+| Independent verification | #855 |
