@@ -38,7 +38,6 @@ duration_s = 60.0
 warmup_s = 5.0
 cooldown_s = 1.0
 sample_interval_s = 1.0
-bounded_memory = false
 
 [[process]]
 name = "sensors"

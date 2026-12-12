@@ -300,13 +300,6 @@ impl Transport {
         let capacity = crate::qos::resolve_payload(spec)?;
         // Validate and build the schema record before creating any stream or port (#778).
         let schema_record = crate::schema::prepare_schema_record(spec)?;
-        let bounded_deployment = crate::domain::bounded_memory()?;
-        if bounded_deployment && capacity == PayloadCapacity::Growable {
-            log::error!(target: "hypha/transport",
-                "hypha_shm: topic '{}': a growable publisher is refused in a bounded deployment; set \
-                 maxPayloadDynamic or a policy limit", spec.name);
-            return Err(PortError::ResourceLimit);
-        }
         let (max_payload, initial_payload) = match capacity {
             PayloadCapacity::Bounded(limit) => (Some(limit), limit),
             PayloadCapacity::Growable => (
@@ -317,8 +310,7 @@ impl Transport {
                 },
             ),
         };
-        let publisher =
-            self.create_publisher(spec, &stream, max_payload, initial_payload, bounded_deployment)?;
+        let publisher = self.create_publisher(spec, &stream, max_payload, initial_payload)?;
         if let Some((hash, frame)) = schema_record {
             crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
         }
@@ -340,7 +332,6 @@ impl Transport {
         stream: &Stream,
         max_payload: Option<usize>,
         initial_payload: usize,
-        bounded_deployment: bool,
     ) -> Result<Publisher, PortError> {
         for attempt in 0..=UNLOCKED_ATTEMPTS {
             // Declared before the lock, so on an early return it drops after it.
@@ -350,7 +341,7 @@ impl Transport {
                 Control::open_or_create(&registry, stream, &spec.qos, true, self.session.name())?;
             let held = (attempt == UNLOCKED_ATTEMPTS).then_some(registry);
             let policy = control.policy().clone();
-            announce_pool(spec, &policy, max_payload, initial_payload, bounded_deployment);
+            announce_pool(spec, &policy, max_payload, initial_payload);
             let settings = PublisherSettings {
                 session: Arc::clone(&self.session),
                 control: Arc::new(control),
@@ -359,7 +350,6 @@ impl Transport {
                 max_payload,
                 initial_payload,
                 max_loans: spec.loaned_samples,
-                preallocate_all: bounded_deployment,
             };
             if let Some(publisher) = Publisher::create(settings, schema_release, held)? {
                 return Ok(publisher);
@@ -443,26 +433,22 @@ fn refuse_reserved(topic: &str) {
 }
 
 /// Log the pool a publisher of `spec` may reserve, and warn of a bounded one that `/dev/shm`
-/// cannot hold whole.
+/// cannot hold whole. Its slots are reserved as they are used.
 fn announce_pool(
     spec: &TopicSpec,
     policy: &hypha_core::port::QosPolicy,
     max_payload: Option<usize>,
     initial_payload: usize,
-    preallocate_all: bool,
 ) {
     let pool = crate::qos::pool_size(&spec.name, policy, spec.loaned_samples, initial_payload);
     if let Some(payload) = max_payload {
         let level =
             if pool.bytes >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
-        let mode = if preallocate_all { "reserved up front" } else { "reserved as slots are used" };
         log::log!(target: "hypha/transport", level,
             "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory \
-             at most, {mode}; policy {policy}, {} loans",
+             at most, reserved as slots are used; policy {policy}, {} loans",
             spec.name, pool.samples, pool.sample_bytes, pool.bytes, spec.loaned_samples);
-        if !preallocate_all {
-            crate::shm_capacity::check(&spec.name, pool.samples, payload);
-        }
+        crate::shm_capacity::check(&spec.name, pool.samples, payload);
     } else {
         log::info!(target: "hypha/transport",
             "hypha_shm: topic '{}' has a growable payload: its first port is {} samples of {} bytes ({} bytes); \

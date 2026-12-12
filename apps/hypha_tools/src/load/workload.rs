@@ -65,8 +65,6 @@ pub struct RunSection {
     pub cooldown_s: f64,
     /// The period of the time series and of the workers' heartbeat.
     pub sample_interval_s: f64,
-    /// Whether the workers run as a bounded deployment (`HYPHA_BOUNDED_MEMORY`).
-    pub bounded_memory: bool,
 }
 
 /// `[recorder]`: a `hypha record` child that records every topic of the run.

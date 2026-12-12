@@ -53,7 +53,6 @@ duration_s = {duration_s}
 warmup_s = 0.5
 cooldown_s = 1.0
 sample_interval_s = 0.5
-bounded_memory = false
 
 [recorder]
 enabled = {recorder}

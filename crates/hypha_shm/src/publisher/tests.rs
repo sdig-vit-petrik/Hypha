@@ -42,7 +42,6 @@ fn a_port_is_prepared_while_the_registry_is_held_and_placed_after() {
         topic: &shared.topic,
         policy: &shared.policy,
         max_loans: shared.max_loans,
-        preallocate_all: true,
     };
     let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
     // A second lock of this process would wait 2 s and fail: the preparing takes none.
@@ -184,7 +183,6 @@ fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
         topic: &shared.topic,
         policy: &shared.policy,
         max_loans: shared.max_loans,
-        preallocate_all: false,
     };
     let prepared = Port::prepare(&context, 64).expect("prepare").expect("a stream");
     let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");

@@ -14,7 +14,6 @@ duration_s = 10.0
 warmup_s = 2.0
 cooldown_s = 1.0
 sample_interval_s = 1.0
-bounded_memory = false
 
 [recorder]
 enabled = true

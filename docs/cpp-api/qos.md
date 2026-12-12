@@ -34,7 +34,7 @@ struct hypha::QosOf<my_msgs::Image>
   `diagnostic_msgs/DiagnosticArray` to `diagnosticsQos`, and the node report type `NodeState`
   (`~/state`) to `reportQos` (2 publishers, 2 subscribers,
   depth 1, 64 KiB a message; only tools read it, from the observer slots). `tfQos` bounds a
-  message to 16 KiB and `diagnosticsQos` to 64 KiB, so a bounded deployment admits all of them (below).
+  message to 16 KiB and `diagnosticsQos` to 64 KiB.
   An endpoint that needs other limits for a topic of these types names its policy as a port option on
   every endpoint of the topic.
 - Node slots are `max_publishers` plus the admitted subscribers, plus 2 kept for a probe of the
@@ -130,18 +130,14 @@ Name the bound.
 /dev/shm: a domain's pools are files in `/dev/shm`, and a write past its free space stops the
 process with SIGBUS. The sum of the pools of its topics must fit, with room for the rest of the system;
 in a container, `shm_size` is that sum and more. At start on Linux, a publisher whose pool exceeds the
-free space logs `may need <n> bytes of shared memory` (and refuses in a bounded deployment), and one
+free space logs `may need <n> bytes of shared memory`, and one
 that takes more than half of `/dev/shm` warns with the share. A growable publisher is not checked.
 
-Bounded deployment: with `HYPHA_BOUNDED_MEMORY=1` every pool is fixed at creation. A growable
-publisher is refused with `ResourceLimit` (`advertise` throws, a cycle fails `start()`), and on Linux
-so is a bounded one whose full pool does not fit the free space of `/dev/shm`. hypha's own topics are
+hypha's own topics are
 bounded: `/clock` and `/clock_progress` by their size, `~/state` by `reportQos`
 (64 KiB, 18 slots: 1.2 MB a publisher) and `/tf` and `/tf_static` by `tfQos` (16 KiB, 1193 slots:
 19.7 MB a publisher). A message above its bound is `TooLarge` and never grown: a `~/state` above it
-is counted and warned once a second; a TF broadcaster's `send()` returns false. So every application publisher of a variable-size type
-names `maxPayloadDynamic` or a policy bound; `hypha_ros_bridge`, `hypha intercept` and a `hypha play`
-of a recording without a message index publish growable topics and are refused there.
+is counted and warned once a second; a TF broadcaster's `send()` returns false.
 
 A deeper queue, such as an IMU at `maxDepth = 200`:
 [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#105-queue-depth). Pool size and start order:
