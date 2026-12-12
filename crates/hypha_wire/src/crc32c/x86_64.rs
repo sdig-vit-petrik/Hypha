@@ -92,6 +92,13 @@ pub(super) fn try_fused(state: u32, bytes: &[u8]) -> Option<u32> {
     }
 }
 
+/// One CRC-32C step: fold a 64-bit word into `state`.
+///
+/// # Safety
+/// The CPU must support `sse4.2`, the feature in this function's
+/// `#[target_feature]`.
+/// `detect_backend` verifies `sse4.2` before any caller runs. The callers are
+/// the `sse4.2` functions of this file.
 #[expect(unsafe_code, reason = "x86_64 SSE4.2 64-bit CRC-32C intrinsic")]
 #[target_feature(enable = "sse4.2")]
 #[inline]
@@ -104,6 +111,12 @@ const CRC_ONLY_BLOCK: usize = 3 * 256;
 const K_256: u32 = xnmodp(256 * 8);
 
 /// Scalar + 3-way unrolled hardware CRC-32C using only `sse4.2`.
+///
+/// # Safety
+/// The CPU must support `sse4.2`, the feature in this function's
+/// `#[target_feature]`.
+/// `update_raw` and `try_crc_only` call it only after `detect_backend`
+/// verifies `sse4.2`. It takes a slice and reads only inside `bytes`.
 #[expect(unsafe_code, reason = "x86_64 SSE4.2 CRC-32C hardware intrinsics")]
 #[target_feature(enable = "sse4.2")]
 unsafe fn update_crc_only(mut state: u32, bytes: &[u8]) -> u32 {
@@ -134,6 +147,13 @@ unsafe fn update_crc_only(mut state: u32, bytes: &[u8]) -> u32 {
 }
 
 /// Scalar hardware CRC-32C: 8-, 4-, 2-, and 1-byte steps.
+///
+/// # Safety
+/// The CPU must support `sse4.2`, the feature in this function's
+/// `#[target_feature]`.
+/// Its callers are the `sse4.2` functions of this file, reached only after
+/// `detect_backend` verifies `sse4.2`. It takes a slice and reads only inside
+/// `bytes`.
 #[expect(unsafe_code, reason = "x86_64 SSE4.2 scalar CRC-32C hardware intrinsics")]
 #[target_feature(enable = "sse4.2")]
 unsafe fn update_crc_scalar(mut state: u32, bytes: &[u8]) -> u32 {
@@ -156,6 +176,14 @@ unsafe fn update_crc_scalar(mut state: u32, bytes: &[u8]) -> u32 {
     state
 }
 
+/// Unaligned 16-byte load from `ptr`.
+///
+/// # Safety
+/// `ptr` must be valid for a 16-byte read. It need not be aligned.
+/// The CPU must support `sse2`, the feature in this function's
+/// `#[target_feature]`. Every x86_64 CPU has it.
+/// `update_fused` calls it only at offsets below its `consumed` count. Its length
+/// check keeps every such read inside `bytes`.
 #[expect(unsafe_code, reason = "x86_64 unaligned 16-byte SIMD load")]
 #[expect(clippy::cast_ptr_alignment, reason = "_mm_loadu_si128 performs an unaligned 16-byte load")]
 #[target_feature(enable = "sse2")]
@@ -165,6 +193,12 @@ unsafe fn load_128(ptr: *const u8) -> __m128i {
     unsafe { _mm_loadu_si128(ptr.cast::<__m128i>()) }
 }
 
+/// Pack a `(k_lo, k_hi)` constant pair into one `__m128i`.
+///
+/// # Safety
+/// The CPU must support `sse2`, the feature in this function's
+/// `#[target_feature]`. Every x86_64 CPU has it.
+/// It takes no pointer.
 #[expect(unsafe_code, reason = "x86_64 SIMD constant register packing")]
 #[target_feature(enable = "sse2")]
 #[inline]
@@ -172,6 +206,12 @@ unsafe fn fold_vec(k: (u64, u64)) -> __m128i {
     _mm_set_epi64x(i64::from_ne_bytes(k.1.to_ne_bytes()), i64::from_ne_bytes(k.0.to_ne_bytes()))
 }
 
+/// One PCLMULQDQ fold step: carry-less multiply `v` by `k`, XOR in `next`.
+///
+/// # Safety
+/// The CPU must support `sse2` and `pclmulqdq`, the features in this
+/// function's `#[target_feature]`. `update_fused` calls it only after
+/// `detect_backend` verifies `pclmulqdq`. It takes no pointer.
 #[expect(unsafe_code, reason = "x86_64 PCLMULQDQ carry-less folding intrinsics")]
 #[target_feature(enable = "sse2,pclmulqdq")]
 #[inline]
@@ -181,6 +221,13 @@ unsafe fn fold_pclmul(v: __m128i, next: __m128i, k: __m128i) -> __m128i {
     _mm_xor_si128(_mm_xor_si128(lo, hi), next)
 }
 
+/// Reduce a 16-byte vector to a raw CRC-32C register.
+///
+/// # Safety
+/// The CPU must support `sse4.2`, the feature in this function's
+/// `#[target_feature]`.
+/// Its callers are the `sse4.2` functions of this file, reached only after
+/// `detect_backend` verifies `sse4.2`. It takes no pointer.
 #[expect(unsafe_code, reason = "x86_64 SSE4.2 16-byte vector reduction")]
 #[target_feature(enable = "sse4.2")]
 #[inline]
@@ -196,6 +243,12 @@ unsafe fn reduce_16(v: __m128i) -> u32 {
 
 /// Advance raw CRC register `crc` by $N$ zero bytes using pre-offset constant
 /// `k_minus_33 = x^(8N - 33) mod P(x)` in two hardware instructions (`pclmulqdq` + `crc32`).
+///
+/// # Safety
+/// The CPU must support `sse2`, `sse4.2` and `pclmulqdq`, the features in
+/// this function's `#[target_feature]`. `lane_shift_const` and `update_fused`
+/// call it only after `detect_backend` verifies `sse4.2` and `pclmulqdq`.
+/// It takes no pointer.
 #[expect(unsafe_code, reason = "x86_64 hardware GF(2) CRC shift")]
 #[target_feature(enable = "sse2,sse4.2,pclmulqdq")]
 #[inline]
@@ -210,6 +263,11 @@ unsafe fn shift_hw(crc: u32, k_minus_33: u32) -> u32 {
 
 /// Compute `x^(8 * CRC_LANE_STRIDE * iters - 33) mod P(x)` for `iters >= 1` using
 /// hardware carry-less multiplication over [`SHIFT_POW2`].
+///
+/// # Safety
+/// The CPU must support `sse2`, `sse4.2` and `pclmulqdq`, the features in
+/// this function's `#[target_feature]`. `update_fused` calls it only after
+/// `detect_backend` verifies `sse4.2` and `pclmulqdq`. It takes no pointer.
 #[expect(unsafe_code, reason = "x86_64 hardware GF(2) exponentiation over SHIFT_POW2")]
 #[target_feature(enable = "sse2,sse4.2,pclmulqdq")]
 #[inline]
@@ -248,6 +306,14 @@ unsafe fn read_u64_le(ptr: *const u8) -> u64 {
 }
 
 /// Fused 8-way PCLMULQDQ + 4-way SSE4.2 CRC-32C kernel.
+///
+/// # Safety
+/// The CPU must support `sse2`, `sse4.2` and `pclmulqdq`, the features in
+/// this function's `#[target_feature]`. `update_raw` calls it for the fused
+/// backend and `try_fused` calls it, both only after `detect_backend` verifies
+/// `sse4.2` and `pclmulqdq`. It takes no raw pointer. Its raw reads stay
+/// inside `bytes`, because each read is below a `consumed` count that the
+/// length checks keep within `bytes.len()`.
 #[expect(unsafe_code, reason = "x86_64 SSE4.2 + PCLMULQDQ fused kernel")]
 #[target_feature(enable = "sse2,sse4.2,pclmulqdq")]
 unsafe fn update_fused(mut state: u32, bytes: &[u8]) -> u32 {
