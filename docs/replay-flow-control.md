@@ -215,8 +215,9 @@ in this order:
    publishers, so no latched sample of the old pass remains, and opens them again.
 4. The player runs the start barrier again, with the participants of the first pass as named nodes,
    and sends the first `/clock` value again.
-5. The new node waits in its creation, before any port of its own, for a `/clock`
-   sample sent after the one that rewound the process. Older `/clock` samples are dropped,
+5. The new node of the same name waits in its creation, before any port of its own, for a
+   `/clock` sample sent after the one that rewound the node. Its thread sleeps until a
+   `/clock` sample arrives; it does not poll. A node of another name does not wait. Older `/clock` samples are dropped,
    and a progress report that answers an older sample does not count (6.4). A participant that does
    not come back within 30 s fails the replay under its name.
 
