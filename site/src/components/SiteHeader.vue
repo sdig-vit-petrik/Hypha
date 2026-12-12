@@ -1,5 +1,6 @@
 <script setup>
 import { vibes } from '../vibes.js'
+import { theme, toggleTheme } from '../theme.js'
 const links = [
   { href: '#readings', text: 'Readings', wide: true },
   { href: '#evidence', text: 'Evidence' },
@@ -34,6 +35,20 @@ const links = [
           :class="vibes ? 'translate-x-3 bg-violet' : 'bg-muted'"
         /></span>
         vibes
+      </button>
+      <button
+        type="button"
+        class="label flex items-center hover:text-ink"
+        :aria-label="theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'"
+        :title="theme === 'light' ? 'Dark mode' : 'Light mode'"
+        @click="toggleTheme"
+      >
+        <span
+          class="block h-3.5 w-3.5 rounded-full border border-current transition-transform duration-500"
+          :class="theme === 'light' ? 'rotate-180' : ''"
+          style="background: linear-gradient(90deg, currentColor 50%, transparent 50%)"
+          aria-hidden="true"
+        />
       </button>
     </nav>
   </header>

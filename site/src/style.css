@@ -34,8 +34,28 @@
   }
 }
 
+/* Light: paper. The same hues, darkened until small text keeps 4.5:1 on the paper. */
+:root[data-theme="light"] {
+  --color-night: #f5f2ec;
+  --color-surface: #ebe6f0;
+  --color-raised: #d9d1e6;
+  --color-ink: #1b1626;
+  --color-ink-soft: #3b3450;
+  --color-ink-quiet: #5c5572;
+  --color-muted: #8a83a0;
+  --color-line: rgb(27 22 38 / 0.14);
+  --color-violet: #6a3ccf;
+  --color-sky: #0a6a9e;
+  --color-moss: #12805a;
+  --color-amber: #9a5b00;
+  --color-on-accent: #ffffff;
+  color-scheme: light;
+}
+:root { color-scheme: dark; }
+
 @layer base {
   html {
+    transition: background-color 0.4s, color 0.4s;
     background: var(--color-night);
     color: var(--color-ink);
     font-family: var(--font-serif);
