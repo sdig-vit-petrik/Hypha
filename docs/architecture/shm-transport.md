@@ -28,7 +28,7 @@ transport. It does not change the wire frame, the QoS policies or the topic name
 | Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its wait and wake calls) (section 8). |
 | Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
-| Growable pools | A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). |
+| Growing pools | A port holds the slots its subscribers need. A publisher replaces its port with one of twice the slot size when a loan does not fit, or of more slots when its subscribers need them (section 6.5). |
 | Verification | loom models of the ring, masks and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests (`crates/hypha_shm/src/fault_tests`: `kill`, `corruption`, `churn`, `storm`, `crash`, `exhaust`; [failure-analysis.md](../failure-analysis.md)). |
 | Threads | None. Every call runs on the caller's thread (FSR-14). |
 
@@ -148,7 +148,10 @@ write can raise SIGBUS (`SHM-D1`).
   subscriber, so a subscriber cannot corrupt a payload (`SHM-D2`).
 - A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned to 8.
 
-The pool holds `subscribers x (depth + 2) + 1 + loans` slots (`PoolSize`). Nothing is allocated on
+A port holds the slots its subscribers need: each one's `depth + 2`, plus 1 for the latch and the
+loans (`qos::pool_samples_for`). A publisher's first port, with no subscriber yet, holds what one
+subscriber of the stream's deepest queue needs. The policy's worst case,
+`subscribers x (max_depth + 2) + 1 + loans` (`PoolSize`), is the most a port grows to (§6.5). Nothing is allocated on
 the heap after the port is open (`SHM-D3`); `/dev/shm` pages are, a slot at a time (`SHM-D1`).
 
 ### 6.2 Slot ownership
@@ -211,7 +214,14 @@ subscriber generation (on a send, or on `replay_latched` after a graph event), i
 that slot to the new ring before any newer slot. The flag `FLAG_LATCHED` and the
 subscriber's history filter stay as they are.
 
-### 6.5 Growable publishers
+### 6.5 Growing ports
+
+A port grows in two ways, by the one replacement below. A loan first takes the changes of the
+subscriber table. When the subscribers need more slots than the port has, the publisher replaces the
+port with one of twice its slots, at least what they need and at most the policy's worst case. A
+loan that finds no free slot, because a subscriber joined since the port was sized, grows the port
+and tries once more. So a publisher never refuses a send for a slow reader (`PoolExhausted` stays
+for loans held past the pool). Each growth costs one segment and a few milliseconds (#650).
 
 A growable publisher starts with slots of its initial payload. A loan that does not fit prepares
 a new port with slots of the next power of two that fits, registers it under the same logical
@@ -227,7 +237,7 @@ ends: its reader holds the most samples it may (`BorrowLimit`), its queue's dept
 nothing to take, or its segment is not open yet. A listing of the publisher table counts only when
 the epoch is the same after it as before; otherwise it is made again. A retired port takes no
 frame: a loan that was out at the growth moves to a slot of the current port when it is sent. The
-growth allocates; a bounded publisher never grows. A port is prepared before the registry lock:
+growth allocates; a bounded publisher's slots never grow in size. A port is prepared before the registry lock:
 `p<pid>-<n>.new` is sized and reserved. The lock covers the id, the rename to `p<id>` and the
 entry. A loan takes it for that, or to remove a drained port, never with the `ports` mutex held.
 

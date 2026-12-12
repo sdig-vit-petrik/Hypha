@@ -7,7 +7,7 @@ pub use hypha_core::port::qos::{
     DEFAULT_MAX_DEPTH, DEFAULT_MAX_PUBLISHERS, DEFAULT_MAX_SUBSCRIBERS, FRAMEWORK_MAX_DEPTH,
     FRAMEWORK_MAX_PUBLISHERS, FRAMEWORK_MAX_SUBSCRIBERS, FRAMEWORK_TOPICS, PoolSize,
     RESERVED_OBSERVER_SUBSCRIBERS, default_policy, framework_policy, is_framework_topic,
-    pool_samples, subscriber_capacity, undeclared_creation_policy,
+    pool_samples, pool_samples_for, subscriber_capacity, undeclared_creation_policy,
 };
 
 /// The pool of one publisher of `policy` whose messages are at most `payload` bytes,
@@ -76,6 +76,23 @@ pub(crate) fn resolve_payload(spec: &TopicSpec) -> Result<PayloadCapacity, PortE
         }
     };
     hypha_core::port::qos::resolve_payload(spec.payload_capacity, fixed)
+}
+
+/// The slots of a publisher's first port: what the subscribers of `control` need now
+/// ([`pool_samples_for`] of their depths), or with none yet what one subscriber of the
+/// stream's deepest queue needs, so the usual first subscriber grows nothing. Never more
+/// than the policy's worst case.
+pub(crate) fn first_port_slots(control: &crate::control::Control, max_loans: usize) -> usize {
+    let depths: Vec<usize> =
+        control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
+    let depths = if depths.is_empty() { vec![control.max_depth()] } else { depths };
+    hypha_core::port::qos::pool_samples_for(depths, max_loans).min(
+        hypha_core::port::qos::pool_samples(
+            control.policy(),
+            control.subscriber_slots(),
+            max_loans,
+        ),
+    )
 }
 
 #[cfg(test)]

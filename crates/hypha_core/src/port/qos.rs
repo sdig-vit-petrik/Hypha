@@ -83,12 +83,22 @@ pub fn subscriber_capacity(topic: &str, policy: &QosPolicy) -> usize {
 }
 
 /// Samples in the pool of one publisher holding `loaned_samples` loans: every
-/// subscriber's queue full, their borrowed samples, the latch and the loans.
+/// subscriber's queue full, their borrowed samples, the latch and the loans. The policy's
+/// worst case: `subscribers` queues of `max_depth`.
 #[must_use]
 pub fn pool_samples(policy: &QosPolicy, subscribers: usize, loaned_samples: usize) -> usize {
-    let queued_per_subscriber = policy.max_depth.saturating_add(MAX_BORROWED_SAMPLES);
-    subscribers
-        .saturating_mul(queued_per_subscriber)
+    pool_samples_for(std::iter::repeat_n(policy.max_depth, subscribers), loaned_samples)
+}
+
+/// Samples in the pool of one publisher for subscribers whose queues hold `depths`
+/// samples: each queue full and its borrowed samples, the latch and the loans. A publisher
+/// sizes its port by this for the subscribers it has, and grows it when more join.
+#[must_use]
+pub fn pool_samples_for(depths: impl IntoIterator<Item = usize>, loaned_samples: usize) -> usize {
+    depths
+        .into_iter()
+        .map(|depth| depth.saturating_add(MAX_BORROWED_SAMPLES))
+        .fold(0, usize::saturating_add)
         .saturating_add(HISTORY_SIZE)
         .saturating_add(loaned_samples)
 }

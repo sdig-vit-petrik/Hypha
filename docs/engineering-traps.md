@@ -24,10 +24,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   limits and fails the open; run `hypha clean` with the domain stopped (`./clean-shm.sh`
   for every domain of the host) after changing a value or upgrading hypha.
 - **A growable publisher reserves its pool at its first slot size.** It creates one segment
-  at its initial slot size and replaces it on growth. The publisher's pool size is `subscribers × (max_depth + 2) + 1 + loans`
-  (`qos::pool_samples`), where `subscribers` is `max_subscribers` plus the 3 reserved observer
-  slots (`qos::subscriber_capacity`). For the `default` policy that is 649 samples; for the
-  framework topics 1,091 samples. The initial slot size is 4096 B unless the endpoint names
+  at its initial slot size and replaces it on growth. A port holds the slots its subscribers
+  need (`qos::pool_samples_for`), and at most the policy's worst case
+  `subscribers × (max_depth + 2) + 1 + loans` (`qos::pool_samples`), where `subscribers` is
+  `max_subscribers` plus the 3 reserved observer slots (`qos::subscriber_capacity`): 649 samples
+  for `default`, 1,091 for the framework topics. A first port with no subscriber holds what one
+  subscriber of the deepest queue needs (37 for `default`). The initial slot size is 4096 B unless the endpoint names
   `initial_payload` (C ABI `HyphaQos::initial_payload`, C++ `Qos::initialPayload`), so a topic
   of 200 B messages reserves 20 times what it uses. A past-the-limit growth fails the loan
   (`OutOfMemory`). A variable-size endpoint is growable unless it names a byte limit

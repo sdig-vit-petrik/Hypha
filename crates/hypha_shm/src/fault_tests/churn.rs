@@ -77,24 +77,39 @@ impl Ledger {
                 (index, table.subscriber(index).map(|entry| entry.generation))
             })
             .expect("an entry");
-        let (dropped, queued) = sender.publisher.with_segment(|segment| {
+        // Every port of the publisher counts: a port grows when subscribers join, and the
+        // old one drains while it is retired (§6.5).
+        let mut dropped =
+            generation.map_or(0, |generation| sender.publisher.removed_drops(index, generation));
+        let (mut unmapped, mut mapped, mut ports) = (0_u64, false, 0_usize);
+        let grew = sender.publisher.grew();
+        sender.publisher.for_each_port(|id, segment| {
+            ports = ports.saturating_add(1);
             let Some(ring) =
                 segment.ring(index).filter(|ring| Some(ring.generation()) == generation)
             else {
-                return (0, 0);
+                return;
             };
             let shape = segment.shape();
             let at = shape.sub_ring_word(index).expect("ring offset");
             let words = segment.control_words();
             let word = |field: usize| words[at.saturating_add(field)].load(Ordering::Acquire);
-            (ring.drops(), word(2).wrapping_sub(word(1)))
+            dropped = dropped.saturating_add(ring.drops());
+            if receiver.subscriber.maps_port(id) {
+                mapped = true;
+            } else {
+                unmapped = unmapped.saturating_add(word(2).wrapping_sub(word(1)));
+            }
         });
-        let mapped = receiver.subscriber.maps_port(sender.publisher.port_id());
         let pair = self.pair(sender.instance, receiver.instance);
         pair.dropped = dropped;
-        if sender_leaves && !mapped {
-            assert_eq!(pair.received, 0, "a subscriber reads only a port it mapped");
-            pair.unmapped = queued;
+        if sender_leaves {
+            // A port that drained and was removed is no longer listed, so a subscriber that
+            // read only such a port maps none of the ports left: the check needs one port.
+            if !mapped && ports == 1 && !grew {
+                assert_eq!(pair.received, 0, "a subscriber reads only a port it mapped");
+            }
+            pair.unmapped = unmapped;
         }
     }
 }

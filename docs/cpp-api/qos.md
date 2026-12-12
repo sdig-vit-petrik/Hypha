@@ -88,9 +88,10 @@ payload bound decide the topic's shared memory. Three steps:
    `subscribers` and `maxDepth` are the policy's. The 3 are observer slots for tools and bridges, the
    2 of `maxDepth + 2` the samples a subscriber holds at once (a callback, or a kept sample), the 1 the
    latch, the last 2 the publisher's loans. `slots` is `qos::pool_samples` in Rust; the `default`
-   policy (8 publishers, 16 subscribers, depth 32) gives 649. A slot is resident once written, and the
-   pool is the most a publisher takes, reached when every subscriber's queue is full; with
-   `publishers > 1` each running publisher takes that much.
+   policy (8 publishers, 16 subscribers, depth 32) gives 649. This is the most a publisher's pool grows
+   to. A port holds the slots the subscribers it has need, each at its own depth, and grows when more
+   join (`docs/architecture/shm-transport.md` §6.5). A slot is resident once written; with
+   `publishers > 1` each running publisher takes its own pool.
 3. The policy is as small as the application: its subscribers are the readers that exist, its
    `maxDepth` the frames a reader may queue. `imageQos` (1 publisher, 2 subscribers, depth 2: 23 slots)
    and `cloudQos` (1, 2, depth 3: 28 slots) are the policies of `sensor_msgs::Image` (also
