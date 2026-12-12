@@ -17,6 +17,8 @@ The rules (AGENTS.md, Verification):
   header runs the suites of every test source that includes it; hypha_ffi's C ABI
   runs the whole C++ suite.
 - examples/<x>: the Rust tests that read examples/, and the example's ctest.
+- A Rust test that starts a C++ peer from build/ (CXX_PEER): ./build.sh --tests runs
+  before the cargo steps, so the peer exists when the test starts.
 - scripts, hooks, the HUD mod: their own test files.
 - The lock-free parts of hypha_shm (ring.rs, masks.rs) and their loom models:
   scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
@@ -72,6 +74,8 @@ KANI = (
     "crates/hypha_time/src/proofs.rs",
     "scripts/kani.sh",
 )
+# The path by which a Rust test starts a C++ peer that ./build.sh --tests builds.
+CXX_PEER = "/../../build/crates/hypha-cxx/"
 # The Cargo features that a package's tests need: the step harness of hypha_node is built only
 # with `testing`, and `-p hypha_node` alone does not turn it on.
 TEST_FEATURES = {"hypha_node": " --features testing"}
@@ -179,6 +183,32 @@ def rust_tests_reading_examples() -> list[tuple[str, str]]:
     return found
 
 
+def rust_tests_needing_cxx() -> dict[str, set[str]]:
+    """Member directory -> the test targets that start a C++ peer from build/. A file in
+    a subdirectory of tests/ is a module: its targets are those that declare it."""
+    hits = git(
+        "grep",
+        "-l",
+        "-F",
+        CXX_PEER,
+        "--",
+        ":(glob)apps/*/tests/**/*.rs",
+        ":(glob)crates/*/tests/**/*.rs",
+    )
+    found: dict[str, set[str]] = {}
+    for path in hits.split():
+        parts = Path(path).parts
+        member = "/".join(parts[:2])
+        if len(parts) == 4:
+            found.setdefault(member, set()).add(Path(path).stem)
+            continue
+        declares = re.compile(rf"^\s*mod {re.escape(parts[3])};", re.M)
+        for target in sorted((REPO / member / "tests").glob("*.rs")):
+            if declares.search(target.read_text(encoding="utf-8", errors="ignore")):
+                found.setdefault(member, set()).add(target.stem)
+    return found
+
+
 class Plan:
     def __init__(self) -> None:
         self.steps: list[tuple[str, str]] = []
@@ -278,6 +308,16 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
             out.add("cargo check --locked --manifest-path fuzz/Cargo.toml", rel)
         checks = True
 
+    peers = [
+        f"{workspace[member]['name']} --test {target}"
+        for member, names in sorted(rust_tests_needing_cxx().items())
+        if member in workspace
+        for target in sorted(names)
+        if workspace[member]["name"] in whole
+        or target in targets.get(workspace[member]["name"], set())
+    ]
+    if peers:
+        out.add("./build.sh --tests", "the C++ peers of " + ", ".join(peers))
     for package, why in sorted(whole.items()):
         out.add(f"cargo nextest run --locked -p {package}{TEST_FEATURES.get(package, '')}", why)
     for package, names in sorted(targets.items()):
