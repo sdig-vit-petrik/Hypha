@@ -113,7 +113,7 @@ report t=<s> node timer_missed=<n> handover_dropped=<n> processed=<n> published=
   simulated time.
 - `received` counts the callbacks. `missing` is `missingSequences()`, the `loss.sequence` of
   `state()`: frames lost before the subscriber read them, so a queue overflow. The other fields
-  are `state().transport`, a `hypha::InputTransport` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
+  are `state().transport`, a `hypha::InputTransport` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-queues-and-payload-bounds)).
 - `timer_missed` is `Timer::missedCount()`: the periods the timer never fired in.
 - `handover_dropped` counts the clouds the hand-over queue dropped.
 

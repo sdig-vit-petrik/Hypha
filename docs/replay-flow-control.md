@@ -8,7 +8,7 @@ host stall did to it. Every rule it used for that was a guess that held only for
 
 | Symptom seen in the study | Cause | Workaround tried |
 |---|---|---|
-| `replay not faithful: N samples lost` | A consumer stall longer than its queue (21 samples, about 4 ms of wall time at 100x) | Input queues of 256; a start-order failure followed, because the first endpoint fixes a service's queue maximum. A recording with the `hypha.qos.*` keys does not fail this way: the player declares the recorded policy (`tools/recording.md`) |
+| `replay not faithful: N samples lost` | A consumer stall longer than its queue (21 samples, about 4 ms of wall time at 100x) | Input queues of 256; a start-order failure followed, because the first endpoint then fixed a service's queue maximum. Since #650 every topic has one shape, so start order no longer matters |
 | A "fell N periods behind" warning at 40x | After a stall of its own, the player publishes all due data at once, so a node sees seconds of data in a few milliseconds | A jump bound in the node's parameter file; its tolerance in wall time is `periods x period / rate`, so no value suits every rate |
 | `replay time base mismatch` after `--loop` | The pass ends and the clock rewinds at once; the tail of the old pass is still queued, stamped hours ahead | A closing `/clock` and a drain pause were proposed |
 | Output fixes missing from a recording | Observers with small queues and polling loops | Deeper queues in the tools |
@@ -42,7 +42,7 @@ network transport, and replay across hosts.
 - Observer: everything else (`hypha foxglove`, `hypha top`, `hypha topic`, and
   `hypha record` without `--sync`). A CLI tool's node (`_hyphacli_<tool>`) never takes part, even
   on simulated time. An observer samples and may lose data; it never slows the
-  replay. Each followed topic has a queue of 8.
+  replay. Each followed topic has the default queue of 32.
 - Player: `hypha play --clock`. It is the only source of time and the only place where
   pacing and loss are decided. One player per domain. It refuses to start while another process in
   the domain already publishes `/clock`. It checks before it creates its own `/clock` publisher, and
@@ -74,8 +74,8 @@ clock value that a later pass reuses. No pass counter is needed.
 A report may show a clock below the newest `/clock` value that the node has read: a turn of a
 long forward jump did not reach every due deadline (4.2). The scheduler then sends the value again.
 
-`/clock_progress` has the fixed framework limits (32 publishers, 32 subscribers, depth 32); a policy
-an endpoint declares is ignored, so the first process to start decides nothing. A node
+`/clock_progress` has the one stream shape of every topic (64 publishers, 64 subscribers, a queue of
+up to 256), so the first process to start decides nothing. A node
 only publishes there. The progress input of the player, of a clock driver and of a `--sync`
 recorder asks for depth 8: `hypha_shm` gives each publisher its own ring, so 8 is the unread reports
 of one node. `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, a recorder or a
@@ -417,7 +417,7 @@ driver settles its values the same way (4.5).
   first such sample named. The recorder does not acknowledge a chunk after that.
 - After the recorder stops, the player waits for it, and stops with its name after `--timeout`.
 
-Without `--sync` the recorder is an observer. It keeps the default queue of 8, reports nothing, and
+Without `--sync` the recorder is an observer. It keeps the default queue of 32, reports nothing, and
 drops what it cannot record with one warning per topic.
 
 ### 6.4 Chained participants

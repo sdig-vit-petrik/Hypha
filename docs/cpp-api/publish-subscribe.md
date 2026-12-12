@@ -13,11 +13,10 @@ Outside a cycle, `node.advertise<M>(port | hypha::Topic{...}, options...)` creat
 - `publish()` is `[[nodiscard]]`: a refused send is a result, never a silent loss.
   `lastPublishStatus()` names the reason. A cycle `Output::send` needs neither.
 - Size. A fixed-size message is bounded to its encoded size. Any other is growable unless
-  `hypha::maxPayloadDynamic(bytes)` or the policy (section 7) names its largest message; a larger
-  one is `TooLarge`. A growable publisher reserves its pool at its first slot size, 4096 bytes per
-  sample: give small messages the policy's `initialPayload` (a hint, not a bound) to keep the
-  topic's shared memory small (engineering-traps.md). An image or cloud names its bound and a
-  policy; section 7.1 sizes its pool, and `examples/large_payload` is the raw version.
+  `hypha::maxPayloadDynamic(bytes)` names its largest message; a larger one is `TooLarge`. A
+  growable publisher reserves its pool at its first slot size, 4096 bytes per sample. An image or
+  cloud names its bound, and its readers ask for short queues; section 7.1 sizes its pool, and
+  `examples/large_payload` is the raw version.
 - `subscriberCount()` counts the subscribers of every node on the machine at that instant. It
   is not delivery. It returns `std::optional<size_t>`: empty means no count is available (a
   disabled publisher, or a transport that cannot count), `0` means no subscriber now. Skip costly
@@ -127,8 +126,8 @@ length would move the data, so the send refuses it (a step failure). Set them in
 To react to each message as it arrives, create a subscriber with a callback,
 `node.subscribe<M>(port | hypha::Topic{"/x"}, callback, options...)`, and run the node
 (`examples/sensor_pipeline/src/cloud_processor.cpp` binds two member functions with `hypha::bind`). A bare string
-names `[ports.inputs.<port>]` (section 9). Options: a `hypha::Qos` (section 7) and, for a port,
-`hypha::optionalTopic` (section 5.3). The callback is optional. A literal topic wakes the run per
+names `[ports.inputs.<port>]` (section 9). Options: `hypha::queueSize(n)`, the depth of its
+queue (section 7), and, for a port, `hypha::optionalTopic` (section 5.3). The callback is optional. A literal topic wakes the run per
 sample; a `*` pattern is polled every 1 ms (execution-model.md §7-8). A cycle input port warns about
 a missing publisher like a subscriber, once per topic. Literal topic versus port name, and porting a
 ROS 1 node to an `ApplicationNode`:
@@ -138,7 +137,7 @@ ROS 1 node to an `ApplicationNode`:
 Several types on one topic. A topic carries one stream per message type and version (its MD5).
 `subscribe<A>("/x")` and `subscribe<B>("/x")`, a `Latest<A>` and an `Arrivals<B>` on one port name,
 or two `Output`s of two types on one name are independent: each has its own stream, verdict,
-`silence_ms`, queue and policy, and a frame of the other type is neither delivered nor counted as a
+`silence_ms` and queue, and a frame of the other type is neither delivered nor counted as a
 fault. The stream is the MD5, not the type name: two names of one definition share a stream. This is
 how a message is migrated: version 1 and 2 of `pkg::Odometry` run on one topic while the nodes are
 rebuilt one by one.
@@ -257,7 +256,7 @@ options and even its name. `scan_cycle.h` declares an optional advisory input.
 | `perStep(n)` | | ✓ | ✓ | | |
 | `newestOnly` | | ✓ | | | |
 | `latched`, `maxPayloadDynamic(b)` | | | ✓ | ✓ | |
-| a `hypha::Qos` value | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `queueSize(n)` | | | | | ✓ |
 
 "port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal
 takes no `optionalTopic`.
@@ -307,7 +306,8 @@ them with `subscribeRawOfType`. A node whose types are compiled in publishes wit
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so
   `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone.
-- A raw endpoint without a `hypha::Qos` adopts the stream's service (section 7).
+- `rawPublisher` takes `latched` and `maxPayloadDynamic`. `subscribeRawOfType` takes the depth of
+  its queue, 1 to 256, or 0 for the default 32 (section 7).
 - A raw callback's bytes are valid only during the callback; copy them to keep them.
 
 Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `<hypha/raw_publisher.h>`.

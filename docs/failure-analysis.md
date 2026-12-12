@@ -106,8 +106,8 @@ Classes:
 | FM-42 | Two nodes take one name | Deployment error | The second node is refused while the first is alive. | `hypha_sdk/node_identity` | C | |
 | FM-43 | Nodes start in another order | Deployment, restart | No effect on what connects. | FSR-25; `hypha_shm/start_order_matrix` | C | |
 | FM-50 | The shared-memory volume is full | Volume too small; FM-03 | The writer is killed by SIGBUS, with a line that names the cause. It can be any node of the domain, the safety-related one included. | `hypha_sys/bus_error_line`; `containerized-deployment.md` §3 | F | AoU-06 |
-| FM-51 | Too many publishers or subscribers on a topic | Deployment error; tools attached | The open is refused at start (`ResourceLimit`). Three subscriber slots of each topic are reserved for tools. | `hypha_shm/resource_qos` | C at start | AoU-13 |
-| FM-52 | Two nodes declare different limits for one topic | Build or configuration mismatch | The second is refused (`QosMismatch`), whatever the start order. | `hypha_shm/resource_qos` | C at start | |
+| FM-51 | Too many publishers or subscribers on a topic | Deployment error; tools attached | The 65th publisher or subscriber is refused at its open (`ResourceLimit`), with a log line that names the topic and the limit of 64. Tools and bridges are ordinary subscribers and count against it. A subscriber that joins makes the publisher grow its port, a few ms once. | `hypha_shm/resource_qos` | C at start | AoU-13 |
+| FM-52 | Two nodes need different limits for one topic | Build or configuration mismatch | Cannot occur since #650: every topic has one shape, whatever the start order. A queue above 256 is refused at creation (`InvalidArgument`). | `hypha_shm/stream_shape` | C at start | |
 | FM-53 | The process runs out of heap | Leak, growth | `hypha_shm` allocates nothing on the heap after open except on a graph change or a growable resize (`SHM-D3`). Allocation failure itself is *not analysed*. | SHM-D3; `hypha_ffi/cycle_emission` | U | Open item O-2 |
 
 ### 3.5 Time

@@ -23,7 +23,7 @@ queue and the `sensor_msgs` helpers are application code: Hypha-playground's
 | Triggered cycles, a `/clock` driver, latched outputs, `failRun()` | [5.4](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_triggered_cycle.cpp`, `test_clock_driver.cpp` |
 | Ports built at run time | [5.5](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_cycle_doc_examples.cpp` |
 | Raw bytes and loans | [6](cpp-api/publish-subscribe.md) | `examples/large_payload` |
-| A service policy for a topic | [7](cpp-api/qos.md) | `examples/large_payload/inc/large_frame_qos.h` |
+| A subscriber's queue or a publisher's payload bound | [7](cpp-api/qos.md) | `examples/large_payload/inc/large_frame_type.h`, `examples/sensor_pipeline/inc/sensor_pipeline_bounds.h` |
 | Parameters and lists | [9](cpp-api/parameters.md) | `examples/scan_cycle`, `crates/hypha-cxx/test/test_config_views.cpp` |
 | Transforms | [10](cpp-api/tf.md) | Hypha-playground `ports/hypha_companions` |
 | Logging | [11](cpp-api/logging.md) | `examples/scan_cycle` (`[log]` in `config/*.toml`) |
@@ -142,7 +142,7 @@ the `main()` forms are for bounded probes and tools (section 2). SIGINT and SIGT
 | [Nodes, time and clock](cpp-api/nodes.md) | 2, 3 |
 | [Publishing and subscribing](cpp-api/publish-subscribe.md) | 4 to 6 |
 | [Cycles](cpp-api/cycles.md) | 5.4, 5.5 |
-| [Service limits and queues](cpp-api/qos.md) | 7 |
+| [Queues and payload bounds](cpp-api/qos.md) | 7 |
 | [Parameters](cpp-api/parameters.md) | 9 |
 | [Coordinate frame transforms](cpp-api/tf.md) | 10 |
 | [Logging](cpp-api/logging.md) | 11 |
@@ -164,7 +164,7 @@ explicitly to reach the code or the C `HyphaStatus`. A call that throws on failu
 | `hypha/node.h` | `Node`, `RunResult`, `StopReason`, `Timer`, `ok`, `nodeName`, `requestStop` |
 | `hypha/application_node.h` | `ApplicationNode`, `runNode`, `failRun`, `stopToken`, the exit codes |
 | `hypha/callback.h`, `hypha/topic.h` | `bind<&Class::method>(object)`; `Topic`, `validateTopicName` |
-| `hypha/options.h`, `hypha/qos.h` | The option tags; `Qos`, `QosOf`, `defaultQos`, `tfQos`, `imageQos`, `cloudQos`, `mapQos` |
+| `hypha/options.h` | The option tags: `optionalTopic`, `advisory`, `unsupervised`, `newestOnly`, `latched`, `perStep`, `maxPayloadDynamic`, `queueSize` |
 | `hypha/message_size.h` | `serializedSize(message)`, `serializedSize(head, loanedBytes)`: the bound of a payload |
 | `hypha/publisher.h`, `hypha/subscriber.h` | `Publisher<M>`, `Subscriber<M>`, `MessagePtr<M>` |
 | `hypha/cycle.h` | `Hz`, `CycleTime`, `CycleHealth` |

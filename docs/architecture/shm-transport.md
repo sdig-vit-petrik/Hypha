@@ -17,7 +17,7 @@ corrupt the node itself: no stray write, no unbounded wait, no heap growth after
 ## 2. Scope
 
 The transport carries samples between the processes of one host. It is not a network
-transport. It does not change the wire frame, the QoS policies or the topic names.
+transport. It does not change the wire frame, the stream shape or the topic names.
 
 ## 3. Architecture choices
 
@@ -26,7 +26,7 @@ transport. It does not change the wire frame, the QoS policies or the topic name
 | Platforms | `hypha_shm` runs on Linux and on macOS 14.4 or later (section 4). `hypha_node` uses it on both. Windows is not supported. |
 | Crate | `crates/hypha_shm`, depended on by `hypha_node` alone. It forbids `unsafe`. |
 | Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its wait and wake calls) (section 8). |
-| Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
+| Shared rules | The backend-neutral rules (the stream shape, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
 | Growing pools | A port holds the slots its subscribers need. A publisher replaces its port with one of twice the slot size when a loan does not fit, or of more slots when its subscribers need them (section 6.5). |
 | Verification | loom models of the ring, masks and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests (`crates/hypha_shm/src/fault_tests`: `kill`, `corruption`, `churn`, `storm`, `crash`, `exhaust`; [failure-analysis.md](../failure-analysis.md)). |
@@ -49,7 +49,7 @@ checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the fi
                            counter, magic, listing epoch, release wake word
   bells                    shared bell table: domain graph epoch and 512 cache-line bell slots
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
-  streams/<key>/ctl        a stream's control segment: policy stamp, port tables, flags
+  streams/<key>/ctl        a stream's control segment: name, port tables, flags
   streams/<key>/p<id>      a publisher's segment: slot masks, rings, payload slots
   schemas/<topic md5>_<hash>  schema records
 ```
@@ -87,17 +87,19 @@ dies in any way, SIGKILL included (`SHM-C1`).
 
 A stream's control segment holds:
 
-- the stamp: policy, limits, creator node, topic, schema hash, full service name;
-- a publisher table of `max_publishers + max(max_publishers, 16)` entries: state, node id,
-  port id, logical publisher id (control magic `HYCTL002`);
-- a subscriber table of `subscriber_capacity` entries: state, generation, node id, port id, depth,
-  observer flag, wake handle, pending flag;
+- the header: table sizes, the deepest queue (256), schema hash, and a text of the full service
+  name and the creator node (control magic `HYCTL003`);
+- a publisher table of 128 entries, the 64 publishers a stream admits and 64 for retired ports
+  that drain (§6.5): state, node id, port id, logical publisher id;
+- a subscriber table of 64 entries: state, generation, node id, port id, depth, wake handle,
+  pending flag;
 - two epochs, bumped on every change of each table.
 
-The first endpoint creates the segment and stamps its policy; an opener that declares another policy is
-refused with `QosMismatch` (the rules of `hypha_core::port::qos`). An opener refuses a header whose
-tables or `max_depth` differ from the stamp (code 22), and a subscriber refuses a publisher segment
-whose slots or ring capacity differ from it. Table entries are added and removed under the registry
+Every stream has the one shape of `hypha_core::port::qos`, so any endpoint opens what another
+created, a publisher or a subscriber alike. An opener refuses a header whose magic, tables or
+deepest queue differ from its own build's (code 22), and a subscriber refuses a publisher segment
+whose ring capacity differs from it. A process of abi.revision 44 (`HYCTL002`) and one of 45 cannot
+share a domain: run `./clean-shm.sh` or `hypha clean` after an upgrade. Table entries are added and removed under the registry
 lock only, so creation order is total: a publisher registered after a subscriber reads the subscriber
 in its first scan, and a subscriber lists the publishers registered before it exactly. This replaces
 the `SeqCst` fences of `PublishersBefore` (`SHM-C2`).
@@ -149,9 +151,10 @@ write can raise SIGBUS (`SHM-D1`).
 - A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned to 8.
 
 A port holds the slots its subscribers need: each one's `depth + 2`, plus 1 for the latch and the
-loans (`qos::pool_samples_for`). A publisher's first port, with no subscriber yet, holds what one
-subscriber of the stream's deepest queue needs. The policy's worst case,
-`subscribers x (max_depth + 2) + 1 + loans` (`PoolSize`), is the most a port grows to (§6.5). Nothing is allocated on
+loans (`qos::pool_samples_for`). It holds one subscriber region for each subscriber slot up to
+the highest in use. A publisher's first port, with no subscriber yet, holds what one subscriber of
+the default queue (32) needs. The worst case, `64 x (256 + 2) + 1 + loans` slots and 64 regions
+(`qos::worst_case_pool_samples`), is the most a port grows to (§6.5). Nothing is allocated on
 the heap after the port is open (`SHM-D3`); `/dev/shm` pages are, a slot at a time (`SHM-D1`).
 
 ### 6.2 Slot ownership
@@ -218,7 +221,10 @@ subscriber's history filter stay as they are.
 
 A port grows in two ways, by the one replacement below. A loan first takes the changes of the
 subscriber table. When the subscribers need more slots than the port has, the publisher replaces the
-port with one of twice its slots, at least what they need and at most the policy's worst case. A
+port with one of twice its slots, at least what they need and at most the worst case. When a
+subscriber takes a slot past the port's regions, the publisher replaces the port with one of twice
+its regions, at least one past that slot and at most 64. Until then that subscriber gets no frame
+from the port: it receives from the grown port, from the next send. A
 loan that finds no free slot, because a subscriber joined since the port was sized, grows the port
 and tries once more. So a publisher never refuses a send for a slow reader (`PoolExhausted` stays
 for loans held past the pool). Each growth costs one segment and a few milliseconds (#650).

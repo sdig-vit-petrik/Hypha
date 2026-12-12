@@ -25,13 +25,9 @@ Every container of one system also has:
 - The same `HYPHA_DOMAIN`: a domain is one system. Processes in different
   domains do not see each other, even on the same volume.
 - A publisher whose segment does not fit into the free space of `/dev/shm` is refused.
-- The same service policies. A topic's creator declares its policy (`HyphaQos`, from the
-  C ABI or the SDK that wraps it); an opener that declares a different policy is refused with
-  `QosMismatch`. A process that publishes a topic without declaring one gives it hypha's
-  `default` policy when no process has opened it. A subscriber that declares nothing never
-  creates a topic (a framework topic excepted): it waits until a publisher opens it.
-- The same hypha build. The first endpoint of a topic fixes the stream
-  layout, and a different build refuses to open it.
+- The same hypha build. Every topic has one stream shape, so containers start in any order.
+  A different build refuses the stream layout (code 22): processes of abi.revision 44 and 45
+  cannot share a domain. Reset the bus after an upgrade ("Resetting the bus", §4).
 
 ## 2. Example: three Compose projects
 
@@ -147,19 +143,18 @@ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 
 ## 3. Sizing the volume
 
-`hypha-shm` holds one data segment per publisher. A segment has slots for every
-subscriber's queue, each of 2 borrowed samples, plus history and loans, each slot the
-size of the topic's payload limit and 56 B of frame header, rounded up to 8 B. The `default` policy (8
-publishers, 16 subscribers, depth 32) gives 16 × (32 + 2) + 1 + 2 = 547 slots, so a topic
-bounded to 64 KiB needs about 36 MB. The framework topics (`/clock`, `/clock_progress`, 32 subscribers,
-depth 32) give 1091 slots. The table is for the 1091 slots:
+`hypha-shm` holds one data segment per publisher. A segment has slots for each current
+subscriber's queue, each with 2 borrowed samples, plus history and loans. Each slot is the
+size of the topic's payload limit and 56 B of frame header, rounded up to 8 B. A segment grows
+when more subscribers join (`docs/cpp-api/qos.md` §7.1). 16 subscribers with the default queue
+of 32 give 16 × (32 + 2) + 1 + 2 = 547 slots. The table is for the 547 slots:
 
 | Payload limit of the topic | Segment, at most |
 |---|---|
-| 8 B (`/clock`, exact for a fixed-size message) | 0.07 MB |
-| 256 B | 0.3 MB |
-| 64 KiB | 72 MB |
-| 1 MiB | 1.1 GB |
+| 8 B (`/clock`, exact for a fixed-size message) | 0.04 MB |
+| 256 B | 0.2 MB |
+| 64 KiB | 36 MB |
+| 1 MiB | 574 MB |
 
 A segment is sparse. A publisher reserves a slot (`posix_fallocate`)
 the first time it uses it, and uses the lowest free slot first. So a topic costs the slots
@@ -172,12 +167,11 @@ its subscribers hold at once, not the table's size. The nav2d system of the play
 - At creation a publisher whose full pool exceeds the free space logs `a full publisher
   pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the volume
   for the slots in use, or lower the topic's payload limit
-  (`hypha::maxPayloadDynamic(bytes)`) or the limits of its policy (`hypha::Qos`).
+  (`hypha::maxPayloadDynamic(bytes)`) or its subscribers' queues (`hypha::queueSize(n)`).
 - Growable publishers (a variable-size message without `maxPayloadDynamic`) start with
   small slots. A larger loan replaces the segment with one of twice the slot size; the
-  loan fails with `ResourceLimit` when that segment does not fit. hypha's own topics are
-  bounded: per publisher, `~/state` takes 1.2 MB (64 KiB, 18 slots) and `/tf` and
-  `/tf_static` 19.6 MB (16 KiB, 1193 slots). A larger message is refused (`TooLarge`), not grown
+  loan fails with `ResourceLimit` when that segment does not fit. hypha's own `~/state` is
+  bounded to 64 KiB. A larger message is refused (`TooLarge`), not grown
   (`docs/cpp-api/qos.md` §7.1).
 - The `size=` of a tmpfs volume is a cap, not a reservation.
 - Memory limits: a tmpfs page counts against the memory limit (`mem_limit`)
@@ -274,8 +268,9 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 | `hypha_shm: cannot open the registry lock: Permission denied (os error 13)` at node creation | a container runs with another `user:` | give every container of the domain the same numeric `user:` |
 | `no publisher connected to topic '<t>' in domain '<d>' after <n> ms` | the publisher is not running, runs in another domain, is on another `hypha-shm`, or sends another type or version of the type (another MD5) | check `HYPHA_DOMAIN` and that every container mounts the same `hypha-shm`; `hypha topic list -v` shows the types and MD5s published on the topic |
 | `<n> topics of another hypha build are in this domain: they are not visible to this build` | containers run hypha builds from before and after the streams of #209 | use one hypha build in all containers; reset the bus |
-| `cannot reserve slot <n> of <b> bytes in /dev/shm` or `cannot reserve <n> bytes of shared memory` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its policy |
-| `depth <d> exceeds the <n> the stream's QoS policy allows` | a subscriber asks for a queue deeper than the topic's policy allows | use depth 0 (the stream's depth) or at most `<n>`; a deeper queue needs a creator that declares a deeper policy |
+| `cannot reserve slot <n> of <b> bytes in /dev/shm` or `cannot reserve <n> bytes of shared memory` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its subscribers' queues |
+| `topic '<t>': a queue of <n> samples is refused` (`InvalidArgument`) | a subscriber asks for a queue deeper than 256 | use a depth of 1 to 256, or 0 for the default 32 |
+| `topic '<t>' holds the 64 subscribers a topic admits` (`ResourceLimit`) | the stream has 64 subscribers | close a subscriber; tools and bridges count too |
 | `topic '<t>' refused a frame: CRC mismatch` | something writes into `hypha-shm` | see §5 |
 | `refuses loans although this publisher is below its loan limit` | the publisher's pool is exhausted or corrupted | restart that node |
 | `another hypha build or a stale domain made it (run hypha clean …)` | containers run different hypha builds, or a segment is damaged | use one hypha build in all containers; reset the bus (§4) |

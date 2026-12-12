@@ -25,7 +25,7 @@ A node runs in two phases:
 
 1. Start-up, before the first `WaitSet` run: the node reads its parameter file (`toml`),
    checks message definitions (`hypha_msgdef`), checks `/dev/shm`, and opens its
-   `hypha_shm` ports. A configuration or policy fault fails at creation, before a cycle
+   `hypha_shm` ports. A configuration or endpoint-limit fault fails at creation, before a cycle
    runs or sends an output (FSR-18, FSR-45).
 2. Steady state, inside a `WaitSet` run and each cycle step: the data path of
    `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_core`,

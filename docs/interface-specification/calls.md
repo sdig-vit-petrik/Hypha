@@ -75,6 +75,13 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   /`hypha_subscribe_typed` has exactly one matching `_destroy`. Destroying twice, or
   using a handle afterwards, is a caller fault the library cannot detect. The node's
   `WaitSet` and a cycle are borrowed handles that their owner destroys.
+- Endpoint options. `hypha_publish` takes `HyphaPublisherOptions { size, latch,
+  loaned_samples, max_payload, initial_payload }`. `hypha_subscribe_typed` takes
+  `HyphaSubscriberOptions { size, depth, no_publisher_warning_after_nanos }`. `size` must equal
+  the library's `sizeof` of the struct, or the call is `InvalidArgument`. A topic's service is
+  not configured: every stream admits 64 publishers and 64 subscribers, and a 65th is
+  `ResourceLimit`. A `depth` of 0 is the default 32; one above 256 is `InvalidArgument`
+  ([runtime.md](runtime.md#service-limits-and-wildcards)).
 - A loan must be released. `hypha_publisher_loan_frame` hands
   out a buffer that is returned by either `hypha_loan_send` or
   `hypha_loan_drop`. Losing the pointer holds a transport buffer until the

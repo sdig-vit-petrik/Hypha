@@ -287,7 +287,7 @@ What changed and why:
   checks that every parameter key was read, reports the node state on `~/state`
   and runs until a stop. Its error line names the phase: `node failed in <phase>: <what>`. It returns 78
   when the configuration is refused before the run (the file, an unread key, a
-  `hypha::ParameterError`, a QoS mismatch), 70 when the run fails or `failRun(reason)` is called
+  `hypha::ParameterError`), 70 when the run fails or `failRun(reason)` is called
   (`failRun(ConfigError)`: 78), and 2 for more than one argument. Without the file the node starts with
   no parameters and no `[log]` table, so the first required key stops it.
 - `[node].name` overrides the name in code.
