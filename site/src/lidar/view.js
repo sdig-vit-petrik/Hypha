@@ -2,9 +2,9 @@
 // car, the beam, the road and a box for each track, seen by a camera that drifts behind
 // the car. Loaded on demand, so three.js stays out of the first page load.
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, EdgesGeometry,
+  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, EdgesGeometry,
   Group, LineBasicMaterial, LineDashedMaterial, LineSegments, Line, Mesh, MeshBasicMaterial,
-  PerspectiveCamera, Points, Scene, ShaderMaterial, Vector3, WebGLRenderer,
+  NormalBlending, PerspectiveCamera, Points, Scene, ShaderMaterial, Vector3, WebGLRenderer,
 } from 'three'
 import { RANGE, SENSOR_Z, TURN_S } from './scene.js'
 
@@ -44,10 +44,10 @@ export function createView(canvas, scene) {
       varying float vAlpha;
       void main() {
         float age = (now - born) / turn;
-        vAlpha = (age < 0.0 || age > 1.0) ? 0.0 : (1.0 - age) * (kind < 0.5 ? 0.6 : 1.0);
+        vAlpha = (age < 0.0 || age > 1.0) ? 0.0 : (1.0 - age * age) * (kind < 0.5 ? 0.85 : 1.0);
         vColor = kind < 0.5 ? cGround : (kind < 1.5 ? cObject : cBuilding);
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = clamp(scale * 3.2 / -mv.z * 10.0, 1.2, 5.0);
+        gl_PointSize = clamp(scale * 3.6 / -mv.z * 10.0, 1.5, 5.5);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
@@ -98,10 +98,21 @@ export function createView(canvas, scene) {
     return box
   })
 
+  // The palette's hues, pushed to full saturation: the cloud is the brightest thing on the page.
+  const vivid = (target, css, dark) => {
+    const hsl = {}
+    target.set(css).getHSL(hsl)
+    target.setHSL(hsl.h, 1, dark ? Math.min(hsl.l + 0.04, 0.72) : 0.46)
+  }
+
   function setColors(c) {
-    pointMaterial.uniforms.cGround.value.set(c.quiet)
-    pointMaterial.uniforms.cObject.value.set(c.moss)
-    pointMaterial.uniforms.cBuilding.value.set(c.sky)
+    const { cGround, cObject, cBuilding } = pointMaterial.uniforms
+    vivid(cGround.value, c.violet, c.dark)
+    vivid(cObject.value, c.moss, c.dark)
+    vivid(cBuilding.value, c.sky, c.dark)
+    // Overlapping returns glow on the dark page; on paper, additive light would wash out.
+    pointMaterial.blending = c.dark ? AdditiveBlending : NormalBlending
+    pointMaterial.needsUpdate = true
     lineMaterial.color.set(c.muted)
     dashMaterial.color.set(c.muted)
     edgeMaterial.color.set(c.ink)

@@ -41,6 +41,7 @@ function readColors() {
   return {
     ink: get('--color-ink'), quiet: get('--color-ink-quiet'), muted: get('--color-muted'),
     moss: get('--color-moss'), violet: get('--color-violet'), sky: get('--color-sky'), night: get('--color-night'),
+    dark: document.documentElement.dataset.theme !== 'light',
   }
 }
 
