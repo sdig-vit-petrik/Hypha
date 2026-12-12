@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+/* The Mycelium palette of the tools (apps/hypha_tools/src/theme.rs), plus two text tones
+   derived from it so small text keeps 4.5:1 contrast on the background. */
+@theme {
+  --color-night: #0f0c17;
+  --color-surface: #1a1626;
+  --color-raised: #2a2440;
+  --color-ink: #ebe6f7;
+  --color-ink-soft: #cfc8e0;
+  --color-ink-quiet: #a29bbb;
+  --color-muted: #7a7394;
+  --color-line: rgb(122 115 148 / 0.24);
+  --color-violet: #b48cff;
+  --color-sky: #5ec8ff;
+  --color-moss: #7cf5b4;
+  --color-amber: #ffc46b;
+  --color-on-accent: #120d1f;
+
+  --font-serif: "Iowan Old Style", "Charter", "Bitstream Charter", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+
+  --animate-draw: draw 3.2s cubic-bezier(0.65, 0, 0.35, 1) 0.3s both;
+  --animate-rise: rise 1.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes draw {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(0.6rem); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@layer base {
+  html {
+    background: var(--color-night);
+    color: var(--color-ink);
+    font-family: var(--font-serif);
+    font-size: 106.25%;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+  ::selection {
+    background: var(--color-violet);
+    color: var(--color-on-accent);
+  }
+  a {
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.28em;
+    text-decoration-color: var(--color-muted);
+    transition: color 0.3s, text-decoration-color 0.3s;
+  }
+  a:hover {
+    color: var(--color-violet);
+    text-decoration-color: currentColor;
+  }
+  :focus-visible {
+    outline: 1px solid var(--color-violet);
+    outline-offset: 4px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+@layer components {
+  /* The page grid: twelve columns, collapsing to one on small screens. */
+  .page {
+    margin-inline: auto;
+    max-width: 82rem;
+    padding-inline: clamp(1.25rem, 5vw, 4.5rem);
+  }
+  .grid-12 {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: clamp(1rem, 2.4vw, 2.5rem);
+  }
+  .label {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-ink-quiet);
+  }
+  .prose-calm {
+    font-size: 1.125rem;
+    line-height: 1.7;
+    color: var(--color-ink-soft);
+    hanging-punctuation: first;
+  }
+  .prose-calm > * + * { margin-top: 1.1em; }
+  .tabular { font-variant-numeric: tabular-nums lining-nums; }
+  code, .code { font-family: var(--font-mono); font-size: 0.86em; }
+}
