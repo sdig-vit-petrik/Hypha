@@ -5,6 +5,7 @@
 # - No Rust source under crates/*/src/ may spawn OS threads.
 # - Environment-variable reads under crates/*/src/ stay in their designated files.
 # - hypha_node and hypha_replay read host clocks only through the timeline seam.
+# - Each crate's lint table is its tier's (docs/rust-style.md, Lint tiers).
 # - File lengths stay under the cap for their category; existing files above the
 #   cap are pinned to a shrink-only ratchet so they cannot grow further.
 set -euo pipefail
@@ -35,6 +36,61 @@ if [[ -n "$clock_reads" ]]; then
   echo "$clock_reads" >&2
   failures=$((failures + 1))
 fi
+
+# 1c. Lint tiers (#692). Tier A is `[workspace.lints]`; tier B turns off TIER_B_OFF. A
+#     crate takes `[lints] workspace = true` (tier A only) or a table equal to its tier's,
+#     except for the entries of EXCEPTIONS, and any crate may deny a lint its tier does
+#     not set.
+python3 -I - <<'PY' || failures=$((failures + 1))
+import subprocess, sys, tomllib
+
+TIER_B = {"apps/hypha_tools", "apps/hypha_ros_bridge", "crates/hypha_testkit",
+          "crates/hypha_testing_mcap"}
+TIER_B_OFF = {("rust", "missing_docs"), ("clippy", "indexing_slicing"),
+              ("clippy", "arithmetic_side_effects")}
+# crate -> lint -> the levels it may have in place of its tier's; None leaves it out.
+UNSAFE = {("rust", "unsafe_code"): (None, "deny")}
+EXCEPTIONS = {
+    "crates/hypha_ffi": UNSAFE,  # the C boundary
+    "crates/hypha_sys": UNSAFE,  # the operating-system calls
+    "crates/hypha_testkit": UNSAFE,  # src/env.rs: set_var and remove_var
+    "crates/hypha_testing_mcap": UNSAFE,  # src/ffi.rs, its C boundary
+    # The CRC-32C SIMD kernels: one block chains many intrinsics.
+    "crates/hypha_wire": {**UNSAFE, ("clippy", "multiple_unsafe_ops_per_block"): (None,)},
+}
+
+workspace = tomllib.load(open("Cargo.toml", "rb"))["workspace"]
+tier_a = {(group, name): level for group, table in workspace["lints"].items()
+          for name, level in table.items()}
+tier_b = {key: ("allow" if key in TIER_B_OFF else level) for key, level in tier_a.items()}
+manifests = subprocess.check_output(["git", "ls-files", "*/Cargo.toml"], text=True).split()
+errors = []
+for manifest in manifests:
+    crate = manifest.rsplit("/", 1)[0]
+    if crate not in workspace["members"]:
+        continue
+    lints = tomllib.load(open(manifest, "rb")).get("lints")
+    tier = tier_b if crate in TIER_B else tier_a
+    name = "B" if crate in TIER_B else "A"
+    if lints is None or lints.get("workspace") is True:
+        if name == "B":
+            errors.append(f"  {manifest}: tier B needs its own [lints] table")
+        continue
+    own = {(group, lint): level for group, table in lints.items() for lint, level in table.items()}
+    for key in sorted(set(tier) | set(own)):
+        want, have = tier.get(key), own.get(key)
+        if want == have:
+            continue
+        if have in EXCEPTIONS.get(crate, {}).get(key, ()):
+            continue
+        if want is None and have == "deny":
+            continue
+        errors.append(f"  {manifest}: {key[0]}.{key[1]} is {have!r}, tier {name} sets {want!r}")
+if errors:
+    print("FAIL: lint tables differ from their tier (docs/rust-style.md):", file=sys.stderr)
+    print("\n".join(errors), file=sys.stderr)
+    sys.exit(1)
+PY
 
 # 2. Environment-variable reads in crates/*/src/ stay in their single owning modules.
 env_allowlist='crates/hypha_core/src/parameters.rs
@@ -163,10 +219,15 @@ SLEEP_ALLOWLIST = frozenset({
 })
 # 6. #[allow(...)] ratchet in shipped Rust (use #[expect(lint, reason = "...")] per docs/rust-style.md).
 MAX_PROD_ALLOWS = 3
+# 7. Silent defaults in the tier A crates (#652, #692): a broken invariant read as zero, false,
+#    "" or a default value. Shrink-only: fail stop instead (docs/rust-style.md, House rules).
+MAX_KERNEL_DEFAULTS = 125
+TIER_B_CRATES = ("crates/hypha_testkit/", "crates/hypha_testing_mcap/")
 
 import re
 sleep_re = re.compile(r"\b(sleep|sleep_for|usleep|sleep_ms)\s*\(")
 allow_re = re.compile(r"#!?\[allow\(")
+default_re = re.compile(r'unwrap_or\((0|false|""|0\.0)\)|unwrap_or_default\(\)')
 # A backend header adds ownership or conversion (crates/hypha-cxx/AGENTS.md). A function
 # whose whole body passes its own parameters, in order, to one C function only renames
 # it: a public header calls that C function directly.
@@ -202,6 +263,7 @@ for path in files:
                 )
 test_sleeps = 0
 prod_allows = 0
+kernel_defaults = 0
 
 for path in files:
     cat = category(path)
@@ -212,6 +274,8 @@ for path in files:
     elif cat in ("rust_prod", "ffi_src"):
         text = open(path, "r", encoding="utf-8", errors="ignore").read()
         prod_allows += len(allow_re.findall(text))
+        if path.startswith("crates/") and not path.startswith(TIER_B_CRATES):
+            kernel_defaults += len(default_re.findall(text))
 
 if test_sleeps > MAX_TEST_SLEEPS:
     ratchet_errors.append(
@@ -224,6 +288,17 @@ if prod_allows > MAX_PROD_ALLOWS:
         f'use #[expect(lint, reason = "...")] per docs/rust-style.md'
     )
 
+if kernel_defaults > MAX_KERNEL_DEFAULTS:
+    ratchet_errors.append(
+        f"  silent defaults in the tier A crates grew to {kernel_defaults} "
+        f"(max {MAX_KERNEL_DEFAULTS}); fail stop on a broken invariant instead"
+    )
+elif kernel_defaults < MAX_KERNEL_DEFAULTS:
+    ratchet_errors.append(
+        f"  silent defaults in the tier A crates fell to {kernel_defaults}; lower "
+        f"MAX_KERNEL_DEFAULTS in scripts/check-size-and-boundaries.sh to it"
+    )
+
 if ratchet_errors:
     print("FAIL: antipattern ratchet violations:", file=sys.stderr)
     print("\n".join(ratchet_errors), file=sys.stderr)
@@ -233,7 +308,8 @@ print(
     f"OK: sizes, boundaries, and antipattern ratchets pass "
     f"({len(PROD_RATCHET)} prod ratcheted, {len(SOFT_RATCHET)} test/doc grandfathered, "
     f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, "
-    f"prod-allows {prod_allows}<={MAX_PROD_ALLOWS})."
+    f"prod-allows {prod_allows}<={MAX_PROD_ALLOWS}, "
+    f"kernel-defaults {kernel_defaults}<={MAX_KERNEL_DEFAULTS})."
 )
 PY
 

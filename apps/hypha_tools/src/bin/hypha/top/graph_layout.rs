@@ -76,7 +76,7 @@ pub(crate) fn layout(widths: &[usize], edges: &[(usize, usize)]) -> Layout {
     let reversed = loop_closing_edges(vertex_count, edges);
     let mut directed: Vec<(usize, usize, usize, bool)> = Vec::with_capacity(edges.len());
     for (index, (from, to)) in edges.iter().enumerate() {
-        let flip = reversed.get(index) == Some(&true);
+        let flip = reversed[index];
         let in_range = *from < vertex_count && *to < vertex_count;
         if from == to || !in_range {
             continue;
@@ -92,8 +92,8 @@ pub(crate) fn layout(widths: &[usize], edges: &[(usize, usize)]) -> Layout {
     let mut item_layer = vertex_layer.clone();
     let mut links: Vec<Link> = Vec::new();
     for (from, to, edge, reversed) in &directed {
-        let from_layer = item_layer.get(*from).copied().unwrap_or(0);
-        let to_layer = item_layer.get(*to).copied().unwrap_or(0);
+        let from_layer = item_layer[*from];
+        let to_layer = item_layer[*to];
         let mut previous = *from;
         let mut layer = from_layer.saturating_add(1);
         let mut first = true;
@@ -162,24 +162,22 @@ fn geometry(widths: &[usize], columns: &Columns<'_>, links: &[Link]) -> Layout {
     let vertex_count = widths.len();
     let layer_count = item_layer.iter().max().map_or(0, |last| last.saturating_add(1));
     let middle = |item: usize| -> usize {
-        let top = item_y.get(item).copied().unwrap_or(0);
+        let top = item_y[item];
         if item < vertex_count { top.saturating_add(BOX_HEIGHT / 2) } else { top }
     };
 
     // Column widths and the tracks of each gap.
     let mut column_width: Vec<usize> = vec![1; layer_count];
     for (vertex, width) in widths.iter().enumerate() {
-        let layer = vertex_layer.get(vertex).copied().unwrap_or(0);
-        if let Some(slot) = column_width.get_mut(layer) {
-            *slot = (*slot).max(*width);
-        }
+        let layer = vertex_layer[vertex];
+        column_width[layer] = column_width[layer].max(*width);
     }
     let mut gap_sources: Vec<Vec<usize>> = vec![Vec::new(); layer_count];
     for link in links {
         let bends = middle(link.from) != middle(link.to);
-        let layer = item_layer.get(link.from).copied().unwrap_or(0);
-        if let (true, Some(rows)) = (bends, gap_sources.get_mut(layer)) {
-            rows.push(middle(link.from));
+        let layer = item_layer[link.from];
+        if bends {
+            gap_sources[layer].push(middle(link.from));
         }
     }
     for rows in &mut gap_sources {
@@ -190,37 +188,37 @@ fn geometry(widths: &[usize], columns: &Columns<'_>, links: &[Link]) -> Layout {
     let mut cursor: usize = 0;
     for layer in 0..layer_count {
         column_x.push(cursor);
-        let width = column_width.get(layer).copied().unwrap_or(1);
-        let tracks = gap_sources.get(layer).map_or(0, Vec::len);
+        let width = column_width[layer];
+        let tracks = gap_sources[layer].len();
         let gap = tracks.saturating_add(GAP_MARGIN.saturating_mul(2));
         cursor = cursor.saturating_add(width).saturating_add(gap);
     }
 
     let mut result = Layout::default();
     for vertex in 0..vertex_count {
-        let layer = vertex_layer.get(vertex).copied().unwrap_or(0);
-        let x = column_x.get(layer).copied().unwrap_or(0);
-        let y = item_y.get(vertex).copied().unwrap_or(0);
-        let width = widths.get(vertex).copied().unwrap_or(1);
+        let layer = vertex_layer[vertex];
+        let x = column_x[layer];
+        let y = item_y[vertex];
+        let width = widths[vertex];
         result.boxes.push(Placed { x, y, width });
         result.width = result.width.max(x.saturating_add(width));
         result.height = result.height.max(y.saturating_add(BOX_HEIGHT));
     }
     for (item, layer) in item_layer.iter().enumerate().skip(vertex_count) {
         let Some(link) = links.iter().find(|link| link.to == item) else { continue };
-        let x = column_x.get(*layer).copied().unwrap_or(0);
-        let width = column_width.get(*layer).copied().unwrap_or(1);
-        let y = item_y.get(item).copied().unwrap_or(0);
+        let x = column_x[*layer];
+        let width = column_width[*layer];
+        let y = item_y[item];
         result.runs.push(Run { edge: link.edge, x, y, width });
         result.height = result.height.max(y.saturating_add(1));
     }
     for link in links {
-        let layer = item_layer.get(link.from).copied().unwrap_or(0);
+        let layer = item_layer[link.from];
         let x0 = if link.from < vertex_count {
-            result.boxes.get(link.from).map_or(0, |placed| placed.x.saturating_add(placed.width))
+            result.boxes[link.from].x.saturating_add(result.boxes[link.from].width)
         } else {
-            let x = column_x.get(layer).copied().unwrap_or(0);
-            x.saturating_add(column_width.get(layer).copied().unwrap_or(1))
+            let x = column_x[layer];
+            x.saturating_add(column_width[layer])
         };
         let next_x = column_x.get(layer.saturating_add(1)).copied().unwrap_or(x0);
         let x1 = next_x.saturating_sub(1);
@@ -228,15 +226,9 @@ fn geometry(widths: &[usize], columns: &Columns<'_>, links: &[Link]) -> Layout {
         let track = if y0 == y1 {
             None
         } else {
-            let sources = gap_sources.get(layer).map_or(&[][..], Vec::as_slice);
+            let sources = &gap_sources[layer];
             let index = sources.iter().position(|row| *row == y0).unwrap_or(0);
-            let gap_start = x0.max(
-                column_x
-                    .get(layer)
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_add(column_width.get(layer).copied().unwrap_or(1)),
-            );
+            let gap_start = x0.max(column_x[layer].saturating_add(column_width[layer]));
             Some(gap_start.saturating_add(GAP_MARGIN).saturating_add(index))
         };
         result.segments.push(Segment {
@@ -271,13 +263,13 @@ fn loop_closing_edges(vertex_count: usize, edges: &[(usize, usize)]) -> Vec<bool
     let mut reversed = vec![false; edges.len()];
     let mut stack: Vec<(usize, usize)> = Vec::new();
     for root in 0..vertex_count {
-        if status.get(root) != Some(&NEW) {
+        if status[root] != NEW {
             continue;
         }
         set(&mut status, root, ON_PATH);
         stack.push((root, 0));
         while let Some(&(vertex, next)) = stack.last() {
-            let successor = outgoing.get(vertex).and_then(|list| list.get(next)).copied();
+            let successor = outgoing[vertex].get(next).copied();
             let Some((target, edge)) = successor else {
                 set(&mut status, vertex, DONE);
                 stack.pop();
@@ -316,11 +308,10 @@ fn longest_path_layers(
         }
     }
     let mut layer = vec![0_usize; vertex_count];
-    let mut ready: Vec<usize> =
-        (0..vertex_count).filter(|v| incoming.get(*v) == Some(&0)).collect();
+    let mut ready: Vec<usize> = (0..vertex_count).filter(|v| incoming[*v] == 0).collect();
     while let Some(vertex) = ready.pop() {
-        let next_layer = layer.get(vertex).copied().unwrap_or(0).saturating_add(1);
-        let targets = outgoing.get(vertex).map_or(&[][..], Vec::as_slice);
+        let next_layer = layer[vertex].saturating_add(1);
+        let targets = &outgoing[vertex];
         for target in targets {
             if let Some(slot) = layer.get_mut(*target) {
                 *slot = (*slot).max(next_layer);
@@ -362,8 +353,8 @@ fn order_columns(
         let mut connected: Vec<usize> = Vec::with_capacity(column.len());
         let mut isolated: Vec<usize> = Vec::new();
         for item in column.iter() {
-            let has_predecessor = predecessors.get(*item).is_some_and(|list| !list.is_empty());
-            let has_successor = successors.get(*item).is_some_and(|list| !list.is_empty());
+            let has_predecessor = !predecessors[*item].is_empty();
+            let has_successor = !successors[*item].is_empty();
             if has_predecessor || has_successor {
                 connected.push(*item);
             } else {
@@ -386,11 +377,11 @@ fn record_positions(column: &[usize], position: &mut [usize]) {
 fn sort_by_barycenter(column: &mut [usize], neighbours: &[Vec<usize>], position: &mut [usize]) {
     let mut keyed: Vec<(usize, usize)> = Vec::with_capacity(column.len());
     for item in column.iter() {
-        let around = neighbours.get(*item).map_or(&[][..], Vec::as_slice);
-        let own = position.get(*item).copied().unwrap_or(0).saturating_mul(BARYCENTER_SCALE);
+        let around = &neighbours[*item];
+        let own = position[*item].saturating_mul(BARYCENTER_SCALE);
         let mut sum: usize = 0;
         for neighbour in around {
-            let at = position.get(*neighbour).copied().unwrap_or(0);
+            let at = position[*neighbour];
             sum = sum.saturating_add(at.saturating_mul(BARYCENTER_SCALE));
         }
         let key = sum.checked_div(around.len()).unwrap_or(own);
@@ -415,12 +406,12 @@ fn place_rows(
     for column in order {
         let mut cursor: usize = 0;
         for item in column {
-            let height = heights.get(*item).copied().unwrap_or(1);
-            let around = predecessors.get(*item).map_or(&[][..], Vec::as_slice);
+            let height = heights[*item];
+            let around = &predecessors[*item];
             let mut sum: usize = 0;
             for neighbour in around {
-                let neighbour_top = top.get(*neighbour).copied().unwrap_or(0);
-                let neighbour_height = heights.get(*neighbour).copied().unwrap_or(1);
+                let neighbour_top = top[*neighbour];
+                let neighbour_height = heights[*neighbour];
                 sum = sum.saturating_add(neighbour_top.saturating_add(neighbour_height / 2));
             }
             let wanted = sum
