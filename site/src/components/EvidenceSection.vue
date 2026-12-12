@@ -36,7 +36,7 @@ const stickers = {
   Memory: 'lives rent-free in 102 MiB',
   'Context switches': '6–7× vs multiprocess 🤲',
   Threads: 'one thread per node, no cap',
-  'Time to ready': 'ready before the intro ends',
+  'Time to ready': 'up fast, lasts the whole drive 😮‍💨',
 }
 </script>
 

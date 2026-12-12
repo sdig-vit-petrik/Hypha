@@ -9,7 +9,7 @@ const readings = [
     sticker: 'tl;dr for the meeting',
     lede: 'Fewer moving parts, and the evidence to show for it.',
     points: [
-      ['One host, one bus.', 'Nodes share memory directly. Nothing runs between them that can fail on its own.'],
+      ['One host, one bus.', 'Nodes share memory directly. Nothing runs between them that can fail on its own.', 'monogamous king 💍'],
       ['Measured, not promised.', 'Autoware runs on Hypha and on ROS 2 from the same upstream code. The numbers below come with the scripts that made them.'],
       ['Real software, ported.', 'More than thirty ROS packages run on Hypha with their upstream tests: perception, localization, navigation and sensor drivers.'],
       ['Evidence beside the code.', 'Requirements, a safety manual and traceability from each requirement to its tests live in the repository.'],

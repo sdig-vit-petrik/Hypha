@@ -24,7 +24,7 @@ import VibeSticker from './VibeSticker.vue'
 
       <div class="col-span-6 md:col-span-3 md:col-start-10">
         <p class="label">Licence</p>
-        <p class="mt-5 text-ink-soft">Apache 2.0</p>
+        <p class="mt-5 text-ink-soft">Apache 2.0 <VibeSticker class="ml-1 align-middle" :tilt="-3" tone="amber">always use protection 🍆</VibeSticker></p>
         <p class="mt-8"><VibeSticker :tilt="3">made with shared memory, not shared trauma</VibeSticker></p>
         <p class="label mt-6 text-muted">psst: type 67</p>
       </div>

@@ -38,7 +38,7 @@ topic = <span class="s">"~/output"</span>`
 
 const notes = [
   ['Latest', 'holds the newest sample of a topic, with its age. usable() is false when it is too old or its sender went silent.'],
-  ['config()', 'reads the TOML file before the node exists. A refused value stops the start with exit code 78.'],
+  ['config()', 'reads the TOML file before the node exists. A refused value stops the start with exit code 78.', 'no means no 🛑'],
   ['runNode', 'loads the file, builds the node, runs the cycle and maps every way out to an exit code.'],
 ]
 </script>
@@ -66,9 +66,12 @@ const notes = [
     </div>
 
     <dl v-reveal="360" class="col-span-12 space-y-8 self-end lg:col-span-3 lg:col-start-10">
-      <div v-for="[term, text] in notes" :key="term">
+      <div v-for="[term, text, sticker] in notes" :key="term">
         <dt class="code text-moss">{{ term }}</dt>
-        <dd class="mt-2 text-[0.98rem] leading-[1.6] text-ink-soft">{{ text }}</dd>
+        <dd class="mt-2 text-[0.98rem] leading-[1.6] text-ink-soft">
+          {{ text }}
+          <VibeSticker v-if="sticker" class="ml-1 align-middle" :tilt="-2" tone="amber">{{ sticker }}</VibeSticker>
+        </dd>
       </div>
       <div>
         <a href="https://github.com/sdig-vit-petrik/Hypha/blob/develop/docs/getting-started.md">Getting started ↗</a>
