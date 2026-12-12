@@ -1,9 +1,9 @@
-# The gate of hypha, in the builder image of docker/Dockerfile: the style and
-# generated-file checks, then the Rust and C++ suites with the installed SDK flow. With
-# it, on every push and pull request: a macOS build with clippy. A draft pull request
-# runs neither; a change of docs/ and *.md files alone runs check.sh only. Nightly on
-# develop and on demand: the C++ suite on arm64 and the qualification run, its report
-# an artifact.
+# The gate of hypha, in the builder image of docker/Dockerfile. A push or a pull request
+# runs only the checks its change needs, as scripts/affected.py names them (a crate's
+# tests, the C++ suites of a changed header, check.sh; the whole test.sh for a file every
+# build reads). Nightly on develop and on demand it runs everything: check.sh and test.sh,
+# and the C++ suite on arm64; the qualification run, its report an artifact, on demand.
+# The macOS clippy job runs when Rust changed. A draft pull request runs none of them.
 # main takes pull requests from this repository's develop only (docs/release-policy.md).
 name: ci
 
@@ -125,30 +125,36 @@ jobs:
               sys.exit(1)
           PY
 
-  # Whether the change touches a file outside docs/ and *.md. A push whose earlier commit
-  # is not in the history counts as one that does. Skipped on a draft, and with it the
-  # jobs that need it.
+  # What the gate runs: `full` nightly, on demand and when the base of the change is not in
+  # the history (a force push); else `affected`, the checks of scripts/affected.py. `rust`
+  # says whether Rust code or its toolchain changed, for the macOS job (not nightly). Skipped on a draft,
+  # and with it the jobs that need it.
   changes:
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     outputs:
-      code: ${{ steps.paths.outputs.code }}
+      mode: ${{ steps.paths.outputs.mode }}
+      base: ${{ steps.paths.outputs.base }}
+      rust: ${{ steps.paths.outputs.rust }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: paths
         env:
+          EVENT: ${{ github.event_name }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
-          code=true
-          if git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
-            files="$(git diff --name-only "$BASE...HEAD")"
-            if ! grep -qvE '^docs/|\.md$' <<<"$files"; then
-              code=false
+          mode=full rust=true
+          # Nightly, the Linux test.sh runs clippy; the macOS job waits for a Rust change.
+          [[ "$EVENT" == schedule ]] && rust=false
+          if [[ "$EVENT" =~ ^(push|pull_request)$ ]] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            mode=affected rust=false
+            if git diff --name-only "$BASE...HEAD" | grep -qE '\.rs$|(^|/)Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^clippy\.toml$'; then
+              rust=true
             fi
           fi
-          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          { echo "mode=$mode"; echo "base=$BASE"; echo "rust=$rust"; } | tee -a "$GITHUB_OUTPUT"
 
   gate:
     needs: changes
@@ -165,6 +171,8 @@ jobs:
       SCCACHE_CACHE_SIZE: 3G
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # scripts/affected.py diffs against the base of the change
 
       # Compiler output and the cargo registry of the newest earlier run: of this branch,
       # else of develop. Each run saves its own; GitHub drops the least used past 10 GB.
@@ -192,22 +200,32 @@ jobs:
 
       # in-image.sh runs the image as the runner user, who owns the checkout (git refuses
       # a repository of another owner), with a 2 GB /dev/shm for the transport tests.
-      # check-abi-revision.py compares the C header with develop's.
+      # check-abi-revision.py compares the C header with develop's. No --depth: it would make
+      # the full clone shallow and lose the merge base that affected.py needs.
       - name: Fetch develop
-        run: git fetch --no-tags --depth=1 origin develop:refs/remotes/origin/develop
+        run: git fetch --no-tags origin develop:refs/remotes/origin/develop
 
       - name: check.sh
+        if: needs.changes.outputs.mode == 'full'
         run: scripts/in-image.sh ./check.sh
 
       - name: test.sh
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.mode == 'full'
         run: scripts/in-image.sh ./test.sh
+
+      # The checks of the change, in the order scripts/affected.py gives; it stops at the
+      # first that fails.
+      - name: affected.py
+        if: needs.changes.outputs.mode == 'affected'
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: scripts/in-image.sh python3 -I scripts/affected.py --run --base "$BASE"
 
   # macOS is a development platform without a guarantee (docs/release-policy.md section 3):
   # the workspace builds and lints there, so Linux-only code stays gated.
   macos:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:

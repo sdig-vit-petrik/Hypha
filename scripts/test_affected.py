@@ -92,6 +92,12 @@ CASES = [
     ("crates/hypha_wire/src/crc32c.rs", [], ["./scripts/kani.sh"]),
     ("crates/hypha-cxx/src/report.cpp", ["./build.sh --tests", "./scripts/clang-tidy.sh"], []),
     ("crates/hypha-cxx/.clang-tidy", ["./scripts/clang-tidy.sh"], []),
+    # Files every build reads run the whole test.sh, and not the steps it covers.
+    ("Cargo.lock", ["./test.sh", "./check.sh"], ["cargo nextest", "./build.sh --tests"]),
+    ("rust-toolchain.toml", ["./test.sh"], []),
+    ("docker/Dockerfile", ["./test.sh"], []),
+    ("CMakeLists.txt", ["./test.sh"], ["ctest"]),
+    ("site/src/App.vue", ["./check.sh"], ["./test.sh", "cargo"]),
     ("crates/hypha-cxx/test/test_cycle_node.cpp", [], ["./scripts/clang-tidy.sh"]),
 ]
 

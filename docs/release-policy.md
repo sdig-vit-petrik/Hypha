@@ -39,10 +39,13 @@ mix two lines in one domain.
 | Builder image | `docker/Dockerfile`, which installs exactly these |
 
 macOS 14.4 or later is a development platform with no guarantee. `.github/workflows/ci.yml` defines the
-gate on amd64 for pushes and pull requests, and a nightly run of the arm64 C++ suite and the
-qualification. A draft pull request runs no gate; marking it ready runs it. A change of
-files under `docs/` and `*.md` files alone runs `check.sh` and skips `test.sh` and the
-macOS build. CI minutes are limited, so the workflow is switched off and the owner
+gate on amd64. A push or a pull request runs only the checks its change needs, as
+`scripts/affected.py` names them; a file that every build reads (the toolchain, `Cargo.lock`,
+the root manifests, `build.sh`, `test.sh`, `docker/`) runs the whole `test.sh`. A push whose
+base is not in the history runs the whole gate. Nightly on `develop` and on demand the gate
+runs `check.sh` and `test.sh` in full, with the arm64 C++ suite; the qualification runs on
+demand. The macOS build runs when Rust code or its toolchain changed. A draft pull request
+runs no gate; marking it ready runs it. CI minutes are limited, so the workflow is switched off and the owner
 enables it for a run; the gate that counts is the local one, `./check.sh` and
 `./test.sh --clean`, in the builder image.
 

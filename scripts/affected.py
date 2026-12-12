@@ -24,6 +24,9 @@ The rules (AGENTS.md, Verification):
 - A crate of the library (hypha_ffi and what it depends on): scripts/check-vehicle.sh.
 - Shipped C++ of the SDK (include/, src/, base/include/), its .clang-tidy and the
   script: scripts/clang-tidy.sh, after the build.
+- A file that every build reads (the toolchain, the lock file, the root manifests,
+  build.sh, test.sh, the builder image): the whole ./test.sh, in place of the cargo
+  and C++ steps it covers.
 - ./check.sh last, whenever a file it checks changed (nearly always).
 """
 
@@ -66,6 +69,27 @@ KANI = (
 # with `testing`, and `-p hypha_node` alone does not turn it on.
 TEST_FEATURES = {"hypha_node": " --features testing"}
 CXX_SOURCE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|ipp)$")
+# Files every build reads: a change of one can break any test, so it runs the whole test.sh.
+BUILD_WIDE = (
+    "Cargo.lock",
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    "clippy.toml",
+    "CMakeLists.txt",
+    "build.sh",
+    "test.sh",
+    "scripts/in-image.sh",
+)
+BUILD_WIDE_DIRS = ("docker/",)
+# The steps test.sh runs itself (clippy, nextest, the C++ build and ctest).
+IN_TEST_SH = (
+    "cargo nextest ",
+    "cargo check --locked --all-targets",
+    "cargo clippy ",
+    "./build.sh --tests",
+    "ctest ",
+    TEST_HYPHA,
+)
 
 
 def git(*args: str) -> str:
@@ -76,7 +100,10 @@ def git(*args: str) -> str:
 
 def changed_paths(base: str) -> list[str]:
     merge_base = git("merge-base", base, "HEAD").strip()
-    paths = set(git("diff", "--name-only", merge_base).split()) if merge_base else set()
+    if not merge_base:
+        # Without it the committed changes would be missed and the plan would be too small.
+        sys.exit(f"affected.py: no merge base of {base} and HEAD (fetch it, or pass the paths)")
+    paths = set(git("diff", "--name-only", merge_base).split())
     paths |= set(git("diff", "--name-only", "HEAD").split())
     paths |= set(git("ls-files", "--others", "--exclude-standard").split())
     return sorted(paths)
@@ -178,8 +205,11 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     example_dirs: set[str] = set()
     tidy = ""
     checks = False
+    build_wide = ""
 
     for rel in paths:
+        if rel in BUILD_WIDE or rel.startswith(BUILD_WIDE_DIRS):
+            build_wide = build_wide or rel
         member_dir = next((d for d in workspace if rel.startswith(d + "/")), None)
         if rel in LOOM:
             out.add("./scripts/loom.sh", rel)
@@ -286,6 +316,9 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     if tidy:
         out.add("./scripts/clang-tidy.sh", tidy)
 
+    if build_wide:
+        rest = [(c, w) for c, w in out.steps if not c.startswith(IN_TEST_SH)]
+        out.steps = [("./test.sh", build_wide)] + rest
     if checks:
         out.add("./check.sh", "style, generated files, sizes, links")
     return out
