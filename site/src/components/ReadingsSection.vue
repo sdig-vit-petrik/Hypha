@@ -24,7 +24,8 @@ const readings = [
       ['Your messages.', 'Types are generated from ROS 1 .msg and .srv files. A porting guide covers the rest.'],
       ['Cycle nodes.', 'A step runs at a rate or on a trigger. A stale or silent input shows in the step, not in a log later.'],
       ['Record, replay, compare.', 'Replay a recorded run into one node in lockstep. The outputs repeat, so a replay is a regression test.'],
-      ['Tools.', 'hypha topic, top, record, play and launch. Bridges to ROS 1 and Foxglove. One shared library under the SDK.'],
+      ['Rust core, C++ SDK.', 'The runtime is Rust, shipped as one shared library behind a C ABI. Your nodes are plain C++23. Rust is needed only to build Hypha itself.', 'boundaries are healthy'],
+      ['Tools.', 'hypha topic, top, record, play and launch. Bridges to ROS 1 and Foxglove.'],
     ],
   },
 ]
@@ -50,9 +51,12 @@ const readings = [
       </div>
       <p class="display mt-6 text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.18] tracking-[-0.02em]">{{ reading.lede }}</p>
       <dl class="mt-12 space-y-8">
-        <div v-for="[term, text] in reading.points" :key="term" class="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-6">
+        <div v-for="[term, text, sticker] in reading.points" :key="term" class="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-6">
           <dt class="font-semibold text-ink">{{ term }}</dt>
-          <dd class="leading-[1.65] text-ink-soft">{{ text }}</dd>
+          <dd class="leading-[1.65] text-ink-soft">
+            {{ text }}
+            <VibeSticker v-if="sticker" class="ml-1 align-middle" :tilt="-2" tone="moss">{{ sticker }}</VibeSticker>
+          </dd>
         </div>
       </dl>
     </article>
