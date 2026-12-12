@@ -69,7 +69,7 @@ const stickers = {
       <div ref="chart" class="col-span-12 mt-10">
         <ul class="mb-6 flex flex-wrap gap-x-9 gap-y-2" role="list" aria-label="Legend">
           <li v-for="layout in layouts" :key="layout.key" class="flex items-center gap-3">
-            <span class="h-[3px] w-6" :class="swatch[layout.key]" aria-hidden="true" />
+            <span class="h-1 w-6" :class="swatch[layout.key]" aria-hidden="true" />
             <span class="text-[0.95rem]" :class="layout.key === 'hypha' ? 'text-ink' : 'text-ink-quiet'">{{ layout.name }}</span>
           </li>
           <li class="label ml-auto self-center">lower is better</li>
@@ -85,7 +85,7 @@ const stickers = {
       <!-- The pull figure: repeatability -->
       <figure class="col-span-12 mt-[clamp(5rem,14vh,10rem)] grid-12 gap-y-8">
         <p class="col-span-12 md:col-span-6">
-          <span class="display tabular block text-[clamp(4.5rem,13vw,10.5rem)] leading-[0.9] font-[250] tracking-[-0.035em] text-moss">
+          <span class="display tabular block text-[clamp(4.5rem,13vw,10.5rem)] leading-[0.9] font-[380] tracking-[-0.035em] text-moss">
             {{ repeatability.hypha.medianMm }}<span class="ml-2 text-[0.32em] tracking-normal text-ink-quiet">mm</span>
           </span>
         </p>

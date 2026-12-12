@@ -10,7 +10,7 @@ const links = [
 
 <template>
   <header class="page grid-12 items-baseline pt-8 md:pt-10">
-    <a href="#top" class="display col-span-4 text-[1.4rem] font-[560] tracking-[-0.03em] no-underline">hypha</a>
+    <a href="#top" class="display col-span-4 text-[1.4rem] font-[640] tracking-[-0.03em] no-underline">hypha</a>
     <nav class="col-span-8 flex justify-end gap-5 sm:gap-9" aria-label="Sections">
       <a
         v-for="link in links"

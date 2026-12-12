@@ -8,9 +8,9 @@
   --color-raised: #2a2440;
   --color-ink: #ebe6f7;
   --color-ink-soft: #cfc8e0;
-  --color-ink-quiet: #a29bbb;
+  --color-ink-quiet: #b3acc9;
   --color-muted: #7a7394;
-  --color-line: rgb(122 115 148 / 0.24);
+  --color-line: rgb(122 115 148 / 0.36);
   --color-violet: #b48cff;
   --color-sky: #5ec8ff;
   --color-moss: #7cf5b4;
@@ -47,9 +47,9 @@
   --color-raised: #d9d1e6;
   --color-ink: #1b1626;
   --color-ink-soft: #3b3450;
-  --color-ink-quiet: #5c5572;
+  --color-ink-quiet: #4f4866;
   --color-muted: #8a83a0;
-  --color-line: rgb(27 22 38 / 0.14);
+  --color-line: rgb(27 22 38 / 0.2);
   --color-violet: #6a3ccf;
   --color-sky: #0a6a9e;
   --color-moss: #12805a;
@@ -66,6 +66,7 @@
     color: var(--color-ink);
     font-family: var(--font-body);
     font-size: 100%;
+    font-weight: 450;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     scroll-behavior: smooth;
@@ -74,7 +75,7 @@
   h1, h2, h3, .display {
     font-family: var(--font-display);
     font-optical-sizing: auto;
-    font-weight: 380;
+    font-weight: 480;
   }
   ::selection {
     background: var(--color-violet);
@@ -118,8 +119,9 @@
   }
   .label {
     font-family: var(--font-mono);
-    font-size: 0.72rem;
-    letter-spacing: 0.14em;
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--color-ink-quiet);
   }

@@ -20,8 +20,8 @@ const nodes = [
       d="M-20 330 C 120 320, 220 250, 318 262 S 500 240, 612 210 S 800 290, 904 300 S 1120 270, 1220 250"
       pathLength="1"
       stroke-dasharray="1"
-      class="animate-draw stroke-moss/55"
-      stroke-width="1.4"
+      class="animate-draw stroke-moss/70"
+      stroke-width="1.8"
       stroke-linecap="round"
     />
     <path
@@ -30,9 +30,9 @@ const nodes = [
       :d="d"
       pathLength="1"
       stroke-dasharray="1"
-      class="animate-draw stroke-moss/30"
+      class="animate-draw stroke-moss/45"
       :style="{ animationDelay: `${1.4 + i * 0.18}s` }"
-      stroke-width="1"
+      stroke-width="1.3"
       stroke-linecap="round"
     />
     <g

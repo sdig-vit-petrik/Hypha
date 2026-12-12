@@ -19,10 +19,10 @@ import VibeSticker from './VibeSticker.vue'
     <div class="page grid-12 relative w-full mt-auto gap-y-10 pb-[10vh]">
       <h1
         id="hero-title"
-        class="animate-rise col-span-12 text-[clamp(2.7rem,7vw,6.4rem)] leading-[1.02] font-normal tracking-[-0.022em] lg:col-span-10"
+        class="animate-rise col-span-12 text-[clamp(2.7rem,7vw,6.4rem)] leading-[1.02] font-[480] tracking-[-0.022em] lg:col-span-10"
       >
         A quiet data plane<br />
-        <em class="font-[230] text-ink-quiet not-italic">for robots.</em>
+        <em class="font-[340] text-ink-quiet not-italic">for robots.</em>
         <VibeSticker class="ml-3 align-middle" :tilt="-4" tone="moss">it's giving zero-copy ✨</VibeSticker>
       </h1>
 

@@ -29,7 +29,7 @@ import VibeSticker from './VibeSticker.vue'
         <p class="label mt-6 text-muted">psst: type 67</p>
       </div>
 
-      <p class="col-span-12 mt-10 text-[clamp(3.5rem,14vw,12rem)] display leading-[0.8] font-[200] tracking-[-0.035em] text-raised select-none" aria-hidden="true">
+      <p class="col-span-12 mt-10 text-[clamp(3.5rem,14vw,12rem)] display leading-[0.8] font-[320] tracking-[-0.035em] text-raised select-none" aria-hidden="true">
         hypha
       </p>
     </div>

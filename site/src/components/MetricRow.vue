@@ -34,7 +34,7 @@ const rows = computed(() =>
     <ul class="col-span-12 space-y-3 md:col-span-9 md:col-start-4 lg:col-span-6 lg:col-start-5" role="list">
       <li v-for="(row, i) in rows" :key="row.key" class="grid grid-cols-[1fr_4.5rem] items-center gap-4">
         <span class="sr-only">{{ row.name }}:</span>
-        <span class="relative block h-[3px] bg-raised/60" aria-hidden="true">
+        <span class="relative block h-1 bg-raised" aria-hidden="true">
           <span
             class="absolute inset-y-0 left-0 origin-left transition-transform duration-[1400ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
             :class="row.key === 'hypha' ? 'bg-moss' : i === 1 ? 'bg-ink-quiet/70' : 'bg-muted/70'"
