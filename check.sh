@@ -21,6 +21,7 @@ python3 -I scripts/check-abi-revision.py
 result_step traceability
 python3 -I scripts/traceability.py render --verify
 python3 -I scripts/test_traceability.py
+python3 -I scripts/test_isa_evidence.py
 # The SDK's vendored upstream files against their manifests.
 result_step vendor
 python3 -I scripts/vendor.py verify
