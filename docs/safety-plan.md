@@ -26,6 +26,7 @@ Readers: an assessor, and anyone who changes how hypha is built, checked or rele
 | Branch | One branch per issue, cut from `develop`, named `<type>/<issue>-<slug>` | `.githooks/pre-commit` refuses commits on `main`; the agent hooks refuse a push to `main` or `develop` (`scripts/agent-hooks/README.md`) |
 | Pull request | A draft first; its body has the sections of `.github/PULL_REQUEST_TEMPLATE.md`, which name the checks run and those not run | the agent hooks refuse a body without the sections; the CI job `pr-size` limits the size of a change |
 | Merge | The owner merges a pull request into `develop`. `main` takes merges from `develop` only | the ruleset on `main` and the CI job `source-branch` ([release-policy.md](release-policy.md) §7) |
+| Coding standard | Rust follows [rust-style.md](rust-style.md), the C++ SDK [cpp-style.md](cpp-style.md). A deviation carries its reason in the code | clippy with `-D warnings` in `test.sh`; `scripts/clang-tidy.sh`, which `scripts/affected.py` names for a change to shipped C++ and `scripts/qualify.sh` runs for a release |
 | Verification | The techniques and pass criteria of [verification-plan.md](verification-plan.md) | `scripts/qualify.sh` and its report |
 | Release | The gates of [release-policy.md](release-policy.md) §4: the full gate, the qualification report, the release notes | `scripts/qualify.sh` exit status 0, attached to the GitHub release |
 

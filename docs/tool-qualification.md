@@ -40,19 +40,21 @@ A release is built and qualified in the builder image ([release-policy.md](relea
 
 ## 3. The Rust compiler
 
-The owner chose the Ferrocene compiler, qualified by its vendor to IEC 61508, as the
-route for a SIL 1 claim (2026-12-04, #602). It is not in use yet:
+The item is built with stock `rustc` 1.89.0. The confidence in its output comes from
+testing the built library, not from the compiler (owner, 2026-12-12, #602). The owner
+first chose the Ferrocene compiler, qualified by its vendor to IEC 61508 (2026-12-04),
+but it does not reach the item's target:
 
-- The qualified binaries need a paid subscription.
 - Its qualified Linux host and target is `x86_64-unknown-linux-gnu`. For aarch64 Linux,
   Ferrocene 26.05 qualifies only the target `aarch64-rhivos2-linux-gnu`, not
-  `aarch64-unknown-linux-gnu`. The compiler route for the aarch64 target is open (§6).
-- Ferrocene 25.11 is reported to carry the upstream changes of Rust 1.89 and 1.90. No
-  build of this tree with Ferrocene has been made.
-- No CI job runs it (owner, 2026-12-04).
+  `aarch64-unknown-linux-gnu`.
+- The qualified binaries need a paid subscription.
 
-Until then the item is built with stock `rustc` 1.89.0. The confidence in its output
-comes from testing the built library, not from the compiler:
+An integrator on x86_64 may still build with Ferrocene. Ferrocene 25.11 is reported to
+carry the upstream changes of Rust 1.89 and 1.90; no build of this tree with it exists,
+and no CI job runs it.
+
+The evidence for stock `rustc`:
 
 - The Rust and C++ test suites run against the library that ships
   ([traceability.md](traceability.md)).
@@ -76,7 +78,7 @@ comes from testing the built library, not from the compiler:
 | `proptest` | 1.12.0 (`Cargo.lock`) | Property tests of the parsers and decoders (NFR-08) | A failing case is kept and replayed |
 | `cargo-fuzz`, libFuzzer | 0.13.2; `nightly-2026-11-14` | The fuzz targets of each parser and decoder (`scripts/fuzz.sh`) | A crash fails the run |
 | AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer | GCC of Ubuntu 26.04 | The C++ tests (`scripts/sanitize.sh`) | A report fails the run; the library itself is not instrumented (failure-analysis O-9) |
-| `clippy` | 1.89.0 | The lints of the coding standard ([rust-style.md](rust-style.md)) | `check.sh` runs it with warnings denied |
+| `clippy` | 1.89.0 | The lints of the coding standard ([rust-style.md](rust-style.md)) | `test.sh` runs it with warnings denied |
 | `cargo-deny` | 0.22.0 | Advisories, licences and sources of the dependencies | `check.sh` |
 | `cargo-mutants` | 27.1.0 | Mutation testing of the pure crates and the lock-free files of `hypha_shm` (`scripts/mutants.sh`, `--shm`) | A defect could report a mutant as killed and overstate the tests. It changes only a copy of the tree. It runs by hand, not in `scripts/qualify.sh` |
 | `scripts/traceability.py`, `scripts/qualify.sh` | This tree | The traceability table and the qualification report | `scripts/test_traceability.py`, run by `check.sh` |
@@ -94,7 +96,6 @@ change that review and the tests see.
 
 | Item | Tool |
 |---|---|
-| The compiler route for `aarch64-unknown-linux-gnu`: Ferrocene does not qualify it | `rustc` |
-| A build and test of this tree with Ferrocene | `rustc` |
+| On arm64, only the C++ suite runs against the built library (the CI job `cxx-arm64`). The Rust tests, Miri and the sanitizers run on amd64, so their evidence for the compiler's output holds for amd64 | `rustc` |
 | Nothing checks that a release is built without `sccache` | `sccache` |
 | No evidence for the C++ compiler beyond testing its output | GCC |
