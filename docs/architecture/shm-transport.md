@@ -28,7 +28,7 @@ transport. It does not change the wire frame, the QoS policies or the topic name
 | Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its wait and wake calls) (section 8). |
 | Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
-| Growable pools | A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). `HYPHA_BOUNDED_MEMORY=1` refuses them. |
+| Growable pools | A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). |
 | Verification | loom models of the ring, masks and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests (`crates/hypha_shm/src/fault_tests`: `kill`, `corruption`, `churn`, `storm`, `crash`, `exhaust`; [failure-analysis.md](../failure-analysis.md)). |
 | Threads | None. Every call runs on the caller's thread (FSR-14). |
 
@@ -126,12 +126,10 @@ from every slot mask and resets its ring before it delivers (`SHM-P4`).
 
 ### 6.1 Publisher segment
 
-One file per publisher port, sized whole. In normal deployments it is sparse: its control part is
+One file per publisher port, sized whole. It is sparse: its control part is
 reserved with `posix_fallocate` before it is mapped, each payload slot is reserved the first time
 the publisher claims it, and the publisher claims the lowest free slot, so a pool costs the slots
-it held at once. In a bounded deployment (`HYPHA_BOUNDED_MEMORY=1`), the whole segment (control
-and all payload slots) is reserved up front at creation so no loan later invokes `posix_fallocate`
-or fails with `ENOSPC`. A full `/dev/shm` fails the create or the loan with `ResourceLimit`; no
+it held at once. A full `/dev/shm` fails the create or the loan with `ResourceLimit`; no
 write can raise SIGBUS (`SHM-D1`).
 
 ```text

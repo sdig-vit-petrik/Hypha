@@ -358,10 +358,8 @@ impl<'a> Session<'a> {
 
     fn command(&self, executable: &Path) -> Command {
         let mut command = Command::new(executable);
-        let bounded = if self.workload.run.bounded_memory { "1" } else { "0" };
         command
             .env("HYPHA_DOMAIN", &self.domain)
-            .env("HYPHA_BOUNDED_MEMORY", bounded)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());

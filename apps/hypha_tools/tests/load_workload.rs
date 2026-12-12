@@ -12,7 +12,6 @@ duration_s = 1.0
 warmup_s = 0.5
 cooldown_s = 0.2
 sample_interval_s = 0.5
-bounded_memory = false
 
 [[process]]
 name = "pub_a"
@@ -86,7 +85,7 @@ fn a_missing_required_key_is_named() {
 #[test]
 fn an_unknown_key_is_refused() {
     let error =
-        refusal(&VALID.replace("bounded_memory = false", "bounded_memory = false\nspeed = 1"));
+        refusal(&VALID.replace("sample_interval_s = 0.5", "sample_interval_s = 0.5\nspeed = 1"));
     assert!(error.to_string().contains("speed"), "{error}");
     let error = refusal(&VALID.replace("max_loss = 0 }", "max_refused_publishes = 0 }"));
     assert!(
@@ -275,9 +274,8 @@ fn example(name: &str) -> Workload {
 }
 
 #[test]
-fn the_overload_workload_bounds_memory_counts_every_loss_and_isolates_the_control_topics() {
+fn the_overload_workload_counts_every_loss_and_isolates_the_control_topics() {
     let workload = example("overload.toml");
-    assert!(workload.run.bounded_memory, "a bounded deployment, the condition of NFR-05");
     assert!(!workload.recorder_enabled());
     let limits = workload.limits;
     assert_eq!(limits.max_refused_publishes, Some(0), "a slow reader refuses no publish");

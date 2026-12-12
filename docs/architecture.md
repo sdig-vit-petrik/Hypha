@@ -313,7 +313,7 @@ execution model, section 6.3.
 
 1. Tier 1, the assessed core: `libhypha_ffi` and the C++ SDK over it. It holds only what cannot be
    built outside: shared-memory transport and loans, the wire frame and CRC, the `WaitSet`, cycle
-   scheduling and capture, the replay cut times, the clock driver, `~/state`, logging, bounded memory.
+   scheduling and capture, the replay cut times, the clock driver, `~/state`, logging.
 2. Tier 2, the application: domain algorithms, vendor SDK glue, application formats, and the robotics
    helpers built from public ports, subscribers and publishers (TF, `DiagnosticUpdater`, the
    PointCloud2 iterators). Hypha-playground's `ports/hypha_companions` holds those helpers, with their

@@ -9,9 +9,9 @@
 # `overload_latency` of the qualification.
 #
 # Memory flat after warm-up: the limits are the largest value of the window minus the
-# value at its start. Every load publisher is bounded to its message size, and
-# `bounded_memory = true` runs the workers as a bounded deployment, the condition
-# under which NFR-05 bounds memory (a growable topic is no bound).
+# value at its start. Every load publisher is bounded to its message size (a growable
+# topic is no bound), and the warm-up writes every pool slot once, so the pools are
+# reserved before the window.
 # - Resident memory: max_rss_growth_bytes = 1 MiB per process. The flood sends of the
 #   order of 10^5 messages a second, so a leak of one byte per message would grow far
 #   past it within the window.
@@ -45,7 +45,6 @@ duration_s = 60.0
 warmup_s = 10.0
 cooldown_s = 1.0
 sample_interval_s = 1.0
-bounded_memory = true
 
 [[process]]
 name = "flooder"

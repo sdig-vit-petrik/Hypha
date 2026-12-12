@@ -2,7 +2,7 @@
 //!
 //! `HYPHA_DOMAIN` names the domain, read once. Unset, the process is in the domain
 //! without a name. The domain `d` lives in `<root>/hypha-d/`, the one without a name in
-//! `<root>/hypha/`, where `<root>` is `/dev/shm` on Linux and `/tmp` on macOS. `HYPHA_BOUNDED_MEMORY=1` refuses growable publishers.
+//! `<root>/hypha/`, where `<root>` is `/dev/shm` on Linux and `/tmp` on macOS.
 
 use std::ffi::OsString;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
@@ -15,9 +15,6 @@ pub use hypha_core::port::qos::MAX_BORROWED_SAMPLES;
 
 /// The environment variable that names the domain.
 pub const DOMAIN_VARIABLE: &str = "HYPHA_DOMAIN";
-
-/// The environment variable that marks a bounded deployment.
-pub const BOUNDED_MEMORY_VARIABLE: &str = "HYPHA_BOUNDED_MEMORY";
 
 /// The longest domain name.
 pub const MAX_DOMAIN_LENGTH: usize = 32;
@@ -62,7 +59,6 @@ pub(crate) fn domain_of_directory(name: &str) -> Option<&str> {
 struct Domain {
     name: String,
     directory: PathBuf,
-    bounded_memory: bool,
 }
 
 static DOMAIN: OnceLock<Result<Domain, (PortError, String)>> = OnceLock::new();
@@ -84,20 +80,6 @@ fn parse_domain(variable: Option<OsString>) -> Result<String, String> {
         ));
     }
     Ok(domain.to_owned())
-}
-
-fn parse_bounded_memory(variable: Option<OsString>) -> Result<bool, String> {
-    let Some(raw) = variable else {
-        return Ok(false);
-    };
-    match raw.to_str() {
-        Some("1") => Ok(true),
-        Some("0") => Ok(false),
-        _ => Err(format!(
-            "{BOUNDED_MEMORY_VARIABLE}='{}' is not a setting: use 1 (bounded deployment) or 0",
-            raw.display()
-        )),
-    }
 }
 
 /// Create the domain directory if needed, and refuse one this process may not share: one
@@ -158,11 +140,9 @@ fn domain_state() -> Result<&'static Domain, PortError> {
     let state = DOMAIN.get_or_init(|| {
         let name = parse_domain(std::env::var_os(DOMAIN_VARIABLE))
             .map_err(|message| (PortError::InvalidDomain, format!("hypha: {message}")))?;
-        let bounded_memory = parse_bounded_memory(std::env::var_os(BOUNDED_MEMORY_VARIABLE))
-            .map_err(|message| (PortError::InvalidArgument, format!("hypha: {message}")))?;
         let directory = directory_of(Path::new(SHARED_MEMORY_ROOT), &name);
         prepare_directory(&directory).map_err(|message| (PortError::InvalidState, message))?;
-        Ok(Domain { name, directory, bounded_memory })
+        Ok(Domain { name, directory })
     });
     state.as_ref().map_err(|(error, message)| {
         log::error!(target: "hypha/transport", "{message}");
@@ -187,14 +167,6 @@ pub fn directory() -> Result<&'static Path, PortError> {
     domain_state().map(|domain| domain.directory.as_path())
 }
 
-/// True in a bounded deployment (`HYPHA_BOUNDED_MEMORY=1`).
-///
-/// # Errors
-/// As [`domain`], and [`PortError::InvalidArgument`] for a setting other than 0 or 1.
-pub fn bounded_memory() -> Result<bool, PortError> {
-    domain_state().map(|domain| domain.bounded_memory)
-}
-
 /// The rounds of a storm test: `default`, or `HYPHA_STRESS_ROUNDS`. It is here because this
 /// module reads the environment of the crate.
 #[cfg(test)]
@@ -206,9 +178,7 @@ pub(crate) fn stress_rounds(default: u64) -> u64 {
 mod tests {
     use std::path::Path;
 
-    use super::{
-        directory_of, domain_of_directory, parse_bounded_memory, parse_domain, prepare_directory,
-    };
+    use super::{directory_of, domain_of_directory, parse_domain, prepare_directory};
 
     #[test]
     fn a_domain_has_its_own_directory_and_no_name_begins_another() {
@@ -230,12 +200,6 @@ mod tests {
         assert_eq!(parse_domain(None), Ok(String::new()));
         assert_eq!(parse_domain(Some("robot_1".into())), Ok("robot_1".to_owned()));
         assert!(parse_domain(Some("Robot".into())).is_err());
-        assert_eq!(parse_bounded_memory(None), Ok(false));
-        assert_eq!(parse_bounded_memory(Some("1".into())), Ok(true));
-        assert_eq!(parse_bounded_memory(Some("0".into())), Ok(false));
-        for refused in ["", "true", "2", " 1"] {
-            assert!(parse_bounded_memory(Some(refused.into())).is_err(), "{refused}");
-        }
     }
 
     fn scratch(label: &str) -> std::path::PathBuf {
