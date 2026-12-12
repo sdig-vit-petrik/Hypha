@@ -32,22 +32,22 @@ export function createView(canvas, scene) {
     transparent: true,
     depthWrite: false,
     uniforms: {
-      now: { value: 0 }, turn: { value: TURN_S }, scale: { value: 1 },
+      now: { value: 0 }, turn: { value: TURN_S }, scale: { value: 1 }, groundAlpha: { value: 0.85 }, grow: { value: 1 },
       cGround: { value: new Color() }, cObject: { value: new Color() }, cBuilding: { value: new Color() },
     },
     vertexShader: /* glsl */ `
       attribute float born;
       attribute float kind;
-      uniform float now, turn, scale;
+      uniform float now, turn, scale, groundAlpha, grow;
       uniform vec3 cGround, cObject, cBuilding;
       varying vec3 vColor;
       varying float vAlpha;
       void main() {
         float age = (now - born) / turn;
-        vAlpha = (age < 0.0 || age > 1.0) ? 0.0 : (1.0 - age * age) * (kind < 0.5 ? 0.85 : 1.0);
+        vAlpha = (age < 0.0 || age > 1.0) ? 0.0 : (1.0 - age * age) * (kind < 0.5 ? groundAlpha : 1.0);
         vColor = kind < 0.5 ? cGround : (kind < 1.5 ? cObject : cBuilding);
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = clamp(scale * 3.6 / -mv.z * 10.0, 1.5, 5.5);
+        gl_PointSize = clamp(grow * scale * 3.6 / -mv.z * 10.0, 1.5, 6.5);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
@@ -102,7 +102,7 @@ export function createView(canvas, scene) {
   const vivid = (target, css, dark) => {
     const hsl = {}
     target.set(css).getHSL(hsl)
-    target.setHSL(hsl.h, 1, dark ? Math.min(hsl.l + 0.04, 0.72) : 0.46)
+    target.setHSL(hsl.h, 1, dark ? Math.min(hsl.l + 0.04, 0.72) : 0.5)
   }
 
   function setColors(c) {
@@ -112,6 +112,9 @@ export function createView(canvas, scene) {
     vivid(cBuilding.value, c.sky, c.dark)
     // Overlapping returns glow on the dark page; on paper, additive light would wash out.
     pointMaterial.blending = c.dark ? AdditiveBlending : NormalBlending
+    // On paper the points carry no glow, so they are larger and the ground draws at full strength.
+    pointMaterial.uniforms.groundAlpha.value = c.dark ? 0.85 : 1
+    pointMaterial.uniforms.grow.value = c.dark ? 1 : 1.2
     pointMaterial.needsUpdate = true
     lineMaterial.color.set(c.muted)
     dashMaterial.color.set(c.muted)
