@@ -262,9 +262,10 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
             out.add("claude plugin test scripts/claude-hud", rel)
         if rel in ("scripts/affected.py", "scripts/test_affected.py"):
             out.add("python3 -I scripts/test_affected.py", rel)
-        own_test = re.match(r"^scripts/(\w+)\.py$", rel)
-        if own_test and (REPO / f"scripts/test_{own_test.group(1)}.py").is_file():
-            out.add(f"python3 -I scripts/test_{own_test.group(1)}.py", rel)
+        own_test = re.match(r"^scripts/([\w-]+)\.py$", rel)
+        test_name = f"test_{own_test.group(1).replace('-', '_')}.py" if own_test else ""
+        if own_test and (REPO / "scripts" / test_name).is_file():
+            out.add(f"python3 -I scripts/{test_name}", rel)
         if rel == "scripts/check-vehicle.sh":
             out.add("./scripts/check-vehicle.sh", rel)
         if rel.startswith("fuzz/"):
