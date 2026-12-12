@@ -73,8 +73,7 @@ pub struct PortBytes {
     pub slot_bytes: usize,
     /// Slots of the port: `1 + loans + Σ(q_i + 2)`.
     pub slots: usize,
-    /// The regions the publisher maps, `W`: the next power of two at or above the highest
-    /// subscriber slot plus one.
+    /// The regions the publisher maps, `R`: one per admitted subscriber.
     pub regions: usize,
     /// Bytes of the slot chunks, each rounded up to a page.
     pub slot_chunks: u64,
@@ -82,13 +81,13 @@ pub struct PortBytes {
     pub region_bytes: u64,
     /// Bytes of the stream's control segment, rounded up to a page; mapped once per stream.
     pub control: u64,
-    /// What the publisher maps: the slot chunks, `W` regions and the control segment.
+    /// What the publisher maps: the slot chunks, `R` regions and the control segment.
     pub publisher_maps: u64,
     /// What a subscriber maps of the port at most: the slot chunks and its region. The
     /// control segment comes once per stream on top.
     pub reader_maps: u64,
-    /// What the port reserves of `/dev/shm`: the slot chunks and the reserved part of the
-    /// regions (on 4 KiB pages one page of each until an index needs the second).
+    /// What the port reserves of `/dev/shm`: the slot chunks and the `R` regions, each
+    /// reserved whole.
     pub shm: u64,
 }
 
@@ -102,7 +101,7 @@ pub fn port_bytes(
     payload: usize,
     page: usize,
 ) -> PortBytes {
-    use crate::layout::{chunk_bytes, high_index, region_stride, slot_size};
+    use crate::layout::{chunk_bytes, region_bytes, slot_size};
     let page = page.max(crate::layout::WORD);
     let round =
         |bytes: usize| u64::try_from(bytes.div_ceil(page).saturating_mul(page)).unwrap_or(u64::MAX);
@@ -120,13 +119,10 @@ pub fn port_bytes(
         .chain(queues.iter().copied())
         .map(|count| round(chunk_bytes(count, slot_bytes)))
         .fold(0, u64::saturating_add);
-    let regions = if depths.is_empty() { 0 } else { depths.len().next_power_of_two() };
-    let stride = region_stride(page);
-    let region_bytes = u64::try_from(stride).unwrap_or(u64::MAX);
-    let reserved = if stride > page && slots <= high_index(page) { page } else { stride };
-    let count = u64::try_from(regions).unwrap_or(u64::MAX);
+    let regions = depths.len();
+    let region_bytes = u64::try_from(region_bytes(page)).unwrap_or(u64::MAX);
     let control = round(crate::control::control_bytes());
-    let region_maps = count.saturating_mul(region_bytes);
+    let region_maps = u64::try_from(regions).unwrap_or(u64::MAX).saturating_mul(region_bytes);
     PortBytes {
         page,
         slot_bytes,
@@ -137,8 +133,7 @@ pub fn port_bytes(
         control,
         publisher_maps: slot_chunks.saturating_add(region_maps).saturating_add(control),
         reader_maps: slot_chunks.saturating_add(region_bytes),
-        shm: slot_chunks
-            .saturating_add(count.saturating_mul(u64::try_from(reserved).unwrap_or(u64::MAX))),
+        shm: slot_chunks.saturating_add(region_maps),
     }
 }
 
@@ -152,8 +147,8 @@ mod tests {
     use crate::test_log::{install, logged};
 
     /// The figures of shm-transport §6.1: 64-byte messages, one default subscriber, 4
-    /// KiB pages. The base chunk is a page, the queue of 32 two pages, the region one page of
-    /// /dev/shm and two mapped, the control segment two pages.
+    /// KiB pages. The base chunk is a page, the queue of 32 two pages, the region two pages
+    /// reserved and mapped, the control segment two pages.
     #[test]
     fn a_port_of_one_default_subscriber_takes_what_the_design_states() {
         let idle = port_bytes(&[], 2, 64, 4096);
@@ -163,14 +158,14 @@ mod tests {
         assert_eq!(one.slot_bytes, 120);
         assert_eq!(one.slots, 3 + 34);
         assert_eq!(one.slot_chunks, 4096 + 8192);
-        assert_eq!(one.shm, 4096 + 8192 + 4096, "a region reserves its first page");
+        assert_eq!(one.shm, 4096 + 8192 + 8192, "a region is reserved whole");
         assert_eq!(one.publisher_maps, 4096 + 8192 + 8192 + 8192);
         assert_eq!(one.reader_maps, 4096 + 8192 + 8192);
         let three = port_bytes(&[2, 2, 2], 2, 64, 4096);
-        assert_eq!(three.regions, 4, "slots 0 to 2 map ranks 0 to 2: four regions");
+        assert_eq!((three.regions, three.shm), (3, three.slot_chunks + 3 * 8192), "R regions");
         let large = port_bytes(&[256; 64], 2, 64, 4096);
         assert_eq!(large.slots, 16_515);
-        assert_eq!(large.shm, large.slot_chunks + 64 * 8192, "past index 16128: whole regions");
+        assert_eq!(large.shm, large.slot_chunks + 64 * 8192);
         let pages = port_bytes(&[256; 64], 2, 64, 65_536);
         assert_eq!(pages.region_bytes, 65_536);
         assert_eq!(pages.shm, pages.slot_chunks + 64 * 65_536);

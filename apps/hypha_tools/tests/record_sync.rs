@@ -522,8 +522,8 @@ fn a_stream_that_appears_during_a_chunk_fails_the_sync_recording() {
     std::fs::remove_file(&input).expect("remove the input");
 }
 
-/// A stream that exists and refuses the recorder's subscription (its observer slots are taken
-/// by other tools) fails a `--sync` recording, naming the stream and the limit; outside `--sync`
+/// A stream that exists and refuses the recorder's subscription (its 64 subscriber slots are
+/// taken by other subscribers) fails a `--sync` recording, naming the stream and the limit; outside `--sync`
 /// the recorder says so and records its other topics (H2a and L2).
 #[test]
 fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings() {

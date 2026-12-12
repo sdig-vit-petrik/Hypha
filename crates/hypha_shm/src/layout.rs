@@ -8,8 +8,8 @@ use hypha_wire::frame::FrameHeader;
 use crate::masks::hold_words;
 use crate::ring::ring_words;
 
-/// The magic word of a control segment: `HYCTL004`.
-pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL004");
+/// The magic word of a control segment: `HYCTL005`.
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL005");
 
 /// The magic word of a slot chunk: `HYSLT001`.
 pub(crate) const SLOT_CHUNK_MAGIC: u64 = u64::from_le_bytes(*b"HYSLT001");
@@ -124,8 +124,8 @@ pub(crate) mod subscriber_entry {
     pub(crate) const PORT: usize = 3;
     /// The depth of the subscriber's queues.
     pub(crate) const DEPTH: usize = 4;
-    /// The chunk hint: a publisher bumps it after it makes a region chunk or releases a slot
-    /// chunk (`SHM-K4`). Written by publishers without the registry lock.
+    /// The chunk hint: a publisher bumps it after it admits this entry and after it releases
+    /// a file (`SHM-K4`). Written by publishers without the registry lock.
     pub(crate) const CHUNKS: usize = 5;
     /// The id of the `WaitSet` to wake, 0 for none.
     pub(crate) const WAKER: usize = 6;
@@ -376,40 +376,11 @@ pub(crate) const REGION_WORDS: usize = RING_WORDS.saturating_add(hold_words(INDE
 /// The words of a region before its hold bitset: the ring.
 pub(crate) const RING_WORDS: usize = ring_words(RING_CAPACITY);
 
-/// The region ranks of a port: rank `r` holds subscriber slots `[2^(r-1), 2^r)`, rank 0
-/// slot 0, so seven cover 64 slots.
-pub(crate) const RANKS: usize = 7;
-
-/// The bytes a subscriber region takes in its rank chunk on pages of `page` bytes: its
-/// words rounded up to a page.
-pub(crate) const fn region_stride(page: usize) -> usize {
+/// The bytes of a subscriber region file on pages of `page` bytes: its words rounded up to
+/// a page.
+pub(crate) const fn region_bytes(page: usize) -> usize {
     let page = if page == 0 { WORD } else { page };
     REGION_WORDS.saturating_mul(WORD).div_ceil(page).saturating_mul(page)
-}
-
-/// The first global index whose hold word lies past a region's first page, on pages of
-/// `page` bytes; [`INDEX_SPACE`] when the whole region is one page.
-pub(crate) const fn high_index(page: usize) -> usize {
-    let first = page.div_ceil(WORD).saturating_sub(RING_WORDS).saturating_mul(64);
-    if first > INDEX_SPACE { INDEX_SPACE } else { first }
-}
-
-/// The rank of subscriber slot `slot`.
-pub(crate) fn rank_of(slot: usize) -> usize {
-    usize::try_from(usize::BITS.saturating_sub(slot.leading_zeros())).unwrap_or(usize::MAX)
-}
-
-/// The first subscriber slot of rank `rank`.
-pub(crate) fn rank_base(rank: usize) -> usize {
-    if rank == 0 { 0 } else { rank_len(rank) }
-}
-
-/// The subscriber slots rank `rank` holds.
-pub(crate) fn rank_len(rank: usize) -> usize {
-    rank.checked_sub(1)
-        .and_then(|shift| u32::try_from(shift).ok())
-        .and_then(|shift| 1_usize.checked_shl(shift))
-        .unwrap_or(1)
 }
 
 /// The bytes of a slot that holds `payload` bytes: the frame header and the payload,
@@ -425,10 +396,7 @@ pub(crate) fn chunk_bytes(slots: usize, slot_size: usize) -> usize {
 
 #[cfg(all(test, not(loom)))]
 mod tests {
-    use super::{
-        ControlShape, INDEX_SPACE, REGION_WORDS, control, decode, entry, high_index, rank_base,
-        rank_len, rank_of, region_stride, slot_size,
-    };
+    use super::{ControlShape, REGION_WORDS, control, decode, entry, region_bytes, slot_size};
 
     #[test]
     fn a_slot_holds_the_frame_header_and_the_payload_aligned_to_a_word() {
@@ -446,29 +414,13 @@ mod tests {
         assert_eq!(shape.words(), 976);
     }
 
-    /// A region is 6176 bytes: 8 KiB on 4 KiB pages, one page on 16 and 64 KiB pages; on 4
-    /// KiB pages the hold words of indices 16128 and above lie on its second page.
+    /// A region is 6176 bytes: 8 KiB on 4 KiB pages, one page on 16 and 64 KiB pages.
     #[test]
     fn a_region_is_its_ring_and_a_bitset_of_the_index_space_rounded_to_a_page() {
         assert_eq!(REGION_WORDS * 8, 6176);
-        assert_eq!(region_stride(4096), 8192);
-        assert_eq!(region_stride(16_384), 16_384);
-        assert_eq!(region_stride(65_536), 65_536);
-        assert_eq!(high_index(4096), 16_128);
-        assert_eq!(high_index(16_384), INDEX_SPACE);
-    }
-
-    /// Rank 0 holds slot 0 and rank r the slots [2^(r-1), 2^r): seven ranks cover 64 slots.
-    #[test]
-    fn the_ranks_cover_the_subscriber_slots_once_each() {
-        let mut covered = Vec::new();
-        for rank in 0..7 {
-            for slot in rank_base(rank)..rank_base(rank) + rank_len(rank) {
-                assert_eq!(rank_of(slot), rank, "slot {slot}");
-                covered.push(slot);
-            }
-        }
-        assert_eq!(covered, (0..64).collect::<Vec<_>>());
+        assert_eq!(region_bytes(4096), 8192);
+        assert_eq!(region_bytes(16_384), 16_384);
+        assert_eq!(region_bytes(65_536), 65_536);
     }
 
     #[test]

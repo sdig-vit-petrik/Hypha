@@ -27,8 +27,9 @@ Every container of one system also has:
 - A publisher whose base chunk (its latch and loans) does not fit into the free space of
   `/dev/shm` is refused; a subscriber whose queue does not fit waits (§3).
 - The same hypha build. Every topic has one stream shape, so containers start in any order.
-  A different build refuses the stream layout (code 22): processes of abi.revision 44 and 46
-  cannot share a domain. Reset the bus after an upgrade ("Resetting the bus", §4).
+  A different build refuses the stream layout with `Backend` (status 6), and the log names the
+  segment: processes of abi.revision 44 (`HYCTL002`) and 46 (`HYCTL005`) cannot share a domain,
+  and a mixed domain needs `hypha clean` with every process stopped ("Resetting the bus", §4).
 
 ## 2. Example: three Compose projects
 
@@ -146,7 +147,8 @@ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 
 `hypha-shm` holds the chunks of each publisher's port (`architecture/shm-transport.md` §6.1): a
 base chunk of its latch and loans, one chunk of each current subscriber's queue plus 2 borrowed
-samples, and the subscriber regions. Each slot is the size of the topic's payload limit and 56 B of
+samples, and one region of each admitted subscriber (8 KiB on 4 KiB pages). A chunk whose
+subscriber left stays 10 s, unless a join or a growth needs its room. Each slot is the size of the topic's payload limit and 56 B of
 frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 give 16 × (32 + 2) + 1
 + 2 = 547 slots. The table is for the 547 slots:
 
@@ -180,7 +182,8 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
   each subscriber's queue; the loan fails with `ResourceLimit` when they do not fit. hypha's own
   `~/state` is bounded to 64 KiB. A larger message is refused (`TooLarge`), not grown
   (`docs/cpp-api/qos.md` §7.1).
-- Mappings: each port is up to 128 slot chunks and 7 region files. A publisher maps all of them;
+- Mappings: each port is up to 128 slot chunks and up to 64 region files, one per admitted
+  subscriber. A publisher maps all of them;
   a subscriber maps its region and each chunk its frames came from. A host with many topics and
   endpoints can reach `vm.max_map_count` (65530 by default): 300 topics with 5 endpoints each take
   about 6,300 mappings. A mapping the kernel refuses fails the growth or the receive with

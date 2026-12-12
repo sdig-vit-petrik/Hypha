@@ -119,7 +119,7 @@ A framework topic (`/clock`, `/clock_progress`) has the same shape: every node t
 `/clock` or reports on `/clock_progress` counts against its 64. After an upgrade run `hypha clean`
 with the domain stopped: an endpoint that meets a segment of another build is refused with
 `Backend` (status 6), and the log names the segment and `hypha clean`. A process of
-abi.revision 44 and one of 45 cannot share a domain.
+abi.revision 44 and one of 46 cannot share a domain.
 
 A wildcard subscriber attaches only to streams that already exist: of each topic its
 pattern matches, the stream of its MD5, or every stream of the topic when it names none.

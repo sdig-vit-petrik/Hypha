@@ -1,41 +1,39 @@
-//! A publisher's port: its chunks, its regions and the state of each subscriber slot
-//! (`docs/architecture/shm-transport.md` §6.5).
+//! A publisher's port: its slot chunks, the state of each subscriber slot and each reader
+//! unit (`docs/architecture/shm-transport.md` §6.5).
 //!
-//! A port grows by adding a chunk and shrinks by releasing one; mapped memory never moves.
-//! The base chunk holds the latch and the loans. Each admitted subscriber owns a chunk of
-//! its queue plus 2 in the current slot class, so the owned slots of the class are at least
-//! `1 + L + Σ(q_i + 2)` and a loan finds a slot. A subscriber waits until its region and
-//! its chunk exist, then is admitted (`SHM-K3`). Files are made with no port lock held and
-//! under the growth mutex, at a loan and at the graph event, never at a send; a failed
-//! growth is tried again on the session's steady time, after 1, 2, 4, 8, 16 then every 32
-//! s. An unowned chunk is released 10 s after it lost its last owner, once free (`SHM-K2`);
-//! a region chunk 10 s after its rank emptied, under the registry lock (`SHM-K6`).
+//! A port grows by adding a file and shrinks by releasing one; mapped memory never moves.
+//! The base chunk holds the latch and the loans. Each admitted subscriber owns a unit: its
+//! region of its generation and a chunk of its queue plus 2 in the current slot class, so
+//! the owned slots of the class are at least `1 + L + Σ(q_i + 2)` and a loan finds a slot.
+//! A waiting subscriber owns nothing. Units are made all or none at a loan, the graph event
+//! and the housekeeping tick, never at a send, under the growth mutex and with no port lock
+//! ([`admission`]); each waiting slot keeps its own retry.
 
 use hypha_core::port::PortError;
 use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, MAX_QUEUE, MAX_QUEUE_BYTES, effective_queue};
 
 use super::{Claimed, PublisherSettings, Shared};
 use crate::atomic::AtomicU64;
-use crate::chunk::{ChunkShape, Refused, RegionChunk, SlotChunk, page, slot_chunk_path};
-use crate::layout::{
-    GrowthStatus, INDEX_SPACE, MAX_CHUNKS, MAX_SERIAL, RANKS, decode, entry, high_index, rank_base,
-    rank_len, rank_of, slot_size,
-};
-use crate::masks::{HOLDERS, Holds, Masks, clear_hold, hold_words, reclaim_holds};
+use crate::chunk::{ChunkShape, Refused, RegionFile, SlotChunk};
+use crate::layout::{GrowthStatus, INDEX_SPACE, MAX_CHUNKS, MAX_SERIAL, decode, entry, slot_size};
+use crate::masks::{HOLDERS, Holds, Masks, clear_hold};
 use crate::ring::Ring;
 
 /// The steady nanoseconds of a second.
 const SECOND: u64 = 1_000_000_000;
 
-/// The steady nanoseconds between two warnings of a failed growth of one publisher.
+/// The steady nanoseconds between two warnings of a failed growth of one kind.
 pub(super) const WARNING_INTERVAL_NANOS: u64 = 60 * SECOND;
 
-/// An unowned chunk, and a region chunk whose rank emptied, stay this long before they go:
-/// a subscriber that reconnects meanwhile reuses them and makes no file.
+/// An unowned chunk stays this long once free before it goes: a subscriber that reconnects
+/// meanwhile adopts it and makes no chunk.
 pub(crate) const SHRINK_AFTER_NANOS: u64 = 10 * SECOND;
 
-/// The longest wait between two tries of a failed growth.
+/// The longest wait between two tries of a refused growth.
 const MAX_RETRY_NANOS: u64 = 32 * SECOND;
+
+/// The steady nanoseconds between two probes of the admitted subscribers' nodes (`SHM-K7`).
+const PROBE_INTERVAL_NANOS: u64 = 5 * SECOND;
 
 /// The bit of subscriber slot `slot` in a word of slots.
 fn bit(slot: usize) -> u64 {
@@ -45,68 +43,79 @@ fn bit(slot: usize) -> u64 {
         .unwrap_or_else(|| hypha_sys::fail_stop("a subscriber slot past the 64 of a stream"))
 }
 
+/// The slots of the chunk of a reader unit of `depth` in slots of `slot_size` bytes.
+fn unit_slots(depth: usize, slot_size: usize) -> usize {
+    effective_queue(depth, slot_size).saturating_add(MAX_BORROWED_SAMPLES)
+}
+
 /// The state of one subscriber slot, as the port took it from the table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 enum Reader {
     Free,
-    /// In the table, not admitted: its region or its chunk is missing.
+    /// In the table, not admitted: it owns nothing.
     Waiting {
         generation: u64,
+        node: u64,
         depth: usize,
+        retry: Retry,
     },
-    /// Served: every send reaches its ring.
+    /// Served: every send reaches the ring of its region.
     Admitted {
         generation: u64,
+        node: u64,
         depth: usize,
         queue: usize,
+        region: RegionFile,
     },
 }
 
 impl Reader {
-    fn generation(self) -> Option<u64> {
+    const fn generation(&self) -> Option<u64> {
         match self {
             Self::Free => None,
             Self::Waiting { generation, .. } | Self::Admitted { generation, .. } => {
-                Some(generation)
+                Some(*generation)
             }
         }
     }
+}
+
+/// Who a slot chunk serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    /// The latch and the loans of the class.
+    Base,
+    /// The admitted subscriber of a slot.
+    Reader(usize),
+    /// Nobody, since the steady time given, or since a time not read yet.
+    Unowned(Option<u64>),
 }
 
 /// One slot chunk of the port and who owns it.
 #[derive(Debug)]
 struct Chunk {
     file: SlotChunk,
-    /// The subscriber slots that own it.
-    owners: u64,
-    /// True while it holds the publisher's latch and loans: the base chunk of the class.
-    base: bool,
-    /// The steady time it lost its last owner.
-    unowned_since: Option<u64>,
+    owner: Owner,
 }
 
 impl Chunk {
-    const fn owned(&self) -> bool {
-        self.owners != 0 || self.base
-    }
-
     const fn serial(&self) -> u64 {
         self.file.shape.serial
     }
 }
 
-/// The tries of a failed growth: due on the session's steady time, never by loans.
+/// The tries of a refused growth: due on the session's steady time, never by loans.
 #[derive(Debug, Default)]
 struct Retry {
-    /// Failed tries in a row.
+    /// Refused tries in a row.
     failures: u32,
     /// The steady time of the next try.
     next_at: u64,
     /// The steady time of the last try.
     last_try: u64,
-    /// The cause of the last failure, for a loan that needs the growth.
+    /// The cause of the last refusal, for a loan that needs the growth.
     cause: Option<PortError>,
-    /// True once a failure was warned of, until a growth succeeds.
+    /// True once a refusal was warned of, until a growth succeeds.
     warned: bool,
 }
 
@@ -115,7 +124,7 @@ impl Retry {
         self.failures == 0 || now.is_none_or(|now| now >= self.next_at)
     }
 
-    /// Record a failure at `now`: the next try after 1, 2, 4, 8, 16, then 32 s.
+    /// Record a refusal at `now`: the next try after 1, 2, 4, 8, 16, then 32 s.
     fn failed(&mut self, now: Option<u64>, cause: PortError) {
         let wait = 1_u64
             .checked_shl(self.failures)
@@ -141,52 +150,25 @@ impl Retry {
     }
 }
 
-/// The files a growth makes, decided under the port lock and made without it.
-#[derive(Debug, Default)]
-struct Plan {
-    /// Region chunks to reserve the second page of, before a chunk takes such an index.
-    high_ranks: Vec<usize>,
-    /// Region chunks to make.
-    regions: Vec<usize>,
-    /// Make new region chunks whole.
-    whole: bool,
-    /// Slot chunks to make, and who owns each.
-    chunks: Vec<(ChunkShape, Owner)>,
-    /// Free unowned chunks taken off a full table, to unlink outside the port lock.
-    released: Vec<Chunk>,
-}
-
-/// The owner a slot chunk is made for.
+/// A waiting subscriber whose admission is due, as planned under the port lock.
 #[derive(Debug, Clone, Copy)]
-enum Owner {
-    /// A subscriber, at the generation it waits or is admitted with.
-    Reader { slot: usize, generation: u64 },
-    /// The publisher's latch and loans in a new slot class.
-    Base,
-}
-
-/// The files a growth made.
-#[derive(Debug, Default)]
-struct Made {
-    high: bool,
-    regions: Vec<RegionChunk>,
-    chunks: Vec<(SlotChunk, Owner)>,
+struct Due {
+    slot: usize,
+    generation: u64,
+    /// The slots of its unit's chunk in the current class.
+    slots: usize,
 }
 
 /// A publisher's port.
 #[derive(Debug)]
 pub(crate) struct Port {
-    page: usize,
     /// The subscriber epoch the readers were taken at; `u64::MAX` before.
     epoch: u64,
     readers: [Reader; HOLDERS],
     /// Sorted by base index; at most [`MAX_CHUNKS`], allocated once.
     chunks: Vec<Chunk>,
-    regions: [Option<RegionChunk>; RANKS],
-    /// The steady time each rank lost its last subscriber, while it keeps its region.
-    rank_idle_since: [Option<u64>; RANKS],
-    /// True once the second page of every region is reserved (4 KiB pages).
-    high_reserved: bool,
+    /// The regions of subscribers that left, until the next release.
+    departed: Vec<RegionFile>,
     next_serial: u64,
     /// The slot class: the slots of loans and of every owned chunk.
     slot_size: usize,
@@ -195,17 +177,12 @@ pub(crate) struct Port {
     latched: Option<(u64, usize)>,
     /// Bit `j` set while subscriber slot `j` is admitted.
     admitted: u64,
-    /// True while a class growth is made: no subscriber is admitted meanwhile.
-    growing_class: bool,
     /// The slots of a base chunk: the latch and the loans.
     base_slots: usize,
-    /// The steady time a loan next looks for something to release: a chunk that a reader
-    /// pins is not scanned at every loan.
-    shrink_check_at: u64,
-    /// The tries of the admission of waiting subscribers.
-    retry: Retry,
-    /// The tries of a slot class growth, apart: a refused admission never fails a large loan.
+    /// The tries of a slot class growth, apart from those of each waiting slot.
     class_retry: Retry,
+    /// The steady time of the next probe of the admitted subscribers' nodes.
+    probe_at: u64,
 }
 
 impl Port {
@@ -227,48 +204,39 @@ impl Port {
             return Ok(None);
         };
         let mut chunks = Vec::with_capacity(MAX_CHUNKS);
-        chunks.push(Chunk { file, owners: 0, base: true, unowned_since: None });
+        chunks.push(Chunk { file, owner: Owner::Base });
         Ok(Some(Self {
-            page: page(),
             epoch: u64::MAX,
-            readers: [Reader::Free; HOLDERS],
+            readers: std::array::from_fn(|_| Reader::Free),
             chunks,
-            regions: Default::default(),
-            rank_idle_since: [None; RANKS],
-            high_reserved: false,
+            departed: Vec::new(),
             next_serial: 2,
             slot_size: shape.slot_size,
             max_payload: payload,
             latched: None,
             admitted: 0,
-            growing_class: false,
             base_slots: shape.slots,
-            shrink_check_at: 0,
-            retry: Retry::default(),
             class_retry: Retry::default(),
+            probe_at: 0,
         }))
     }
 
-    /// The words of each region's hold bitset the port may touch: those of its first page
-    /// until the second is reserved.
-    fn hold_limit(&self) -> usize {
-        let indices = if self.high_reserved { INDEX_SPACE } else { high_index(self.page) };
-        hold_words(indices)
-    }
-
-    fn region(&self, slot: usize) -> Option<&RegionChunk> {
-        self.regions.get(rank_of(slot)).and_then(Option::as_ref)
+    fn region(&self, slot: usize) -> Option<&RegionFile> {
+        match self.readers.get(slot) {
+            Some(Reader::Admitted { region, .. }) => Some(region),
+            _ => None,
+        }
     }
 
     fn ring(&self, slot: usize) -> Option<Ring<'_>> {
-        self.region(slot)?.ring(slot)
+        self.region(slot)?.ring()
     }
 
     fn holds_of(&self, slot: usize) -> Option<&[AtomicU64]> {
-        self.region(slot)?.holds(slot, self.hold_limit())
+        self.region(slot)?.holds()
     }
 
-    /// The hold bitset of every mapped region.
+    /// The hold bitset of every admitted subscriber.
     fn holds(&self) -> Holds<'_> {
         let mut holds: Holds<'_> = [None; HOLDERS];
         for (slot, view) in holds.iter_mut().enumerate() {
@@ -286,13 +254,14 @@ impl Port {
         self.chunks.iter().find(|chunk| chunk.serial() == serial)
     }
 
-    /// True for a chunk a loan claims in: owned, of the current class.
-    fn serves(&self, chunk: &Chunk) -> bool {
-        chunk.owned() && chunk.file.shape.slot_size == self.slot_size
+    /// True for a chunk a loan claims in: an owned one, which is of the current class (a class
+    /// growth leaves every chunk of the old class unowned).
+    const fn serves(chunk: &Chunk) -> bool {
+        !matches!(chunk.owner, Owner::Unowned(_))
     }
 
-    /// Take the changes of the subscriber table: a subscriber that left is reclaimed
-    /// (SHM-P4) and its chunks lose it as owner; a new one waits.
+    /// Take the changes of the subscriber table: a new or regenerated entry waits; an
+    /// admitted subscriber that left loses its unit (`SHM-K6`).
     pub(super) fn sync(&mut self, shared: &Shared) {
         let epoch = shared.control.subscriber_epoch();
         if epoch == self.epoch {
@@ -302,54 +271,223 @@ impl Port {
         let mut now = None;
         for slot in 0..HOLDERS {
             let entry = shared.control.subscriber(slot);
-            let current = self.readers.get(slot).copied().unwrap_or(Reader::Free);
-            if current.generation() == entry.map(|entry| entry.generation) {
+            let Some(reader) = self.readers.get_mut(slot) else { continue };
+            if reader.generation() == entry.map(|entry| entry.generation) {
                 continue;
             }
-            match current {
-                Reader::Admitted { .. } => {
-                    let now = *now.get_or_insert_with(|| shared.now().unwrap_or(u64::MAX));
-                    self.leave(shared, slot, now);
-                }
-                // A waiting subscriber that leaves may free room for another.
-                Reader::Waiting { .. } => self.retry.left(),
-                Reader::Free => {}
-            }
-            // A rank with a subscriber again starts its idle time anew at its next leave.
-            if entry.is_some()
-                && let Some(idle) = self.rank_idle_since.get_mut(rank_of(slot))
-            {
-                *idle = None;
-            }
-            if let Some(reader) = self.readers.get_mut(slot) {
-                *reader = entry.map_or(Reader::Free, |entry| Reader::Waiting {
-                    generation: entry.generation,
-                    depth: entry.depth.clamp(1, MAX_QUEUE),
-                });
+            let next = entry.map_or(Reader::Free, |entry| Reader::Waiting {
+                generation: entry.generation,
+                node: entry.node,
+                depth: entry.depth.clamp(1, MAX_QUEUE),
+                retry: Retry::default(),
+            });
+            if let Reader::Admitted { region, .. } = std::mem::replace(reader, next) {
+                let now = *now.get_or_insert_with(|| shared.now());
+                self.leave(shared, slot, region, now);
             }
         }
     }
 
-    /// Subscriber slot `slot` left: free what it held (SHM-P4), empty its ring, and take it
-    /// off its chunks' owners.
-    fn leave(&mut self, shared: &Shared, slot: usize, now: u64) {
-        if let Some(holds) = self.holds_of(slot) {
-            reclaim_holds(holds);
-        }
-        if let Some(ring) = self.ring(slot) {
+    /// Subscriber slot `slot` left (`SHM-K6`): its ring is reset to generation 0, so a peer
+    /// still mapping it pops nothing, its region leaves the hold bitsets a free slot is read
+    /// in (`SHM-P4`) and waits for the next release, its chunk is unowned since `now`, and
+    /// every waiting slot's next try is due a second after its last.
+    fn leave(&mut self, shared: &Shared, slot: usize, region: RegionFile, now: Option<u64>) {
+        if let Some(ring) = region.ring() {
             ring.reset(0);
         }
+        self.departed.push(region);
         self.admitted &= !bit(slot);
         shared.control.set_admitted(shared.entry, self.admitted);
         for chunk in &mut self.chunks {
-            if chunk.owners & bit(slot) != 0 {
-                chunk.owners &= !bit(slot);
-                if !chunk.owned() {
-                    chunk.unowned_since = Some(now);
-                }
+            if chunk.owner == Owner::Reader(slot) {
+                chunk.owner = Owner::Unowned(now);
             }
         }
-        self.retry.left();
+        for reader in &mut self.readers {
+            if let Reader::Waiting { retry, .. } = reader {
+                retry.left();
+            }
+        }
+    }
+
+    /// The waiting slots whose try is due at `now`, smallest unit first.
+    fn due(&self, now: Option<u64>) -> Vec<Due> {
+        let mut due: Vec<Due> = (0..HOLDERS).filter_map(|slot| self.due_slot(slot, now)).collect();
+        due.sort_by_key(|due| due.slots);
+        due
+    }
+
+    /// Subscriber slot `slot` when it waits and its try is due at `now`.
+    fn due_slot(&self, slot: usize, now: Option<u64>) -> Option<Due> {
+        match self.readers.get(slot)? {
+            Reader::Waiting { generation, depth, retry, .. } if retry.due(now) => Some(Due {
+                slot,
+                generation: *generation,
+                slots: unit_slots(*depth, self.slot_size),
+            }),
+            _ => None,
+        }
+    }
+
+    /// True while a waiting slot's try is due at `now`.
+    pub(super) fn has_due(&self, now: Option<u64>) -> bool {
+        (0..HOLDERS).any(|slot| self.due_slot(slot, now).is_some())
+    }
+
+    /// The retry of waiting slot `slot`.
+    fn retry_of(&mut self, slot: usize) -> Option<&mut Retry> {
+        match self.readers.get_mut(slot) {
+            Some(Reader::Waiting { retry, .. }) => Some(retry),
+            _ => None,
+        }
+    }
+
+    /// The place of an unowned chunk of the current class with exactly `slots` slots: a
+    /// unit of that size adopts it and makes no chunk.
+    fn adoptable(&self, slots: usize) -> Option<usize> {
+        self.chunks.iter().position(|chunk| {
+            matches!(chunk.owner, Owner::Unowned(_))
+                && chunk.file.shape.slot_size == self.slot_size
+                && chunk.file.shape.slots == slots
+        })
+    }
+
+    /// The shape of a new chunk of `slots` slots in the current class, beside the chunks
+    /// and the `taken` ranges.
+    ///
+    /// # Errors
+    /// [`GrowthStatus::TableFull`] when the table or the serials are full,
+    /// [`GrowthStatus::NoIndexRange`] when no range of the index space fits.
+    fn shape(
+        &mut self,
+        taken: &[(usize, usize)],
+        slots: usize,
+        slot_size: usize,
+        max_payload: usize,
+    ) -> Result<ChunkShape, Refused> {
+        if self.chunks.len().saturating_add(taken.len()) >= MAX_CHUNKS {
+            return Err(Refused::with(
+                GrowthStatus::TableFull,
+                format!("the port holds the {MAX_CHUNKS} chunks it may"),
+            ));
+        }
+        let Some(base) = self.free_range(taken, slots) else {
+            return Err(Refused::with(
+                GrowthStatus::NoIndexRange,
+                format!("no free range of {slots} indices of the {INDEX_SPACE} a port has"),
+            ));
+        };
+        let serial = self.next_serial;
+        if serial > MAX_SERIAL {
+            return Err(Refused::with(GrowthStatus::TableFull, "no serial left".to_owned()));
+        }
+        self.next_serial = serial.saturating_add(1);
+        Ok(ChunkShape { serial, base, slots, slot_size, max_payload })
+    }
+
+    /// Admit subscriber slot `slot` of `generation` with its `region` (`SHM-K3`), when it
+    /// still waits at `generation`: its chunk is `chunk`, or an unowned one of its size it
+    /// adopts. Its ring is reset to its generation, the latched slot pushed, `ADMITTED` and
+    /// its hint set and it is woken: the tries it waited with. `None`, and the files go to
+    /// the release, when the slot left or was taken again meanwhile.
+    fn admit(
+        &mut self,
+        shared: &Shared,
+        due: Due,
+        region: RegionFile,
+        chunk: Option<SlotChunk>,
+    ) -> Option<Retry> {
+        let now = shared.now();
+        let waits = match self.readers.get(due.slot) {
+            Some(Reader::Waiting { generation, node, depth, .. })
+                if *generation == due.generation =>
+            {
+                Some((*node, *depth))
+            }
+            _ => None,
+        };
+        let adopted = chunk.is_none().then(|| self.adoptable(due.slots)).flatten();
+        let Some((node, depth)) = waits.filter(|_| chunk.is_some() || adopted.is_some()) else {
+            self.release_unit(region, chunk, now);
+            return None;
+        };
+        let generation = due.generation;
+        match (chunk, adopted) {
+            (Some(file), _) => self.install(file, Owner::Reader(due.slot)),
+            (None, Some(at)) => {
+                if let Some(chunk) = self.chunks.get_mut(at) {
+                    chunk.owner = Owner::Reader(due.slot);
+                }
+            }
+            (None, None) => {}
+        }
+        let queue = effective_queue(depth, self.slot_size);
+        if let Some(ring) = region.ring() {
+            ring.reset(generation);
+        }
+        let admitted = Reader::Admitted { generation, node, depth, queue, region };
+        let retry = match self
+            .readers
+            .get_mut(due.slot)
+            .map(|reader| std::mem::replace(reader, admitted))
+        {
+            Some(Reader::Waiting { retry, .. }) => retry,
+            _ => Retry::default(),
+        };
+        self.push_latched(shared, due.slot, queue);
+        self.admitted |= bit(due.slot);
+        shared.control.set_admitted(shared.entry, self.admitted);
+        shared.control.bump_chunks_of(due.slot);
+        if queue < depth {
+            log::warn!(target: "hypha/transport",
+                "hypha_shm: topic '{}': the queue of {depth} samples of subscriber slot {} is held \
+                 to {queue} for messages of {} bytes: a queue holds at most {MAX_QUEUE_BYTES} bytes \
+                 of samples; a full queue drops its oldest sample, counted",
+                shared.topic, due.slot, self.max_payload);
+        }
+        shared.wake(due.slot);
+        Some(retry)
+    }
+
+    /// True while a waiting slot's or the class's last try was refused.
+    fn refusing(&self) -> bool {
+        self.class_retry.failures > 0
+            || self
+                .readers
+                .iter()
+                .any(|reader| matches!(reader, Reader::Waiting { retry, .. } if retry.failures > 0))
+    }
+
+    /// Push the latched slot on the ring of the subscriber just admitted at `slot`.
+    fn push_latched(&self, shared: &Shared, slot: usize, queue: usize) {
+        let latched = self.latched.and_then(|(serial, local)| {
+            let chunk = self.find(serial)?;
+            let masks = self.masks(chunk)?;
+            masks
+                .set(local, slot)
+                .then(|| entry(serial, chunk.file.shape.base.saturating_add(local)))
+        });
+        let (Some(latched), Some(ring), Some(holds)) =
+            (latched, self.ring(slot), self.holds_of(slot))
+        else {
+            return;
+        };
+        // COVERAGE: the ring was just reset, so this push evicts nothing and its eviction
+        // never runs; it stays so a ring a faulty peer refilled meanwhile still frees what
+        // it evicts.
+        let intact = ring.push(u64::try_from(queue).unwrap_or(1), latched, |old| {
+            clear_hold(holds, decode(old).1);
+        });
+        shared.report_queue(intact, slot);
+    }
+
+    /// Hand the files of a unit whose subscriber left meanwhile to the release.
+    fn release_unit(&mut self, region: RegionFile, chunk: Option<SlotChunk>, now: Option<u64>) {
+        self.departed.push(region);
+        if let Some(file) = chunk {
+            self.install(file, Owner::Unowned(now));
+        }
     }
 
     /// Take each admitted subscriber's queue at the current slot size, after a class growth.
@@ -362,97 +500,9 @@ impl Port {
         }
     }
 
-    /// True when subscriber slot `slot` owns a chunk of the current class.
-    fn owns_current(&self, slot: usize) -> bool {
-        self.chunks.iter().any(|chunk| chunk.owners & bit(slot) != 0 && self.serves(chunk))
-    }
-
-    /// The waiting subscriber slots.
-    fn waiting(&self) -> impl Iterator<Item = (usize, u64, usize)> + '_ {
-        self.readers.iter().enumerate().filter_map(|(slot, reader)| match *reader {
-            Reader::Waiting { generation, depth } => Some((slot, generation, depth)),
-            _ => None,
-        })
-    }
-
-    /// True while a subscriber waits.
-    pub(super) fn has_waiting(&self) -> bool {
-        self.waiting().next().is_some()
-    }
-
-    /// Admit each waiting subscriber whose region exists and that owns a chunk, or adopts
-    /// an unowned one of its exact size: no file is made, so a send may call it.
-    pub(super) fn admit_ready(&mut self, shared: &Shared) {
-        if self.growing_class {
-            return;
-        }
-        for slot in 0..HOLDERS {
-            let Some(Reader::Waiting { generation, depth }) = self.readers.get(slot).copied()
-            else {
-                continue;
-            };
-            if self.region(slot).is_none() {
-                continue;
-            }
-            if !self.owns_current(slot) {
-                let slots =
-                    effective_queue(depth, self.slot_size).saturating_add(MAX_BORROWED_SAMPLES);
-                let slot_size = self.slot_size;
-                let Some(chunk) = self.chunks.iter_mut().find(|chunk| {
-                    !chunk.owned()
-                        && chunk.file.shape.slot_size == slot_size
-                        && chunk.file.shape.slots == slots
-                }) else {
-                    continue;
-                };
-                chunk.owners |= bit(slot);
-                chunk.unowned_since = None;
-            }
-            self.admit(shared, slot, generation, depth);
-        }
-    }
-
-    /// Admit subscriber slot `slot` of `generation` (`SHM-K3`): clear its hold bits, reset
-    /// its ring to its generation, push the latched slot, mark it admitted, wake it.
-    fn admit(&mut self, shared: &Shared, slot: usize, generation: u64, depth: usize) {
-        let queue = effective_queue(depth, self.slot_size);
-        let (Some(holds), Some(ring)) = (self.holds_of(slot), self.ring(slot)) else { return };
-        reclaim_holds(holds);
-        ring.reset(generation);
-        let latched = self.latched.and_then(|(serial, local)| {
-            let chunk = self.find(serial)?;
-            let masks = self.masks(chunk)?;
-            masks
-                .set(local, slot)
-                .then(|| entry(serial, chunk.file.shape.base.saturating_add(local)))
-        });
-        // COVERAGE: the ring was just reset, so this push evicts nothing and its eviction
-        // never runs; it stays so a ring a faulty peer refilled meanwhile still frees what
-        // it evicts.
-        if let Some(latched) = latched {
-            let intact = ring.push(u64::try_from(queue).unwrap_or(1), latched, |old| {
-                clear_hold(holds, decode(old).1);
-            });
-            shared.report_queue(intact, slot);
-        }
-        self.admitted |= bit(slot);
-        shared.control.set_admitted(shared.entry, self.admitted);
-        if let Some(reader) = self.readers.get_mut(slot) {
-            *reader = Reader::Admitted { generation, depth, queue };
-        }
-        if queue < depth {
-            log::warn!(target: "hypha/transport",
-                "hypha_shm: topic '{}': the queue of {depth} samples of subscriber slot {slot} is held \
-                 to {queue} for messages of {} bytes: a queue holds at most {MAX_QUEUE_BYTES} bytes \
-                 of samples; a full queue drops its oldest sample, counted",
-                shared.topic, self.max_payload);
-        }
-        shared.wake(slot);
-    }
-
     /// Claim the lowest free slot of an owned chunk of the current class for a loan.
     pub(super) fn claim(&self) -> Option<Claimed> {
-        for chunk in self.chunks.iter().filter(|chunk| self.serves(chunk)) {
+        for chunk in self.chunks.iter().filter(|chunk| Self::serves(chunk)) {
             let Some(masks) = self.masks(chunk) else { continue };
             for local in 0..masks.slots() {
                 if !masks.claim(local) {
@@ -480,11 +530,9 @@ impl Port {
     }
 
     /// Hand the loaned slot `local` of the chunk of `serial`, sealed, to every admitted
-    /// subscriber and push it on their rings. A subscriber the send finds waiting is
-    /// admitted first when no file must be made for it.
+    /// subscriber and push it on their rings. A send admits nobody and makes no file.
     pub(super) fn deliver(&mut self, shared: &Shared, serial: u64, local: usize) {
         self.sync(shared);
-        self.admit_ready(shared);
         let previous = if shared.latched { self.latched.replace((serial, local)) } else { None };
         let Some(chunk) = self.find(serial) else { return };
         let Some(masks) = self.masks(chunk) else { return };
@@ -513,175 +561,89 @@ impl Port {
         }
     }
 
-    /// True when a chunk or a region may be released: one that lost its owners, one of an
-    /// older class, or a region whose rank has no subscriber.
-    fn may_shrink(&self) -> bool {
-        self.chunks.iter().any(|chunk| !self.serves(chunk))
-            || (0..RANKS).any(|rank| {
-                self.regions.get(rank).is_some_and(Option::is_some) && !self.rank_active(rank)
-            })
-    }
-
-    /// True while a subscriber slot of rank `rank` is waiting or admitted.
-    fn rank_active(&self, rank: usize) -> bool {
-        let start = rank_base(rank);
-        self.readers.iter().skip(start).take(rank_len(rank)).any(|reader| *reader != Reader::Free)
-    }
-
     /// The lowest base index of a free range of `slots` indices, beside the chunks and the
     /// `taken` ranges.
     fn free_range(&self, taken: &[(usize, usize)], slots: usize) -> Option<usize> {
-        let mut used: Vec<(usize, usize)> = self
+        let chunks =
+            self.chunks.iter().map(|chunk| (chunk.file.shape.base, chunk.file.shape.slots));
+        free_range(chunks.chain(taken.iter().copied()).collect(), slots)
+    }
+
+    /// True when no slot of `chunk` is loaned, latched or held (`SHM-K2`).
+    fn is_free(&self, chunk: &Chunk) -> bool {
+        self.masks(chunk).is_some_and(|masks| masks.free_slots() == masks.slots())
+    }
+
+    /// Insert `file` by its base index, owned by `owner`.
+    fn install(&mut self, file: SlotChunk, owner: Owner) {
+        let at = self
             .chunks
             .iter()
-            .map(|chunk| (chunk.file.shape.base, chunk.file.shape.slots))
-            .chain(taken.iter().copied())
+            .position(|chunk| chunk.file.shape.base > file.shape.base)
+            .unwrap_or(self.chunks.len());
+        self.chunks.insert(at, Chunk { file, owner });
+    }
+
+    /// Take what the release rule lets go at `now` (§6.5 Release): every departed region,
+    /// and each free unowned chunk of an older class, or unowned 10 s, or at once under
+    /// `pressure`. An unowned time not read yet is stamped with `now`.
+    fn releasable(&mut self, now: Option<u64>, pressure: bool) -> (Vec<Chunk>, Vec<RegionFile>) {
+        let mut released = Vec::new();
+        let mut at = 0;
+        while let Some(chunk) = self.chunks.get(at) {
+            let Owner::Unowned(since) = chunk.owner else {
+                at = at.saturating_add(1);
+                continue;
+            };
+            let since = since.or(now);
+            let older = chunk.file.shape.slot_size != self.slot_size;
+            let expired = since
+                .zip(now)
+                .is_some_and(|(since, now)| now.saturating_sub(since) >= SHRINK_AFTER_NANOS);
+            if (older || expired || pressure) && self.is_free(chunk) {
+                released.push(self.chunks.remove(at));
+                continue;
+            }
+            if let Some(chunk) = self.chunks.get_mut(at) {
+                chunk.owner = Owner::Unowned(since);
+            }
+            at = at.saturating_add(1);
+        }
+        (released, std::mem::take(&mut self.departed))
+    }
+
+    /// The nodes of the admitted subscribers when their probe is due at `now` (`SHM-K7`).
+    fn probe_due(&mut self, now: u64) -> Vec<u64> {
+        if now < self.probe_at {
+            return Vec::new();
+        }
+        self.probe_at = now.saturating_add(PROBE_INTERVAL_NANOS);
+        let mut nodes: Vec<u64> = self
+            .readers
+            .iter()
+            .filter_map(|reader| match reader {
+                Reader::Admitted { node, .. } => Some(*node),
+                _ => None,
+            })
             .collect();
-        used.sort_unstable();
-        let mut start = 0_usize;
-        for (base, count) in used {
-            if base >= start.saturating_add(slots) {
-                break;
-            }
-            start = start.max(base.saturating_add(count));
-        }
-        (start.saturating_add(slots) <= INDEX_SPACE).then_some(start)
-    }
-
-    fn take_serial(&mut self) -> Option<u64> {
-        let serial = self.next_serial;
-        (serial <= MAX_SERIAL).then(|| {
-            self.next_serial = serial.saturating_add(1);
-            serial
-        })
-    }
-
-    /// Release free unowned chunks, oldest first, until `more` fit the record table.
-    ///
-    /// # Errors
-    /// [`GrowthStatus::TableFull`] when no chunk can go.
-    fn make_room(&mut self, more: usize, released: &mut Vec<Chunk>) -> Result<(), Refused> {
-        while self.chunks.len().saturating_add(more) > MAX_CHUNKS {
-            let oldest = self
-                .chunks
-                .iter()
-                .enumerate()
-                .filter(|(_, chunk)| !self.serves(chunk) && self.is_free(chunk))
-                .min_by_key(|(_, chunk)| chunk.serial())
-                .map(|(at, _)| at);
-            let Some(at) = oldest else {
-                return Err(Refused::with(
-                    GrowthStatus::TableFull,
-                    format!("the port holds the {MAX_CHUNKS} chunks it may"),
-                ));
-            };
-            released.push(self.chunks.remove(at));
-        }
-        Ok(())
-    }
-
-    /// True when no slot of `chunk` is held or latched (`SHM-K2`).
-    fn is_free(&self, chunk: &Chunk) -> bool {
-        self.latched.is_none_or(|(serial, _)| serial != chunk.serial())
-            && self.masks(chunk).is_some_and(|masks| masks.free_slots() == masks.slots())
-    }
-
-    /// Plan the slot chunks of `wanted` (a size and an owner each) and the regions of the
-    /// `ranks`, and the reservation of the regions' second pages if a chunk needs it. A
-    /// chunk that finds no index range or serial is left out and named in the refusal.
-    fn plan(
-        &mut self,
-        ranks: Vec<usize>,
-        wanted: &[(usize, Owner)],
-        slot_size: usize,
-        max_payload: usize,
-    ) -> (Plan, Option<Refused>) {
-        let mut plan = Plan { regions: ranks, ..Plan::default() };
-        let mut refused = self.make_room(wanted.len(), &mut plan.released).err();
-        let mut taken: Vec<(usize, usize)> = Vec::new();
-        if refused.is_none() {
-            for &(slots, owner) in wanted {
-                let Some(base) = self.free_range(&taken, slots) else {
-                    refused = Some(Refused::with(
-                        GrowthStatus::NoIndexRange,
-                        format!("no free range of {slots} indices of the {INDEX_SPACE} a port has"),
-                    ));
-                    continue;
-                };
-                let Some(serial) = self.take_serial() else {
-                    refused =
-                        Some(Refused::with(GrowthStatus::TableFull, "no serial left".to_owned()));
-                    continue;
-                };
-                taken.push((base, slots));
-                let shape = ChunkShape { serial, base, slots, slot_size, max_payload };
-                plan.chunks.push((shape, owner));
-            }
-        }
-        let high = high_index(self.page);
-        if !self.high_reserved
-            && taken.iter().any(|(base, slots)| base.saturating_add(*slots) > high)
-        {
-            plan.high_ranks = (0..RANKS)
-                .filter(|rank| self.regions.get(*rank).is_some_and(Option::is_some))
-                .collect();
-            plan.whole = true;
-        }
-        plan.whole |= self.high_reserved;
-        (plan, refused)
-    }
-
-    /// Take the files a growth made at `now`: regions first, then the chunks, each owned
-    /// by its reader if it still waits at the planned generation.
-    fn install(&mut self, made: Made, now: u64) {
-        self.high_reserved |= made.high;
-        for region in made.regions {
-            if let Some(place) = self.regions.get_mut(region.rank) {
-                *place = Some(region);
-            }
-        }
-        for (file, owner) in made.chunks {
-            let (owners, base) = match owner {
-                Owner::Reader { slot, generation } => {
-                    // The slot may have been taken again while the chunk was made: the new
-                    // subscriber gets a chunk of its own queue, not this one.
-                    let holds = self
-                        .readers
-                        .get(slot)
-                        .is_some_and(|reader| reader.generation() == Some(generation));
-                    (if holds { bit(slot) } else { 0 }, false)
-                }
-                Owner::Base => (0, true),
-            };
-            let at = self
-                .chunks
-                .iter()
-                .position(|chunk| chunk.file.shape.base > file.shape.base)
-                .unwrap_or(self.chunks.len());
-            let unowned_since = (owners == 0 && !base).then_some(now);
-            self.chunks.insert(at, Chunk { file, owners, base, unowned_since });
-        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes
     }
 }
 
-/// Unlink the files of chunks taken off the table, then bump `CHUNKS` (`SHM-K4`); each
-/// mapping goes when its chunk drops (`SHM-K2`).
-fn release_chunks(shared: &Shared, chunks: &[Chunk]) {
-    for chunk in chunks {
-        release_chunk(shared, chunk);
+/// The lowest base index of a range of `slots` indices of the index space that none of the
+/// `used` ranges (a base and a count each) overlaps.
+fn free_range(mut used: Vec<(usize, usize)>, slots: usize) -> Option<usize> {
+    used.sort_unstable();
+    let mut start = 0_usize;
+    for (base, count) in used {
+        if base >= start.saturating_add(slots) {
+            break;
+        }
+        start = start.max(base.saturating_add(count));
     }
-    if !chunks.is_empty() {
-        shared.control.bump_chunks();
-    }
-}
-
-/// Unlink a released chunk's file; its mapping goes when it drops (`SHM-K2`).
-fn release_chunk(shared: &Shared, chunk: &Chunk) {
-    crate::chunk::remove(&slot_chunk_path(
-        shared.control.directory(),
-        shared.port_id,
-        chunk.serial(),
-    ));
+    (start.saturating_add(slots) <= INDEX_SPACE).then_some(start)
 }
 
 mod admission;
@@ -689,9 +651,7 @@ mod admission;
 mod view;
 
 #[cfg(test)]
-pub(crate) use admission::GROWTH_WAITS;
+pub(crate) use admission::{AFTER_MAKE, GROWTH_WAITS, SHRINK_RUNS};
 #[cfg(test)]
-pub(crate) use admission::{AFTER_MAKE, BEFORE_REGION_RELEASE, SHRINK_RUNS};
-#[cfg(test)]
-pub(super) use admission::{Wait, grow};
+pub(super) use admission::{Run, Wait, grow, grow_class_for};
 pub(super) use admission::{prepare_loan, tend};

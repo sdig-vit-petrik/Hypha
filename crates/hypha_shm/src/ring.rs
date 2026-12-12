@@ -194,8 +194,15 @@ impl<'a> Ring<'a> {
     /// corrupt (SHM-R5). A pop after it may take another entry: a push can evict this one
     /// meanwhile. A subscriber peeks to map the chunk an entry names before it pops (SHM-K5).
     pub(crate) fn peek(&self) -> Option<u64> {
+        self.peek_interleaved(|| {})
+    }
+
+    /// [`Self::peek`] with `between` run after the entry is read and before the head is read
+    /// again: the interleaving tests put an eviction and a push there.
+    fn peek_interleaved(&self, between: impl FnOnce()) -> Option<u64> {
         let (head, _) = self.counters(|| {})?;
         let entry = self.entry(head)?.load(Ordering::Relaxed);
+        between();
         // The entry is the head's only while the head stood: an eviction may have taken
         // it and a push written a newer one into its place.
         (self.head.load(Ordering::Acquire) == head).then_some(entry)
@@ -410,6 +417,22 @@ mod tests {
         ring.push(3, 2, |_| {});
         ring.reset(5);
         assert_eq!((ring.generation(), ring.pop(), ring.drops()), (5, None, 0));
+    }
+
+    /// SHM-K5: a peek whose head an eviction moved after the entry was read gives nothing: the
+    /// entry it read may already be overwritten by a newer push.
+    #[test]
+    fn a_peek_whose_head_moved_gives_nothing() {
+        let words = words(2);
+        let ring = Ring::new(&words).expect("ring");
+        ring.reset(1);
+        ring.push(2, 1, |_| {});
+        ring.push(2, 2, |_| {});
+        let peeked = ring.peek_interleaved(|| {
+            ring.push(2, 3, |_| {});
+        });
+        assert_eq!(peeked, None, "entry 1 was evicted and its place rewritten");
+        assert_eq!(ring.peek(), Some(2));
     }
 
     /// The words of the header, by index: generation, head, tail, drops.

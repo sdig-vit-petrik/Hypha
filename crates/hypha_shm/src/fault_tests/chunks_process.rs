@@ -1,8 +1,9 @@
 //! The chunked port across processes (`docs/architecture/shm-transport.md` §6.6): a subscriber in a
 //! child process keeps every frame while the publisher grows and shrinks around it, keeps a
-//! held sample readable, and drops a released chunk's mapping. The child is this test
-//! binary again, running [`chunk_child`]; it reads commands from its stdin and answers on
-//! its stdout. The full `/dev/shm` of a real tmpfs is the ignored [`t3_tmpfs`] test.
+//! held sample readable, drops a released chunk's mapping, and is reclaimed by the tick once
+//! killed. The child is this test binary again, running [`chunk_child`]; it reads commands
+//! from its stdin and answers on its stdout. A real full tmpfs is in the ignored `tmpfs`
+//! tests.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -245,26 +246,102 @@ fn t5_four_sender_threads_with_joins_and_leaves_keep_a_child_reader_gap_free() {
     child.kill();
 }
 
-/// T3 on a real full `/dev/shm`: a tmpfs of 4 MiB in a mount namespace of a child, with a
-/// file that fills it. Every send to the admitted subscriber succeeds and it misses no
-/// sequence; the new subscriber waits with one waiting publisher and one warning; once the
-/// file goes and the next try is due, it is admitted. Needs `unshare` and the right to make
-/// a user and mount namespace (`kernel.unprivileged_userns_clone`, or root).
+/// `SHM-K7`: a child reader killed with SIGKILL is reclaimed by the publisher's tick, with
+/// no other join to probe the table: at the first probe 5 s of steady time after the last,
+/// its entry is freed, its region goes and its chunk is unowned; 10 s later the chunk goes.
 #[test]
-#[ignore = "needs a tmpfs mount (qualification)"]
-fn t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send() {
+fn k7_a_killed_reader_s_unit_is_reclaimed_by_the_tick_with_no_other_join() {
+    let clock = Arc::new(AtomicU64::new(SECOND));
+    let name = unique_name("chunks_k7");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let child = child_reader(&topic, 4, &publisher);
+    send(&publisher, 1, 1).expect("a send");
+    let unit = publisher.chunks()[1];
+    assert_eq!((unit.owners, publisher.admitted()), (0b1, 0b1), "the child's unit");
+    child.kill();
+    clock.fetch_add(4 * SECOND, Ordering::AcqRel);
+    publisher.housekeep();
+    assert_eq!(publisher.admitted(), 0b1, "no probe within 5 s of the last");
+    clock.fetch_add(SECOND, Ordering::AcqRel);
+    publisher.housekeep();
+    assert_eq!(publisher.admitted(), 0, "the probe found it dead");
+    assert!(publisher.regions().is_empty(), "its region went");
+    assert_eq!(publisher.chunks()[1].owners, 0, "its chunk is unowned");
+    clock.fetch_add(10 * SECOND, Ordering::AcqRel);
+    publisher.housekeep();
+    assert_eq!(publisher.chunks().len(), 1, "and goes 10 s later");
+}
+
+/// Run the ignored test `child` of this module in a mount namespace of its own, on a tmpfs of
+/// 4 MiB at `/dev/shm`. Needs `unshare` and the right to make a user and mount namespace
+/// (`kernel.unprivileged_userns_clone`, or root).
+fn on_tmpfs(child: &str) {
     let binary = std::env::current_exe().expect("the test binary");
     let status = std::process::Command::new("unshare")
         .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
-        .arg(
+        .arg(format!(
             "mount -t tmpfs -o size=4m tmpfs /dev/shm && exec \"$0\" \
-             fault_tests::chunks_process::t3_tmpfs_child --exact --ignored --nocapture",
-        )
+             fault_tests::chunks_process::{child} --exact --ignored --nocapture"
+        ))
         .arg(binary)
         .env("HYPHA_DOMAIN", "t_chunks_tmpfs")
         .status()
         .expect("unshare runs: install util-linux, and allow unprivileged user namespaces (sysctl kernel.unprivileged_userns_clone=1)");
-    assert!(status.success(), "the child on a 4 MiB tmpfs: {status}");
+    assert!(status.success(), "{child} on a 4 MiB tmpfs: {status}");
+}
+
+/// True inside the namespace of [`on_tmpfs`]: run alone, a child finds no small tmpfs.
+fn small_tmpfs() -> bool {
+    let space = hypha_sys::filesystem_space(std::path::Path::new("/dev/shm")).expect("statvfs");
+    space.total <= 8 << 20
+}
+
+/// T3 on a real full `/dev/shm`: a tmpfs of 4 MiB with a file that fills it. Every send to
+/// the admitted subscriber succeeds and it misses no sequence; the new subscriber waits with
+/// one waiting publisher and one warning a minute; once the file goes and the next try is
+/// due, it is admitted.
+#[test]
+#[ignore = "needs a tmpfs mount (qualification)"]
+fn t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send() {
+    on_tmpfs("t3_tmpfs_child");
+}
+
+/// §6.5 Release on a real tmpfs of 4 MiB: the unit chunk of a subscriber that left, cached
+/// for its 10 s, does not keep a join out. The join's chunk does not fit beside it; the
+/// refusal releases it under pressure and the join is admitted at once.
+#[test]
+#[ignore = "needs a tmpfs mount (qualification)"]
+fn tmpfs_a_cached_free_unit_yields_to_a_join() {
+    on_tmpfs("tmpfs_cached_child");
+}
+
+/// The child of [`tmpfs_a_cached_free_unit_yields_to_a_join`].
+#[test]
+#[ignore = "the child of a tmpfs test: it runs on a tmpfs of 4 MiB"]
+fn tmpfs_cached_child() {
+    if !small_tmpfs() {
+        return;
+    }
+    let clock = Arc::new(AtomicU64::new(SECOND));
+    let transport = clocked("tmpfs_cached", &clock);
+    let topic = "/tmpfs_cached";
+    // Slots of 9056 bytes: a queue of 256 takes 2.3 MB, so two such queues do not fit.
+    let bounded =
+        spec(topic, 256).with_payload_capacity(hypha_core::port::PayloadCapacity::Bounded(9000));
+    let publisher = transport.publish(&bounded).expect("a publisher");
+    let leaver = transport.subscribe(&spec(topic, 256)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send admits it");
+    drop(leaver);
+    publisher.housekeep();
+    let cached = publisher.chunks()[1];
+    assert_eq!(cached.owners, 0, "its chunk is cached, unowned");
+    let joiner = transport.subscribe(&spec(topic, 255)).expect("a subscriber of another depth");
+    send(&publisher, 1, 2).expect("a send whose loan admits it");
+    assert_eq!(joiner.waiting_publishers(), 0, "admitted at once, no steady time passed");
+    assert!(publisher.chunks().iter().all(|chunk| chunk.serial != cached.serial), "released");
+    assert_eq!(whole_frame(&joiner.try_receive().expect("a receive").expect("a frame")).1, 2);
 }
 
 /// The child of [`t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send`], inside its mount
@@ -273,8 +350,7 @@ fn t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send() {
 #[ignore = "the child of the tmpfs test: it runs on a tmpfs of 4 MiB"]
 fn t3_tmpfs_child() {
     crate::test_log::install();
-    let space = hypha_sys::filesystem_space(std::path::Path::new("/dev/shm")).expect("statvfs");
-    if space.total > 8 << 20 {
+    if !small_tmpfs() {
         return;
     }
     let clock = Arc::new(AtomicU64::new(SECOND));
@@ -307,12 +383,11 @@ fn t3_tmpfs_child() {
     }
     assert_eq!((seen.received, seen.loss), (2001, 0), "the admitted subscriber missed nothing");
     assert_eq!(late.waiting_publishers(), 1, "the new subscriber waits");
-    // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s, each a
-    // file whose reservation /dev/shm refused.
-    // Each try makes two files on its own, the region and the queue, both refused.
-    let tries = (crate::chunk::CREATED.load(Ordering::Relaxed) - made) / 2;
+    // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s, each
+    // stopped at its region, whose reservation /dev/shm refused.
+    let tries = crate::chunk::CREATED.load(Ordering::Relaxed) - made;
     assert_eq!(tries, 11, "the tries go by steady time, not by the loans");
-    let warning = "topic '/tmpfs': the publisher cannot admit a subscriber";
+    let warning = "topic '/tmpfs': the publisher cannot admit subscriber slot 1";
     assert_eq!(crate::test_log::logged_count(log::Level::Warn, warning), 4, "one a minute");
     std::fs::remove_file(filler).expect("the filler goes");
     clock.fetch_add(32 * SECOND, Ordering::AcqRel);

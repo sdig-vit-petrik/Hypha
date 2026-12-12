@@ -188,15 +188,15 @@ fn an_added_entry_frees_the_ports_of_any_dead_node() {
     control.place_subscriber(&registry, 90, 21, 1, "/odom").expect("subscriber");
     let shared_dir = stream_directory(&directory, &shared.service_name());
     std::fs::write(crate::chunk::slot_chunk_path(&shared_dir, 11, 1), b"x").expect("segment");
-    // A chunk the dead publisher was making when it was killed, named by its pid.
-    let temporary = shared_dir.join("p4242-3.new");
+    // A file the dead publisher was making when it was killed, named by its port.
+    let temporary = shared_dir.join("t11-3.new");
     std::fs::write(&temporary, b"x").expect("a temporary");
-    let alive_pid = shared_dir.join(format!("p{}-3.new", std::process::id()));
-    std::fs::write(&alive_pid, b"x").expect("a live process's temporary");
+    let alive_port = shared_dir.join("t10-3.new");
+    std::fs::write(&alive_port, b"x").expect("a live port's temporary");
 
     control.add_subscriber(&registry, alive.id(), 22, 1, "/odom").expect("subscriber");
     assert!(!temporary.exists(), "the dead publisher's temporary goes with its port");
-    assert!(alive_pid.exists(), "a live process's temporary stays");
+    assert!(alive_port.exists(), "a live port's temporary stays");
 
     assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [10]);
     assert_eq!(control.subscribers().map(|entry| entry.port).collect::<Vec<_>>(), [22]);
@@ -405,22 +405,18 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     };
     let gone = [
         planted(stream_directory.join("ctl.new")),
-        planted(stream_directory.join("p4242-0.new")),
         planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.4242.3")),
         planted(directory.join("nodes/95.node.new")),
     ];
     let shared_pid =
         planted(schemas_dir.join(format!(".deadbeef_0000000000000007.tmp.{own_pid}.1")));
     let other_pid = planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.777.1"));
-    // A segment another node reserves before it takes the registry lock.
-    let reserving = planted(stream_directory.join("p777-0.new"));
-    let reserving_own = planted(stream_directory.join(format!("p{own_pid}-0.new")));
     let record = planted(schemas_dir.join("deadbeef_0000000000000007"));
     let live_bell = Doorbell::bind(&registry, &table, live.id()).expect("a live bell");
     let live_handle = live_bell.handle();
     let dead_bell = Doorbell::bind(&registry, &table, 90).expect("a dead node's bell");
     let dead_handle = dead_bell.handle();
-    let kept = [reserving, reserving_own.clone(), record];
+    let kept = [record];
 
     // Node 90 is the dead run of "camera": its pid 4242 is nobody's.
     let node_90 = NodeRecord {
@@ -451,7 +447,6 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     };
     reclaim_node(&registry, &node_91).expect("reclaim");
     assert!(shared_pid.exists(), "the temporary of a pid a live node has stays");
-    assert!(reserving_own.exists(), "the segment a live node of that pid reserves stays");
     drop((dead_bell, live_bell, live));
     drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");

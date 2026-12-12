@@ -237,27 +237,6 @@ fn slot_reuse(subscribers: usize) {
     });
 }
 
-/// SHM-P4: the publisher reclaims a dead subscriber's hold bitset while a live subscriber
-/// clears its own bit in its isolated region. Neither clear is lost, and only the dead
-/// subscriber's slot is counted.
-#[test]
-fn masks_a_reclaim_does_not_lose_a_concurrent_clear() {
-    model(|| {
-        let pf = words(pub_flag_words(1));
-        let sh = words(2 * hold_words(1));
-        let masks = Masks::compact(&pf, &sh, 1, 2).expect("masks");
-        assert!(masks.claim(0));
-        masks.hand_over(0, [0, 1], false);
-        let live_holds = Arc::clone(&sh);
-        let live = thread::spawn(move || {
-            assert!(clear_hold(&live_holds[0..1], 0), "the live subscriber held the slot");
-        });
-        assert_eq!(masks.reclaim(1), 1, "the dead subscriber held one slot");
-        live.join().expect("live subscriber");
-        assert!(masks.is_free(0), "both bits are gone");
-    });
-}
-
 /// SHM-W1, SHM-W2: a publisher pushes and wakes while a `WaitSet` reads its wait word and
 /// takes the pending flag. The flag steps are those of `Waker::wake_entry` (`wake.rs`) and
 /// `Listener::take` (`waitset.rs`); the wait word is a counter. Every push is
@@ -496,7 +475,8 @@ fn latch_a_replayed_slot_is_read_or_evicted_and_freed() {
         let evict = |old: u64| {
             masks.clear(usize::try_from(old).expect("slot"), SUBSCRIBER);
         };
-        // The replay of the latched slot 0 to the subscriber's new generation.
+        // The replay of the latched slot 0 to the subscriber's new generation, in a fresh
+        // region: its bits start zero.
         masks.reclaim(SUBSCRIBER);
         ring.reset(1);
         masks.set(0, SUBSCRIBER);

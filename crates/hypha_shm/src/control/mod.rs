@@ -283,7 +283,7 @@ impl Control {
     /// send (SHM-P4); a sample of a dead publisher's segment that a subscriber still holds
     /// stays readable (SHM-D1). Called before an entry is added, so a node that died never
     /// holds the table against a live one.
-    fn reclaim_dead(&self, registry: &Registry) {
+    pub(crate) fn reclaim_dead(&self, registry: &Registry) {
         let mut nodes: Vec<u64> = self
             .publishers()
             .map(|entry| entry.node)
@@ -303,33 +303,6 @@ impl Control {
                     log::warn!(target: "hypha/transport",
                         "hypha_shm: {cause}; it stays until `hypha clean`");
                 }
-            }
-            if !ports.is_empty() {
-                self.remove_temporaries_of(registry, node);
-            }
-        }
-    }
-
-    /// Remove the chunk temporaries `p<pid>-<n>.new` of the dead node `node` from this stream:
-    /// what a publisher killed while it made a chunk leaves. The caller holds the registry
-    /// write lock; a pid a live node has now was reused, and its temporaries stay.
-    fn remove_temporaries_of(&self, registry: &Registry, node: u64) {
-        let Ok(nodes) = crate::registry::nodes(registry.directory()) else { return };
-        let Some(pid) = nodes.iter().find(|record| record.id == node).map(|record| record.pid)
-        else {
-            return;
-        };
-        if nodes.iter().any(|record| record.liveness == Liveness::Alive && record.pid == pid) {
-            return;
-        }
-        let Ok(entries) = crate::registry::entries_of(&self.directory) else { return };
-        for entry in entries {
-            let name = entry.file_name();
-            if name.to_str().and_then(crate::chunk::temporary_pid) == Some(pid)
-                && let Err(cause) = crate::registry::remove_file_if_present(&entry.path())
-            {
-                log::warn!(target: "hypha/transport",
-                    "hypha_shm: {cause}; it stays until `hypha clean`");
             }
         }
     }
@@ -415,12 +388,16 @@ impl Control {
     /// the registry lock.
     pub(crate) fn bump_chunks(&self) {
         for entry in self.subscribers() {
-            if let Some(word) = self
-                .subscriber_words(entry.index)
-                .and_then(|words| words.get(subscriber_entry::CHUNKS))
-            {
-                word.fetch_add(1, Ordering::AcqRel);
-            }
+            self.bump_chunks_of(entry.index);
+        }
+    }
+
+    /// Bump the chunk hint of subscriber entry `index` alone: its region was made.
+    pub(crate) fn bump_chunks_of(&self, index: usize) {
+        if let Some(word) =
+            self.subscriber_words(index).and_then(|words| words.get(subscriber_entry::CHUNKS))
+        {
+            word.fetch_add(1, Ordering::AcqRel);
         }
     }
 

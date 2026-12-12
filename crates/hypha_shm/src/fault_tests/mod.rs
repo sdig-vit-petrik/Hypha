@@ -12,6 +12,7 @@
 mod chunks;
 mod chunks_pressure;
 mod chunks_process;
+mod chunks_units;
 mod churn;
 mod corruption;
 pub(crate) mod crash;
@@ -33,8 +34,9 @@ pub(crate) fn clocked(
 ) -> crate::Transport {
     let read = std::sync::Arc::clone(clock);
     let steady = crate::transport::Steady::new(move || {
+        // A time past what the source can give (`u64::MAX`) is a steady source that fails.
         let nanos = read.load(std::sync::atomic::Ordering::Acquire);
-        hypha_time::Time::from_nanos(i64::try_from(nanos).unwrap_or(i64::MAX))
+        hypha_time::Time::from_nanos(i64::try_from(nanos).unwrap_or(-1))
     });
     crate::Transport::with_clock(name, steady, crate::waitset::Pace::Host).expect("a transport")
 }

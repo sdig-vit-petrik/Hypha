@@ -51,7 +51,8 @@ describes a topic's endpoints: its publishers (1 to 64), its subscribers (0 to 6
 subscriber's queue (1 to 256). The defaults are 1, 1 and 32. It prints, on the host's page size,
 the slots and slot size of one publisher's port, the bytes of its slot chunks, what the publisher
 maps, what each subscriber maps (and the stream's control segment once), what the port reserves of
-`/dev/shm`, and the topic's `/dev/shm` when every publisher runs. The figures come from
+`/dev/shm`, the port's `/dev/shm` while a growable publisher grows its slots to the next power of
+two (both classes, until the old one drains), and the topic's `/dev/shm` when every publisher runs. The figures come from
 `qos::port_bytes`, the function the transport sizes its chunks with, and equal what is mapped and
 reserved in steady state (architecture/shm-transport.md §6.1). A count outside these ranges exits
 1. `hypha topic pool --payload 5038896 --subscribers 2 --depth 2` is a 5 MP mono8 camera read by

@@ -291,7 +291,7 @@ fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
         .map_err(|cause| format!("cannot list nodes: {cause:?}"))?;
     let reused = nodes.iter().any(|node| node.liveness == Liveness::Alive && node.pid == dead.pid);
     let pid = (!reused).then_some(dead.pid);
-    reclaim_ports(registry, dead, pid)?;
+    reclaim_ports(registry, dead)?;
     crate::wake::remove_dead_bells(directory)?;
     if let Some(pid) = pid {
         crate::schema::remove_temporaries_of(directory, pid)?;
@@ -313,15 +313,15 @@ fn remove_unplaced_node_files(directory: &Path) -> Result<(), String> {
 
 /// Remove the ports of the dead node `dead` from every stream, and the temporaries of the
 /// streams: `ctl.new`, which exists only inside a call that holds the registry write lock (the
-/// caller holds it now), and the segments the dead `pid` was reserving before it took it.
-fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Result<(), String> {
+/// caller holds it now). A port's temporaries `t<port>-<n>.new` go with its other files.
+fn reclaim_ports(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     let directory = registry.directory();
     let streams = stream_directories(directory)
         .map_err(|cause| format!("cannot list the streams: {cause}"))?;
     for path in streams {
         for temporary in entries_of(&path).unwrap_or_default() {
             let name = temporary.file_name().to_string_lossy().into_owned();
-            if name == "ctl.new" || pid.is_some() && crate::chunk::temporary_pid(&name) == pid {
+            if name == "ctl.new" {
                 remove_file_if_present(&temporary.path())?;
             }
         }

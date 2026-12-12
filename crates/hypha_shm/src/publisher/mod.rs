@@ -1,12 +1,12 @@
 //! The publisher endpoint and its loans (`docs/architecture/shm-transport.md` §6).
 //!
 //! A publisher owns one port for life: its entry in the stream's publisher table and its
-//! chunks ([`chunks`]). A loan claims a free slot of an owned chunk of the current slot class
+//! files ([`chunks`]). A loan claims a free slot of an owned chunk of the current slot class
 //! (SHM-P1); a send hands it to every admitted subscriber slot and pushes it on their rings
 //! (SHM-R1..R4), then wakes their `WaitSet`s (SHM-W1). Before it delivers, the port takes the
-//! changes of the subscriber table: it reclaims the bits of a subscriber that left (SHM-P4)
-//! and admits a waiting one whose chunk and region exist (`SHM-K3`). A loan and the graph
-//! event also make the files a waiting subscriber needs; a send never makes a file.
+//! changes of the subscriber table: a subscriber that left loses its unit (`SHM-K6`). A loan,
+//! the graph event and the housekeeping tick admit the waiting subscribers (`SHM-K3`); a send
+//! never admits, makes or releases a file.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,7 +27,7 @@ use crate::registry::{Access, Registry};
 use crate::transport::Session;
 use chunks::Port;
 #[cfg(test)]
-pub(crate) use chunks::{AFTER_MAKE, BEFORE_REGION_RELEASE, GROWTH_WAITS, SHRINK_RUNS};
+pub(crate) use chunks::{AFTER_MAKE, GROWTH_WAITS, SHRINK_RUNS};
 
 /// What a publisher and its loans share.
 #[derive(Debug)]
@@ -51,8 +51,10 @@ pub(crate) struct Shared {
     /// Held while files are made or released, so one growth runs at a time and the loans and
     /// sends of other threads go on with the chunks that exist.
     growth: Mutex<()>,
-    /// Lets one warning of a failed growth through per minute.
+    /// Lets one warning of a refused admission through per minute.
     growth_warnings: hypha_time::Throttle,
+    /// Lets one warning of a refused class growth through per minute.
+    class_warnings: hypha_time::Throttle,
     pool_refusals: Mutex<hypha_core::port::RefusalEpisode>,
     pool_refusing: AtomicBool,
     /// After the port, so the record goes when the port is gone.
@@ -171,6 +173,7 @@ impl Publisher {
             port: Mutex::new(port),
             growth: Mutex::new(()),
             growth_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
+            class_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
             pool_refusals: Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: AtomicBool::new(false),
             _schema_release: schema_release,
@@ -256,8 +259,8 @@ impl Publisher {
         Some(self.live_subscribers().count())
     }
 
-    /// The live subscribers of this topic this publisher has not admitted: each waits for a
-    /// chunk or a region its admission needs (shm-transport §6.5).
+    /// The live subscribers of this topic this publisher has not admitted: each waits for
+    /// the unit its admission makes (shm-transport §6.5).
     #[must_use]
     pub fn waiting_subscribers(&self) -> usize {
         let admitted = self.shared.control.admitted(self.shared.entry);
@@ -298,9 +301,9 @@ impl Publisher {
     }
 }
 
-/// Admit the subscribers that joined since the last call or whose refused admission is due
-/// again, making the chunks and regions they need, hand them a latched sample, and release
-/// what may go: the graph event and the housekeeping tick of the session.
+/// Admit the subscribers whose try is due, making the files they need, hand them a latched
+/// sample, release what may go and probe the admitted subscribers' nodes: the graph event
+/// and the housekeeping tick of the session.
 pub(crate) fn on_graph_event(shared: &Shared) {
     chunks::tend(shared);
 }

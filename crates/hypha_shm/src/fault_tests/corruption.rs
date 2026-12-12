@@ -525,8 +525,8 @@ fn header_word(subscriber: &Subscriber, index: usize, change: fn(u64) -> u64) {
     });
 }
 
-/// SHM-D2: a subscriber maps only its own region of the port writable (`rw-s`), at its
-/// place in its rank's chunk, and each slot chunk read-only (`r--s`). It maps no other
+/// SHM-D2: a subscriber maps only its own region of the port writable (`rw-s`), the file of
+/// its slot and generation, and each slot chunk read-only (`r--s`). It maps no other
 /// subscriber's region.
 // Linux only: reads mapping offsets and permissions from `/proc/self/maps`.
 #[cfg(target_os = "linux")]
@@ -540,7 +540,10 @@ fn a_subscriber_maps_only_its_own_region_writable_and_slots_read_only() {
         (0..2).map(|_| transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber")).collect();
     let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
     let slot = subscriber.with_entry(|_, index| index).expect("an entry");
-    assert_eq!(slot, 2, "the third slot: rank 2 holds slots 2 and 3");
+    assert_eq!(slot, 2, "the third slot");
+    let generation = subscriber
+        .with_entry(|table, index| table.subscriber(index).expect("its entry").generation)
+        .expect("an entry");
     let prefix = format!("/p{}.", publisher.port_id());
     let file_maps = || -> Vec<(String, usize, usize, String)> {
         let maps = std::fs::read_to_string("/proc/self/maps").expect("the mappings");
@@ -570,15 +573,15 @@ fn a_subscriber_maps_only_its_own_region_writable_and_slots_read_only() {
         added.remove(index);
     }
     added.sort();
-    let stride = crate::layout::region_stride(crate::chunk::page());
+    let stride = crate::layout::region_bytes(crate::chunk::page());
     let serial = publisher.chunks()[0].serial;
     let base_chunk = format!("p{}.s{serial}", publisher.port_id());
-    let region = format!("p{}.r2", publisher.port_id());
+    let region = format!("p{}.g2-{generation}", publisher.port_id());
     assert_eq!(added.len(), 2, "two mappings added for the subscriber: {added:?}");
     assert_eq!(
         (added[0].0.as_str(), added[0].1, added[0].2, added[0].3.as_str()),
         (region.as_str(), 0, stride, "rw-s"),
-        "its own region alone, the first of rank 2, writable"
+        "its own region alone, writable"
     );
     assert_eq!(
         (added[1].0.as_str(), added[1].1, added[1].3.as_str()),

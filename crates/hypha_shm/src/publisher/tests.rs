@@ -48,9 +48,14 @@ impl Publisher {
         locked(&self.shared.port).chunk_infos()
     }
 
-    /// The region ranks the port holds.
-    pub(crate) fn ranks(&self) -> Vec<usize> {
-        locked(&self.shared.port).ranks()
+    /// The subscriber slot and generation of each region the port maps.
+    pub(crate) fn regions(&self) -> Vec<(usize, u64)> {
+        locked(&self.shared.port).regions()
+    }
+
+    /// Make the port's next chunk take serial `serial`.
+    pub(crate) fn set_next_serial(&self, serial: u64) {
+        locked(&self.shared.port).set_next_serial(serial);
     }
 
     /// Read the ring of subscriber slot `slot` in the publisher's mapping of its region.
@@ -73,18 +78,21 @@ impl Publisher {
         locked(&self.shared.port).set_all_masks(value);
     }
 
-    /// Run the growth and the shrink a loan runs, with no loan: the admission of waiting
-    /// subscribers and the release of what may go at the session's steady time.
+    /// Run what the housekeeping tick runs: the admission of the waiting subscribers whose
+    /// try is due, the release and the probe, at the session's steady time.
     pub(crate) fn housekeep(&self) {
-        super::chunks::grow(&self.shared, super::chunks::Wait::Yes);
+        super::chunks::grow(&self.shared, super::chunks::Wait::Yes, super::chunks::Run::Tick);
     }
 
-    /// Take the changes of the subscriber table and admit what needs no file, as a send of
-    /// another thread does.
-    pub(crate) fn admit_now(&self) {
-        let mut port = locked(&self.shared.port);
-        port.sync(&self.shared);
-        port.admit_ready(&self.shared);
+    /// Grow the slot class for a loan of `size` bytes, as a loan that found it too small does.
+    pub(crate) fn grow_class_for(&self, size: usize) -> Result<(), PortError> {
+        super::chunks::grow_class_for(&self.shared, size)
+    }
+
+    /// Run the housekeeping tick unless another thread grows the port, as a `WaitSet` whose
+    /// tick meets a growth does.
+    pub(crate) fn housekeep_unless_growing(&self) {
+        super::chunks::grow(&self.shared, super::chunks::Wait::No, super::chunks::Run::Tick);
     }
 
     /// The subscriber slots admitted, from the table's `ADMITTED` word.
@@ -117,7 +125,7 @@ fn a_publisher_reserves_its_base_chunk_without_the_registry_lock() {
     let chunks = publisher.chunks();
     assert_eq!(chunks.len(), 1, "a publisher with no subscriber holds its base chunk alone");
     assert_eq!((chunks[0].base, chunks[0].slots), (0, 3), "the latch and two loans");
-    assert!(publisher.ranks().is_empty(), "and no region");
+    assert!(publisher.regions().is_empty(), "and no region");
 }
 
 /// A loan takes no registry lock, a growth neither: chunks are made and renamed in the

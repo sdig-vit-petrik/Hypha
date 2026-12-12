@@ -56,7 +56,9 @@ pub(crate) fn clear_hold(words: &[AtomicU64], index: usize) -> bool {
     words.get(word).is_some_and(|w| w.fetch_and(!flag, Ordering::Release) & flag != 0)
 }
 
-/// Publisher: reclaim a whole hold bitset (SHM-P4). Returns how many indices it held.
+/// Zero a whole hold bitset, as a fresh region of a new generation is. Returns how many
+/// indices it held.
+#[cfg(test)]
 pub(crate) fn reclaim_holds(words: &[AtomicU64]) -> usize {
     words.iter().fold(0_usize, |total, word| {
         let prev = word.swap(0, Ordering::Release);
@@ -222,8 +224,8 @@ impl<'a> Masks<'a> {
         }
     }
 
-    /// Publisher: reclaim subscriber slot `holder` across the whole index space (SHM-P4).
-    /// Returns how many indices it held.
+    /// Zero subscriber slot `holder`'s bitset across the whole index space, as a fresh
+    /// region of a new generation is. Returns how many indices it held.
     #[cfg(test)]
     pub(crate) fn reclaim(&self, holder: usize) -> usize {
         self.holds_of(holder).map_or(0, reclaim_holds)

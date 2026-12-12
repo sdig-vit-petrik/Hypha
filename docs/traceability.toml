@@ -102,7 +102,7 @@ gap = "The zero-copy window after the check is accepted (architecture §3.4). Th
 
 [[requirement]]
 id = "FSR-11"
-failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113", "FM-114"]
+failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113", "FM-114", "FM-118"]
 tests = [
   "hypha_cycle/input_supervision",
   "cxx:test_input_supervision",

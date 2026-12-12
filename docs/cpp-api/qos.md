@@ -56,25 +56,26 @@ bytes = slots x (message + 56, rounded up to a multiple of 8)
 
 The queue is the one held to 64 MiB (section 7). The 2 are the samples a subscriber holds at once (a
 callback, or a kept sample). The 1 is the latch. The loans are 2 by default, at most 64. `slots` is `qos::pool_samples_for` in Rust. The port also holds one
-subscriber region of 8 KiB on 4 KiB pages for each subscriber slot up to the next power of two. A
-publisher with no subscriber holds its latch and loans alone: 3 slots.
+region of 8 KiB on 4 KiB pages for each admitted subscriber. A publisher with no subscriber holds
+its latch and loans alone: 3 slots.
 
 A port is chunks, and grows by adding one: mapped memory never moves, and a reader keeps its queue,
 its queued samples and the samples it holds. When a subscriber joins, the publisher makes a chunk of
-that subscriber's queue plus 2 and its region, reserved whole in `/dev/shm`, then admits it: the
-subscriber's stream from that publisher starts there. The file is made by whichever comes first:
-the publisher's next loan, which then waits for it (a 65 MiB queue cost a loan 8.1 ms on the
-reference host, against 1.4 ms for a send), or the graph event and the once-a-second housekeeping of
-the publisher node's running `WaitSet`. A send makes no file: it admits a subscriber only when its
-region and a chunk of its size exist, as for one that comes back. A subscriber that joins between a
-loan and its send gets frames from the next loan on. A subscriber that leaves keeps its chunk for
-10 s, so one that comes back at the same queue makes no file.
+that subscriber's queue plus 2 and its region, both reserved whole in `/dev/shm` or neither, then
+admits it: the subscriber's stream from that publisher starts there. The files are made by whichever
+comes first: the publisher's next loan, which then waits for them (a 65 MiB queue cost a loan 8.1 ms
+on the reference host, against 1.4 ms for a send), or the graph event and the once-a-second
+housekeeping of the publisher node's running `WaitSet`. A send never admits and makes no file: a
+subscriber that joins between a loan and its send gets frames from the next loan on. A subscriber
+that leaves keeps its chunk for 10 s, so one that comes back at the same queue makes its region
+alone; a join or a growth that finds no room releases such chunks at once and tries again. The
+housekeeping also finds a subscriber whose process died, within 5 s, and releases its unit.
 
 When `/dev/shm` is full, or the system refuses a mapping, a join waits; it never stops a send to a
 subscriber the publisher admitted. The subscriber's `InputState.transport.waitingPublishers` counts
 the publishers that have not admitted it, and it logs one warning after 2 s naming the publisher's
 node and the cause. The publisher warns once, then once a minute, and tries again after 1, 2, 4, 8,
-16, then every 32 s. A subscriber that cannot map a chunk fails its receives with `ResourceLimit`
+16, then every 32 s, for each waiting subscriber on its own. A subscriber that cannot map a chunk fails its receives with `ResourceLimit`
 and tries again each second; what it misses meanwhile counts in `loss.sequence`. Each running
 publisher of a topic has its own port. The design is in `docs/architecture/shm-transport.md` §6.5.
 

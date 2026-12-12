@@ -31,9 +31,18 @@ pub(crate) struct PoolArgs {
     loans: usize,
 }
 
+/// The `/dev/shm` of a growable publisher's port while a loan above `args.payload` grows its
+/// slot class to the next power of two: both classes, until the old one drains. `None` past
+/// what a frame carries.
+fn growth_peak(args: &PoolArgs, port: &PortBytes) -> Option<(usize, u64)> {
+    let next = args.payload.checked_add(1)?.checked_next_power_of_two()?;
+    let grown = port_bytes(&vec![args.depth; args.subscribers], args.loans, next).ok()?;
+    Some((next, port.shm.saturating_add(grown.slot_chunks)))
+}
+
 /// The text of the answer: the formula's terms, the queue a large message is held to, then
-/// what the port of one publisher maps and reserves in steady state, and the topic's
-/// `/dev/shm` when every publisher runs.
+/// what the port of one publisher maps and reserves in steady state, while a growable one
+/// grows its class, and the topic's `/dev/shm` when every publisher runs.
 fn report(args: &PoolArgs, port: &PortBytes) -> String {
     let total = port.shm.saturating_mul(u64::try_from(args.publishers).unwrap_or(u64::MAX));
     let queue = effective_queue(args.depth, port.slot_bytes);
@@ -46,13 +55,19 @@ fn report(args: &PoolArgs, port: &PortBytes) -> String {
     } else {
         String::new()
     };
+    let growth = growth_peak(args, port).map_or_else(String::new, |(next, bytes)| {
+        format!(
+            "/dev/shm of the port while a growable publisher grows its slots to {next} bytes: {}\n",
+            size_text(bytes)
+        )
+    });
     format!(
         "topic: publishers {}, subscribers {}, depth {}; loans {}; messages of {} bytes; pages of {} bytes\n{held}\
          port of one publisher: {} slots of {} bytes (the message, headers and alignment {}), {} subscriber regions of {}\n\
          slot chunks: {}\n\
          the publisher maps: {}\n\
          each subscriber maps: {}, and the stream's control segment of {} once\n\
-         /dev/shm of the port: {}\n\
+         /dev/shm of the port: {}\n{growth}\
          /dev/shm of the topic when all {} publishers run: {}, and the control segment\n",
         args.publishers,
         args.subscribers,
@@ -142,6 +157,10 @@ mod tests {
             assert!(text.contains(&format!("{row}: {bytes} bytes")), "{row}: {text}");
         }
         assert!(!text.contains("is held to"), "{text}");
+        let grown = hypha_sdk::port_bytes(&[2, 2], 2, 8 << 20).expect("the next class");
+        let peak = port.shm + grown.slot_chunks;
+        let row = format!("grows its slots to {} bytes: {peak} bytes", 8 << 20);
+        assert!(text.contains(&row), "{text}");
     }
 
     /// A deep queue of large messages is held to 64 MiB, and the report says so.

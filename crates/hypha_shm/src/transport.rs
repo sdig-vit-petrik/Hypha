@@ -224,12 +224,11 @@ impl Transport {
         self.session.graph_epoch()
     }
 
-    /// Admit the subscribers that joined each publisher of this session since the last call,
-    /// or that a refused growth left waiting once its next try is due: make the chunks and
-    /// regions they need, hand them the last sample of a latched topic, and wake them. Then
-    /// release what a departed subscriber left, once its 10 s passed. The graph event of a
-    /// session calls it, and the node's `WaitSet` each second, so an idle publisher admits and
-    /// shrinks too.
+    /// The housekeeping of each publisher of this session (shm-transport §6.5): probe the
+    /// admitted subscribers' nodes every 5 s, admit the subscribers whose try is due (make
+    /// their units, hand them the last sample of a latched topic, wake them), then release
+    /// what the release rule lets go. The graph event of a session calls it, and the node's
+    /// `WaitSet` each second, so an idle publisher admits and shrinks too.
     pub fn replay_latched(&self) {
         // Each publisher is taken from the list and the list let go before its growth: a
         // growth makes files and may wait for the registry, and the session's other

@@ -1,4 +1,5 @@
-//! Chunk and concurrent-sender loom models (`docs/architecture/shm-transport.md` §6.5, §6.6).
+//! Chunk, reader unit and concurrent-sender loom models (`docs/architecture/shm-transport.md`
+//! §6.5, §6.6).
 
 use loom::cell::UnsafeCell;
 use loom::sync::Arc;
@@ -81,6 +82,72 @@ fn chunk_a_release_waits_for_the_hold_of_a_popped_slot() {
             live.first().expect("a word").store(0, Ordering::Relaxed);
             bytes.with_mut(|_| ());
         }
+        subscriber.join().expect("subscriber");
+    });
+}
+
+/// `SHM-K3`: a reader unit is placed whole (its region and its chunk, here a flag each) before
+/// the chunk hint or a ring entry names either. A subscriber that sees the hint move finds its
+/// region, and one that pops the latched entry finds its chunk: the hint's `Release` bump and
+/// the push's `Release` store of `tail` order them. Bumping the hint before the region is
+/// placed, or placing the chunk after the push, fails this model.
+#[test]
+fn unit_an_admitted_subscriber_finds_its_region_and_its_chunk_placed() {
+    model(|| {
+        let ring = words(ring_words(2));
+        let placed = words(2);
+        let hint = words(1);
+        let (sub_ring, sub_placed, sub_hint) =
+            (Arc::clone(&ring), Arc::clone(&placed), Arc::clone(&hint));
+        let subscriber = thread::spawn(move || {
+            if sub_hint[0].load(Ordering::Acquire) != 0 {
+                assert_eq!(sub_placed[0].load(Ordering::Relaxed), 1, "the region is placed");
+            }
+            let ring = Ring::new(&sub_ring).expect("ring");
+            if ring.generation() == GENERATION
+                && let Some(popped) = ring.pop()
+            {
+                assert_eq!(decode(popped), (SERIAL, BASE));
+                assert_eq!(sub_placed[1].load(Ordering::Relaxed), 1, "the chunk is placed");
+            }
+        });
+        placed[0].store(1, Ordering::Relaxed);
+        placed[1].store(1, Ordering::Relaxed);
+        let ring = Ring::new(&ring).expect("ring");
+        ring.reset(GENERATION);
+        ring.push(2, entry(SERIAL, BASE), |_| {});
+        hint[0].fetch_add(1, Ordering::AcqRel);
+        subscriber.join().expect("subscriber");
+    });
+}
+
+/// The subscriber generation of the unit models.
+const GENERATION: u64 = 2;
+
+/// The region file of subscriber generation `generation` of one slot, as an index into the
+/// files of a model: a region is named by its slot and its generation.
+const fn region_of(generation: u64) -> usize {
+    if generation == GENERATION { 1 } else { 0 }
+}
+
+/// Regions named by generation: the publisher releases the region of the subscriber of
+/// generation 1 that left (its unmap, a write) while the subscriber of generation 2 of the same
+/// slot reads the region it opened once the hint moved. They are two files, so the release
+/// never races the read; a region named by its slot alone (one file for both) fails this model.
+#[test]
+fn unit_a_new_generation_never_reads_the_region_being_released() {
+    model(|| {
+        let regions = Arc::new([UnsafeCell::new(0_u64), UnsafeCell::new(0_u64)]);
+        let hint = words(1);
+        let (sub_regions, sub_hint) = (Arc::clone(&regions), Arc::clone(&hint));
+        let subscriber = thread::spawn(move || {
+            if sub_hint[0].load(Ordering::Acquire) != 0 {
+                sub_regions[region_of(GENERATION)].with(|_| ());
+            }
+        });
+        regions[region_of(GENERATION)].with_mut(|_| ());
+        hint[0].fetch_add(1, Ordering::AcqRel);
+        regions[region_of(1)].with_mut(|_| ());
         subscriber.join().expect("subscriber");
     });
 }

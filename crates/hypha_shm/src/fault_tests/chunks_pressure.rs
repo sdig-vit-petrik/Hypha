@@ -1,7 +1,7 @@
 //! A chunked port under resource pressure, races and long idle times
 //! (`docs/architecture/shm-transport.md` §6.5): a class growth with a lagging reader, a
-//! process out of file descriptors, a slot retaken while its chunk is made, a subscriber that
-//! joins an idle rank under a region release, and a publisher that sends nothing for long.
+//! process out of file descriptors, a slot retaken while its unit is made, and a publisher
+//! that sends nothing for long.
 //! Each drives steady time with a test clock and counts; none times (#64).
 
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use super::{clocked, send, spec};
 use crate::chunk::{CREATED, inject_refusals, refuse_above};
 use crate::control::Control;
 use crate::layout::GrowthStatus;
-use crate::publisher::{AFTER_MAKE, BEFORE_REGION_RELEASE, SHRINK_RUNS};
+use crate::publisher::{AFTER_MAKE, SHRINK_RUNS};
 use crate::test_log::{install, logged};
 use crate::{Subscriber, Transport};
 
@@ -128,8 +128,8 @@ fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
     assert_eq!(sequences(&subscriber), [1, 2], "the region opens on the timer");
 }
 
-/// `SHM-K4`: a growth that takes a free unowned chunk off a full table to make room bumps
-/// every subscriber's chunk hint, so a subscriber that mapped it drops the mapping.
+/// `SHM-K4`: a join refused for a full table releases the free unowned chunks under pressure
+/// and bumps every subscriber's chunk hint, so a subscriber that mapped one drops it.
 #[test]
 fn a_chunk_released_to_make_room_moves_the_chunk_hint() {
     let clock = clock();
@@ -182,12 +182,13 @@ fn a_chunk_of_a_port_that_left_the_table_is_no_peer_s_fault() {
     assert!(read.iter().all(|sequence| (2..=5).contains(sequence)), "{read:?}");
     let warning = format!("topic '{topic}': a ring named a chunk");
     assert!(!logged(log::Level::Warn, &warning), "a departed port is no faulty peer");
+    assert!(!subscriber.maps_port(publisher.port_id()), "its reader goes once read out");
 }
 
-/// A chunk that a reader pins (it never lets its samples go) keeps the port looking for
-/// something to release; a loan looks at most once a second of steady time, not at each loan.
+/// §6.5 When each runs: a loan releases nothing (here a chunk a reader pins keeps an old
+/// class); the housekeeping tick runs the release once.
 #[test]
-fn a_pinned_chunk_is_looked_at_once_a_second_not_at_each_loan() {
+fn a_loan_releases_nothing_and_the_tick_releases() {
     let clock = clock();
     let name = unique_name("pressure_pinned");
     let transport = clocked(&name, &clock);
@@ -202,18 +203,17 @@ fn a_pinned_chunk_is_looked_at_once_a_second_not_at_each_loan() {
     let before = SHRINK_RUNS.load(Ordering::Relaxed);
     for sequence in 3..103 {
         send(&publisher, 1, sequence).expect("a send");
+        advance(&clock, SECOND);
     }
-    // The class growth's own loan looked; the next look is due a second later.
-    assert_eq!(SHRINK_RUNS.load(Ordering::Relaxed) - before, 0, "no look within the second");
-    advance(&clock, SECOND);
-    send(&publisher, 1, 103).expect("a send");
-    assert_eq!(SHRINK_RUNS.load(Ordering::Relaxed) - before, 1, "one look a second later");
+    assert_eq!(SHRINK_RUNS.load(Ordering::Relaxed) - before, 0, "no loan released");
+    publisher.housekeep();
+    assert_eq!(SHRINK_RUNS.load(Ordering::Relaxed) - before, 1, "the tick did");
     drop(held);
 }
 
-/// §4.2: after a class growth each subscriber owns a chunk of its own, so readers that leave
-/// and come back within 10 s adopt theirs and make no file, and the port does not grow (review
-/// 3 measured a port that doubled at each such cycle).
+/// §6.5: after a class growth each subscriber owns a chunk of its own, so readers that leave
+/// and come back within 10 s adopt theirs and make their regions alone, and the port does not
+/// grow (review 3 measured a port that doubled at each such cycle).
 #[test]
 fn readers_that_leave_and_come_back_after_a_class_growth_reuse_their_chunks() {
     let clock = clock();
@@ -242,7 +242,7 @@ fn readers_that_leave_and_come_back_after_a_class_growth_reuse_their_chunks() {
         send(&publisher, 1, 10 + cycle).expect("a send that admits them");
         assert!(publisher.waiting_slots().is_empty());
     }
-    assert_eq!(CREATED.load(Ordering::Relaxed), made, "the comebacks made no file");
+    assert_eq!(CREATED.load(Ordering::Relaxed), made + 3 * 4, "the comebacks made regions alone");
     assert!(size(&publisher) <= grown, "the port did not grow");
 }
 
@@ -280,39 +280,9 @@ fn a_growth_at_the_graph_event_does_not_hold_the_session_s_publishers() {
     });
 }
 
-/// `SHM-K6`: a region is released only after the publisher reads again, under the registry
-/// lock, that no subscriber took a slot of its rank. A subscriber that joins between the
-/// publisher's look and the release keeps the region.
-#[test]
-fn a_subscriber_that_joins_an_idle_rank_under_the_release_keeps_its_region() {
-    let clock = clock();
-    let name = unique_name("pressure_k6");
-    let transport = Arc::new(clocked(&name, &clock));
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
-    let first = transport.subscribe(&spec(&topic, 4)).expect("a subscriber in rank 0");
-    send(&publisher, 1, 1).expect("a send");
-    drop(first);
-    publisher.housekeep();
-    advance(&clock, 10 * SECOND);
-    let joiner = Arc::new(std::sync::Mutex::new(None));
-    let (hook_transport, hook_joiner, hook_topic) =
-        (Arc::clone(&transport), Arc::clone(&joiner), topic.clone());
-    BEFORE_REGION_RELEASE.with(|slot| {
-        *slot.borrow_mut() = Some(Box::new(move || {
-            let subscriber = hook_transport.subscribe(&spec(&hook_topic, 4)).expect("a join");
-            *crate::locked(&hook_joiner) = Some(subscriber);
-        }));
-    });
-    publisher.housekeep();
-    assert_eq!(publisher.ranks(), [0], "the region of the joiner's rank stays");
-    send(&publisher, 1, 2).expect("a send that admits the joiner");
-    let late = crate::locked(&joiner).take().expect("the joiner");
-    assert_eq!(sequences(&late), [2], "the joiner reads its region");
-}
-
-/// A slot taken again by another subscriber while the chunk of the one before was made: the
-/// chunk is installed with no owner, and the new subscriber gets a chunk of its own queue.
+/// `SHM-K3`: a slot taken again by another subscriber while the unit of the one before was
+/// made: the chunk is installed with no owner, the region goes to the release, and the new
+/// subscriber gets a unit of its own queue.
 #[test]
 fn a_chunk_made_for_a_slot_retaken_meanwhile_is_installed_unowned() {
     let name = unique_name("pressure_retaken");
@@ -332,6 +302,7 @@ fn a_chunk_made_for_a_slot_retaken_meanwhile_is_installed_unowned() {
     let chunks = publisher.chunks();
     let made = chunks.iter().find(|chunk| chunk.slots == 4 + 2).expect("the first's chunk");
     assert_eq!(made.owners, 0, "the chunk of the subscriber that left owns nobody");
+    assert!(!made.base_chunk, "and is no base chunk: it is unowned");
     send(&publisher, 1, 1).expect("a send that admits the second");
     let mine = publisher.chunks().into_iter().find(|chunk| chunk.owners == 0b1);
     assert_eq!(mine.map(|chunk| chunk.slots), Some(8 + 2), "a chunk of its own queue");
@@ -339,9 +310,8 @@ fn a_chunk_made_for_a_slot_retaken_meanwhile_is_installed_unowned() {
     assert_eq!(sequences(&second), [1]);
 }
 
-/// No subscriber is admitted while a class growth makes its files, by a send of another
-/// thread either: its chunk would be of the class that ends, and it would own none of the
-/// new one.
+/// No subscriber is admitted while a class growth makes its files, by a tick either: its
+/// chunk would be of the class that ends, and it would own none of the new one.
 #[test]
 fn no_subscriber_is_admitted_while_a_class_growth_makes_its_chunks() {
     let name = unique_name("pressure_class_admit");
@@ -360,7 +330,8 @@ fn no_subscriber_is_admitted_while_a_class_growth_makes_its_chunks() {
     let hook_joined = Arc::clone(&joined);
     after_make(move || {
         let again = hook_transport.subscribe(&spec(&hook_topic, 4)).expect("a join");
-        hook_publisher.admit_now();
+        hook_publisher.housekeep_unless_growing();
+        assert_eq!(hook_publisher.admitted(), 0, "not admitted during the growth");
         *crate::locked(&hook_joined) = Some(again);
     });
     super::storm::send_sized(&publisher, 1, 3, 1000).expect("a class growth");
@@ -422,11 +393,12 @@ fn an_idle_publisher_admits_a_refused_subscriber_and_shrinks_at_the_housekeeping
     advance(&clock, SECOND);
     transport.replay_latched();
     assert_eq!(publisher.chunks().len(), 1, "the departed subscriber's chunk went");
-    assert!(publisher.ranks().is_empty(), "and its region");
+    assert!(publisher.regions().is_empty(), "and its region");
 }
 
-/// §5: each waiting subscriber is admitted on its own, smallest first: a queue that finds no
-/// room keeps no smaller one waiting.
+/// §6.5 Retries: each waiting subscriber is admitted on its own, smallest unit first: a queue
+/// that finds no room keeps no smaller one waiting, and a single refusal falls on the
+/// smallest.
 #[test]
 fn a_queue_that_finds_no_room_keeps_no_smaller_one_waiting() {
     let name = unique_name("pressure_smallest");
@@ -443,6 +415,14 @@ fn a_queue_that_finds_no_room_keeps_no_smaller_one_waiting() {
     assert_eq!(small.waiting_publishers(), 0, "the small queue is admitted");
     assert_eq!(large.waiting_publishers(), 1, "the large one waits");
     assert_eq!(sequences(&small), [1]);
+    drop((large, small));
+    send(&publisher, 1, 2).expect("a send that sees them leave");
+    let large = transport.subscribe(&spec(&topic, 3)).expect("a larger queue in slot 0");
+    let small = transport.subscribe(&spec(&topic, 2)).expect("a smaller queue in slot 1");
+    inject_refusals(1, GrowthStatus::Backend);
+    send(&publisher, 1, 3).expect("a send");
+    assert_eq!(small.waiting_publishers(), 1, "the one refusal fell on the smallest");
+    assert_eq!(large.waiting_publishers(), 0);
 }
 
 /// A refused admission does not hold back a class growth: the two keep their own tries, so
@@ -456,7 +436,7 @@ fn a_refused_admission_does_not_fail_a_class_growth() {
     let growable =
         spec(&topic, 4).with_payload_capacity(PayloadCapacity::Growable).with_initial_payload(64);
     let publisher = transport.publish(&growable).expect("a publisher");
-    inject_refusals(2, GrowthStatus::NoSpace);
+    inject_refusals(1, GrowthStatus::NoSpace);
     let waiting = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send; the admission is refused");
     assert_eq!(waiting.waiting_publishers(), 1);
@@ -466,29 +446,4 @@ fn a_refused_admission_does_not_fail_a_class_growth() {
         Ok(()),
         "the class grows"
     );
-}
-
-/// §5: each region and chunk of an admission is made on its own: one the system refuses keeps
-/// no other subscriber waiting, whatever the order they were planned in.
-#[test]
-fn a_refused_chunk_keeps_no_other_subscriber_waiting() {
-    let name = unique_name("pressure_each");
-    let transport = Transport::with_name(&name).expect("a transport");
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 1)).expect("a publisher");
-    // Two subscribers make the regions of ranks 0 and 1, then leave; their chunks stay 10 s.
-    let earlier: Vec<Subscriber> =
-        (0..2).map(|_| transport.subscribe(&spec(&topic, 8)).expect("a subscriber")).collect();
-    send(&publisher, 1, 1).expect("a send");
-    drop(earlier);
-    send(&publisher, 1, 2).expect("a send that sees them leave");
-    // Queues of other sizes adopt none: two chunks to make, the first refused.
-    let first = transport.subscribe(&spec(&topic, 2)).expect("a subscriber");
-    let second = transport.subscribe(&spec(&topic, 3)).expect("a subscriber");
-    inject_refusals(1, GrowthStatus::NoSpace);
-    send(&publisher, 1, 3).expect("a send");
-    inject_refusals(0, GrowthStatus::NoSpace);
-    assert_eq!(first.waiting_publishers(), 1, "the refused one waits");
-    assert_eq!(second.waiting_publishers(), 0, "the other is admitted");
-    assert_eq!(sequences(&second), [3]);
 }

@@ -1,4 +1,4 @@
-//! A port grows by adding a chunk and shrinks by releasing one; mapped memory never moves
+//! A port grows by adding a file and shrinks by releasing one; mapped memory never moves
 //! (`docs/architecture/shm-transport.md` §6.5, §6.6). These
 //! tests run in one process: the cross-process ones are in `chunks_process`. Each drives
 //! steady time with a test clock and counts; loss is what the subscriber sees, the gaps in
@@ -87,12 +87,13 @@ fn directory_of(publisher: &Publisher) -> std::path::PathBuf {
     publisher.shared().control.directory().to_path_buf()
 }
 
-/// §4.4, §5, §9 rows 1 to 4: a growth the system refuses (a full `/dev/shm`, no memory, no
-/// descriptor, as injected at the chunk's creation) stops the admission of the new
+/// §6.5 Retries, Failure: a unit the system refuses (a full `/dev/shm`, no memory, no
+/// descriptor, as injected at the file's creation) stops the admission of the new
 /// subscriber and never a send to an admitted one. Every send succeeds, the admitted
 /// subscriber misses no sequence, the new one waits and sees one waiting publisher, the
-/// publisher warns once and stores the cause, and it tries again after 1, 2, 4 s of steady
-/// time, never at a loan. Once the cause goes and the next try is due, it is admitted.
+/// publisher warns once a minute and stores the cause, and it tries again after 1, 2, 4 s of
+/// steady time, never at a loan before. Once the cause goes and the next try is due, it is
+/// admitted.
 #[test]
 fn t3_a_refused_growth_stops_a_join_never_a_send() {
     install();
@@ -116,8 +117,8 @@ fn t3_a_refused_growth_stops_a_join_never_a_send() {
                 advance(&clock, SECOND);
             }
         }
-        // Each try makes two files on its own, the region and the queue, and both are refused.
-        let tries = (u32::MAX - injected_left()) / 2;
+        // A try stops at its first refused file: the unit is made all or none.
+        let tries = u32::MAX - injected_left();
         // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s.
         assert_eq!(tries, 11, "{status:?}: the tries go by steady time, not by the loans");
         assert_eq!((seen.received, seen.loss), (2001, 0), "{status:?}: the admitted one");
@@ -126,7 +127,7 @@ fn t3_a_refused_growth_stops_a_join_never_a_send() {
         assert_eq!(publisher.waiting_subscribers(), 1);
         let status_word = publisher.shared().control.status(publisher.shared().entry);
         assert_eq!(status_word, Some(status), "the table names the cause");
-        let warning = format!("topic '{topic}': the publisher cannot admit a subscriber");
+        let warning = format!("topic '{topic}': the publisher cannot admit subscriber slot 1");
         assert_eq!(logged_count(log::Level::Warn, &warning), 4, "{status:?}: one a minute");
 
         inject_refusals(0, status);
@@ -138,7 +139,7 @@ fn t3_a_refused_growth_stops_a_join_never_a_send() {
         let first = late.try_receive().expect("a receive").expect("its first frame");
         assert_eq!(whole_frame(&first).1, 2003, "its stream starts at its admission");
         assert_eq!(publisher.shared().control.status(publisher.shared().entry), None);
-        let line = format!("topic '{topic}': the publisher grew its port after");
+        let line = format!("topic '{topic}': the publisher admitted subscriber slot 1 after 11");
         assert_eq!(logged_count(log::Level::Info, &line), 1, "one line once it grew again");
     }
 }
@@ -156,8 +157,8 @@ fn t3_a_leave_makes_the_next_try_due_a_second_after_the_last() {
     send(&publisher, 1, 1).expect("a send");
     inject_refusals(u32::MAX, GrowthStatus::NoSpace);
     let late = transport.subscribe(&spec(&topic, 8)).expect("a later subscriber");
-    // Each try makes two files on its own, the region and the queue.
-    let tries = || (u32::MAX - injected_left()) / 2;
+    // A try stops at its first refused file.
+    let tries = || u32::MAX - injected_left();
     send(&publisher, 1, 2).expect("a send");
     assert_eq!(tries(), 1, "a try at the join; the next after 1 s");
     advance(&clock, 7 * SECOND);
@@ -167,17 +168,20 @@ fn t3_a_leave_makes_the_next_try_due_a_second_after_the_last() {
     send(&publisher, 1, 4).expect("a send");
     assert_eq!(tries(), 3, "a try at 10 s; the next after 4 s more, at 14 s");
     drop(leaver);
-    advance(&clock, SECOND);
     inject_refusals(0, GrowthStatus::NoSpace);
-    send(&publisher, 1, 5).expect("a send");
-    assert_eq!(late.waiting_publishers(), 0, "admitted a second after the leave");
+    send(&publisher, 1, 5).expect("a send at the leave");
+    assert_eq!(late.waiting_publishers(), 1, "not due before a second after the last try");
+    advance(&clock, SECOND);
+    send(&publisher, 1, 6).expect("a send");
+    assert_eq!(late.waiting_publishers(), 0, "admitted a second after the last try");
 }
 
-/// §6: an unowned chunk and an emptied rank's region go after 10 s of steady time once
-/// free, never before; a subscriber that reconnects within the 10 s at the same depth
-/// adopts its old chunk and its rank's region, and no file is made.
+/// §6.5: an unowned chunk goes 10 s of steady time after its subscriber left, once free,
+/// never before; a subscriber that reconnects within the 10 s at the same depth adopts its old
+/// chunk and makes its region of its new generation alone. The region of a subscriber that
+/// left goes at the next tick, and `ADMITTED` drops its bit at the leave.
 #[test]
-fn a_reconnect_within_10_s_reuses_its_chunk_and_a_leave_releases_it_after() {
+fn a_reconnect_within_10_s_adopts_its_chunk_and_a_leave_releases_it_after() {
     let clock = clock();
     let name = unique_name("chunks_shrink");
     let transport = clocked(&name, &clock);
@@ -192,31 +196,37 @@ fn a_reconnect_within_10_s_reuses_its_chunk_and_a_leave_releases_it_after() {
     send(&publisher, 1, 1).expect("a send");
     let joined = port_files(&directory, port);
     assert_eq!(joined.len(), 3, "the base, the subscriber's chunk and its region: {joined:?}");
+    assert_eq!(publisher.admitted(), 0b1);
     drop(subscriber);
+    publisher.housekeep();
+    assert_eq!(publisher.admitted(), 0, "the leave clears its bit of ADMITTED");
+    assert_eq!(port_files(&directory, port).len(), 2, "its region went at the tick");
 
     let made = CREATED.load(Ordering::Relaxed);
     advance(&clock, 5 * SECOND);
     let back = transport.subscribe(&spec(&topic, 8)).expect("the subscriber again");
     send(&publisher, 1, 2).expect("a send");
-    assert_eq!(CREATED.load(Ordering::Relaxed), made, "the reconnect made no file");
-    assert_eq!(port_files(&directory, port), joined, "it reuses its chunk and region");
+    assert_eq!(CREATED.load(Ordering::Relaxed), made + 1, "the reconnect made its region alone");
+    let chunks: Vec<_> =
+        port_files(&directory, port).into_iter().filter(|f| f.0.contains(".s")).collect();
+    assert_eq!(chunks, joined.iter().filter(|f| f.0.contains(".s")).cloned().collect::<Vec<_>>());
     assert_eq!(whole_frame(&back.try_receive().expect("a receive").expect("a frame")).1, 2);
     drop(back);
 
     send(&publisher, 1, 3).expect("a send that sees the leave");
     advance(&clock, 10 * SECOND - 1);
     publisher.housekeep();
-    assert_eq!(port_files(&directory, port), joined, "nothing goes before 10 s");
+    assert_eq!(port_files(&directory, port).len(), 2, "the chunk stays 10 s");
     advance(&clock, 1);
     publisher.housekeep();
-    assert_eq!(port_files(&directory, port), idle, "the chunk and the region went");
+    assert_eq!(port_files(&directory, port), idle, "the chunk went");
     assert_eq!(publisher.pool(), (3, 3), "the port is its base chunk again");
 }
 
-/// §4.2: a growable publisher's loan above its slots adds one chunk of the next power of
-/// two that holds the base and every admitted subscriber's queue. The subscribers keep
-/// their rings: every frame sent before and after arrives, in order, and the old class's
-/// chunks go once drained.
+/// §6.5 Class growth: a growable publisher's loan above its slots makes a class of the next
+/// power of two, a base chunk and a chunk of each admitted subscriber's queue; a loan of the
+/// class's own size grows nothing. The subscribers keep their rings: every frame sent before
+/// and after arrives, in order, and the old class's chunks go once drained.
 #[test]
 fn a_class_growth_adds_one_chunk_and_the_old_class_drains_and_goes() {
     let clock = clock();
@@ -232,11 +242,15 @@ fn a_class_growth_adds_one_chunk_and_the_old_class_drains_and_goes() {
     send(&publisher, 1, 2).expect("a send");
     let before = publisher.chunks();
     assert_eq!(before.len(), 4, "the base and three queues");
+    drop(publisher.loan(64).expect("a loan of the class's own size"));
+    assert_eq!(publisher.chunks(), before, "grows nothing");
     super::storm::send_sized(&publisher, 1, 3, 1000).expect("a loan that grows the class");
     let after = publisher.chunks();
     let grown: Vec<_> =
         after.iter().filter(|chunk| chunk.slot_size > before[0].slot_size).collect();
     assert_eq!(grown.len(), 4, "a base and a queue each in the new class: {after:?}");
+    let class = crate::layout::slot_size(1024);
+    assert!(grown.iter().all(|chunk| chunk.slot_size == class), "1000 bytes take 1024");
     assert_eq!(grown.iter().filter(|chunk| chunk.base_chunk && chunk.slots == 3).count(), 1);
     let owners: Vec<u64> =
         grown.iter().filter(|chunk| !chunk.base_chunk).map(|c| c.owners).collect();
@@ -338,15 +352,15 @@ fn t7_a_slow_reader_s_loss_is_what_was_sent_less_what_it_received() {
     assert_eq!(seen.loss, sent - seen.received, "every frame is received or a missing sequence");
 }
 
-/// T8, §7: the files of a port reserve, and its publisher maps, exactly what `qos::port_bytes`
-/// states, for subscribers that came before the publisher and after it, over depths and
-/// payloads; on 4 KiB pages a port past index 16128 reserves the second page of each region.
+/// T8, §6.1: the files of a port reserve, and its publisher maps, exactly what
+/// `qos::port_bytes` states, for subscribers that came before the publisher and after it,
+/// over depths and payloads, up to a port past index 16128.
 #[cfg(target_os = "linux")]
 #[test]
 fn t8_a_port_reserves_and_maps_what_port_bytes_states() {
     let page = crate::chunk::page();
-    // The last case's port ends one index past 16128: the second page of each region is
-    // reserved for it, and only for it.
+    // The last case's port ends one index past 16128, where an earlier layout reserved a
+    // region's second page apart.
     let mut edge = vec![256; 62];
     edge.push(128);
     let cases: [(Vec<usize>, usize, bool); 8] = [
@@ -380,9 +394,6 @@ fn t8_a_port_reserves_and_maps_what_port_bytes_states() {
         drop(publisher.loan(1).expect("the loan that admits them"));
         assert!(publisher.waiting_slots().is_empty(), "every subscriber is admitted");
         let expected = crate::qos::port_bytes(&depths, 2, payload, page);
-        if depths.len() == 63 && depths.last() == Some(&128) {
-            assert_eq!(expected.slots, crate::layout::high_index(page) + 1, "just past the edge");
-        }
         let directory = directory_of(&publisher);
         let label = format!("{readers} of depth {depth}, {payload} bytes, first {readers_first}");
         let reserved: u64 =
@@ -405,40 +416,10 @@ fn t8_a_port_reserves_and_maps_what_port_bytes_states() {
     }
 }
 
-/// T12, §2.2: on 4 KiB pages a region reserves its first page until a chunk takes an index
-/// whose hold word lies on the second; that page is reserved before the chunk is made.
+/// T12, §6.5 Release: a join that finds the chunk table full releases the free unowned
+/// chunks and the departed regions under pressure and is tried again at once.
 #[test]
-fn t12_the_second_page_of_each_region_is_reserved_before_an_index_needs_it() {
-    let page = crate::chunk::page();
-    if crate::layout::region_stride(page) <= page {
-        return;
-    }
-    let name = unique_name("chunks_high");
-    let transport = Transport::with_name(&name).expect("a transport");
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 256)).expect("a publisher");
-    let directory = directory_of(&publisher);
-    let rank0 = || {
-        let path = crate::chunk::region_chunk_path(&directory, publisher.port_id(), 0);
-        std::fs::metadata(path).expect("rank 0").blocks().saturating_mul(512)
-    };
-    let mut readers = vec![transport.subscribe(&spec(&topic, 256)).expect("a subscriber")];
-    drop(publisher.loan(1).expect("a loan"));
-    assert_eq!(rank0(), u64::try_from(page).expect("a page"), "the first page alone");
-    while readers.len() < 63 {
-        readers.push(transport.subscribe(&spec(&topic, 256)).expect("a subscriber"));
-        drop(publisher.loan(1).expect("a loan"));
-    }
-    let top = publisher.chunks().iter().map(|chunk| chunk.base + chunk.slots).max();
-    assert!(top > Some(crate::layout::high_index(page)), "a chunk reaches past index 16128");
-    let stride = crate::layout::region_stride(page);
-    assert_eq!(rank0(), u64::try_from(stride).expect("a stride"), "the whole region");
-}
-
-/// T12, §5: a full record table releases its oldest free unowned chunk to make room for a
-/// join; with no chunk free to go, the join waits and the cause is the table.
-#[test]
-fn t12_a_full_record_table_releases_the_oldest_free_unowned_chunk() {
+fn t12_a_full_chunk_table_yields_its_free_unowned_chunks_to_a_join() {
     let clock = clock();
     let name = unique_name("chunks_table");
     let transport = clocked(&name, &clock);
@@ -450,20 +431,18 @@ fn t12_a_full_record_table_releases_the_oldest_free_unowned_chunk() {
         drop(reader);
     }
     assert_eq!(publisher.chunks().len(), 128, "the base and 127 unowned chunks of 10 s");
-    let oldest = publisher.chunks()[1].serial;
     let reader = transport.subscribe(&spec(&topic, 200)).expect("one more");
     drop(publisher.loan(1).expect("a loan"));
     assert!(publisher.waiting_slots().is_empty(), "admitted");
-    let serials: Vec<u64> = publisher.chunks().iter().map(|chunk| chunk.serial).collect();
-    assert!(!serials.contains(&oldest), "the oldest free unowned chunk went: {serials:?}");
-    assert_eq!(serials.len(), 128);
+    assert_eq!(publisher.chunks().len(), 2, "the base and the joiner's chunk");
+    assert_eq!(publisher.regions().len(), 1, "the departed regions went too");
     drop(reader);
 }
 
-/// T12, §4.2, §9 row 5: a class growth that finds no room (here the chunk table: two classes
-/// of 63 queues and an older one pinned by held samples) fails that loan alone, with the
-/// cause in the table, while the admitted subscribers keep every frame sent; once the samples
-/// that pinned the old class go, the next due try grows.
+/// T12, §6.5 Class growth: a class growth that finds no room (here the chunk table: two
+/// classes of 63 queues, the older one pinned by held samples) fails that loan alone, with
+/// the cause in the table, while the admitted subscribers keep every frame sent; once the
+/// samples that pinned the old class go, the next due try releases it and grows.
 #[test]
 fn t12_a_class_growth_with_no_room_fails_that_loan_alone() {
     let clock = clock();
@@ -585,29 +564,30 @@ fn a_loan_waits_for_another_thread_s_admission_so_no_frame_misses_a_subscriber()
     assert_eq!(sequences(&subscriber), [1], "the frame reached the subscriber");
 }
 
-/// §6.5: a region whose rank had a subscriber again is kept 10 s from the rank's last leave,
-/// not from an earlier one: the idle timer starts again when the rank is active.
+/// §6.5 Release: the region of a subscriber that left goes at the next tick, and a subscriber
+/// that takes its slot again maps a region of its own generation, never the old one.
 #[test]
-fn a_region_is_kept_10_s_from_its_rank_s_last_leave() {
+fn a_departed_region_goes_at_the_next_tick_and_a_new_generation_has_its_own() {
     let clock = clock();
-    let name = unique_name("chunks_region_idle");
+    let name = unique_name("chunks_region_gen");
     let transport = clocked(&name, &clock);
     let topic = format!("/{name}");
     let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
     let first = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send");
+    let [(slot, old)] = publisher.regions()[..] else { panic!("one region") };
     drop(first);
-    publisher.housekeep();
-    advance(&clock, 5 * SECOND);
     let back = transport.subscribe(&spec(&topic, 4)).expect("it comes back");
     send(&publisher, 1, 2).expect("a send that admits it");
-    advance(&clock, SECOND);
-    drop(back);
+    let regions = publisher.regions();
+    assert_eq!(regions.len(), 2, "its new region and the departed one: {regions:?}");
+    let new = regions[0].1;
+    assert!(new != old && regions[0].0 == slot, "{regions:?}");
+    let directory = directory_of(&publisher);
+    let path =
+        |generation| crate::chunk::region_path(&directory, publisher.port_id(), slot, generation);
     publisher.housekeep();
-    advance(&clock, 5 * SECOND);
-    publisher.housekeep();
-    assert_eq!(publisher.ranks(), [0], "11 s after the first leave, 5 s after the last");
-    advance(&clock, 5 * SECOND);
-    publisher.housekeep();
-    assert!(publisher.ranks().is_empty(), "10 s after the last leave");
+    assert_eq!(publisher.regions(), [(slot, new)], "the departed region went at the tick");
+    assert!(!path(old).exists() && path(new).exists());
+    assert_eq!(sequences(&back), [2], "it reads its own region");
 }

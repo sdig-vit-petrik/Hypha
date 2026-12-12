@@ -1,6 +1,6 @@
 //! The views of a port that the tests of this crate read.
 
-use super::{Masks, Port, RANKS, Ring, rank_base, rank_of};
+use super::{Masks, Owner, Port, Reader, Ring, bit};
 use crate::atomic::AtomicU64;
 
 impl Port {
@@ -17,14 +17,25 @@ impl Port {
                 base: chunk.file.shape.base,
                 slots: chunk.file.shape.slots,
                 slot_size: chunk.file.shape.slot_size,
-                owners: chunk.owners,
-                base_chunk: chunk.base,
+                owners: match chunk.owner {
+                    Owner::Reader(slot) => bit(slot),
+                    _ => 0,
+                },
+                base_chunk: chunk.owner == Owner::Base,
             })
             .collect()
     }
 
-    pub(in crate::publisher) fn ranks(&self) -> Vec<usize> {
-        (0..RANKS).filter(|rank| self.regions.get(*rank).is_some_and(Option::is_some)).collect()
+    /// The subscriber slot and generation of each region the port maps: the admitted
+    /// subscribers', then those whose subscriber left and that wait for the release.
+    pub(in crate::publisher) fn regions(&self) -> Vec<(usize, u64)> {
+        let admitted = self.readers.iter().filter_map(|reader| match reader {
+            Reader::Admitted { region, .. } => Some((region.slot, region.generation)),
+            _ => None,
+        });
+        admitted
+            .chain(self.departed.iter().map(|region| (region.slot, region.generation)))
+            .collect()
     }
 
     pub(in crate::publisher) fn with_ring<R>(
@@ -40,10 +51,7 @@ impl Port {
         slot: usize,
         read: impl FnOnce(&[AtomicU64]) -> R,
     ) -> Option<R> {
-        let region = self.region(slot)?;
-        let stride = crate::layout::region_stride(self.page).checked_div(crate::layout::WORD)?;
-        let start = slot.checked_sub(rank_base(rank_of(slot)))?.checked_mul(stride)?;
-        region.words().get(start..start.checked_add(stride)?).map(read)
+        self.region(slot).map(|region| read(region.words()))
     }
 
     pub(in crate::publisher) fn set_all_masks(&self, value: u64) {
@@ -61,7 +69,14 @@ impl Port {
     }
 
     pub(in crate::publisher) fn waiting_slots(&self) -> Vec<usize> {
-        self.waiting().map(|(slot, ..)| slot).collect()
+        (0..self.readers.len())
+            .filter(|slot| matches!(self.readers.get(*slot), Some(Reader::Waiting { .. })))
+            .collect()
+    }
+
+    /// Make the next chunk take serial `serial`.
+    pub(in crate::publisher) fn set_next_serial(&mut self, serial: u64) {
+        self.next_serial = serial;
     }
 }
 
@@ -75,4 +90,21 @@ fn a_failed_try_is_due_after_its_wait_or_at_once_without_a_steady_time() {
     assert!(!retry.due(Some(10)), "not within its wait");
     assert!(retry.due(Some(10 + super::SECOND)), "after a second");
     assert!(retry.due(None), "a steady source that failed leaves it due");
+}
+
+/// A free range may end at the last index of the index space, not past it; it never
+/// overlaps a used range.
+#[test]
+fn a_free_range_fits_the_index_space_to_its_last_index() {
+    use crate::layout::INDEX_SPACE;
+    let rows = [
+        (vec![], 4, Some(0)),
+        (vec![(0, INDEX_SPACE - 4)], 4, Some(INDEX_SPACE - 4)),
+        (vec![(0, INDEX_SPACE - 4)], 5, None),
+        (vec![(0, 3), (5, 2)], 2, Some(3)),
+        (vec![(5, 2), (0, 3)], 3, Some(7)),
+    ];
+    for (used, slots, expected) in rows {
+        assert_eq!(super::free_range(used.clone(), slots), expected, "{used:?} {slots}");
+    }
 }
