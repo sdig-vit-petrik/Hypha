@@ -16,6 +16,8 @@ pub struct HyphaLoan {
     inner: Option<BackendLoan>,
     schema_hash: u64,
     publisher_id: u64,
+    /// The host clocks of the publisher's node.
+    clock: &'static dyn crate::timeline::HostClock,
     /// The publisher's sequence counter. A loan that is dropped unsent takes no number.
     sequence_counter: Arc<AtomicU64>,
     /// Set by `stamp_transport_sent`. `None` stamps the host monotonic clock.
@@ -43,6 +45,9 @@ pub fn publisher_loan_frame(
     let mut held = lend_frame_or_gap(publisher, payload_size, Fill::Unwritten)?;
     let payload = held.payload_mut().ok_or(Error::InvalidState)?;
     if payload.len() != payload_size {
+        // COVERAGE: the transport lends a slot that holds at least the bytes asked for, so the
+        // payload is exactly `payload_size` long; a transport that lent less would give
+        // `InvalidState` here and the loan would be dropped unsent.
         return Err(Error::InvalidState);
     }
     Ok(held)
@@ -61,6 +66,9 @@ pub fn publisher_reserve_frame(
     let mut held = lend_frame(publisher, payload_size)?;
     let payload = held.payload_mut().ok_or(Error::InvalidState)?;
     if payload.len() != payload_size {
+        // COVERAGE: the transport lends a slot that holds at least the bytes asked for, so the
+        // payload is exactly `payload_size` long; a transport that lent less would give
+        // `InvalidState` here and the loan would be dropped unsent.
         return Err(Error::InvalidState);
     }
     Ok(held)
@@ -129,6 +137,7 @@ pub(crate) fn lend_with(
         inner: Some(loan),
         schema_hash: endpoint.schema_hash,
         publisher_id: endpoint.publisher_id,
+        clock: endpoint.clock,
         sequence_counter: Arc::clone(&endpoint.next_sequence),
         transport_sent_nanos: None,
         framework_sent_nanos: None,
@@ -162,6 +171,9 @@ pub(crate) fn take_sequence(counter: &AtomicU64) -> u64 {
         let next = hypha_wire::integrity::next_sequence(current);
         match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => return next,
+            // COVERAGE: this runs only when another thread advances the counter between the load
+            // and the exchange, or the weak exchange fails on its own; a single test thread cannot
+            // interleave there, and the loop then retries with the value it saw.
             Err(actual) => current = actual,
         }
     }
@@ -183,19 +195,18 @@ impl HyphaLoan {
         self.framework_sent_nanos = Some(nanos);
     }
 
-    /// Stamp the frame, seal its header over the payload and send it. The loan is
-    /// released whatever the result, and a send that fails leaves a gap.
+    /// Stamp the frame, seal its header over the payload and send it. The sequence number is
+    /// taken at commit time inside the transport's delivery lock so concurrent threads sending
+    /// on one publisher always push frames in strict sequence order (#743). The loan is
+    /// released whatever the result; a send that fails after validation leaves a gap.
     pub(crate) fn send_frame(mut self) -> Result<(), Error> {
         if self.node_left.load(Ordering::Acquire) {
             return Err(Error::InvalidState);
         }
         let inner = self.inner.take().ok_or(Error::InvalidArgument)?;
-        let sequence = take_sequence(&self.sequence_counter);
         let stamp = match self.transport_sent_nanos {
             Some(nanos) => nanos,
-            None => {
-                u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| Error::InvalidState)?
-            }
+            None => u64::try_from(self.clock.steady().nanos()).map_err(|_| Error::InvalidState)?,
         };
         // Framework time on this thread: the time of the step or of the replayed callback
         // that sends, else the clock.
@@ -207,12 +218,18 @@ impl HyphaLoan {
         let metadata = FrameMetadata {
             schema_hash: self.schema_hash,
             publisher_id: self.publisher_id,
-            sequence,
+            sequence: 0,
             transport_sent_nanos: stamp,
             framework_sent_nanos: framework_stamp,
         };
-        // The transport adds the latch flag, so the sealed header covers it.
-        inner.send_frame(metadata, 0).map_err(Error::from)?;
+        // The transport adds the latch flag and assigns the sequence number inside its
+        // delivery lock, so ring order always matches sequence order (#743).
+        if let Err(cause) =
+            inner.send_frame_sequenced(metadata, 0, || take_sequence(&self.sequence_counter))
+        {
+            take_sequence(&self.sequence_counter);
+            return Err(Error::from(cause));
+        }
         if let Some(sent) = self.node_sent.as_ref() {
             sent.fetch_add(1, Ordering::Relaxed);
         }

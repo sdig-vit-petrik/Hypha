@@ -1,4 +1,5 @@
 //! A sink file is locked while a process holds it.
+#![cfg(test)]
 
 mod support;
 

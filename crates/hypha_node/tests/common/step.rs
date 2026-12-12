@@ -2,18 +2,18 @@
 //! step keeps, and a timer and a subscription whose callback is a closure. A test value
 //! travels as a one-byte payload: [`sample`] builds it and [`value_of`] reads it back.
 
-use std::cell::RefCell;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use hypha_cycle::HistorySample;
-use hypha_node::cycle::{HyphaCycleBindingView, HyphaCycleTime};
+use hypha_node::cycle::{HyphaCycleTime, InputState, InputVerdict};
 use hypha_node::safe::{
-    self, CallbackAction, DeliveryHandler, EmissionView, Error, ForeignCallbacks, HyphaPublisher,
-    HyphaSubscriber, HyphaWaitSet, ImageView, IntervalHandler, SampleDelivery, SubscriptionHandler,
+    self, CallbackAction, CycleId, EmissionView, Error, HyphaPublisher, HyphaSubscriber,
+    HyphaWaitSet, HyphaWaitSetRunReport, ImageView, Next, SampleDelivery, WaitSetId,
 };
-use hypha_node::waitset::{
-    HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId, HyphaCallbackResult, HyphaDelivery,
-};
+use hypha_node::waitset::HyphaAttachmentId;
 
 use super::Cycle;
 
@@ -27,13 +27,14 @@ pub(crate) struct Step<'s, 'i, 'e, 'b> {
 
 impl Step<'_, '_, '_, '_> {
     /// Binding `index` as this step sees it.
-    pub(crate) fn binding(&self, index: u32) -> Result<HyphaCycleBindingView, Error> {
+    pub(crate) fn binding(&self, index: u32) -> Result<InputState, Error> {
         safe::image_binding(self.image, index)
     }
 
     /// The samples binding `index` holds in this step; none past the last binding.
     pub(crate) fn samples(&self, index: u32) -> Vec<&HistorySample> {
-        let count = self.binding(index).map_or(0, |view| view.health.capture.sample_count);
+        let count =
+            self.binding(index).map_or(0, |view| view.capture.unwrap_or_default().sample_count);
         (0..count).map(|at| safe::image_sample(self.image, index, at).expect("a sample")).collect()
     }
 
@@ -73,7 +74,7 @@ pub(crate) struct Seen {
     pub(crate) scheduled: i64,
     pub(crate) missed: u64,
     pub(crate) samples: usize,
-    pub(crate) verdict: u32,
+    pub(crate) verdict: InputVerdict,
     /// The value of the newest sample the step took; `None` when it took none.
     pub(crate) newest: Option<u8>,
 }
@@ -81,7 +82,7 @@ pub(crate) struct Seen {
 impl Seen {
     /// What `step` sees of its first binding; a cycle without an input sees none.
     pub(crate) fn of(step: &Step<'_, '_, '_, '_>) -> Self {
-        let report = step.binding(0).map(|view| view.health.capture).unwrap_or_default();
+        let report = step.binding(0).ok().and_then(|view| view.capture).unwrap_or_default();
         Self {
             scheduled: step.time.scheduled_nanos,
             missed: step.time.missed_periods,
@@ -116,20 +117,72 @@ pub(crate) fn recording(set: &HyphaWaitSet, period_nanos: u64) -> (Cycle, Log<Se
     (cycle, seen)
 }
 
-/// A subscription callback that is a closure.
-struct Deliver<F>(F);
-
-impl<F: FnMut(&SampleDelivery<'_>) -> CallbackAction + Send> SubscriptionHandler for Deliver<F> {
-    fn deliver(&mut self, delivery: &SampleDelivery<'_>, _: &HyphaWaitSet) -> CallbackAction {
-        (self.0)(delivery)
-    }
+/// The callback of one attachment, which the fixture keeps by its id: the safe API hands the
+/// run its work, and [`run_pulled`] calls the closure the attach named.
+enum Handler {
+    Sample(SampleHandler),
+    Timer(Box<dyn FnMut(u64) -> CallbackAction + Send>),
 }
 
-/// A subscription handler whose callback is `deliver`.
-pub(crate) fn handler(
-    deliver: impl FnMut(&SampleDelivery<'_>) -> CallbackAction + Send + 'static,
-) -> Box<dyn SubscriptionHandler> {
-    Box::new(Deliver(deliver))
+type SampleHandler = Box<dyn FnMut(&SampleDelivery<'_>, &HyphaWaitSet) -> CallbackAction + Send>;
+
+type Registry = HashMap<(WaitSetId, HyphaAttachmentId), Handler>;
+
+/// The handlers of every attachment of the test binary. A set is never reused, so an entry
+/// of a destroyed one is dead weight, not a hazard.
+static HANDLERS: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
+
+/// The step of a test cycle and its counter of steps.
+struct StepHandler {
+    steps: Arc<AtomicU64>,
+    run: Box<dyn FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send>,
+}
+
+/// The steps of the test cycles, by their `WaitSet` and id.
+static STEPS: LazyLock<Mutex<HashMap<(WaitSetId, CycleId), StepHandler>>> =
+    LazyLock::new(Mutex::default);
+
+fn step_handlers() -> MutexGuard<'static, HashMap<(WaitSetId, CycleId), StepHandler>> {
+    STEPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Make `run` the step of the cycle `id` of `set`, counting each step in `steps`.
+pub(crate) fn register_step(
+    set: &HyphaWaitSet,
+    id: CycleId,
+    steps: Arc<AtomicU64>,
+    run: impl FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send + 'static,
+) {
+    step_handlers().insert((set.id(), id), StepHandler { steps, run: Box::new(run) });
+}
+
+/// Run the step of the cycle `id` on the open step's views and `time`; what it answers.
+/// A cycle with no registered step answers `InvalidState`.
+fn serve_step(
+    set: &HyphaWaitSet,
+    id: CycleId,
+    time: &HyphaCycleTime,
+    image: &ImageView<'_>,
+    emission: &mut EmissionView<'_, '_>,
+) -> CallbackAction {
+    let key = (set.id(), id);
+    let Some(mut handler) = step_handlers().remove(&key) else {
+        return CallbackAction::Fail(Error::InvalidState);
+    };
+    let number = handler.steps.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+    let answer = (handler.run)(&mut Step { number, image, time, emission });
+    step_handlers().insert(key, handler);
+    answer
+}
+
+/// One step of the committed cycle `id` outside a run, as its timer asks: what it answers the
+/// run. The step reads its views as a step of a run does.
+pub(crate) fn tick(set: &HyphaWaitSet, id: CycleId) -> CallbackAction {
+    safe::cycle_tick(set, id, 0, |image, time, emission| serve_step(set, id, time, image, emission))
+}
+
+fn handlers() -> MutexGuard<'static, Registry> {
+    HANDLERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Attach `subscriber` to `set` with the callback `deliver`.
@@ -138,68 +191,87 @@ pub(crate) fn attach_subscription(
     subscriber: Arc<HyphaSubscriber>,
     deliver: impl FnMut(&SampleDelivery<'_>) -> CallbackAction + Send + 'static,
 ) -> HyphaAttachmentId {
-    safe::waitset_attach_subscription(set, subscriber, handler(deliver)).expect("a subscription")
+    let mut deliver = deliver;
+    attach_subscription_with_set(set, subscriber, move |sample, _| deliver(sample))
 }
 
-/// The timer callback of the attach below: it takes the handler [`attach_timer`] left.
-struct TestTimer;
-
-thread_local! {
-    static TIMER: RefCell<Option<Box<dyn IntervalHandler>>> = RefCell::new(None);
+/// [`attach_subscription`], with a callback that also gets the `WaitSet`.
+pub(crate) fn attach_subscription_with_set(
+    set: &HyphaWaitSet,
+    subscriber: Arc<HyphaSubscriber>,
+    deliver: impl FnMut(&SampleDelivery<'_>, &HyphaWaitSet) -> CallbackAction + Send + 'static,
+) -> HyphaAttachmentId {
+    let id = safe::waitset_attach_subscription(set, subscriber).expect("a subscription");
+    handlers().insert((set.id(), id), Handler::Sample(Box::new(deliver)));
+    id
 }
 
-/// A timer handler that is a closure.
-struct Tick<F>(F);
-
-impl<F: FnMut(u64) -> CallbackAction + Send> IntervalHandler for Tick<F> {
-    fn tick(&mut self, missed_periods: u64) -> CallbackAction {
-        (self.0)(missed_periods)
-    }
-}
-
-/// A subscription callback this fixture never attaches.
-struct NoDelivery;
-
-impl DeliveryHandler for NoDelivery {
-    fn deliver(&mut self, _: &HyphaDelivery) -> CallbackAction {
-        CallbackAction::Continue
-    }
-}
-
-impl ForeignCallbacks for TestTimer {
-    fn subscription(_: &HyphaAttachment) -> Box<dyn DeliveryHandler> {
-        Box::new(NoDelivery)
-    }
-
-    fn timer(_: &HyphaAttachment) -> Box<dyn IntervalHandler> {
-        TIMER.with(|slot| slot.borrow_mut().take()).expect("the handler of the attach")
-    }
-}
-
-/// The C callback the timer record names; the attach replaces it with the closure.
-extern "C" fn unused_tick(_: u64, _: *mut std::ffi::c_void) -> HyphaCallbackResult {
-    HyphaCallbackResult { action: 0, status: 0 }
-}
-
-/// Attach a timer of `period_nanos` to `set` whose callback is `tick(missed periods)`. The
-/// safe API attaches a timer only as a C record, so the closure goes through
-/// [`ForeignCallbacks`].
+/// Attach a timer of `period_nanos` to `set` whose callback is `tick(missed periods)`.
 pub(crate) fn attach_timer(
     set: &HyphaWaitSet,
     period_nanos: u64,
     tick: impl FnMut(u64) -> CallbackAction + Send + 'static,
 ) -> HyphaAttachmentId {
-    TIMER.with(|slot| *slot.borrow_mut() = Some(Box::new(Tick(tick))));
-    let record = HyphaAttachment {
-        kind: HYPHA_ATTACH_TIMER,
-        context: std::ptr::null_mut(),
-        release: None,
-        subscriber: std::ptr::null_mut(),
-        subscription_callback: None,
-        period_nanos,
-        periodic_callback: Some(unused_tick),
+    try_attach_timer(set, period_nanos, tick).expect("a timer")
+}
+
+/// [`attach_timer`], or the refusal of the attach.
+pub(crate) fn try_attach_timer(
+    set: &HyphaWaitSet,
+    period_nanos: u64,
+    tick: impl FnMut(u64) -> CallbackAction + Send + 'static,
+) -> Result<HyphaAttachmentId, Error> {
+    let id = safe::waitset_attach_timer(set, Duration::from_nanos(period_nanos))?;
+    handlers().insert((set.id(), id), Handler::Timer(Box::new(tick)));
+    Ok(id)
+}
+
+/// What a handler's answer asks of the run, as the pull API takes it: a failure ends the run
+/// with its error, a stop is a requested stop, and a continue goes on. An item has no answer
+/// that continues after a failure (only a cycle step does), so a test that gives one fails.
+fn answered(set: &HyphaWaitSet, answer: CallbackAction) -> Result<(), Error> {
+    match answer {
+        CallbackAction::Continue => Ok(()),
+        CallbackAction::Stop => safe::waitset_request_stop(set).map(drop),
+        CallbackAction::Fail(error)
+        | CallbackAction::ContinueAfter(error)
+        | CallbackAction::StopAfter(error) => Err(error),
+    }
+}
+
+/// Serve one item of work of `set`: call the handler its attach named, or run the step of its
+/// cycle, and return what the item gives back to the run.
+pub(crate) fn serve(set: &HyphaWaitSet, work: &safe::Work) -> Result<(), Error> {
+    if let safe::WorkKind::Step { cycle, time } = work.kind() {
+        let answer = safe::cycle_step_access(set, cycle, |image, emission| {
+            serve_step(set, cycle, &time, image, emission)
+        })
+        .unwrap_or_else(CallbackAction::Fail);
+        return answered(set, answer);
+    }
+    let key = (set.id(), work.attachment());
+    let Some(mut handler) = handlers().remove(&key) else {
+        return Ok(());
     };
-    let no_subscriber = |_| Vec::new().pop().expect("a timer shares no subscriber");
-    safe::waitset_attach_foreign::<TestTimer, _>(|| Ok(set), &record, no_subscriber)
-        .expect("a timer")
+    let answer = match (&mut handler, work.kind()) {
+        (Handler::Sample(deliver), safe::WorkKind::Sample(sample)) => deliver(&sample, set),
+        (Handler::Timer(tick), safe::WorkKind::Timer { missed_periods }) => tick(missed_periods),
+        _ => CallbackAction::Fail(Error::InvalidState),
+    };
+    handlers().insert(key, handler);
+    answered(set, answer)
+}
+
+/// Run `set` for at most `limit` (`None`: until a stop or a failure), serving each item
+/// ([`serve`]), and return the report of the run.
+pub(crate) fn run_pulled(set: &HyphaWaitSet, limit: Option<Duration>) -> HyphaWaitSetRunReport {
+    loop {
+        match safe::waitset_next(set, limit).expect("a run") {
+            Next::End(report) => return report,
+            Next::Work(work) => {
+                let answer = serve(set, &work);
+                safe::waitset_done(set, work, answer).expect("done");
+            }
+        }
+    }
 }

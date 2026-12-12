@@ -1,7 +1,6 @@
 #include "hypha/backend/cycle.h"
 #include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/raw_publisher.h"
-#include "hypha/backend/service.h"
 #include "hypha/backend/session.h"
 #include "hypha/backend/subscriber_handle.h"
 #include "hypha/backend/text_readers.h"
@@ -31,7 +30,7 @@ namespace hypha::backend {
 std::optional<size_t> publisherSubscriberCount(const HyphaPublisher* publisher)
 {
     size_t count = 0;
-    if (hypha_publisher_subscriber_count(publisher, &count) == 0) {
+    if (hypha_publisher_subscriber_count(publisher, &count) != HYPHA_STATUS_OK) {
         return std::nullopt;
     }
     return count;
@@ -259,42 +258,16 @@ HyphaSubscriber* SubscriberHandle::rawSubscriber() const
     return this->subscription ? this->subscription->subscriber.get() : nullptr;
 }
 
-uint64_t SubscriberHandle::missingSequences() const
+hypha::InputState SubscriberHandle::state() const
 {
     const HyphaSubscriber* subscriber = this->rawSubscriber();
     if (subscriber == nullptr) {
-        return 0;
+        return {};
     }
-    uint64_t count = 0;
-    require(
-        Status(hypha_subscriber_missing_sequences(subscriber, &count)),
-        "subscriber missing sequences"
-    );
-    return count;
-}
-
-hypha::SubscriberMetrics SubscriberHandle::counters() const
-{
-    hypha::SubscriberMetrics metrics{};
-    const HyphaSubscriber*   subscriber = this->rawSubscriber();
-    if (subscriber == nullptr) {
-        return metrics;
-    }
-    static_assert(sizeof(HyphaSubscriberCounters) == 9 * sizeof(uint64_t));
-    HyphaSubscriberCounters raw{};
-    require(Status(hypha_subscriber_counters(subscriber, &raw)), "subscriber counters");
-    metrics.sequenceGap = raw.sequence_gap;
-    metrics.invalidFrame = raw.invalid_frame;
-    metrics.corruptPayload = raw.corrupt_payload;
-    metrics.schemaMismatch = raw.schema_mismatch;
-    metrics.invalidTimestamp = raw.invalid_timestamp;
-    metrics.loanBudget = raw.loan_budget;
-    metrics.loanHeld = raw.loan_held;
-    metrics.loanRefused = raw.loan_refused;
-    if (raw.other_schemas != HYPHA_NOT_CHECKED) {
-        metrics.otherSchemas = raw.other_schemas;
-    }
-    return metrics;
+    HyphaInputState raw{};
+    raw.size = sizeof(raw);
+    require(Status(hypha_subscriber_state(subscriber, &raw)), "subscriber state");
+    return toInputState(raw);
 }
 
 void SubscriberHandle::release()
@@ -305,7 +278,8 @@ void SubscriberHandle::release()
     this->subscription->active.store(false, std::memory_order_release);
     HyphaNode* node = nodeHandle();
     const bool isRegistered = this->subscription->executorId != 0;
-    if (node != nullptr && isRegistered) {
+    const bool isSameSession = this->subscription->generation == sessionGeneration();
+    if (node != nullptr && isRegistered && isSameSession) {
         HyphaWaitSet* waitset = defaultWaitSet();
         if (waitset != nullptr) {
             const ::HyphaStatus status =
@@ -317,6 +291,11 @@ void SubscriberHandle::release()
                     + "; the registration stays until the WaitSet is destroyed"
                 );
             }
+        }
+        {
+            ffi::Handlers&                    registry = ffi::handlers();
+            const std::lock_guard<std::mutex> lock(registry.mutex);
+            registry.byItem.erase({HYPHA_WORK_SAMPLE, this->subscription->executorId});
         }
         this->subscription->executorId = 0;
     }
@@ -420,16 +399,16 @@ std::expected<SubscriberHandle, Status> attachSubscription(
         held->subscriber.reset();
         return std::unexpected(Status::InvalidState);
     }
-    auto*           retained = new ffi::SubscriptionPtr(held);
-    HyphaAttachment record{};
-    record.kind = HYPHA_ATTACH_SUBSCRIPTION;
-    record.subscriber = held->subscriber.get();
-    record.subscription_callback = &ffi::deliver;
-    record.context = retained;
-    record.release = &ffi::releaseSubscription;
-    const Status registerStatus = hypha_waitset_attach(waitset, &record, &held->executorId);
+    held->generation = sessionGeneration();
+    // Held across the attach, so no run hands out a sample before its handler is registered.
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    const Status                      registerStatus =
+        hypha_waitset_attach_subscription(waitset, held->subscriber.get(), &held->executorId);
+    if (registerStatus == HYPHA_STATUS_OK) {
+        registry.byItem.emplace(ffi::Handlers::Key{HYPHA_WORK_SAMPLE, held->executorId}, held);
+    }
     if (registerStatus != HYPHA_STATUS_OK) {
-        delete retained;
         held->subscriber.reset();
         hypha::detail::error(
             "subscription '" + pattern + "' was refused by the WaitSet: status "
@@ -496,7 +475,8 @@ void TimerHandle::release()
     this->timer->active.store(false, std::memory_order_release);
     HyphaNode* node = nodeHandle();
     const bool isRegistered = this->timer->executorId != 0;
-    if (node != nullptr && isRegistered) {
+    const bool isSameSession = this->timer->generation == sessionGeneration();
+    if (node != nullptr && isRegistered && isSameSession) {
         HyphaWaitSet* waitset = defaultWaitSet();
         if (waitset != nullptr) {
             const Status status = hypha_waitset_detach(waitset, this->timer->executorId);
@@ -507,6 +487,11 @@ void TimerHandle::release()
                     + "; the registration stays until the WaitSet is destroyed"
                 );
             }
+        }
+        {
+            ffi::Handlers&                    registry = ffi::handlers();
+            const std::lock_guard<std::mutex> lock(registry.mutex);
+            registry.byItem.erase({HYPHA_WORK_TIMER, this->timer->executorId});
         }
         this->timer->executorId = 0;
     }
@@ -523,35 +508,25 @@ std::expected<TimerHandle, Status> createTimer(Duration period, std::function<vo
         return std::unexpected(Status::InvalidState);
     }
     const uint64_t periodNanos = period.nanos() > 0 ? static_cast<uint64_t>(period.nanos()) : 0U;
-    held->attachmentRef = held;
-    HyphaAttachment record{};
-    record.kind = HYPHA_ATTACH_TIMER;
-    record.period_nanos = periodNanos;
-    record.periodic_callback = &ffi::fireTimer;
-    record.context = held.get();
-    record.release = &ffi::releaseTimerAttachment;
-    const Status status = hypha_waitset_attach(waitset, &record, &held->executorId);
+    held->generation = sessionGeneration();
+    // Held across the attach, so no run hands out a period before its handler is registered.
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    const Status status = hypha_waitset_attach_timer(waitset, periodNanos, &held->executorId);
     if (status != HYPHA_STATUS_OK) {
-        held->attachmentRef.reset();
         held->active.store(false, std::memory_order_release);
         return std::unexpected(status);
     }
+    registry.byItem.emplace(ffi::Handlers::Key{HYPHA_WORK_TIMER, held->executorId}, held);
     return TimerHandle(held);
 }
 
-std::expected<HyphaCycle*, ::HyphaStatus> createCycle(
-    HyphaWaitSet*       waitset,
-    std::string_view    name,
-    uint64_t            periodNanos,
-    HyphaCycleStep      step,
-    void*               context,
-    HyphaContextRelease release
-)
+std::expected<HyphaCycle*, ::HyphaStatus>
+createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, uint64_t& id)
 {
     HyphaCycle*         created = nullptr;
-    const ::HyphaStatus status = hypha_cycle_create(
-        waitset, name.data(), name.size(), periodNanos, step, context, release, &created
-    );
+    const ::HyphaStatus status =
+        hypha_cycle_create(waitset, name.data(), name.size(), periodNanos, &created, &id);
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(status);
     }
@@ -570,6 +545,64 @@ createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber)
         return std::unexpected(status);
     }
     return UniqueInputSource(created);
+}
+
+hypha::InputState toInputState(const HyphaInputState& raw)
+{
+    hypha::InputState state{};
+    state.hasCapture = raw.has_capture != 0;
+    if (state.hasCapture) {
+        const HyphaInputCapture& capture = raw.capture;
+        state.capture = {
+            .verdict = static_cast<InputVerdict>(capture.verdict),
+            .stagnant = capture.stagnant != 0,
+            .late = capture.late != 0,
+            .ok = capture.ok != 0,
+            .ageNanos = capture.age_nanos,
+            .receivedTotal = capture.received_total,
+            .heldSequence =
+                capture.has_held != 0 ? std::optional(capture.held_sequence) : std::nullopt,
+            .sampleCount = capture.sample_count,
+            .workLimitDrops = capture.work_limit_drops,
+        };
+    }
+    state.loss = {raw.loss.overflow, raw.loss.work_limit, raw.loss.sequence};
+    state.ageRejections = raw.age_rejections;
+    state.transport = {
+        raw.transport.not_newer,
+        raw.transport.invalid_frame,
+        raw.transport.corrupt_payload,
+        raw.transport.schema_mismatch,
+        raw.transport.loan_budget,
+        raw.transport.loan_held,
+        raw.transport.loan_refused,
+    };
+    return state;
+}
+
+std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cycle)
+{
+    HyphaCycleState head{};
+    head.size = sizeof(head);
+    // A cycle with inputs answers the call without room with its count and TooLarge.
+    const ::HyphaStatus counted = hypha_cycle_state(cycle, &head, nullptr, 0);
+    if (counted != HYPHA_STATUS_OK && counted != HYPHA_STATUS_TOO_LARGE) {
+        return std::unexpected(counted);
+    }
+    std::vector<HyphaInputState> raw(head.input_count);
+    for (HyphaInputState& input : raw) {
+        input.size = sizeof(input);
+    }
+    const ::HyphaStatus read = hypha_cycle_state(cycle, &head, raw.data(), raw.size());
+    if (read != HYPHA_STATUS_OK) {
+        return std::unexpected(read);
+    }
+    CycleStateRead state{head.health, {}};
+    state.inputs.reserve(raw.size());
+    for (const HyphaInputState& input : raw) {
+        state.inputs.push_back(toInputState(input));
+    }
+    return state;
 }
 
 ::HyphaStatus cycleBindOutput(
@@ -628,112 +661,6 @@ InputSupervisionResult bindInputSupervision(const InputSupervisionRequest& reque
     result.silenceNanos = attached.limits.silence_nanos;
     result.detail = std::move(detail);
     return result;
-}
-
-std::string ServiceDeclaration::describe(const char* table) const
-{
-    return this->literal ? "service '" + this->name + "'"
-                         : std::string("ports.") + table + "." + this->name;
-}
-
-HyphaServiceDesc descriptionOf(const ServiceDeclaration& declaration)
-{
-    HyphaServiceDesc desc{};
-    desc.name = declaration.name.data();
-    desc.name_len = declaration.name.size();
-    desc.literal = declaration.literal ? 1 : 0;
-    desc.type_name = declaration.typeName.data();
-    desc.type_name_len = declaration.typeName.size();
-    desc.md5 = declaration.md5.data();
-    desc.md5_len = declaration.md5.size();
-    const ServicePolicy& policy = declaration.policy;
-    desc.policy.name = policy.name.data();
-    desc.policy.name_len = policy.name.size();
-    desc.policy.clients = policy.clients;
-    desc.policy.outstanding = policy.outstanding;
-    desc.policy.request_bytes = policy.requestBytes;
-    desc.policy.response_bytes = policy.responseBytes;
-    desc.policy.timeout_nanos = static_cast<uint64_t>(std::max<int64_t>(policy.timeout.nanos(), 0));
-    desc.request_definition = declaration.requestDefinition.data();
-    desc.request_definition_len = declaration.requestDefinition.size();
-    desc.response_definition = declaration.responseDefinition.data();
-    desc.response_definition_len = declaration.responseDefinition.size();
-    return desc;
-}
-
-void throwServiceFailure(const ServiceDeclaration& declaration, const char* table, Status status)
-{
-    const std::string text = detail::failureText(declaration.describe(table), status, lastError());
-    const bool        configuration = status == Status::QosMismatch
-                                   || (!declaration.literal && status == Status::InvalidArgument);
-    if (configuration) {
-        throw ConfigError(text);
-    }
-    throw std::runtime_error(text);
-}
-
-HyphaNode* serviceNode(const ServiceDeclaration& declaration, const char* table)
-{
-    HyphaNode* node = nodeHandle();
-    if (node == nullptr) {
-        throw std::runtime_error(
-            detail::failureText(declaration.describe(table), Status::InvalidState)
-            + ": no session exists; create a named hypha::Node first"
-        );
-    }
-    return node;
-}
-
-UniqueServer createServer(
-    const ServiceDeclaration& declaration,
-    HyphaServeCallback        serve,
-    void*                     context,
-    HyphaContextRelease       release
-)
-{
-    HyphaNode* node = nullptr;
-    try {
-        node = serviceNode(declaration, "servers");
-    } catch (...) {
-        if (release != nullptr) {
-            release(context);
-        }
-        throw;
-    }
-    const HyphaServiceDesc desc = descriptionOf(declaration);
-    UniqueServer           server;
-    const Status           status =
-        hypha_service_server_create(node, &desc, serve, context, release, server.put());
-    if (status != Status::Ok) {
-        throwServiceFailure(declaration, "servers", status);
-    }
-    return server;
-}
-
-UniqueClient createClient(const ServiceDeclaration& declaration)
-{
-    HyphaNode*             node = serviceNode(declaration, "clients");
-    const HyphaServiceDesc desc = descriptionOf(declaration);
-    UniqueClient           client;
-    const Status           status = hypha_service_client_create(node, &desc, client.put());
-    if (status != Status::Ok) {
-        throwServiceFailure(declaration, "clients", status);
-    }
-    return client;
-}
-
-HyphaClientStatus clientStatus(const HyphaClient* client)
-{
-    HyphaClientStatus status{};
-    if (client != nullptr) {
-        require(Status(hypha_client_status(client, &status)), "service client status");
-    }
-    return status;
-}
-
-void throwCallFailure(std::string_view what, Status status)
-{
-    throw std::runtime_error(detail::failureText(what, status, lastError()));
 }
 
 }  // namespace hypha::backend

@@ -10,8 +10,8 @@ use std::process::ExitCode;
 #[derive(Debug, Parser)]
 #[command(
     name = "hypha node",
-    after_help = "There is no per-node record of what a node publishes or subscribes to -- a raw \
-                  bus sample carries no publisher identity, only its topic and type."
+    after_help = "`info` names the topics a node publishes and subscribes, as the transport lists \
+                  their ports; it shows no settings."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -22,8 +22,8 @@ struct Cli {
 enum Verb {
     /// Every process the bus's node registry currently knows about, alive or dead.
     List,
-    /// Detail for the nodes of one name (name, executable, pid); the processes of
-    /// one CLI tool share its name.
+    /// Detail for the nodes of one name (name, executable, pid) and the topics they
+    /// publish and subscribe; the processes of one CLI tool share its name.
     Info {
         /// Node name.
         name: String,
@@ -103,9 +103,32 @@ fn run_info(bus: &BusNode, name: &str) -> ExitCode {
         );
     }
 
-    println!("Publications and subscriptions: not available from the node registry");
+    let topics = match bus.list_topics() {
+        Ok(topics) => topics,
+        Err(cause) => {
+            eprintln!("hypha node: {cause}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let named = |nodes: &[String]| nodes.iter().any(|node| node == name);
+    let publishes = topics.iter().filter(|topic| named(&topic.publisher_nodes));
+    let subscribes = topics.iter().filter(|topic| named(&topic.subscriber_nodes));
+    print_topics("Publications", publishes.map(|topic| topic.name.as_str()));
+    print_topics("Subscriptions", subscribes.map(|topic| topic.name.as_str()));
 
     ExitCode::SUCCESS
+}
+
+/// Prints `heading` and one line per topic, each once, sorted; `(none)` for none.
+fn print_topics<'a>(heading: &str, topics: impl Iterator<Item = &'a str>) {
+    let topics: std::collections::BTreeSet<&str> = topics.collect();
+    println!("{heading}:");
+    if topics.is_empty() {
+        println!("  (none)");
+    }
+    for topic in topics {
+        println!("  {topic}");
+    }
 }
 
 /// Runs the tool; `args` is the whole command line, `args[0]` the name it shows.

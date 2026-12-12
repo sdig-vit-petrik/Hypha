@@ -1,12 +1,11 @@
 //! `hypha load` end to end: its exit codes and one small run, asserting counted facts
 //! only, never a speed or a latency of the host.
-
-#![expect(clippy::expect_used, reason = "a test fails on the first refused step")]
+#![cfg(test)]
 
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const HYPHA: &str = env!("CARGO_BIN_EXE_hypha");
 
@@ -211,14 +210,12 @@ fn a_worker_that_dies_fails_the_run_with_seventy() {
     // The coordinator goes on writing; its output is read to the end beside the wait.
     let rest = std::thread::spawn(move || lines.map_while(Result::ok).collect::<Vec<String>>());
 
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("wait") {
-            break status;
-        }
-        assert!(started.elapsed() < RUN_GUARD, "hypha load did not end");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let mut exit = None;
+    hypha_testkit::wait_until(RUN_GUARD, || {
+        exit = child.try_wait().expect("wait");
+        exit.is_some()
+    });
+    let status = exit.expect("hypha load did not end");
     let rest = rest.join().unwrap_or_default();
     assert_eq!(status.code(), Some(70), "{rest:?}");
     let report = report_of(&report_path);

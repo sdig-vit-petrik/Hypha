@@ -30,7 +30,7 @@ hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--dep
   refused with both named. A topic with no such stream needs `--type`; its definition is read from
   the message paths: those of `--msg-path` in order, then the SDK's `share/hypha/msg`
   (`<package>/<Name>.msg` or `<package>/msg/<Name>.msg`).
-- The message is TOML in the form of a `hypha service call` request (below). Several arguments are
+- The message is TOML (Messages as TOML, below). Several arguments are
   several lines. A field left out is zero, a header's `stamp` and `seq` included. Without a message
   it prints the type's template and sends nothing.
 - It waits up to `--wait` seconds (default 1) for a subscriber before it sends. With none, it sends
@@ -63,8 +63,7 @@ the `imageQos` of `sensor_msgs/Image`: 23 samples of 5039000 bytes, 115897000 by
 - `-v` adds the endpoints the listing counts for free: `/odom  [nav_msgs/Odometry]  1 publisher, 2
   subscribers`. A crashed publisher counts until its node is reclaimed.
 - An empty bus prints nothing on standard output and `no topics on the bus` on standard error.
-- The listing opens each stream for an instant, taking one node slot of it meanwhile
-  (interface-specification.md), and reads every service of the domain, so a bus of many streams
+- The listing reads the control segment of every stream of the domain, so a bus of many streams
   takes longer.
 
 `hz` and `bw` cannot measure a topic that is not publishing now.
@@ -124,8 +123,15 @@ Every tool that names a message type resolves the schema hash the same way
 bridge. There is no compiled-in fallback; a frame carries only the hash, so a tool that skips this step
 cannot report a type name, MD5 or definition.
 
-`hz` measures the cadence from the stamp each publisher wrote into the frame, not from when this
-process read it, so a slow reader does not distort the rate.
+`hz`, `bw` and `hypha top` measure from the stamp each publisher wrote into the frame, not from when
+this process read it, so a slow reader does not distort the rate. All three read one window of the
+newest messages of a stream (`hypha_tools::figures::StampWindow`), so they show one rate for a steady
+stream. The rate is the number of gaps over the time from the first stamp to the last.
+
+- `hz` keeps the last `--window` gaps, however far apart.
+- `bw` keeps the messages sent in the last 5 s.
+- `hypha top` keeps the messages of the last second, at most 10 000. A stream that sent nothing for
+  a second shows 0, and the bus rate and bandwidth are the sums over its streams.
 
 `delay`: how long a node takes from an input to its output. `hypha topic delay <input> <output>` is
 the `rostopic delay` of a node that has no header to compare. It follows both topics and, for each
@@ -149,7 +155,6 @@ delay: median 1.412 ms, p99 2.903 ms, max 3.104 ms (min 0.912 ms) over 100 outpu
 - Every stream of a topic name counts, and `<input>` and `<output>` must differ. Both topics must be
   sent on this host: two hosts' stamps are not one clock. A replay measures the real time the node
   takes, not the recorded one.
-- A node's step times alone, without a second topic, are in `~/state`; `hypha top` shows them.
 
 ### `hypha top` — live bus monitor
 
@@ -166,14 +171,15 @@ outside <dir>`.
 An interactive terminal view of topic rates and bandwidth, a node registry, and a message inspector.
 It resolves frame hashes against each publisher's schema record before showing type and fields.
 
-- Nodes: a `/<node>/state` or `/<node>/introspection` topic makes a node entry only if its frames
-  carry that `hypha_msgs` type's hash; a same-named topic of another type is ignored. A recording made
-  before `hypha_msgs/NodeState` gained its cycle and counter fields carries the old hash, so its replay
-  shows nodes without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
-- Node details: one line per cycle: steps, missed periods, step time in ms (median, 99th percentile
-  and maximum since start and over the last 10 to 20 s), the last step and overruns. Then the
-  log counters, and per input the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts.
-- Application checks (`hypha::DiagnosticUpdater`, `NodeState.checks`) show under the health line:
+- Nodes: the node registry lists them. A `/<node>/state` topic gives a node its state only if its
+  frames carry the `hypha_msgs/NodeState` hash; a same-named topic of another type is ignored. A
+  recording made before the state was slimmed (#553) carries the old hash, so its replay shows nodes
+  without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
+- Node list: `PUBS` and `SUBS` count the topics the node publishes and subscribes, by the transport's
+  listing of the ports. Node details: the health, the log counters, the required inputs (per input the
+  verdict, its age, the word `STAGNANT` and the `DROP/REJ/UNDEC` counts) and the
+  node's topics. Step times are not on the bus: `hypha topic delay` measures an input to an output.
+- Application checks (`hypha::reportChecks`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
   reports none shows no line. A node degraded by a check says so in its badge (`DEGRADED / FAILED
@@ -243,27 +249,22 @@ from traffic it already receives; it needs no type of the intercepted topic.
 In the Override pane every printable key is text, so `q` and the digits do not switch tabs; `Esc` leaves
 the pane.
 
-The Graph tab (`5`) draws who publishes to whom, left to right as `rqt_graph` does, from the latched
-`/<node>/introspection` manifests.
+The Graph tab (`5`) draws who publishes to whom, left to right as `rqt_graph` does, from the
+transport's listing of the ports and the node that holds each one.
 
 - Health: `●` ok, `▲` waiting for an input, `✖` degraded, `◌` silent (no `~/state` for 3 s), `○`
-  dead, `?` no state. `∅` marks a node without a manifest (Rust and Python nodes, tools such as `hypha
-  play`), drawn without edges. CLI tool nodes are not drawn.
+  dead, `?` no state (Rust nodes and tools such as `hypha play`). CLI tool nodes are not drawn.
 - Keys: `g` switches between nodes only (one edge per node pair) and nodes with topics (rounded
   boxes; a topic with no publisher or no subscriber is grey). `i` shows `/clock`, `/hypha/...` and the
-  `~/state` and `~/introspection` topics, hidden by default. `/` keeps the matching nodes and topics and
+  `~/state` topics, hidden by default. `/` keeps the matching nodes and topics and
   their direct neighbours. `↑↓` select, `←→` and `PgUp`/`PgDn` pan, `Enter` opens the selection in its
   tab, `e` writes `hypha_graph.dot` in the working directory for Graphviz.
-- A wildcard subscription is drawn to every bus topic it matches. The manifest is sent once, after
-  setup, so an endpoint created later is not drawn.
+- A wildcard subscription is drawn to every topic it has opened. The graph follows the listing, so an
+  endpoint created later is drawn once the graph event announces it.
 - Loops: nodes that reach each other through topics form a loop: two nodes that feed each other, a
   longer ring, or a node that reads its own output (`↻`). A loop is a warning, not an error: it may be
   intended, but it can surprise. Loops are listed under the graph in the warning colour, and the edge
-  that closes one points back (`◀`). A *feedback* loop passes through a rate cycle, so it runs at a
-  bounded rate, like a controller and its plant. A *triggered* loop is closed between triggered cycles
-  and callbacks only, so one message can circulate without bound. A publisher that no cycle output owns
-  counts as fed by every cycle and callback of its node, so a loop may be called triggered when a rate
-  cycle in fact bounds it.
+  that closes one points back (`◀`). The bus does not say whether a rate cycle bounds the loop.
 
 ### `hypha node` — what is running
 
@@ -273,38 +274,54 @@ hypha node info <name>    detail for each node of that name
 ```
 
 It reads the transport's node registry within `HYPHA_DOMAIN`. The processes of one CLI tool share its
-name, so `info _hyphacli_topic` can list several nodes. `info` shows the domain and the `/<node>/state`
-topic for C++ cycle input health (watch it with `hypha topic echo`); Rust app nodes do not publish that
-state. `info` lists no inputs, so it shows no stream or version: `hypha top` does. A detail the backend
+name, so `info _hyphacli_topic` can list several nodes. `info` shows the domain and the topics the node publishes and subscribes, as the transport lists
+their ports. A C++ node's input health is on `/<node>/state` (watch it with `hypha topic echo`); Rust
+app nodes do not publish that state. `info` shows no stream version: `hypha top` does. A detail the backend
 cannot supply is printed as unavailable, never invented.
 
-### `hypha service` — call a service
+### `hypha doctor` — is the domain healthy
 
 ```text
-hypha service list                               one line per service: name, type, MD5, server, clients
-hypha service info <service>                     its type, server, clients, policy and definitions
-hypha service call <service> '<toml>' ...        call it and print the response
-hypha service call <service>                     print the request's template
+hypha doctor [node ...] [--window <s>] [--wait <s>]    defaults: every node, 2 s, no wait
 ```
 
-`call` is `rosservice call` with the request in TOML, the format of every hypha file. The keys are the
-request's fields, and an omitted field takes its zero value. Several arguments are several lines of one
-document (`'a = 1' 'b = 2'`); one argument may also hold several lines.
+One check of the domain of `HYPHA_DOMAIN`, then an exit: 0 healthy, 2 unhealthy, 1 the check failed.
+It reads the node registry and the listing, and follows the `/<node>/state` of each live node for at
+most `--window` seconds; it ends as soon as each state arrived. Named nodes limit the check to them and
+their topics. `--wait` checks again, every 250 ms after a round, until the domain is healthy or the time
+is up; only the last round is printed. CLI tool nodes (`_hyphacli_*`) are not checked.
 
-```text
-$ hypha service call /camera/set_enabled 'data = true'
-success = true
-message = "streaming"
-$ hypha service call /camera/set_exposure 'target_exposure = 20000'
-reached_exposure = 10000.0
-success = false
-$ hypha service call /camera/set_enabled 'data = false'
-hypha service: refused: not armed                      (exit 2)
-$ hypha service call /camera/set_exposure
-target_exposure = 0.0
-$ hypha service call /move_to 'goal = { x = 1.0, y = 2.0 }' 'speed = 0.5'
-$ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
-```
+A node's verdict is its own `~/state`: a node that is `WAITING` or `DEGRADED` is an error. Each line is one
+finding, errors first: `ERROR` or `WARN`, a code, the node, topic or check it is about, and what was seen.
+An input or a check is an error while its node is not `INPUTS_USABLE`, a warning otherwise.
+
+| Code | Severity | Means |
+|---|---|---|
+| `NODE_DEAD` | error | the registry lists a node whose process is gone |
+| `NODE_MISSING` | error | a named node is not in the registry |
+| `STATE_SILENT` | error | the node publishes a `~/state` topic, and no state arrived within the window |
+| `STATE_UNDECODABLE` | error | a state arrived that does not decode |
+| `NODE_STATE_UNKNOWN`, `INPUT_VERDICT_UNKNOWN`, `CHECK_LEVEL_UNKNOWN` | error | a code this tool does not know |
+| `NODE_WAITING`, `NODE_DEGRADED` | error | the state holds the node back and names no input or check that explains it |
+| `INPUT_NEVER_ARRIVED`, `INPUT_STALE`, `INPUT_STAGNANT` | error or warning | a required input as the state judges it |
+| `CHECK_ERROR`, `CHECK_STALE` | error or warning | an application check (`hypha::reportChecks`) |
+| `CHECK_WARN` | warning | an application check at `WARN` |
+| `INPUT_LOSS` | warning | a required input dropped, rejected or could not decode samples since the start |
+| `LOG_LINES_DROPPED`, `LOG_WRITE_FAILED` | warning | the log engine lost lines |
+| `NO_STATE` | warning | a live node publishes no `~/state`: Rust nodes and the tools do not |
+| `SCHEMA_CONFLICT` | warning | one topic is published under several schemas |
+| `NO_PUBLISHER` | warning | a topic is subscribed and nothing publishes it |
+
+The last line names the domain, its shared memory, the nodes checked and the verdict. The rules that make
+a finding are the ones `hypha top` shows on a node card (`apps/hypha_tools/src/health.rs`).
+
+### Messages as TOML
+
+`hypha topic pub` takes a message in TOML, the format of every hypha file. The keys are the message's
+fields, and an omitted field takes its zero value. Several arguments are several lines of one document
+(`'a = 1' 'b = 2'`); one argument may also hold several lines. The template and a decoded message print
+in one form (nested messages as dotted keys, arrays inline), so either is a valid message of its type
+again.
 
 | Field | TOML | Example |
 |---|---|---|
@@ -319,39 +336,8 @@ $ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
 | `uint8[]`, `byte[]`, `char[]` | an array of integers, or a string of its bytes | `blob = [104, 105]`, `blob = "hi"` |
 
 - Types are strict: a TOML type other than the field's (`data = "true"`, `count = 1.5`) is refused,
-  naming the field: `data: expected true or false, found the string "true"`. `rosservice`'s YAML and
+  naming the field: `data: expected true or false, found the string "true"`. `rostopic`'s YAML and
   JSON are not read: `"data: true"` is refused with the TOML reason and its line.
-- Definitions: the tool encodes with the definition the server registered when it started (a C++
-  server registers both halves of its `.srv`), so it calls types it was never built with. A request of
-  no fields (`std_srvs/Trigger`, `std_srvs/Empty`) needs no body, and a response of no fields prints `#
-  answered: <type> has no fields`. A half of no fields is registered as an empty definition, so it is not
-  a server that registered none.
-- Output: the response and the template print as TOML in one form (nested messages as dotted keys,
-  arrays and arrays of messages inline, every element), so either is a valid request of its type again.
-  Anything else goes to standard error with its reason.
-- `--timeout <s>` sets the wait (default: the service policy's, 1 s under `defaultService`): that
-  long for a server to appear, then that long for the answer. The seconds are host time, also under
-  `HYPHA_USE_SIM_TIME=1`: a call ends even when no `/clock` comes.
-- Slots: the tool's client belongs to a CLI tool node, so it takes one of a service's three observer
-  slots, never a declared client's; the server logs the call at INFO with the tool's name.
-- `info` and `list` read the transport's listing of the domain. `list` names the server's node and
-  pid (`dead` for one that crashed and is not reclaimed yet) and counts the clients other than the tool.
-
-| Exit | Outcome |
-|---|---|
-| 0 | answered |
-| 1 | the tool failed: an argument, a request that does not fit the type (the message names the field), a server that registered no definitions |
-| 2 | refused, with the server's reason |
-| 3 | no server: none appeared within the timeout |
-| 4 | not sent |
-| 5 | server lost: it crashed, left, or failed while it handled the call |
-| 6 | timeout |
-
-Not yet: per-service counts of answered, refused and timed-out calls (they come with the `~/state` rows
-of stage 2), and a notice that a server on simulated time waits for a paused `/clock`.
-
-`hypha record` does not record service calls.
-
 ### Following streams
 
 `hypha topic echo`, `hz`, `bw`, `hypha record`, `hypha top`, `hypha foxglove` and the ROS 1 bridge's
@@ -363,9 +349,10 @@ that matches its patterns and the `--type`/`--md5` filters, and one for each str
 - Learning of streams: the follower hears the graph event a node's housekeeping hears: every
   publisher and subscriber that is created or dropped notifies it. The tool opens the event listener
   before its first listing, so no stream falls in between. A thread of the tool's own (the SDK creates
-  none) sleeps until the event and then lists the streams: at most once per 100 ms, at most one fifth of
-  its time (the next listing waits four times as long as the last took), and after 2 s with no event in
-  case a notification was lost (the sender logs a failed one).
+  none) runs the SDK's listing loop (`hypha_sdk::ListingFeed`). The loop sleeps until the event and
+  then lists the streams: at most once per 100 ms, at most one fifth of its time (the next listing
+  waits four times as long as the last took), and after 2 s with no event in case a notification was
+  lost (the sender logs a failed one).
 - Subscribing: the tool's loop takes what the thread found and subscribes to new streams by schema
   hash, with no listing of its own, so a stream without a definition is read too. Its type is looked up
   only for a `--type` or `--md5` filter and for a label. A `--sync` recorder lists on its own thread

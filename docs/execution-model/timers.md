@@ -9,10 +9,15 @@ Part of [Execution model](../execution-model.md).
 one periodic registration; there is no timer thread.
 
 - Clock: on host time a timer is due on the monotonic clock, so a system-clock step
-  neither delays nor advances it. On Linux a `timerfd` ends the wait at the deadline
-  (creating a `WaitSet` without `timerfd` fails with `Backend` code 42); on macOS the wait
-  is `select`, which the kernel may defer by up to half the wait, at most about 10 ms. On
+  neither delays nor advances it. The wait of the `WaitSet` ends at the earliest
+  deadline: a futex wait with a timeout on Linux, `os_sync_wait_on_address` with a timeout on macOS
+  ([architecture/shm-transport.md](../architecture/shm-transport.md) §7). On
   simulated time a timer follows `/clock`.
+- Pace: a node whose source supplies a host clock that does not sleep
+  (`HostClock::sleeps` returns false) runs its `WaitSet` at the manual pace. A turn then
+  never waits: it reads no host clock for the wait, and every periodic wake counts as ticked
+  once per turn. Whoever drives the turns also drives that clock. A run limit ends such a run
+  after its first turn.
 - Thread: it runs on the same thread as the subscription callbacks, never at the same
   time.
 - No burst. If several periods passed since the last sweep, the callback runs once and
@@ -21,11 +26,8 @@ one periodic registration; there is no timer thread.
 - No rewind. When `/clock` moves back, the timer fires nothing and its run ends with
   `ClockRewound`; `runNode` restarts the process (section 11.1). A host wall-clock step is
   not a rewind.
-- A second rate inside a step is a `CycleTimer`, not a timer ([cpp-api.md](../cpp-api.md)
-  §5.4). The step polls it with `CycleTime`; it ticks on a grid anchored at its first poll
-  (or `start(time)`) on the step's time, so a replay repeats its ticks. A poll gives the
-  grid instants passed since the last poll. It wakes nothing: a tick runs in the first step
-  at or after its instant.
+- A second rate inside a step is not a timer: the step polls its own grid on `CycleTime`
+  ([cpp-api.md](../cpp-api.md) §5.4), so a replay repeats its ticks. It wakes nothing.
 
 ### 11.1 Cycles on simulated time
 
@@ -64,8 +66,8 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   lockstep replay: it settles each `/clock` value in rounds before the next, and steps the clock
   event by event (replay-flow-control.md §4.3, §6.4). A drain takes only what was sent before the
   `/clock` sample of its round, so what a step reads depends neither on `--chunk` nor on which
-  node or cycle ran first. The rule is the same between nodes, between `WaitSet`s of one node and
-  between cycles of one `WaitSet`: a sample that a step sends is read from the next round on.
+  node or cycle ran first. The rule is the same between nodes and between cycles of a node's one
+  `WaitSet`: a sample that a step sends is read from the next round on.
 - A time-base mismatch is reported. A sample stamped more than 250 periods past a
   deadline can never be admitted, usually a wall-clock publisher feeding a replay. Logged as
   `replay time base mismatch`, at most once a second per topic.
@@ -141,16 +143,10 @@ A plain subscription or `Node::timer` takes no part (#153):
   plain timers too.
 - Rewind: a node on simulated time that reads a lower `/clock` ends its run with
   `ClockRewound`, whatever its `WaitSet` holds (#130).
-- Services: a plain node's server and client are plain callbacks: requests are served and
-  outcomes delivered as they arrive, with no cut and no hold. A client's timeout counts on
-  simulated time, so it does not expire while `/clock` is paused. A `Deferred` answered from a
-  worker thread is outside any replay. The cycle ports (`Requests`, `Calls`, cpp-api.md §8.5)
-  make calls part of the lockstep (section 6.6 item 5,
-  [design/native-services.md](../design/native-services.md) §4).
-- Two modes, one switch. The open loop is the default: every sim-time node follows `/clock`
-  as a ROS node follows a bag, reports no progress, holds no deadline, and warns of a lost
-  replay input instead of failing (replay-flow-control.md §4.6). `HYPHA_ENABLE_LOCKSTEP=1`,
-  set for the whole launch, is the lockstep. No single node enters or leaves the lockstep. A system that needs a deterministic replay is built from
+- Two modes, one switch. The lockstep is the default. `HYPHA_OPEN_LOOP=1`, set for the
+  whole launch, is the open loop: every sim-time node follows `/clock` as a ROS node follows a
+  bag, reports no progress, holds no deadline, and warns of a lost replay input instead of
+  failing (replay-flow-control.md §4.6). No single node enters or leaves the lockstep. A system that needs a deterministic replay is built from
   cycles; one that cannot be, such as a port of ROS nodes, plays in the open loop.
 
 ### 11.3 Design note: one execution model for cycles and plain callbacks (#136)
@@ -159,3 +155,36 @@ Closed by the owner's decision of 2026-11-24 (#153): the lockstep covers rate an
 cycles, and plain callbacks leave it. A plain subscription has no supervision; an
 event-driven node that needs verdicts or a deterministic replay becomes a triggered cycle
 (#138).
+
+### 11.4 The deterministic executor
+
+`hypha_replay::executor::Executor` runs nodes in one process on a virtual clock. It is a Rust
+API for tests, behind the `testing` feature of `hypha_replay`, which is off by default; it has
+no C ABI.
+
+- Time: the process's simulated clock is the one owner of time. The executor enables it, and
+  `advance_to` writes it. The host clocks of the nodes read it: steady time and simulated
+  time are the same value, and wall time is that value plus a fixed offset. The clock is
+  process-wide until #656, so one executor lives in a process. A node has no `/clock` input
+  and no replay progress, and a clock driver is refused with `NotAvailable`.
+- Lifetime: the executor and each node it made hold a share of one lease. Simulated time
+  ends, and a new executor may start, when the executor and every node it made are gone, in
+  any order. A node that outlives the executor keeps reading the time it had.
+- Turns: the nodes' `WaitSet`s run at the manual pace (section 11). `run_until_idle(sets,
+  serve)` makes passes over `sets` in their order. A pass pulls each set until its turn ends
+  and gives each item of work to `serve`. A pass is idle when no turn of it did anything, as
+  `waitset_run_acted` reports. A turn did something when it handed out an item of work, ran
+  a step that has no work for the caller, took a sample from a queue, or handled a graph
+  event (an endpoint came or went, which may replay a latched sample). The call returns at
+  the first idle pass, or fails with `ResourceLimit` after one million passes. A run that
+  ends before its deadline with no failure, such as a requested stop, fails with
+  `InvalidState`, and its reason is logged and in `last_error`.
+- Time moves only when the caller moves it: `advance_to(t)` sets the simulated time. It
+  refuses a time before now with `ClockRewound`, and a time that the clocks cannot read
+  (above `i64::MAX` minus the wall offset, or past what the base `Instant` holds) with
+  `InvalidArgument`. `advance_to_next(sets)` moves to the earliest next
+  deadline of any timer, rate cycle or fallback in `sets` (`waitset_next_wake`).
+- Determinism: one thread, a fixed order of sets, no native wait and no real clock read for
+  a stamp or a deadline. A callback that reads its own clock, or a thread of the caller,
+  is outside it.
+

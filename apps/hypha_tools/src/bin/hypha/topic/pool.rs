@@ -52,20 +52,10 @@ fn report(args: &PoolArgs, pool: &PoolSize) -> String {
 
 /// `bytes` in bytes and in the larger unit that reads best.
 fn size_text(bytes: u64) -> String {
-    const MIB: u64 = 1 << 20;
-    const GIB: u64 = 1 << 30;
-    if bytes >= GIB {
-        format!(
-            "{bytes} bytes ({:.2} GiB)",
-            hypha_tools::approx_f64(bytes) / hypha_tools::approx_f64(GIB)
-        )
-    } else if bytes >= MIB {
-        format!(
-            "{bytes} bytes ({:.1} MiB)",
-            hypha_tools::approx_f64(bytes) / hypha_tools::approx_f64(MIB)
-        )
-    } else {
+    if bytes < 1024 {
         format!("{bytes} bytes")
+    } else {
+        format!("{bytes} bytes ({})", hypha_tools::figures::format_bytes(bytes))
     }
 }
 
@@ -83,7 +73,6 @@ pub(crate) fn run(args: &PoolArgs) -> ExitCode {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use super::*;
 
@@ -96,8 +85,8 @@ mod tests {
         let camera = args(1, 2, 2, 5_000_048);
         let pool = pool_size(1, 2, 2, 2, 5_000_048).expect("a camera policy is valid");
         let text = report(&camera, &pool);
-        assert!(text.contains("23 samples of 5000152 bytes"), "{text}");
-        assert!(text.contains("115003496 bytes (109.7 MiB)"), "{text}");
+        assert!(text.contains("23 samples of 5000104 bytes"), "{text}");
+        assert!(text.contains("115002392 bytes (109.67 MB)"), "{text}");
     }
 
     #[test]

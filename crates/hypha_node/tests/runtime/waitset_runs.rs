@@ -1,6 +1,6 @@
 //! A `WaitSet` run with timers and subscriptions: how it ends and why, when a timer fires
-//! and what it missed, what wakes it, the age of a delivery, and the execution metrics of
-//! its node. The schedules are tested in `hypha_core` (`timer`) and `hypha_cycle`
+//! and what it missed, what wakes it, the age of a delivery, and a failure the run
+//! survives. The schedules are tested in `hypha_core` (`timer`) and `hypha_cycle`
 //! (`timer_schedule`), the answer rules in `hypha_node`'s `waitset/dispatch/answer_tests.rs`.
 //! The slow-callback counts need a callback that takes host time: they stay in
 //! `hypha_ffi/tests/slow_callback_budget.rs`.
@@ -9,15 +9,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use hypha_node::HyphaStatus;
-use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport};
+use hypha_node::safe::{
+    self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport, Next, WorkKind,
+};
 
 use crate::common::step::{Log, attach_subscription, attach_timer, push};
-use crate::common::{Bus, HANG_LIMIT, MS, log, run, send, set_clock};
+use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_pulled, send, set_clock};
 
 /// Run `set` until a callback stops it; only a hang reaches the limit.
 fn until_stopped(set: &HyphaWaitSet) -> HyphaWaitSetRunReport {
-    safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run")
+    run_pulled(set, Some(HANG_LIMIT))
 }
 
 /// A callback that counts its calls in `calls` and answers `answer`.
@@ -90,7 +91,7 @@ fn a_timer_follows_a_forward_jump_on_the_next_turn_and_a_rewind_ends_the_run() {
     assert_eq!(calls.swap(0, Ordering::SeqCst), 1, "the timer follows a forward jump");
     set_clock(5_000_000_000);
     let report = run(set, 150 * MS);
-    assert_eq!(report.status, HyphaStatus::ClockRewound as i32, "nothing rewinds in place");
+    assert_eq!(report.status, Error::ClockRewound as i32, "nothing rewinds in place");
     assert_eq!(report.attachment, timer, "the timer that saw it is named");
     assert_eq!(calls.load(Ordering::SeqCst), 0, "the rewind fires nothing");
 }
@@ -168,52 +169,199 @@ fn a_delivery_reports_the_age_of_its_frame() {
     assert!(sent_at + age <= now, "send time plus age is not later than the host clock");
 }
 
-/// Run a timer whose answers are `answers`, one a call, in `runs` runs of up to 500 ms;
-/// the node's callback metrics after them.
-fn health_after(answers: Vec<CallbackAction>, runs: usize) -> (Vec<u32>, [u64; 3]) {
+/// Run a timer whose answers are `answers`, one a call, in `runs` runs of up to 500 ms; why
+/// each run ended.
+fn reasons_after(answers: Vec<CallbackAction>, runs: usize) -> Vec<u32> {
     let bus = Bus::new("health");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let mut answers = answers.into_iter();
     attach_timer(set, 5 * MS, move |_| answers.next().unwrap_or(CallbackAction::Stop));
-    let reasons = (0..runs).map(|_| run(set, 500 * MS).reason).collect();
-    let metric = |name: &str| bus.metric(name);
-    let metrics = [
-        metric("node.callbacks_invoked"),
-        metric("node.callback_failures"),
-        metric("node.last_callback_status"),
-    ];
-    (reasons, metrics)
+    (0..runs).map(|_| run(set, 500 * MS).reason).collect()
 }
 
 #[test]
-fn the_node_counts_the_calls_and_failures_of_every_run_and_its_last_status() {
-    let bus = Bus::new("health_new");
-    let fresh = ["node.callbacks_invoked", "node.callback_failures", "node.slow_callbacks"]
-        .map(|name| bus.metric(name));
-    assert_eq!(fresh, [0; 3], "a new node reports nothing yet");
-    assert_eq!(bus.metric("node.last_sweep_end_nanos"), 0, "no sweep has ended yet");
-    assert_eq!(bus.metric("node.is_sim_time"), 0);
-    drop(bus);
-    let failed = CallbackAction::ContinueAfter(Error::Panic);
-    let (reasons, metrics) = health_after(vec![failed, CallbackAction::Continue], 1);
-    assert_eq!(reasons, [safe::HYPHA_RUN_REASON_STOPPED], "a failure the run survives");
-    assert_eq!(metrics, [3, 1, HyphaStatus::Panic as u64]);
+fn a_failure_ends_each_run() {
     let fail = CallbackAction::Fail(Error::Backend);
-    let (reasons, metrics) = health_after(vec![fail, fail], 2);
     let ended = safe::HYPHA_RUN_REASON_RUNTIME_FAILED;
-    assert_eq!(reasons, [ended, ended], "a failure ends each run");
-    assert_eq!(metrics, [2, 2, HyphaStatus::Backend as u64], "the counts add up over runs");
+    assert_eq!(reasons_after(vec![fail, fail], 2), [ended, ended], "a failure ends each run");
+}
+
+/// A run that waits with nothing due (one subscription, no timer, no deadline) has no limit
+/// on its wait: only a ring ends it. Another thread's `node_shutdown` rings it.
+#[test]
+fn another_thread_shuts_the_node_down_under_an_idle_run() {
+    let bus = Bus::new("idle_shutdown");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, _publisher, subscriber) = bus.topic(8);
+    attach_subscription(set, subscriber, |_| CallbackAction::Continue);
+    let waiting = bus.sweeps();
+    let report = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert!(hypha_testkit::wait_until(HANG_LIMIT, || bus.sweeps() > waiting));
+            safe::node_shutdown(&bus.node);
+        });
+        run_pulled(set, None)
+    });
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+/// The sample payload of the next item of the run of `set`, and its registration.
+fn next_sample(set: &HyphaWaitSet) -> (safe::Work, u8) {
+    let Next::Work(work) = safe::waitset_next(set, Some(HANG_LIMIT)).expect("an item") else {
+        panic!("a run that ends, where a sample is queued");
+    };
+    let WorkKind::Sample(delivery) = work.kind() else { panic!("an item that is no sample") };
+    let value = delivery.payload.first().copied().expect("a one-byte payload");
+    (work, value)
+}
+
+/// The report of the run of `set`, which a stop request ends.
+fn stopped(set: &HyphaWaitSet) -> HyphaWaitSetRunReport {
+    safe::waitset_request_stop(set).expect("a stop");
+    match safe::waitset_next(set, Some(HANG_LIMIT)).expect("the end") {
+        Next::End(report) => report,
+        Next::Work(_) => panic!("an item, where the run ends"),
+    }
 }
 
 #[test]
-fn the_sweep_end_is_framework_time_and_follows_simulated_time() {
-    let bus = Bus::simulated("health_sim", 5_000_000_000);
+fn a_subscription_attached_between_two_items_delivers_in_the_same_run() {
+    let bus = Bus::new("attach_between_items");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let ((_, first_out, first), (_, second_out, second)) = (bus.topic(4), bus.topic(4));
+    safe::waitset_attach_subscription(set, first).expect("a subscription");
+    send(&first_out, &[1]);
+    let (item, value) = next_sample(set);
+    assert_eq!(value, 1);
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    // Between the two items of one run: the next `next` takes the new registration in.
+    let attached = safe::waitset_attach_subscription(set, second).expect("a late subscription");
+    send(&second_out, &[2]);
+    let (item, value) = next_sample(set);
+    assert_eq!((item.attachment(), value), (attached, 2));
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+#[test]
+fn a_timer_attached_between_two_items_fires_in_the_same_run() {
+    let bus = Bus::new("attach_timer_between_items");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, out, subscriber) = bus.topic(4);
+    safe::waitset_attach_subscription(set, subscriber).expect("a subscription");
+    send(&out, &[1]);
+    let (item, _) = next_sample(set);
+    let timer = safe::waitset_attach_timer(set, Duration::from_millis(5)).expect("a timer");
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    let Next::Work(item) = safe::waitset_next(set, Some(HANG_LIMIT)).expect("an item") else {
+        panic!("a run that ends, where a timer is due");
+    };
+    assert_eq!(item.attachment(), timer);
+    assert!(matches!(item.kind(), WorkKind::Timer { .. }));
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+#[test]
+fn a_registration_detached_while_an_item_is_out_is_handed_out_no_more_and_the_item_stays_valid() {
+    let bus = Bus::new("detach_with_item");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let ((_, first_out, first), (_, second_out, second)) = (bus.topic(4), bus.topic(4));
+    let ids = [first, second].map(|subscriber| {
+        safe::waitset_attach_subscription(set, subscriber).expect("a subscription")
+    });
+    send(&first_out, &[1]);
+    send(&second_out, &[2]);
+    let (item, _) = next_sample(set);
+    // Both registrations are detached while the item is out, its own one too.
+    for id in ids {
+        safe::waitset_detach(set, id).expect("detached");
+    }
+    assert!(matches!(item.kind(), WorkKind::Sample(_)), "the item is still a sample");
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    // Nothing is attached, so nothing is handed out: the run waits for the stop.
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+/// The host clocks of the system, which do not sleep: a source that supplies them runs its
+/// nodes at the manual pace.
+struct NoSleep;
+
+impl hypha_node::timeline::HostClock for NoSleep {
+    fn steady(&self) -> hypha_time::Time {
+        hypha_time::steady_now()
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        hypha_time::try_wall_now()
+    }
+
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+
+    fn sleeps(&self) -> bool {
+        false
+    }
+}
+
+/// The replay source with a host clock that does not sleep.
+struct Manual;
+
+impl hypha_node::timeline::TimelineSource for Manual {
+    fn mode(&self) -> Result<hypha_node::timeline::TimeMode, Error> {
+        hypha_replay::source().mode()
+    }
+
+    fn open(
+        &self,
+        mode: hypha_node::timeline::TimeMode,
+        setup: &hypha_node::timeline::NodeSetup<'_>,
+    ) -> Result<Box<dyn hypha_node::timeline::Timeline>, Error> {
+        hypha_replay::source().open(mode, setup)
+    }
+
+    fn host_clock(&self) -> &dyn hypha_node::timeline::HostClock {
+        &NoSleep
+    }
+
+    fn grid_clock(
+        &self,
+        cadence: hypha_time::Cadence,
+    ) -> Result<Box<dyn hypha_node::timeline::CycleClock>, Error> {
+        hypha_replay::source().grid_clock(cadence)
+    }
+
+    fn driver_clock(
+        &self,
+        set: &HyphaWaitSet,
+        cycle: &hypha_node::cycle::Cycle,
+        setup: &hypha_node::cycle::DriverSetup,
+    ) -> Result<(Box<dyn hypha_node::timeline::CycleClock>, Duration), Error> {
+        hypha_replay::source().driver_clock(set, cycle, setup)
+    }
+}
+
+/// A node whose host clock does not sleep runs its `WaitSet` at the manual pace: its turns
+/// spin on the host clock, and no native wait is ever entered.
+#[test]
+fn a_node_whose_clock_does_not_sleep_never_enters_the_native_wait() {
+    let bus = Bus::on_source("manual_pace", &Manual);
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let calls = Arc::new(AtomicU64::new(0));
-    attach_timer(set, 5 * MS, counting(&calls, CallbackAction::Continue));
-    assert_eq!(run(set, 20 * MS).reason, safe::HYPHA_RUN_REASON_DEADLINE);
-    assert_eq!(bus.metric("node.is_sim_time"), 1);
-    assert_eq!(bus.metric("node.last_sweep_end_nanos"), 5_000_000_000);
+    let seen = Arc::clone(&calls);
+    attach_timer(set, MS, move |_| {
+        let count = seen.fetch_add(1, Ordering::SeqCst) + 1;
+        if count == 3 { CallbackAction::Stop } else { CallbackAction::Continue }
+    });
+    let report = run_pulled(set, None);
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(safe::waitset_native_waits(&bus.node), 0);
 }

@@ -8,15 +8,19 @@
 //!
 //! Two parts, neither of which creates a thread. [`StreamListings`] waits for the event and
 //! lists the streams, which takes tens of milliseconds, so a reader that must not stop reading
-//! runs it on a thread of its own; [`StreamFollower`] takes a listing and subscribes to the new
-//! streams, which is cheap, on the reader's thread.
+//! runs it on a thread of its own, through [`ListingFeed`]; [`StreamFollower`] takes a listing
+//! and subscribes to the new streams, which is cheap, on the reader's thread.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::{
-    BusNode, GraphWatch, QosPolicy, RawSubscriber, ReceivedSample, ResolvedSchema, SampleIdentity,
-    StreamSubscribeError, SubscriberOptions, TopicInfo, topic_matches_pattern,
+    AttachmentId, BusNode, GraphWatch, QosPolicy, RawSubscriber, ReceivedSample, ResolvedSchema,
+    SampleIdentity, StreamSubscribeError, SubscriberOptions, TopicInfo, WaitSet,
+    topic_matches_pattern,
 };
 
 /// One stream of the bus: the frames of one schema on one topic name.
@@ -204,6 +208,79 @@ impl StreamListings {
     }
 }
 
+/// What one listing gave: every stream of the domain, or why they could not be listed.
+pub type Listing = Result<Vec<TopicInfo>, String>;
+
+/// How long [`ListingWork::run`] waits for the graph before it looks whether its feed stopped.
+const STOP_CHECK: Duration = Duration::from_millis(200);
+
+/// How long [`ListingWork::run`] waits after a failed listing, so a broken event is reported at
+/// a pace and not spun on.
+const AFTER_FAILURE: Duration = Duration::from_secs(1);
+
+/// The listings that a [`ListingWork`] makes on a thread of the reader's, for the reader's own
+/// loop to take without waiting.
+pub struct ListingFeed {
+    listings: Receiver<Listing>,
+    stop: Arc<AtomicBool>,
+}
+
+/// The work that fills a [`ListingFeed`]. The SDK creates no thread: the reader runs
+/// [`ListingWork::run`] on a thread of its own, and joins it after [`ListingFeed::stop`].
+pub struct ListingWork {
+    bus: Arc<BusNode>,
+    listings: StreamListings,
+    sender: Sender<Listing>,
+    stop: Arc<AtomicBool>,
+}
+
+impl ListingFeed {
+    /// The feed, and the work that lists the streams of `bus` into it by `listings`.
+    #[must_use]
+    pub fn new(bus: &Arc<BusNode>, listings: StreamListings) -> (Self, ListingWork) {
+        let (sender, receiver) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let work = ListingWork { bus: Arc::clone(bus), listings, sender, stop: Arc::clone(&stop) };
+        (Self { listings: receiver, stop }, work)
+    }
+
+    /// The listings made since the last call, oldest first.
+    pub fn take(&self) -> impl Iterator<Item = Listing> + '_ {
+        self.listings.try_iter()
+    }
+
+    /// Tells the work to end. It returns within [`STOP_CHECK`], or after the listing it is
+    /// making.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for ListingFeed {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl ListingWork {
+    /// Lists the streams each time the graph changes and sends each listing to the feed, on
+    /// the caller's thread, until the feed is stopped or dropped. A failed listing is sent too,
+    /// and the next one waits [`AFTER_FAILURE`].
+    pub fn run(mut self) {
+        while !self.stop.load(Ordering::Acquire) {
+            let outcome = self.listings.wait_for_listing(&self.bus, STOP_CHECK);
+            let failed = outcome.is_err();
+            let Some(outcome) = outcome.transpose() else { continue };
+            if self.sender.send(outcome).is_err() {
+                return;
+            }
+            if failed {
+                std::thread::sleep(AFTER_FAILURE);
+            }
+        }
+    }
+}
+
 /// A stream that refused its subscription.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -252,6 +329,8 @@ struct Followed {
     counted_from: Option<u64>,
     /// The service policy of the stream, as the listing that first showed it carried it.
     policy: Option<QosPolicy>,
+    /// Whether a sample of the stream ends [`StreamFollower::wait`].
+    woken: bool,
 }
 
 /// One subscription for each followed stream, fed with listings.
@@ -266,6 +345,8 @@ pub struct StreamFollower {
     /// The streams of followed names that the selector let go, with their schema when known.
     skipped: BTreeMap<StreamKey, Option<ResolvedSchema>>,
     next_index: usize,
+    /// The wake attachments [`StreamFollower::wait`] made on the node's `WaitSet`.
+    wakes: Vec<AttachmentId>,
 }
 
 impl StreamFollower {
@@ -282,6 +363,7 @@ impl StreamFollower {
             order: Vec::new(),
             skipped: BTreeMap::new(),
             next_index: 0,
+            wakes: Vec::new(),
         }
     }
 
@@ -388,6 +470,7 @@ impl StreamFollower {
                             counted_at_listing: 0,
                             counted_from: came_after.then_some(0),
                             policy: info.policy.clone(),
+                            woken: false,
                         },
                     );
                     added = added.saturating_add(1);
@@ -430,6 +513,80 @@ impl StreamFollower {
             }
         }
         Ok(None)
+    }
+
+    /// Blocks up to `timeout` for a sample to reach a followed stream, on the node's `WaitSet`:
+    /// the caller's thread sleeps in the kernel, where a sleep and a poll would wake it for
+    /// nothing. The sample stays queued for [`StreamFollower::next_sample`]. It returns at the
+    /// limit when nothing came, and at once for a sample that came since the last call, also
+    /// one that landed after the caller's last read: read until [`StreamFollower::next_sample`]
+    /// gives `None`, then wait. A wake can be spurious. A stream followed since the last call is
+    /// covered by this one. Each call builds the wait again, at a cost per attachment
+    /// (`WaitSet::run_for`).
+    ///
+    /// # Errors
+    /// Returns a message when the `WaitSet` of the node cannot be taken (another handle
+    /// lives), refuses the attachment, or fails the run.
+    pub fn wait(&mut self, bus: &BusNode, timeout: Duration) -> Result<(), String> {
+        let mut waitset = WaitSet::new(bus)?;
+        self.attach_wakes(&mut waitset)?;
+        waitset.run_for(timeout).err().map_or(Ok(()), Err)
+    }
+
+    /// Makes the streams followed since the last call end a [`StreamFollower::wait`], of this
+    /// follower or of another on the same node, which share the node's `WaitSet`: a tool that
+    /// blocks on one follower while it reads two arms the other with this.
+    ///
+    /// # Errors
+    /// Returns a message when the `WaitSet` of the node cannot be taken (another handle
+    /// lives) or refuses the attachment.
+    pub fn arm(&mut self, bus: &BusNode) -> Result<(), String> {
+        let mut waitset = WaitSet::new(bus)?;
+        self.attach_wakes(&mut waitset)
+    }
+
+    fn attach_wakes(&mut self, waitset: &mut WaitSet<'_>) -> Result<(), String> {
+        let fresh: Vec<StreamKey> = self
+            .order
+            .iter()
+            .filter(|key| self.followed.get(*key).is_some_and(|followed| !followed.woken))
+            .cloned()
+            .collect();
+        if fresh.is_empty() {
+            return Ok(());
+        }
+        let subscribers: Vec<&RawSubscriber> = fresh
+            .iter()
+            .filter_map(|key| self.followed.get(key))
+            .map(|followed| &followed.subscriber)
+            .collect();
+        let wake = waitset.attach_wake(&subscribers)?;
+        self.wakes.push(wake);
+        for key in &fresh {
+            if let Some(followed) = self.followed.get_mut(key) {
+                followed.woken = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the attachments [`StreamFollower::wait`] made, which otherwise stay on the
+    /// node's `WaitSet` until the node ends. The streams are not woken afterwards.
+    ///
+    /// # Errors
+    /// Returns a message when the `WaitSet` of the node cannot be taken or refuses a detach.
+    pub fn release_wakes(&mut self, bus: &BusNode) -> Result<(), String> {
+        if self.wakes.is_empty() {
+            return Ok(());
+        }
+        let mut waitset = WaitSet::new(bus)?;
+        for wake in self.wakes.drain(..) {
+            waitset.detach(wake)?;
+        }
+        for followed in self.followed.values_mut() {
+            followed.woken = false;
+        }
+        Ok(())
     }
 
     /// Followed streams that lost frames before this follower read them, in follow order,
@@ -501,7 +658,6 @@ impl StreamFollower {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::StreamSelector;
     use crate::ResolvedSchema;
@@ -551,6 +707,7 @@ mod tests {
     /// A listing that fails is not retried on every pass, nor reported on each (M3 of the fourth
     /// review of #268): its next time and the backstop are set before its result is read.
     #[test]
+    #[cfg_attr(miri, ignore = "a bus node needs the transport, which Miri cannot run")]
     fn a_failed_listing_is_not_due_again_at_once() {
         let bus = crate::BusNode::new(&format!("follow_failed_{}", std::process::id()))
             .expect("a bus node");

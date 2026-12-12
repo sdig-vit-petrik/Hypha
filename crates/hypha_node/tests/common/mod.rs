@@ -10,17 +10,17 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleInputMode,
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
+    CycleHealth, HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaInputSupervisionRequest,
+    HyphaSupervisionLimits, InputState,
 };
 use hypha_node::safe::{
-    self, CallbackAction, CycleId, CycleSnapshots, CycleStepHandler, Declaration, Error,
-    HyphaInputSource, HyphaNode, HyphaPublisher, HyphaSubscriber, HyphaWaitSet,
-    HyphaWaitSetRunReport, PayloadCapacity, PublisherSettings, QosPolicy, QosRequest,
-    SubscriberIdentity, SubscriberSettings, WaitSetLease,
+    self, CallbackAction, CycleId, CycleSnapshots, Declaration, Error, HyphaInputSource, HyphaNode,
+    HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
+    PublisherSettings, QosPolicy, QosRequest, SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
+use hypha_node::timeline::TimelineSource;
 
-pub(crate) use step::{Log, Seen, Step, log, recording};
+pub(crate) use step::{Log, Seen, Step, log, recording, run_pulled, tick};
 
 pub(crate) const MS: u64 = 1_000_000;
 pub(crate) const TYPE: &str = "std_msgs/Counter";
@@ -34,6 +34,11 @@ pub(crate) const HANG_LIMIT: Duration = Duration::from_secs(60);
 /// Simulated time is process-wide: under `cargo test` the cases of this binary take turns.
 static SERIAL: Mutex<()> = Mutex::new(());
 
+/// The binary's turn: simulated time and the executor are process-wide.
+pub(crate) fn turn() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// One node of a test, destroyed with the fixture. It holds the binary's turn.
 pub(crate) struct Bus {
     pub(crate) node: Arc<HyphaNode>,
@@ -46,19 +51,31 @@ pub(crate) struct Bus {
 }
 
 impl Bus {
+    /// A node that the test made itself, such as one of an executor. The test holds the
+    /// binary's turn.
+    pub(crate) fn of(node: Arc<HyphaNode>) -> Self {
+        let name = safe::node_name(&node).to_owned();
+        Self { node, name, simulated: false, _serial: None }
+    }
+
     /// A node on host time without a parameter file.
     pub(crate) fn new(label: &str) -> Self {
-        Self::create(label, None, true, None)
+        Self::create(hypha_replay::source(), label, None, true, None)
+    }
+
+    /// A node on host time, created from `source`.
+    pub(crate) fn on_source(label: &str, source: &'static dyn TimelineSource) -> Self {
+        Self::create(source, label, None, true, None)
     }
 
     /// A second node of the same test, on host time.
     pub(crate) fn peer(label: &str) -> Self {
-        Self::create(label, None, false, None)
+        Self::create(hypha_replay::source(), label, None, false, None)
     }
 
     /// A node on host time whose parameter file is `table`.
     pub(crate) fn with_parameters(label: &str, table: &str) -> Self {
-        Self::create(label, Some(table), true, None)
+        Self::create(hypha_replay::source(), label, Some(table), true, None)
     }
 
     /// A node created on simulated time, in the replay lockstep when `lockstep`: it reads
@@ -69,14 +86,15 @@ impl Bus {
 
     /// [`Bus::on_clock_topic`] whose parameter file is `table`.
     pub(crate) fn on_clock(label: &str, lockstep: bool, table: &str) -> Self {
-        let mut bus = Self::create(label, Some(table), true, Some(lockstep));
+        let mut bus =
+            Self::create(hypha_replay::source(), label, Some(table), true, Some(lockstep));
         bus.simulated = true;
         bus
     }
 
     /// A further node of the test in the replay lockstep, whose parameter file is `table`.
     pub(crate) fn lockstep_peer(label: &str, table: &str) -> Self {
-        Self::create(label, Some(table), false, Some(true))
+        Self::create(hypha_replay::source(), label, Some(table), false, Some(true))
     }
 
     /// A node on host time whose clock the test then sets to `start_nanos` of simulated
@@ -103,8 +121,14 @@ impl Bus {
 
     /// A node; `first` takes the binary's turn, and `clock_topic` puts it on `/clock`, in
     /// the lockstep when true. The variables are set for the creation only.
-    fn create(label: &str, table: Option<&str>, first: bool, clock_topic: Option<bool>) -> Self {
-        let serial = first.then(|| SERIAL.lock().unwrap_or_else(PoisonError::into_inner));
+    fn create(
+        source: &'static dyn TimelineSource,
+        label: &str,
+        table: Option<&str>,
+        first: bool,
+        clock_topic: Option<bool>,
+    ) -> Self {
+        let serial = first.then(turn);
         let name = hypha_testkit::unique_name(label);
         let file = table.map(|text| {
             let path = std::env::temp_dir().join(format!("{name}.toml"));
@@ -114,11 +138,11 @@ impl Bus {
         let path = file.as_ref().map(|path| path.to_string_lossy().into_owned());
         if let Some(lockstep) = clock_topic {
             hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-            hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", if lockstep { "1" } else { "0" });
+            hypha_testkit::set_env("HYPHA_OPEN_LOOP", if lockstep { "0" } else { "1" });
         }
-        let node = safe::node_create(&name, path.as_deref(), None);
+        let node = safe::node_create(source, &name, path.as_deref(), None);
         hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
-        hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP");
+        hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
         if let Some(file) = file {
             std::fs::remove_file(file).unwrap_or_default();
         }
@@ -131,20 +155,9 @@ impl Bus {
         safe::node_default_waitset(&self.node).expect("the default WaitSet")
     }
 
-    /// The turns the node's `WaitSet` has run (`node.sweeps`).
+    /// The turns the node's `WaitSet` has run.
     pub(crate) fn sweeps(&self) -> u64 {
-        self.metric("node.sweeps")
-    }
-
-    /// The node's metric `name`.
-    pub(crate) fn metric(&self, name: &str) -> u64 {
-        let mut found = None;
-        safe::node_metrics(Some(&self.node), &mut |metric, value| {
-            if metric == name {
-                found = Some(value);
-            }
-        });
-        found.expect("the node emits the metric")
+        safe::waitset_turns(&self.node)
     }
 
     /// A publisher of `topic` under the test policy, with a payload bound of `bound`
@@ -205,16 +218,8 @@ impl Bus {
         index: u32,
         port: &str,
         checks: (bool, bool),
-    ) -> Result<Option<HyphaInputSupervisionResult>, (Error, String)> {
-        let request = HyphaInputSupervisionRequest {
-            node: std::ptr::null(),
-            name: std::ptr::null(),
-            name_len: 0,
-            unsupervised: u8::from(!checks.0),
-            check_stagnation: u8::from(checks.1),
-            takes_topic: 1,
-        };
-        safe::cycle_bind_input_supervision(set, cycle.id, &self.node, &request, port, index)
+    ) -> Result<Option<HyphaSupervisionLimits>, (Error, String)> {
+        supervise_port(&self.node, set, cycle.id, index, port, checks)
     }
 
     /// Make binding `index` of `cycle` a trigger read as the port `port`, whose table gives
@@ -232,6 +237,23 @@ impl Drop for Bus {
             safe::clock_disable_sim_time();
         }
     }
+}
+
+/// [`Bus::supervise`] for the node `node` and the cycle `cycle`.
+pub(crate) fn supervise_port(
+    node: &HyphaNode,
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    index: u32,
+    port: &str,
+    checks: (bool, bool),
+) -> Result<Option<HyphaSupervisionLimits>, (Error, String)> {
+    let request = HyphaInputSupervisionRequest {
+        unsupervised: !checks.0,
+        check_stagnation: checks.1,
+        takes_topic: true,
+    };
+    safe::cycle_bind_input_supervision(set, cycle, node, &request, port, index)
 }
 
 /// A parameter table with one input port `trigger_<ms>` per silence limit in `limits_ms`.
@@ -292,7 +314,7 @@ pub(crate) fn source(
 
 /// The binding options of a required input in `mode` that takes `per_step` samples a step.
 pub(crate) fn options(mode: HyphaCycleInputMode, per_step: usize) -> HyphaCycleBindingOptions {
-    HyphaCycleBindingOptions { mode: mode as u32, max_samples_per_iteration: per_step, optional: 0 }
+    HyphaCycleBindingOptions { mode, max_samples_per_iteration: per_step, optional: false }
 }
 
 /// A cycle of a test: its id, the snapshots its binding views come from, and its steps.
@@ -313,17 +335,21 @@ impl Cycle {
     }
 
     /// The cycle's health after its last step.
-    pub(crate) fn health(&self) -> HyphaCycleHealth {
-        safe::cycle_health(self.snapshots())
+    pub(crate) fn health(&self) -> CycleHealth {
+        safe::cycle_state(self.snapshots()).health
     }
 
     /// Binding `index` as the last finished step saw it.
-    pub(crate) fn binding(&self, index: u32) -> HyphaCycleBindingView {
+    pub(crate) fn binding(&self, index: u32) -> InputState {
         self.try_binding(index).expect("a binding view")
     }
 
-    pub(crate) fn try_binding(&self, index: u32) -> Result<HyphaCycleBindingView, Error> {
-        safe::cycle_binding(self.snapshots(), index)
+    pub(crate) fn try_binding(&self, index: u32) -> Result<InputState, Error> {
+        safe::cycle_state(self.snapshots())
+            .inputs
+            .get(index as usize)
+            .cloned()
+            .ok_or(Error::InvalidArgument)
     }
 
     /// Bind `input` in `mode`, taking `per_step` samples a step.
@@ -357,25 +383,6 @@ impl Cycle {
     /// Commit the cycle.
     pub(crate) fn commit(&self, set: &HyphaWaitSet) {
         safe::cycle_commit(set, self.id).expect("a commit");
-    }
-}
-
-/// The step of a test cycle: it counts itself and runs `step` on its image, time and
-/// emission.
-struct Stepped<F> {
-    steps: Arc<AtomicU64>,
-    step: F,
-}
-
-impl<F: FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send> CycleStepHandler for Stepped<F> {
-    fn step(
-        &mut self,
-        image: &hypha_node::safe::ImageView<'_>,
-        time: &hypha_node::cycle::HyphaCycleTime,
-        emission: &mut hypha_node::safe::EmissionView<'_, '_>,
-    ) -> CallbackAction {
-        let number = self.steps.fetch_add(1, Ordering::SeqCst).saturating_add(1);
-        (self.step)(&mut Step { number, image, time, emission })
     }
 }
 
@@ -421,19 +428,16 @@ pub(crate) fn try_stepping(
     step: impl FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send + 'static,
 ) -> Result<Cycle, Error> {
     let steps = Arc::new(AtomicU64::new(0));
+    let id = safe::cycle_create(set, name, period_nanos)?;
     let snapshots = Arc::new(OnceLock::new());
-    let (counter, kept) = (Arc::clone(&steps), Arc::clone(&snapshots));
-    let adopt = move |_, held: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> {
-        kept.get_or_init(|| Arc::clone(held));
-        Box::new(Stepped { steps: counter, step })
-    };
-    let id = safe::cycle_create(set, name, period_nanos, Some(adopt))?;
+    snapshots.get_or_init(|| safe::cycle_snapshots(set, id).expect("the snapshots of a cycle"));
+    step::register_step(set, id, Arc::clone(&steps), step);
     Ok(Cycle { id, snapshots, steps })
 }
 
 /// Run `set` for `nanos` of host time.
 pub(crate) fn run(set: &HyphaWaitSet, nanos: u64) -> HyphaWaitSetRunReport {
-    safe::waitset_run(set, Some(Duration::from_nanos(nanos))).expect("a run")
+    step::run_pulled(set, Some(Duration::from_nanos(nanos)))
 }
 
 /// Run `set` for `nanos` and return the status of the run, zero when it went well.

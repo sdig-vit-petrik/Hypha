@@ -3,11 +3,10 @@
 use crate::cli::{connect, parse_cli};
 use clap::Parser;
 use hypha_sdk::{StreamFollower, StreamSelector};
-use hypha_tools::following::Following;
+use hypha_tools::following::{Following, IDLE_WAIT};
 use hypha_tools::foxglove::{BridgeConfig, FOXGLOVE_SUBPROTOCOL, FoxgloveBridge, ServerOptions};
 use hypha_tools::stream::follow_error_text;
 use std::process::ExitCode;
-use std::thread;
 use std::time::{Duration, Instant};
 
 /// Command line of `hypha foxglove`.
@@ -96,8 +95,8 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     println!(" URL: ws://localhost:{}", bridge.local_port());
     println!("===============================================================\n");
 
-    // A pattern subscription resolves its streams once, so the follower subscribes to each
-    // stream as the graph shows it, from listings made on a thread of its own.
+    // The follower subscribes to each stream of a pattern as the graph shows it, from
+    // listings made on a thread of its own.
     let follower = StreamFollower::new(
         bridge.subscription_patterns(),
         StreamSelector::default(),
@@ -142,8 +141,13 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
             );
         }
 
-        let idle = if drained == 0 { 2 } else { 1 };
-        thread::sleep(Duration::from_millis(idle));
+        // A full pass left samples queued: read on. Otherwise block until a stream sends.
+        if drained < DRAIN_BUDGET_PER_PASS
+            && let Err(error) = follower.wait(&bus, IDLE_WAIT)
+        {
+            eprintln!("hypha foxglove: {error}");
+            return ExitCode::FAILURE;
+        }
     }
 
     println!("\nhypha_foxglove_bridge: shutting down...");

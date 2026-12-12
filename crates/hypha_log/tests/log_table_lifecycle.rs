@@ -1,5 +1,5 @@
 //! The process holds one logging configuration; each test starts from the default.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 
@@ -125,5 +125,52 @@ fn a_dropped_prepared_config_changes_nothing_and_unlocks_its_files_body() -> Tes
     assert!(!enabled(module, Level::Trace));
     let other = prepare(&log_table("[log.sink.a]\npath = \"a.log\"\nlevel = \"warn\"\n")?, &file);
     assert!(other.is_ok(), "the file must be unlocked after the drop");
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
+fn of_two_tables_prepared_before_a_commit_the_first_commit_wins() -> TestResult {
+    in_own_process(
+        "of_two_tables_prepared_before_a_commit_the_first_commit_wins",
+        of_two_tables_prepared_before_a_commit_the_first_commit_wins_body,
+    )
+}
+
+/// The gate lets one thread prepare twice, so a second table is accepted before the first
+/// is committed; the commit of the one that lost is refused.
+fn of_two_tables_prepared_before_a_commit_the_first_commit_wins_body() -> TestResult {
+    let file = parameter_file(&temp_dir("lifecycle_two_prepared")?);
+    let first = prepare(&log_table("[log]\nlevel = \"trace\"\n")?, &file)
+        .map_err(|error| format!("{error:?}"))?;
+    let second = prepare(&log_table("[log]\nlevel = \"warn\"\n")?, &file)
+        .map_err(|error| format!("{error:?}"))?;
+    commit(first).expect("the first commit wins");
+    let Err(LogError::InvalidState(message)) = commit(second) else {
+        return Err("the commit of the table that lost must be refused".into());
+    };
+    assert!(message.contains("different logging configuration"), "{message}");
+    let module = register_module("lifecycle_two_prepared")?;
+    assert!(enabled(module, Level::Trace), "the first configuration stays");
+    Ok(())
+}
+
+#[test]
+fn of_two_equal_tables_prepared_before_a_commit_both_commits_are_accepted() -> TestResult {
+    in_own_process(
+        "of_two_equal_tables_prepared_before_a_commit_both_commits_are_accepted",
+        of_two_equal_tables_prepared_before_a_commit_both_commits_are_accepted_body,
+    )
+}
+
+fn of_two_equal_tables_prepared_before_a_commit_both_commits_are_accepted_body() -> TestResult {
+    let file = parameter_file(&temp_dir("lifecycle_two_equal")?);
+    let table = log_table("[log]\nlevel = \"trace\"\n")?;
+    let first = prepare(&table, &file).map_err(|error| format!("{error:?}"))?;
+    let second = prepare(&table, &file).map_err(|error| format!("{error:?}"))?;
+    commit(first).expect("the first commit");
+    commit(second).expect("an equal table is accepted after the winner");
+    let module = register_module("lifecycle_two_equal")?;
+    assert!(enabled(module, Level::Trace));
     Ok(())
 }

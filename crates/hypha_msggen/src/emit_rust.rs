@@ -7,7 +7,9 @@ use crate::naming::camel_to_snake;
 use crate::put;
 use hypha_msgdef::constant::{ConstantValue, constant_value};
 use hypha_msgdef::resolve::ServiceIdentity;
-use hypha_msgdef::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, ServiceSpec};
+use hypha_msgdef::spec::{
+    Constant, Field, FieldType, Kind, MessageSpec, Multiplicity, ServiceSpec,
+};
 
 /// The Rust sources generated for one service.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,12 +78,12 @@ fn emit_imports(out: &mut String, spec: &MessageSpec) {
     out.push('\n');
 }
 
-/// The `allow` line a struct or impl needs when a ROS field name is not snake case.
+/// The `expect` line a struct needs when a ROS field name is not snake case.
 fn non_snake_allowance(spec: &MessageSpec) -> &'static str {
     let has_non_snake_field =
         spec.fields.iter().any(|field| field.name.chars().any(char::is_uppercase));
     if has_non_snake_field {
-        "// ROS field names are part of the wire-facing public API.\n#[allow(non_snake_case)]\n"
+        "#[expect(non_snake_case, reason = \"ROS field names are part of the wire-facing public API\")]\n"
     } else {
         ""
     }
@@ -163,49 +165,82 @@ fn field_default(field: &Field) -> String {
         Multiplicity::Variable => "::alloc::vec::Vec::new()".to_string(),
         Multiplicity::Fixed(count) => match field_type {
             FieldType::Bool => format!("[{unit}; {count}]"),
+            // `Time`, `Duration` and a message have a `Default` that is not `const`.
             FieldType::Text | FieldType::Time | FieldType::Duration | FieldType::Message(_) => {
-                format!("[const {{ {unit} }}; {count}]")
+                format!("::core::array::from_fn(|_| {unit})")
             }
             scalar => format!("[{unit}{}; {count}]", base_type(scalar)),
         },
     }
 }
 
-/// A field name as a Rust identifier: a keyword becomes a raw identifier.
+/// A field name as a Rust identifier: a keyword becomes a raw identifier, and the four
+/// keywords that cannot be raw identifiers (`self`, `Self`, `super`, `crate`) get a trailing
+/// underscore. Only the Rust name changes: the wire carries no field names, and the doc
+/// comment and the definition text keep the ROS name.
 fn field_ident(name: &str) -> String {
-    if is_rust_keyword(name) { format!("r#{name}") } else { name.to_string() }
+    match name {
+        "self" | "Self" | "super" | "crate" => format!("{name}_"),
+        _ if is_rust_keyword(name) => format!("r#{name}"),
+        _ => name.to_string(),
+    }
 }
 
+/// The strict and reserved keywords of Rust 2024.
 fn is_rust_keyword(name: &str) -> bool {
     matches!(
         name,
-        "type"
-            | "match"
-            | "move"
-            | "ref"
-            | "fn"
-            | "impl"
-            | "let"
-            | "mut"
-            | "self"
-            | "struct"
-            | "enum"
+        "as" | "async"
+            | "await"
+            | "break"
             | "const"
-            | "static"
-            | "use"
-            | "mod"
-            | "pub"
+            | "continue"
             | "crate"
-            | "where"
-            | "loop"
-            | "while"
-            | "for"
-            | "if"
+            | "dyn"
             | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "gen"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
             | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "try"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "abstract"
+            | "become"
             | "box"
+            | "do"
             | "final"
+            | "macro"
             | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
     )
 }
 
@@ -239,33 +274,14 @@ fn base_type(field_type: &FieldType) -> String {
     }
 }
 
-/// Bytes one element of `field_type` occupies on the wire, when that is a constant.
-fn fixed_width(field_type: &FieldType) -> Option<usize> {
-    match field_type {
-        FieldType::Bool
-        | FieldType::Byte
-        | FieldType::Char
-        | FieldType::Int8
-        | FieldType::UInt8 => Some(1),
-        FieldType::Int16 | FieldType::UInt16 => Some(2),
-        FieldType::Int32 | FieldType::UInt32 | FieldType::Float32 => Some(4),
-        FieldType::Int64
-        | FieldType::UInt64
-        | FieldType::Float64
-        | FieldType::Time
-        | FieldType::Duration => Some(8),
-        FieldType::Text | FieldType::Message(_) => None,
-    }
-}
-
 /// True for an unsigned byte element (`char`, `uint8`), copied as one slice.
 fn is_unsigned_byte(field_type: &FieldType) -> bool {
-    matches!(field_type, FieldType::Char | FieldType::UInt8)
+    field_type.kind() == Kind::Unsigned && field_type.width() == Some(1)
 }
 
 /// True for a signed byte element (`byte`, `int8`), read as one slice and converted to `i8`.
 fn is_signed_byte(field_type: &FieldType) -> bool {
-    matches!(field_type, FieldType::Byte | FieldType::Int8)
+    field_type.kind() == Kind::Signed && field_type.width() == Some(1)
 }
 
 fn emit_impl(out: &mut String, spec: &MessageSpec, md5: &str) {

@@ -6,10 +6,8 @@
 #include <gtest/gtest.h>
 #include <sensor_msgs/Image.h>
 #include <sensor_msgs/PointCloud2.h>
-#include <sensor_msgs/point_cloud2_iterator.h>
 
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <optional>
 #include <random>
@@ -75,8 +73,6 @@ PointCloud2 cloud(uint32_t points, std::mt19937& random)
         {.name = "y", .offset = 4, .datatype = sensor_msgs::PointField::FLOAT32, .count = 1},
         {.name = "ring", .offset = 8, .datatype = sensor_msgs::PointField::UINT16, .count = 1},
     };
-    // A multiple of 4: a float field of a message's array is aligned (the iterator reads it
-    // through a float reference). A received view's bytes are not aligned: read them with memcpy.
     message.point_step = 12;
     message.row_step = points * 12;
     message.is_bigendian = (random() % 2) == 1;
@@ -135,7 +131,7 @@ TEST_F(TypedViewFixture, AViewHeldPastItsCallbackOwnsACopyOfItsBytes)
         this->deliver();
     }
     ASSERT_EQ(kept.size(), 3U);
-    EXPECT_EQ(views.metrics().loanHeld, 0U) << "a callback keeps no slot past its return";
+    EXPECT_EQ(views.state().transport.loanHeld, 0U) << "a callback keeps no slot past its return";
     for (uint8_t seed = 1; seed <= 3; ++seed) {
         const Image expected = seed == 3 ? image(32, 16, 3) : image(64, 48, seed);
         EXPECT_EQ(unsequenced(*kept[seed - 1U]), expected) << "frame " << int(seed);
@@ -162,25 +158,13 @@ TEST_F(TypedViewFixture, ReplacingTheHeldViewInTheCallbackKeepsTheNewestFrame)
     EXPECT_EQ(seen.size(), 5U);
 }
 
-TEST_F(TypedViewFixture, APointCloudIteratorReadsAViewAsItReadsTheMessage)
+TEST_F(TypedViewFixture, AViewOfAMessageReadsItsArray)
 {
     std::mt19937 random(7);
     auto         message = std::make_shared<const PointCloud2>(cloud(50, random));
     const hypha::ViewPtr<PointCloud2> view = message;
     EXPECT_EQ(view->data.data(), message->data.data()) << "a view of a message reads its array";
-    sensor_msgs::PointCloud2ConstIterator<float>    fromMessage(*message, "y");
-    sensor_msgs::PointCloud2ConstIterator<float>    fromView(*view, "y");
-    sensor_msgs::PointCloud2ConstIterator<uint16_t> ringOfView(*view, "ring");
-    size_t                                          count = 0;
-    for (; fromMessage != fromMessage.end(); ++fromMessage, ++fromView, ++ringOfView) {
-        ASSERT_TRUE(fromView != fromView.end());
-        const float expected = *fromMessage;
-        const float actual = *fromView;
-        EXPECT_EQ(std::memcmp(&expected, &actual, sizeof(float)), 0);
-        ++count;
-    }
-    EXPECT_EQ(count, 50U);
-    EXPECT_FALSE(fromView != fromView.end());
+    EXPECT_EQ(hypha::toMessage(*view), *message);
 }
 
 TEST(TypedView, AnEmptyViewPtrIsFalseAndAViewOfAMessageOutlivesTheCaller)

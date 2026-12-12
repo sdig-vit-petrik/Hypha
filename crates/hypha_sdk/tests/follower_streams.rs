@@ -1,12 +1,8 @@
 //! The follower follows streams, not names (#209): a version that joins a followed name later
 //! is read, each stream on its own, and the flags that name a type or an MD5 follow only
 //! the streams they select.
-#![expect(
-    clippy::expect_used,
-    clippy::print_stdout,
-    clippy::panic,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
+#![expect(clippy::print_stdout, reason = "diagnostics report the failing case")]
 
 use std::time::{Duration, Instant};
 
@@ -35,16 +31,15 @@ fn read_for(
     seconds: u64,
     want: usize,
 ) -> Vec<(u64, Vec<u8>)> {
-    let deadline = Instant::now().checked_add(Duration::from_secs(seconds)).expect("deadline");
     let mut seen = Vec::new();
-    while Instant::now() < deadline && seen.len() < want {
+    hypha_testkit::wait_until(Duration::from_secs(seconds), || {
         follower.settle(bus).expect("refresh");
         while let Some(sample) = follower.next_sample().expect("receive") {
             let identity = sample.identity().expect("identity");
             seen.push((identity.schema_hash, sample.bytes().expect("bytes").to_vec()));
         }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        seen.len() >= want
+    });
     seen
 }
 
@@ -57,11 +52,11 @@ fn hash(md5: &str) -> u64 {
 /// is the listing's, which the domain and the machine decide.
 fn wait_for_streams(follower: &mut Following, bus: &BusNode, streams: usize) -> Duration {
     let started = Instant::now();
-    while follower.followed() < streams {
-        assert!(started.elapsed() < Duration::from_secs(20), "the stream is not followed");
+    let is_followed = hypha_testkit::wait_until(Duration::from_secs(20), || {
         follower.settle(bus).expect("settle");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+        follower.followed() >= streams
+    });
+    assert!(is_followed, "the stream is not followed");
     started.elapsed()
 }
 
@@ -148,12 +143,11 @@ fn a_spaced_refresh_follows_a_stream_that_joins_after_a_listing() {
     let mut follower = Following::new(&bus, vec![topic.clone()], StreamSelector::default(), 8);
     follower.refresh(&bus).expect("refresh");
     let _v1 = publish_version(&peer, &topic, V1, DEFINITION_1);
-    let started = Instant::now();
-    while follower.followed() == 0 {
-        assert!(started.elapsed() < Duration::from_secs(20), "the stream is not followed");
+    let is_followed = hypha_testkit::wait_until(Duration::from_secs(20), || {
         follower.settle(&bus).expect("refresh");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        follower.followed() > 0
+    });
+    assert!(is_followed, "the stream is not followed");
 }
 
 /// The frames a publisher sent before the follower followed its stream are told, so a
@@ -207,13 +201,11 @@ fn a_publisher_that_joins_a_followed_stream_and_overruns_the_queue_lost_its_firs
     assert_eq!(read_for(&mut follower, &bus, 2, 1).len(), 1);
 
     let mut second = publish_version(&peer, &topic, V1, DEFINITION_1);
-    let started = Instant::now();
-    while follower.publishers(&StreamKey { topic: topic.clone(), schema_hash: hash(V1) }) != Some(2)
-    {
-        assert!(started.elapsed() < Duration::from_secs(20), "the second publisher is not listed");
+    let listed = hypha_testkit::wait_until(Duration::from_secs(20), || {
         follower.refresh(&bus).expect("listing");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        follower.publishers(&StreamKey { topic: topic.clone(), schema_hash: hash(V1) }) == Some(2)
+    });
+    assert!(listed, "the second publisher is not listed");
     // Twenty frames before a read overrun the small queue: what the follower reads of them
     // starts late, and the frames before the first it accepted are lost, not sent before.
     for count in 0_u32..20 {
@@ -287,12 +279,11 @@ fn a_stream_without_a_publisher_does_not_make_its_name_shared() {
     let first = StreamKey { topic: topic.clone(), schema_hash: hash(V1) };
     assert!(follower.shares_its_name(&first), "two published streams");
     drop(v2);
-    let started = Instant::now();
-    while follower.shares_its_name(&first) {
-        assert!(started.elapsed() < Duration::from_secs(20), "the departure is not listed");
+    let departed = hypha_testkit::wait_until(Duration::from_secs(20), || {
         follower.refresh(&bus).expect("listing");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        !follower.shares_its_name(&first)
+    });
+    assert!(departed, "the departure is not listed");
     assert_eq!(follower.followed(), 2, "both are still followed");
     assert_eq!(follower.missing(&[topic]), Vec::<String>::new());
 }

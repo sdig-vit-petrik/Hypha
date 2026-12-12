@@ -10,15 +10,14 @@ mod start;
 #[cfg(test)]
 #[expect(
     clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "a failing test stops with its message"
+    reason = "test timestamps and counters are small known constants"
 )]
 mod tests;
 mod waiting;
 
 use self::pace::Schedule;
 use crate::CLOCK_TOPIC;
-use crate::player::{ChannelResolution, PlaybackItem, Player};
+use crate::player::{ChannelResolution, LATCHED_TOPIC_BY_CONVENTION, PlaybackItem, Player};
 use crate::replay_bus;
 use crate::replay_report::RateReport;
 use crate::replay_sync::{
@@ -34,9 +33,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// ROS's own hardcoded convention (tf2's `StaticTransformBroadcaster`). Published latched so a
-/// subscriber that attaches after playback moves on still receives it.
-const LATCHED_TOPIC_BY_CONVENTION: &str = "/tf_static";
 /// How long a clockless pass keeps its publishers after the last message.
 const PUBLISHER_LINGER: Duration = Duration::from_millis(200);
 
@@ -73,7 +69,7 @@ pub struct SyncConfig {
     pub settle: Duration,
     /// How long a node may report nothing while the replay waits for it.
     pub timeout: Duration,
-    /// Wait for the participants at each chunk. `false` (no `HYPHA_ENABLE_LOCKSTEP`) is an
+    /// Wait for the participants at each chunk. `false` (`HYPHA_OPEN_LOOP=1`) is an
     /// open-loop playback: `/clock` and the data on the `--rate` schedule, with no barrier,
     /// no acknowledgement and no restart of the participants.
     pub lockstep: bool,
@@ -260,7 +256,7 @@ fn create_clock_publisher(bus: &BusNode) -> Option<RawPublisher> {
         CLOCK_TOPIC,
         Clock::TYPE_NAME,
         Clock::SCHEMA_HASH,
-        crate::replay_sync::CLOCK_DEFINITION,
+        hypha_sdk::clock_barrier::CLOCK_DEFINITION,
         options,
     ) {
         Ok(pub_handle) => Some(pub_handle),
@@ -531,7 +527,7 @@ pub fn run_play_session(
         _ => None,
     };
     if published > 0 && !session.config.publish_clock {
-        // Fixed pause: iceoryx2 loses a sample whose publisher left before a subscriber connects.
+        // Fixed pause: a sample is lost when its publisher leaves before a subscriber connects.
         std::thread::sleep(PUBLISHER_LINGER);
     }
     PlaySessionResult { published, counters, error, rate }

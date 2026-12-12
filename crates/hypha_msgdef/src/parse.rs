@@ -5,7 +5,9 @@
 //! A name follows ROS 1's rule: a letter, then letters, digits or `_`.
 
 use crate::constant::{ConstantValueError, constant_value};
-use crate::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, ServiceSpec, TypeName};
+use crate::spec::{
+    Constant, Crc, Field, FieldType, MessageSpec, Multiplicity, Padding, ServiceSpec, TypeName,
+};
 
 /// Why a ROS 1 service definition could not be split or parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +169,18 @@ pub enum ParseError {
         /// The type text, with its brackets.
         text: String,
     },
+    /// A `##@Padding` annotation declares a constant instead of a field.
+    PaddingConstant {
+        /// The line number, counted from 1.
+        line: usize,
+    },
+    /// A `##@CRC` annotation is malformed, repeated, or has no following field.
+    CrcAnnotation {
+        /// The line number, counted from 1.
+        line: usize,
+        /// Why the annotation is invalid.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for ParseError {
@@ -220,6 +234,12 @@ impl std::fmt::Display for ParseError {
             Self::ArrayConstant { line, text } => {
                 write!(out, "line {line}: a constant cannot be an array: \"{text}\"")
             }
+            Self::PaddingConstant { line } => {
+                write!(out, "line {line}: a `##@Padding` annotation must declare a field")
+            }
+            Self::CrcAnnotation { line, reason } => {
+                write!(out, "line {line}: invalid `##@CRC` annotation: {reason}")
+            }
             Self::QuotedStringConstant { line, name, text } => write!(
                 out,
                 "line {line}: string constant `{name}` is written in quotes ({text}); ROS 1 keeps them in the value, where ROS 2 drops them, which is not supported: write the value without quotes"
@@ -248,22 +268,84 @@ enum Declaration {
 pub fn parse_message(type_name: TypeName, text: &str) -> Result<MessageSpec, ParseError> {
     let mut fields = Vec::new();
     let mut constants = Vec::new();
+    let mut padding = Vec::new();
+    let mut crc = None;
+    let mut pending_crc: Option<(String, usize)> = None;
 
     for (index, raw_line) in text.lines().enumerate() {
         let line_number = index.saturating_add(1);
         let trimmed = raw_line.trim();
+        if let Some(rest) = trimmed.strip_prefix("##@CRC")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            if crc.is_some() || pending_crc.is_some() {
+                return Err(ParseError::CrcAnnotation {
+                    line: line_number,
+                    reason: String::from("a message may annotate only one CRC field"),
+                });
+            }
+            let function = rest.trim();
+            if function.is_empty()
+                || !function.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                return Err(ParseError::CrcAnnotation {
+                    line: line_number,
+                    reason: String::from("expected one checksum function name"),
+                });
+            }
+            pending_crc = Some((function.to_owned(), line_number));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("##@Padding")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            if let Some((_, crc_line)) = pending_crc {
+                return Err(ParseError::CrcAnnotation {
+                    line: crc_line,
+                    reason: String::from("the checksum annotation must precede a ROS field"),
+                });
+            }
+            let declaration = rest.trim();
+            if declaration.is_empty() {
+                return Err(ParseError::MissingName {
+                    line: line_number,
+                    text: String::from(trimmed),
+                });
+            }
+            match parse_declaration(line_number, declaration, &type_name.package)? {
+                Declaration::Field(field) => {
+                    padding.push(Padding { field, after_fields: fields.len() });
+                }
+                Declaration::Constant(_) => {
+                    return Err(ParseError::PaddingConstant { line: line_number });
+                }
+            }
+            continue;
+        }
         let skip_line = trimmed.is_empty() || trimmed.starts_with('#');
         if skip_line {
             continue;
         }
 
         match parse_declaration(line_number, trimmed, &type_name.package)? {
-            Declaration::Field(field) => fields.push(field),
+            Declaration::Field(field) => {
+                if let Some((function, _)) = pending_crc.take() {
+                    crc = Some(Crc { function, field_index: fields.len() });
+                }
+                fields.push(field);
+            }
             Declaration::Constant(constant) => constants.push(constant),
         }
     }
 
-    Ok(MessageSpec { type_name, constants, fields })
+    if let Some((_, line)) = pending_crc {
+        return Err(ParseError::CrcAnnotation {
+            line,
+            reason: String::from("the annotation is not followed by a ROS field"),
+        });
+    }
+
+    Ok(MessageSpec { type_name, constants, fields, padding, crc })
 }
 
 /// Parses one already-trimmed, non-comment line into a field or a constant.
@@ -273,11 +355,9 @@ fn parse_declaration(
     own_package: &str,
 ) -> Result<Declaration, ParseError> {
     let missing_name = || ParseError::MissingName { line, text: String::from(trimmed) };
+    // `trimmed` ends in a non-space, so `after_type` is never empty.
     let (type_token, rest) = trimmed.split_once(char::is_whitespace).ok_or_else(missing_name)?;
     let after_type = rest.trim_start();
-    if after_type.is_empty() {
-        return Err(missing_name());
-    }
 
     let (base_type, multiplicity) = split_array_suffix(line, type_token)?;
     let field_type = resolve_type(line, base_type, own_package)?;
@@ -355,6 +435,8 @@ fn build_constant(
             max,
         }),
         Err(ConstantValueError::NotAConstantType) => {
+            // COVERAGE: the type check at the top of this function refuses every type that
+            // `constant_value` cannot hold; the arm completes the match with the same error.
             Err(ParseError::NonBuiltinConstant { line, text: constant.constant_type.render() })
         }
         Err(ConstantValueError::QuotedText) => Err(ParseError::QuotedStringConstant {
@@ -382,10 +464,8 @@ fn strip_comment(text: &str) -> &str {
 /// Splits a type token into its base name and its array suffix.
 /// A `[` with no matching `]`, or a size that is not a plain whole number, is an error.
 fn split_array_suffix(line: usize, type_token: &str) -> Result<(&str, Multiplicity), ParseError> {
+    // `type_token` starts at the first character of a trimmed line, so it is never empty.
     let Some(bracket_at) = type_token.find('[') else {
-        if type_token.is_empty() {
-            return Err(ParseError::InvalidType { line, text: String::from(type_token) });
-        }
         return Ok((type_token, Multiplicity::Unit));
     };
 
@@ -416,23 +496,10 @@ fn split_array_suffix(line: usize, type_token: &str) -> Result<(&str, Multiplici
 /// ROS 2's `builtin_interfaces/Time` and `Duration` are the primitives `time` and `duration`:
 /// the wire holds the same two 32-bit words, so a ROS 2 `.msg` file is read as it is (#416).
 fn resolve_type(line: usize, base_type: &str, own_package: &str) -> Result<FieldType, ParseError> {
+    if let Some(builtin) = FieldType::from_name(base_type) {
+        return Ok(builtin);
+    }
     let field_type = match base_type {
-        "bool" => FieldType::Bool,
-        "byte" => FieldType::Byte,
-        "char" => FieldType::Char,
-        "int8" => FieldType::Int8,
-        "uint8" => FieldType::UInt8,
-        "int16" => FieldType::Int16,
-        "uint16" => FieldType::UInt16,
-        "int32" => FieldType::Int32,
-        "uint32" => FieldType::UInt32,
-        "int64" => FieldType::Int64,
-        "uint64" => FieldType::UInt64,
-        "float32" => FieldType::Float32,
-        "float64" => FieldType::Float64,
-        "string" => FieldType::Text,
-        "time" | "builtin_interfaces/Time" => FieldType::Time,
-        "duration" | "builtin_interfaces/Duration" => FieldType::Duration,
         "Header" => FieldType::Message(TypeName::new("std_msgs", "Header")),
         _ => match base_type.split_once('/') {
             Some((package, name)) if package.is_empty() || name.is_empty() => {

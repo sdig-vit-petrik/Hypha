@@ -7,7 +7,6 @@
 #include "hypha/hypha_ffi.h"
 #include "hypha/status.h"
 
-#include <cstdio>
 #include <string>
 
 namespace hypha::backend {
@@ -66,8 +65,10 @@ class UniqueHandle
     }
 
     /// Release the held handle, then hold @p next.
-    void reset(Handle* next = nullptr)
+    void reset(Handle* next = nullptr) noexcept
     {
+        // The destructor and the move assignment release through it: a release may not throw.
+        static_assert(noexcept(HandleRelease<Handle>::release(nullptr)));
         Handle* old = this->handle;
         this->handle = next;
         if (old != nullptr) {
@@ -89,7 +90,7 @@ class UniqueHandle
 template <>
 struct HandleRelease<HyphaLoan>
 {
-    static void release(HyphaLoan* handle)
+    static void release(HyphaLoan* handle) noexcept
     {
         hypha_loan_drop(handle);
     }
@@ -98,7 +99,7 @@ struct HandleRelease<HyphaLoan>
 template <>
 struct HandleRelease<HyphaPublisher>
 {
-    static void release(HyphaPublisher* handle)
+    static void release(HyphaPublisher* handle) noexcept
     {
         hypha_publisher_destroy(handle);
     }
@@ -107,32 +108,56 @@ struct HandleRelease<HyphaPublisher>
 template <>
 struct HandleRelease<HyphaSubscriber>
 {
-    static void release(HyphaSubscriber* handle)
+    static void release(HyphaSubscriber* handle) noexcept
     {
         hypha_subscriber_destroy(handle);
     }
 };
 
-/// A failed destroy is logged to stderr. A shared holder owns the source.
+/// A destroy never fails. A shared holder owns the source.
 template <>
 struct HandleRelease<HyphaInputSource>
 {
-    static void release(HyphaInputSource* handle)
+    static void release(HyphaInputSource* handle) noexcept
     {
-        const ::HyphaStatus status = hypha_input_source_destroy(handle);
-        if (status != HYPHA_STATUS_OK) {
-            std::fprintf(
-                stderr,
-                "hypha: input source cleanup failed with status %d\n",
-                static_cast<int>(status)
-            );
-        }
+        hypha_input_source_destroy(handle);
     }
 };
 
+/// A headless cycle of a testing::StepHarness.
+template <>
+struct HandleRelease<HyphaStepCycle>
+{
+    static void release(HyphaStepCycle* handle) noexcept
+    {
+        hypha_step_cycle_destroy(handle);
+    }
+};
+
+template <>
+struct HandleRelease<HyphaFieldbusManifest>
+{
+    static void release(HyphaFieldbusManifest* handle) noexcept
+    {
+        hypha_fieldbus_manifest_destroy(handle);
+    }
+};
+
+template <>
+struct HandleRelease<HyphaFieldbusPlan>
+{
+    static void release(HyphaFieldbusPlan* handle) noexcept
+    {
+        hypha_fieldbus_plan_destroy(handle);
+    }
+};
+
+using UniqueFieldbusManifest = UniqueHandle<HyphaFieldbusManifest>;
+using UniqueFieldbusPlan = UniqueHandle<HyphaFieldbusPlan>;
 using UniqueInputSource = UniqueHandle<HyphaInputSource>;
 using UniqueLoan = UniqueHandle<HyphaLoan>;
 using UniquePublisher = UniqueHandle<HyphaPublisher>;
 using UniqueSubscriber = UniqueHandle<HyphaSubscriber>;
+using UniqueStepCycle = UniqueHandle<HyphaStepCycle>;
 
 }  // namespace hypha::backend

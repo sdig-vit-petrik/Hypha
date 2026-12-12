@@ -3,15 +3,17 @@
 //! stream stamps version 2, which only this crate can make: it alone reaches the transport.
 //! The other overloading cases are observed through the Rust SDK
 //! (`crates/hypha_sdk/tests/topic_overloading.rs`).
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
-use std::time::{Duration, Instant};
+use hypha_node::timeline::HostOnly;
+use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
 use hypha_node::safe::{
     HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, QosRequest, SubscriberIdentity,
-    SubscriberSettings, node_create, subscribe_typed, subscriber_metrics, subscriber_receive,
+    SubscriberSettings, node_create, subscribe_typed, subscriber_counters, subscriber_receive,
 };
+use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::unique_name;
 
 /// Version 1 of a message under migration: the same type name as version 2, one field.
@@ -21,14 +23,8 @@ const VERSION_1_DEFINITION: &str = "int32 value\n";
 /// Version 2: two fields more, so another MD5.
 const VERSION_2_MD5: &str = "f79835def461350458ead76f07016dd7";
 
-fn metric(subscriber: &HyphaSubscriber, name: &str) -> u64 {
-    let mut found = None;
-    subscriber_metrics(subscriber, &mut |metric, value| {
-        if metric == name {
-            found = Some(value);
-        }
-    });
-    found.expect("a metric")
+fn mismatches(subscriber: &HyphaSubscriber) -> u64 {
+    subscriber_counters(subscriber).schema_mismatch
 }
 
 /// Reads `subscriber` until it is empty, failing on any frame it returns.
@@ -44,10 +40,11 @@ fn assert_returns_nothing(subscriber: &HyphaSubscriber) {
 
 #[test]
 fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
-    let node = node_create(&unique_name("overload_wrong_hash"), None, None).expect("node");
+    let node =
+        node_create(&HostOnly, &unique_name("overload_wrong_hash"), None, None).expect("node");
     let topic = format!("/overload/{}", unique_name("wrong_hash"));
-    let transport = hypha_iceoryx2::Iox2Transport::with_name(&unique_name("overload_wrong_sender"))
-        .expect("transport");
+    let transport =
+        BackendTransport::with_name(&unique_name("overload_wrong_sender")).expect("transport");
     let spec = TopicSpec::new(&topic)
         .with_type(DATA_TYPE)
         .with_md5(VERSION_1_MD5)
@@ -77,11 +74,13 @@ fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
     };
     loan.send_frame(metadata, 0).expect("send");
 
-    let deadline = Instant::now().checked_add(Duration::from_secs(20)).expect("a deadline");
-    while metric(&v1_in, "integrity.schema_mismatch") == 0 {
-        assert!(Instant::now() < deadline, "the wrong frame was not refused");
+    let refused = hypha_testkit::wait_until(Duration::from_secs(20), || {
+        if mismatches(&v1_in) > 0 {
+            return true;
+        }
         assert_returns_nothing(&v1_in);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(metric(&v1_in, "integrity.schema_mismatch"), 1);
+        false
+    });
+    assert!(refused, "the wrong frame was not refused");
+    assert_eq!(mismatches(&v1_in), 1);
 }

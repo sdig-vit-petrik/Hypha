@@ -1,5 +1,5 @@
 //! The framework stamp of a frame follows the framework clock when nothing overrides it.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -37,14 +37,12 @@ fn an_unoverridden_frame_is_stamped_with_the_wall_clock() {
     assert!(publisher.publish(&[1]));
     let after = wall_nanos();
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let identity = loop {
-        if let Some(sample) = subscriber.try_receive().expect("receive") {
-            break sample.to_raw_sample().expect("identity");
-        }
-        assert!(std::time::Instant::now() < deadline, "no frame arrived");
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    };
+    let mut received = None;
+    hypha_testkit::wait_until(std::time::Duration::from_secs(10), || {
+        received = subscriber.try_receive().expect("receive");
+        received.is_some()
+    });
+    let identity = received.expect("no frame arrived").to_raw_sample().expect("identity");
     assert!(
         (before..=after).contains(&identity.framework_sent_nanos),
         "framework stamp {} is outside [{before}, {after}]",

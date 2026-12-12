@@ -1,6 +1,5 @@
 //! Automatic ROS 1 ingress must deliver samples that a typed hypha consumer accepts.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -8,7 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_ros_bridge::{BridgeConfig, run};
 use hypha_sdk::codec::CodecError;
@@ -27,12 +26,10 @@ const SCHEMA_READER_TOPIC: &str = "HYPHA_BRIDGE_SCHEMA_READER_TOPIC";
 
 const ACCEPT_POLL: Duration = Duration::from_millis(5);
 const SAMPLE_PERIOD: Duration = Duration::from_millis(20);
-const RECEIVE_POLL: Duration = Duration::from_millis(10);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
 const DELIVERY_LIMIT: Duration = Duration::from_secs(20);
 const DRAIN_PERIOD: Duration = Duration::from_secs(1);
 const RESOLVE_LIMIT: Duration = Duration::from_secs(5);
-const RESOLVE_RETRY: Duration = Duration::from_millis(50);
 
 struct CounterV1 {
     value: u32,
@@ -419,26 +416,20 @@ fn receive_within<M>(subscriber: &mut RawSubscriber, limit: Duration) -> Option<
 where
     M: DecodeOwned + MessageIdentity,
 {
-    let deadline = Instant::now().checked_add(limit).expect("deadline");
-    while Instant::now() < deadline {
-        if let Ok(Some(sample)) = subscriber.try_receive() {
+    let mut received = None;
+    hypha_testkit::wait_until(limit, || {
+        received = subscriber.try_receive().ok().flatten().map(|sample| {
             let bytes = sample.bytes().expect("payload");
-            return Some(M::decode_from(bytes).expect("a frame of the subscribed schema decodes"));
-        }
-        thread::sleep(RECEIVE_POLL);
-    }
-    None
+            M::decode_from(bytes).expect("a frame of the subscribed schema decodes")
+        });
+        received.is_some()
+    });
+    received
 }
 
 /// The frames the library refused because their schema hash was another one.
 fn schema_mismatches(subscriber: &RawSubscriber) -> u64 {
-    subscriber
-        .metrics()
-        .expect("subscriber metrics")
-        .into_iter()
-        .find(|(name, _)| name == "integrity.schema_mismatch")
-        .map(|(_, value)| value)
-        .expect("the schema mismatch metric")
+    subscriber.state().read().transport.schema_mismatch
 }
 
 /// The body of the schema reader process. Without a topic it does nothing.
@@ -449,12 +440,11 @@ fn bridged_schema_reader_child() {
     };
     let reader = BusNode::new(&unique_name("bridged_schema_reader")).expect("reader node");
     let schema_hash = hypha_sdk::schema_hash_from_md5(COUNTER_V1_MD5).expect("a valid MD5");
-    let deadline = Instant::now().checked_add(RESOLVE_LIMIT).expect("deadline");
     let mut resolved = None;
-    while resolved.is_none() && Instant::now() < deadline {
+    hypha_testkit::wait_until(RESOLVE_LIMIT, || {
         resolved = reader.resolve_schema_hash(&topic, schema_hash).ok().flatten();
-        thread::sleep(RESOLVE_RETRY);
-    }
+        resolved.is_some()
+    });
     let schema = resolved.expect("the bridge must answer a schema query from another process");
     assert_eq!(schema.data_type, COUNTER_TYPE);
     assert_eq!(schema.md5, COUNTER_V1_MD5);
@@ -496,7 +486,6 @@ fn a_typed_consumer_accepts_automatic_ros_ingress_and_follows_a_schema_change() 
     let mut counter_v1 = typed_consumer::<CounterV1>(&consumer, &topic);
 
     let config = BridgeConfig {
-        manifest_path: None,
         master_uri: master.uri.clone(),
         node_name: unique_name("typed_ingress_bridge"),
     };

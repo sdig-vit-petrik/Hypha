@@ -92,9 +92,9 @@ TEST_F(NewestOnly, AQueuedTriggerStepsOnEachSampleOfABacklog)
     const auto started = mux.start(*this->node);
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_EQ(this->backlogOf(mux, 3), (std::vector<double>{1.0, 2.0, 3.0}));
-    const auto health = mux.cmd.bindingHealth();
-    ASSERT_TRUE(health.has_value());
-    EXPECT_EQ(health->work_limit_drops_total, 0U);
+    const auto state = mux.cmd.state();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->loss.workLimit, 0U);
 }
 
 TEST_F(NewestOnly, ANewestOnlyTriggerStepsOnceOnTheNewestAndCountsTheRest)
@@ -103,8 +103,8 @@ TEST_F(NewestOnly, ANewestOnlyTriggerStepsOnceOnTheNewestAndCountsTheRest)
     const auto started = mux.start(*this->node);
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_EQ(this->backlogOf(mux, 1), (std::vector<double>{3.0}));
-    const auto health = mux.cmd.bindingHealth();
-    ASSERT_TRUE(health.has_value());
-    EXPECT_EQ(health->work_limit_drops_total, 2U);
-    EXPECT_EQ(health->overrun_total, 0U) << "nothing is lost in transport";
+    const auto state = mux.cmd.state();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->loss.workLimit, 2U);
+    EXPECT_EQ(state->loss.overflow + state->loss.sequence, 0U) << "nothing is lost in transport";
 }

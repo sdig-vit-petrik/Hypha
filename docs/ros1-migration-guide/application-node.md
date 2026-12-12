@@ -32,7 +32,7 @@ What a triggered cycle adds over an `ApplicationNode`, and what it costs:
 | Replay order: on simulated time the step runs at the sample's time, with the other inputs cut there, in the order the player settles ([execution-model.md](../execution-model.md) §6.6) | One decode of each sample into its port before the step, and a payload copy in the input's history ([execution-model.md](../execution-model.md) §6.2) |
 | | On host time, a trigger older than its port's `silence_ms` runs no step and counts in that port's `age_rejections_total` |
 
-`runNode` gives both targets `~/introspection`, `~/state`, the refusal of an unread parameter key and the
+`runNode` gives both targets `~/state`, the refusal of an unread parameter key and the
 exit codes of §10.2. An `ApplicationNode` has nothing of the first column: only cycle inputs judge
 freshness ([cpp-api.md](../cpp-api.md) §5.1). `Node::run()` calls every callback on one thread, and each
 `publish()` goes out at once (the model: [execution-model.md](../execution-model.md) §3, §4, §11.2). Write
@@ -44,7 +44,6 @@ Write the node as one class and start it with `runNode`; `main` is one line.
 
 ```cpp
 #include <hypha/hypha.h>
-#include <hypha/tf/transform_buffer.h>
 
 #include <geometry_msgs/PoseStamped.h>
 #include <sensor_msgs/PointCloud2.h>
@@ -58,8 +57,8 @@ class Locator final : public hypha::ApplicationNode
     {
     }
 
-    // Create every subscription, publisher, timer and transform buffer here, and
-    // nowhere else. The members hold them.
+    // Create every subscription, publisher and timer here, and nowhere else. The members
+    // hold them.
     void setup(hypha::Node& node) override
     {
         this->scan_ = node.subscribe<sensor_msgs::PointCloud2>(
@@ -68,7 +67,6 @@ class Locator final : public hypha::ApplicationNode
         this->pose_ = node.advertise<geometry_msgs::PoseStamped>("pose");  // [ports.outputs.pose]
         this->timer_ =
             node.timer(hypha::Duration::fromMillis(100), hypha::bind<&Locator::onTick>(*this));
-        this->tf_ = hypha::TransformBuffer(node);  // a member like the others, assigned here
     }
 
   private:
@@ -77,7 +75,11 @@ class Locator final : public hypha::ApplicationNode
         geometry_msgs::PoseStamped pose;
         pose.header = scan->header;
         pose.pose.position.x = this->gain_ * static_cast<double>(scan->width);  // the node's logic
-        this->pose_.publishOrWarn(pose);  // a refusal is logged: topic, status, once a second
+        if (!this->pose_.publish(pose)) {
+            HYPHA_LOG_WARN_THROTTLE(
+                1.0, "pose not sent: {}", this->pose_.lastPublishStatus().name()
+            );
+        }
     }
 
     void onTick()
@@ -89,7 +91,6 @@ class Locator final : public hypha::ApplicationNode
     hypha::Subscriber<sensor_msgs::PointCloud2>  scan_;
     hypha::Publisher<geometry_msgs::PoseStamped> pose_;
     hypha::Timer                                 timer_;
-    hypha::TransformBuffer                       tf_;
 };
 
 int main(int argc, char** argv)
@@ -99,7 +100,7 @@ int main(int argc, char** argv)
 ```
 
 `runNode` loads the parameter file (`argv[1]`, optional), constructs the class, joins the bus, calls
-`setup()`, refuses an unread parameter key, publishes `~/introspection` and `~/state`, calls `started()`
+`setup()`, refuses an unread parameter key, publishes `~/state`, calls `started()`
 and runs until a stop. An exception ends the run with `node failed in <phase>: <what>`, `failRun()` with
 `application failed: <reason>`, a failed run with `node run failed`. The exit code is for a supervisor:
 
@@ -108,7 +109,6 @@ and runs until a stop. An exception ends the run with `node failed in <phase>: <
 | 0 | `kExitClean` | the run stopped as requested | the unit's restart policy |
 | 2 | `kExitUsage` | more than one argument | the unit's restart policy |
 | 78 | `kExitConfiguration` | the parameter file, a parameter or an endpoint policy is refused; an unread key; `failRun(ConfigError)` | never restarts |
-| 75 | `kExitRewind` | simulated time went back (`Status::ClockRewound`) | always restarts |
 | 70 | `kExitRuntime` | anything else, and `failRun(reason)` | the unit's restart policy |
 
 - The constructor and `setup()` throw `hypha::ConfigError` or `hypha::ParameterError` for a refused
@@ -124,7 +124,7 @@ and runs until a stop. An exception ends the run with `node failed in <phase>: <
 - A callback runs in the run, on one thread. It must not block.
 
 A custom `main()` that builds a `hypha::Node` is for a bounded probe or tool that ends by itself
-([cpp-api.md](../cpp-api.md) §2). It publishes no `~/state` or `~/introspection`, refuses no unread key and
+([cpp-api.md](../cpp-api.md) §2). It publishes no `~/state`, refuses no unread key and
 maps its own exit codes. A node that runs until stopped is never written that way.
 
 ### 10.3 Literal topic or port name
@@ -182,7 +182,7 @@ if (!this->odom_.enabled()) {
 | `header.stamp = ros::Time(seconds)`, `ros::Time(sec, nsec)`, `ros::Time().fromNSec(n)` | `hypha::rosTimeFromSeconds(seconds)`, `hypha::rosTimeFromNanos(n)` (`hypha/message_stamp.h`) | The same checks as `toRosTime`. Named by unit, not overloads of `toRosTime`, so an integer is never taken for seconds. |
 | `ros::spin()` | `hypha::runNode<App>(argc, argv, "name")` | Runs `node.run()` and returns the exit code of §10.2. |
 | `ros::shutdown()` from another thread | `hypha::requestStop()` | The one call another thread may make on a running node. For a failure, `failRun(reason)`. |
-| `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` gives the `Status` of the last attempt; `publishOrWarn(msg)` logs a refusal | The status names the reason: a disabled publisher, a message too large, an exhausted pool, a transport failure. |
+| `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` gives the `Status` of the last attempt | The status names the reason: a disabled publisher, a message too large, an exhausted pool, a transport failure. |
 | `ROS_WARN_THROTTLE(1, ...)` | `HYPHA_LOG_WARN_THROTTLE(1.0, "{}", x)` | The first call writes, later calls at most once per period, on host monotonic time. |
 | `ROS_WARN_ONCE`, `ROS_WARN_COND` | `HYPHA_LOG_WARN_WHEN(state, false, ...)` | Writes when `state` turns from false to true at that call site. |
 | `pub.getNumSubscribers()` | `pub.subscriberCount()` | `std::optional<size_t>`. Empty: no count available (a disabled publisher, or a transport that cannot count). `0`: counted, no subscriber now. |
@@ -242,8 +242,8 @@ another thread while the node runs.
 The application starts a worker in `started()` and joins it in its destructor. The node's stop is
 `this->stopToken()`, a `std::stop_token` that `runNode` stops when the run ends, before the destructor,
 whatever ended it (`requestStop()`, a signal, `failRun()`, a refused start-up). The worker takes it by
-copy and ends its waits on it: `hypha::sleepFor()` and `hypha::sleepUntil()` of the companion
-`<hypha/worker.h>` ([cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop)) return
+copy and ends its waits on it: `hypha::sleepFor()` and `hypha::sleepUntil()` of `<hypha/worker.h>` in
+Hypha-playground's `ports/hypha_companions` ([cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop)) return
 `false` at the stop, so a
 ten-second wait ends with the node. A blocking read in the loop takes a timeout that returns to the loop
 check; a read with no timeout never sees the stop, and the join waits forever. A failing thread calls
@@ -251,7 +251,6 @@ check; a read with no timeout never sees the stop, and the join waits forever. A
 
 ```cpp
 #include <hypha/hypha.h>
-#include <hypha/worker.h>
 
 #include <sensor_msgs/PointCloud2.h>
 
@@ -300,7 +299,8 @@ class LidarNode final : public hypha::ApplicationNode
                 return;
             }
             next += std::chrono::milliseconds(100);  // ros::Rate rate(10)
-        } while (hypha::sleepUntil(stop, next));  // false: the node stopped
+            std::this_thread::sleep_until(next);
+        } while (!stop.stop_requested());  // the node stopped
     }
 
     hypha::Publisher<sensor_msgs::PointCloud2> points_;
@@ -310,7 +310,7 @@ class LidarNode final : public hypha::ApplicationNode
 
 A vendor SDK that calls back on its own threads (a lidar's cloud, IMU and fault callbacks) may not publish
 from them, since a publisher belongs to one thread. The callbacks push into a `hypha::Handover<Kinds...>`
-(the companion `<hypha/handover.h>`), and the one worker pops and publishes: ROS's callback queue, bounded, with drops
+(`<hypha/handover.h>` of Hypha-playground's `ports/hypha_companions`), and the one worker pops and publishes: ROS's callback queue, bounded, with drops
 counted.
 
 ```cpp
@@ -333,8 +333,8 @@ HYPHA_LOG_INFO("hand-over: {} messages dropped", this->handover_.dropped());
 `popFor(timeout)` also returns empty at the timeout (`stopped()` tells the two apart), for a worker that
 checks a state between messages. A subscriber callback that must not block (a write to a serial port)
 pushes the same way, and the device's thread pops. The count is in `dropped()`, `dropped<Kind>()` and the
-log, not yet in `~/state`. [examples/sensor_pipeline](../../examples/sensor_pipeline/README.md) uses it for
-one kind.
+log, not yet in `~/state`. [examples/sensor_pipeline](../../examples/sensor_pipeline/README.md) has a
+smaller queue of its own for one kind (`CloudQueue`), on the SDK alone.
 
 A timer counts the periods it did not fire in, because a callback or the run loop ran longer than one
 period; read it where the node can log it:
@@ -347,16 +347,16 @@ A subscriber counts the samples it lost before reading them, and the frames it r
 
 ```cpp
 const uint64_t lost = this->scan_.missingSequences();      // frames lost before they were read
-const hypha::SubscriberMetrics m = this->scan_.metrics();  // m.sequenceGap, m.invalidFrame, ...
+const hypha::InputState state = this->scan_.state();       // state.transport.notNewer, .invalidFrame, ...
 ```
 
-`missingSequences()` grows on a queue overflow. `m.sequenceGap` counts frames that arrived and were
+`missingSequences()` (the `state.loss.sequence`) grows on a queue overflow. `state.transport.notNewer` counts frames that arrived and were
 refused as not newer; a lost frame does not raise it. Both may be read from any thread while the node runs
 ([cpp-api.md](../cpp-api.md) §7).
 
 ### 10.7 TF in an application
 
-The facts of [cpp-api.md](../cpp-api.md) §10 apply:
+The facts of [cpp-api.md](../cpp-api.md) §10 apply. The TF tools below are in Hypha-playground's `ports/hypha_companions` (#550):
 
 - Dynamic transforms go to `/tf`: `node.advertise<tf2_msgs::TFMessage>(hypha::Topic{"/tf"})`.
 - A static broadcaster publishes on a latched `/tf_static`. A late subscriber gets only the last message,
@@ -427,7 +427,7 @@ timer, and one worker thread that owns the result publisher, looks the transform
 and publishes. Its replay recipe, `replay_check.sh`, runs the node on simulated time from a recorded
 fixture of 98296 bytes with `hypha play --clock` and `hypha record --sync`, and makes three checks:
 
-- Loss: the node prints each subscriber's `missingSequences()` and `metrics()`. A replay at `--rate 1`
+- Loss: the node prints each subscriber's `missingSequences()` and `state()`. A replay at `--rate 1`
   reports `missing=0`; slow mode (`[slow] enabled = true`) shows a growing count, live and in a replay,
   since nothing waits for an `ApplicationNode`.
 - Timer misses: the node prints `Timer::missedCount()`; slow mode's stalls show as misses.

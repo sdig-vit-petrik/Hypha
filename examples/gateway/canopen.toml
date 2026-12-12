@@ -1,0 +1,50 @@
+# Object Dictionary entries of a CANopen door drive. Run with a gateway linking hypha::gateway
+# and a CANopen adapter (docs/gateway.md). The keys are in docs/gateway.md.
+
+[cycle]
+rate_hz = 100
+
+[supervision]
+silence_ms = 50
+
+[[routes]]
+name = "door_status"
+direction = "in"
+shm_topic = "/train/door_status"
+msg_type = "train_msgs/DoorStatus"
+endpoint = { kind = "canopen", node_id = 5 }
+endianness = "le"
+
+[[routes.fields]]
+msg = "door_id"
+address = "0x2000:01"
+type = "u16"
+
+[[routes.fields]]
+msg = "open"
+address = "0x2000:02"
+type = "bool"
+
+[[routes.fields]]
+msg = "speed_kmh"
+address = "0x6044:00"
+type = "i16"
+scale = 0.1
+
+[[routes]]
+name = "door_command"
+direction = "out"
+shm_topic = "/train/door_command"
+msg_type = "train_msgs/DoorCommand"
+endpoint = { kind = "canopen", node_id = 5 }
+endianness = "le"
+
+[[routes.fields]]
+msg = "door_id"
+address = "0x2100:01"
+type = "u16"
+
+[[routes.fields]]
+msg = "release"
+address = "0x2100:02"
+type = "bool"

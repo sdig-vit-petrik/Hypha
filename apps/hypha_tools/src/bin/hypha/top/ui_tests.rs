@@ -1,60 +1,24 @@
 //! Drawing and formatting tests of the main `hypha top` view, on a `TestBackend`.
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 
 use super::*;
+use hypha_sdk::StreamKey;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 #[test]
-fn an_input_without_a_silence_limit_shows_no_time_limit() {
-    let untimed = hypha_sdk::msgs::hypha_msgs::IntrospectedInput {
-        topic: "/lock".to_owned(),
-        ..hypha_sdk::msgs::hypha_msgs::IntrospectedInput::default()
-    };
-    assert_eq!(format_input_policy(&untimed), "latest, no time limit");
-    let timed = hypha_sdk::msgs::hypha_msgs::IntrospectedInput {
-        silence_nanos: 500_000_000,
-        ..untimed.clone()
-    };
-    assert_eq!(format_input_policy(&timed), "latest, silence 500ms");
-    let unwired = hypha_sdk::msgs::hypha_msgs::IntrospectedInput::default();
-    assert_eq!(format_input_policy(&unwired), "latest");
-}
-
-#[test]
-fn hypha_top_shows_cycle_rows_and_input_counters() {
-    let cycle = hypha_sdk::msgs::hypha_msgs::CycleState {
-        name: "control".to_owned(),
-        steps: 12,
-        missed_periods: 3,
-        last_step_nanos: 1_500_000,
-        max_step_nanos: 15_250_000,
-        overruns: 1,
-        step_p50_nanos: 1_200_000,
-        step_p99_nanos: 3_400_000,
-        recent_step_p50_nanos: 1_100_000,
-        recent_step_p99_nanos: 2_500_000,
-        recent_step_max_nanos: 3_100_000,
-        ..hypha_sdk::msgs::hypha_msgs::CycleState::default()
-    };
-    assert_eq!(
-        cycle_line_text(&cycle),
-        "control: 12 steps, 3 missed, step p50/p99/max 1.20/3.40/15.25 ms, \
-         recent 1.10/2.50/3.10, last 1.50, 1 overruns"
-    );
+fn hypha_top_shows_input_counters_and_flags() {
     let input = hypha_sdk::msgs::hypha_msgs::RequiredInput {
         topic: "/a".to_owned(),
         verdict: hypha_sdk::msgs::hypha_msgs::RequiredInput::USABLE,
         stagnant: true,
-        ignored: true,
         dropped: 4,
         rejected: 5,
         undecodable: 6,
         ..hypha_sdk::msgs::hypha_msgs::RequiredInput::default()
     };
     assert_eq!(input_counters_text(&input), "4/5/6");
-    let (verdict, _) = format_input_verdict(Some(&input), true);
-    assert_eq!(verdict, "● USABLE STAGNANT IGNORED");
+    let (verdict, _) = format_input_verdict(&input);
+    assert_eq!(verdict, "● USABLE STAGNANT");
 }
 
 fn render_topics(state: &mut AppState) -> String {
@@ -68,7 +32,7 @@ fn render_topics(state: &mut AppState) -> String {
 fn the_topics_table_scrolls_to_the_selection_and_keeps_its_offset() {
     let mut state = AppState::new();
     for index in 0..60 {
-        state.on_sample(&format!("/t{index:02}"), 1, &[0]);
+        state.on_sample(&format!("/t{index:02}"), 1, 0, &[0]);
     }
     let first = render_topics(&mut state);
     assert!(first.contains("/t00") && !first.contains("/t50"));
@@ -108,35 +72,11 @@ fn other_schemas_are_shown_as_none_or_each_version() {
 }
 
 #[test]
-fn the_verdict_of_a_binding_is_the_one_of_its_own_stream() {
-    let state = hypha_sdk::msgs::hypha_msgs::NodeState {
-        inputs: vec![
-            input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::USABLE),
-            input("/a", "f79835def461350458ead76f07016dd7", Input::NEVER_ARRIVED),
-        ],
-        ..hypha_sdk::msgs::hypha_msgs::NodeState::default()
-    };
-    let binding = hypha_sdk::msgs::hypha_msgs::IntrospectedInput {
-        topic: "/a".to_owned(),
-        ..hypha_sdk::msgs::hypha_msgs::IntrospectedInput::default()
-    };
-    let second = verdict_of(&state, &binding, "f79835def461350458ead76f07016dd7").unwrap();
-    assert_eq!(second.verdict, Input::NEVER_ARRIVED);
-    let first = verdict_of(&state, &binding, "b3087778e93fcd34cc8d65bc54e850d1").unwrap();
-    assert_eq!(first.verdict, Input::USABLE);
-    assert!(verdict_of(&state, &binding, "00000000000000000000000000000000").is_none());
-    assert!(
-        verdict_of(&state, &binding, "").is_none(),
-        "with no MD5 and two inputs on the topic, neither is its own"
-    );
-}
-
-#[test]
 fn two_versions_of_a_topic_are_two_rows_each_with_its_type_and_md5() {
     let mut state = AppState::new();
     let (md5_1, md5_2) = ("b3087778e93fcd34cc8d65bc54e850d1", "f79835def461350458ead76f07016dd7");
     for (md5, hash) in [(md5_1, 1_u64), (md5_2, 2)] {
-        state.on_sample("/odom", hash, &[0]);
+        state.on_sample("/odom", hash, 0, &[0]);
         state.apply_schema("/odom", hash, "t/R", md5);
     }
     let shown = render_topics(&mut state);
@@ -160,7 +100,7 @@ fn the_nodes_list_says_when_an_input_waits_while_another_version_is_published() 
         )
     };
     let shown = |state: &(hypha_sdk::msgs::hypha_msgs::NodeState, Instant), app: &AppState| {
-        format_node_inputs(Some(state), None, app, false, Style::default()).0
+        format_node_inputs(Some(state), app, false, Style::default()).0
     };
     let mut app = AppState::new();
     assert_eq!(shown(&node(vec![waiting.clone()]), &app), "0/1 (1 WAIT)");

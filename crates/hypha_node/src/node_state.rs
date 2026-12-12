@@ -7,112 +7,35 @@
 //! A check the application reports (`node_checks`) at `ERROR` or `STALE` counts as a
 //! counted binding that is not ok: the node is `DEGRADED`, or `WAITING` when an input never
 //! arrived. A `WARN` check shows in the state and changes nothing else. Reading the state
-//! has no side effect.
+//! has no side effect, and needs neither the `WaitSet` slot (it may be lent to a Rust owner)
+//! nor a step: the node lists the snapshots of its cycles.
 
-use hypha_core::introspection::{EndpointRow, InputBindingRow, InputRole};
-use hypha_cycle::ExecutionCounters;
-use hypha_msgs::hypha_msgs::{CycleState, NodeCheck, NodeState, RequiredInput};
+use hypha_cycle::InputVerdict;
+use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
-use crate::cycle::InputCounts;
-use crate::cycle::{
-    HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE, HYPHA_FAULT_STAGNANT,
-    HyphaCycleBindingView,
-};
+use crate::cycle::{CycleState, InputState, cycle_state};
 use crate::node::HyphaNode;
-use crate::status::CallbackAction;
 
-/// The counters behind the `node.*` metrics; `transport.*` is process-wide.
-///
-/// The node owns them; each `WaitSet` holds a shared reference from its creation.
-#[derive(Debug, Default)]
-pub(crate) struct ExecutionHealth {
-    counters: ExecutionCounters,
-}
+// The `RequiredInput` verdict codes are the codes of `InputVerdict`.
+const _: () = {
+    assert!(RequiredInput::USABLE == InputVerdict::Usable.code());
+    assert!(RequiredInput::NEVER_ARRIVED == InputVerdict::NeverArrived.code());
+    assert!(RequiredInput::STALE == InputVerdict::Stale.code());
+};
 
-impl ExecutionHealth {
-    /// Count one callback answer and return it unchanged.
-    ///
-    /// An answer that reports a failure counts as a failed callback, whatever the run
-    /// does next ([`CallbackAction::failure`]).
-    pub(crate) fn recorded(&self, answer: CallbackAction) -> CallbackAction {
-        let failure = answer.failure();
-        let status = failure.map_or(0, |error| error as i32);
-        self.counters.record_callback(status, failure.is_some(), status);
-        answer
-    }
-
-    pub(crate) fn add_slow_callbacks(&self, count: u64) {
-        self.counters.add_slow_callbacks(count);
-    }
-
-    /// Record the end of one dispatch sweep at the current framework time.
-    pub(crate) fn record_sweep_end(&self) {
-        let now = u64::try_from(hypha_time::now().nanos()).unwrap_or(0);
-        self.counters.record_sweep_end(now);
-    }
-
-    /// The callbacks invoked, the callbacks that failed and the slow callbacks so far.
-    pub(crate) fn callback_counts(&self) -> (u64, u64, u64) {
-        let snapshot = self.counters.snapshot();
-        (snapshot.callbacks_invoked, snapshot.callback_failures, snapshot.slow_callbacks)
-    }
-
-    /// Emit the `node.*` metrics, in the order the metrics ABI documents.
-    pub(crate) fn emit_metrics(&self, emit: &mut dyn FnMut(&str, u64)) {
-        let snapshot = self.counters.snapshot();
-        emit("node.callbacks_invoked", snapshot.callbacks_invoked);
-        emit("node.callback_failures", snapshot.callback_failures);
-        emit("node.slow_callbacks", snapshot.slow_callbacks);
-        emit("node.sweeps", snapshot.sweeps);
-        emit("node.last_sweep_end_nanos", snapshot.last_sweep_end_nanos);
-        emit(
-            "node.last_callback_status",
-            u64::try_from(snapshot.last_callback_status).unwrap_or(0),
-        );
-        emit("node.is_sim_time", u64::from(hypha_time::is_sim_time()));
-        emit("transport.failed_notifications", hypha_iceoryx2::failed_notifications());
-    }
-}
-
-/// The `RequiredInput` verdict of one capture verdict.
-fn verdict_code(capture_verdict: u32) -> u8 {
-    match capture_verdict {
-        HYPHA_CYCLE_VERDICT_USABLE => RequiredInput::USABLE,
-        HYPHA_CYCLE_VERDICT_STALE => RequiredInput::STALE,
-        _ => RequiredInput::NEVER_ARRIVED,
-    }
-}
-
-/// A larger value is a worse verdict.
-fn severity(verdict: u8) -> u8 {
-    match verdict {
-        RequiredInput::NEVER_ARRIVED => 2,
-        RequiredInput::STALE => 1,
-        _ => 0,
-    }
-}
-
-/// One counted binding at its cycle's last capture.
+/// Everything a node reports about itself, as one record: `~/state` is a projection of it.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Judged {
-    topic: String,
-    /// The message type of the binding's subscriber.
-    data_type: String,
-    /// The MD5 of the binding's subscriber.
-    md5: String,
-    /// The `RequiredInput` verdict.
-    verdict: u8,
-    ok: bool,
-    /// The age the verdict compared with the limit.
-    age_nanos: u64,
-    stagnant: bool,
-    ignored: bool,
-    /// Samples the binding never delivered.
-    dropped: u64,
-    /// The frames its subscriber refused.
-    rejected: u64,
-    /// The samples a port of its source could not decode.
-    undecodable: u64,
+pub struct NodeRecord {
+    /// The node's name.
+    pub name: String,
+    /// The state of each cycle, in creation order.
+    pub cycles: Vec<CycleState>,
+    /// The checks the application reports.
+    pub checks: Vec<NodeCheck>,
+    /// Console log lines the log engine dropped.
+    pub log_lines_dropped: u64,
+    /// Log writes that failed.
+    pub log_write_failures: u64,
 }
 
 /// Whether a check says the node cannot do its work: `ERROR`, and `STALE` (a check that
@@ -121,50 +44,59 @@ fn blocks_readiness(check: &NodeCheck) -> bool {
     !matches!(check.level, NodeCheck::OK | NodeCheck::WARN)
 }
 
-/// The state that the judged bindings and the application's checks imply for `node`. A
-/// stream's row takes the verdict and age of its worst binding.
-fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState {
-    let mut inputs: Vec<RequiredInput> = Vec::new();
+/// The state that the counted inputs and the application's checks imply for `node`. A
+/// stream's row takes the verdict and age of its worst input.
+fn state_of<'a>(
+    node: &str,
+    inputs: impl IntoIterator<Item = &'a InputState>,
+    checks: Vec<NodeCheck>,
+) -> NodeState {
+    // One row per stream, with the worst verdict that its row's code stands for.
+    let mut rows: Vec<(InputVerdict, RequiredInput)> = Vec::new();
     let mut waiting = false;
     let mut degraded = checks.iter().any(blocks_readiness);
-    for binding in judged {
-        if !binding.ok {
+    for input in inputs {
+        let capture = input.capture.unwrap_or_default();
+        let (verdict, dropped, rejected) =
+            (capture.verdict, input.loss.total(), input.transport.rejected());
+        if !capture.ok {
             degraded = true;
-            waiting |= binding.verdict == RequiredInput::NEVER_ARRIVED;
+            waiting |= verdict == InputVerdict::NeverArrived;
         }
-        let row_of_stream = |input: &&mut RequiredInput| {
-            input.topic == binding.topic
-                && input.data_type == binding.data_type
-                && input.md5 == binding.md5
+        let row_of_stream = |(_, row): &&mut (InputVerdict, RequiredInput)| {
+            row.topic == input.topic && row.data_type == input.data_type && row.md5 == input.md5
         };
-        match inputs.iter_mut().find(row_of_stream) {
-            Some(known) => {
-                if severity(binding.verdict) > severity(known.verdict) {
-                    known.verdict = binding.verdict;
-                    known.age_nanos = binding.age_nanos;
+        match rows.iter_mut().find(row_of_stream) {
+            Some((worst, known)) => {
+                if verdict.severity() > worst.severity() {
+                    *worst = verdict;
+                    known.verdict = verdict.code();
+                    known.age_nanos = capture.age_nanos;
                 }
-                known.stagnant |= binding.stagnant;
-                known.ignored &= binding.ignored;
-                known.dropped = known.dropped.wrapping_add(binding.dropped);
-                known.rejected = known.rejected.max(binding.rejected);
-                known.undecodable = known.undecodable.max(binding.undecodable);
+                known.stagnant |= capture.stagnant;
+                known.dropped = known.dropped.wrapping_add(dropped);
+                known.rejected = known.rejected.max(rejected);
+                known.undecodable = known.undecodable.max(input.undecodable);
             }
             None => {
-                inputs.push(RequiredInput {
-                    topic: binding.topic.clone(),
-                    data_type: binding.data_type.clone(),
-                    md5: binding.md5.clone(),
-                    verdict: binding.verdict,
-                    age_nanos: binding.age_nanos,
-                    stagnant: binding.stagnant,
-                    ignored: binding.ignored,
-                    dropped: binding.dropped,
-                    rejected: binding.rejected,
-                    undecodable: binding.undecodable,
-                });
+                rows.push((
+                    verdict,
+                    RequiredInput {
+                        topic: input.topic.clone(),
+                        data_type: input.data_type.clone(),
+                        md5: input.md5.clone(),
+                        verdict: verdict.code(),
+                        age_nanos: capture.age_nanos,
+                        stagnant: capture.stagnant,
+                        dropped,
+                        rejected,
+                        undecodable: input.undecodable,
+                    },
+                ));
             }
         }
     }
+    let inputs = rows.into_iter().map(|(_, input)| input).collect();
     let state = if waiting {
         NodeState::WAITING
     } else if degraded {
@@ -175,131 +107,61 @@ fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState 
     NodeState { node: node.to_owned(), state, inputs, checks, ..NodeState::default() }
 }
 
-fn judged_from(
-    row: &InputBindingRow,
-    subscriber: &EndpointRow,
-    view: &HyphaCycleBindingView,
-    counts: InputCounts,
-) -> Judged {
-    let faults = view.supervision.faults;
-    let health = &view.health;
-    Judged {
-        topic: row.topic.clone(),
-        data_type: subscriber.data_type.clone(),
-        md5: subscriber.md5.clone(),
-        verdict: verdict_code(health.capture.verdict),
-        ok: view.ok != 0,
-        age_nanos: view.age_nanos,
-        stagnant: faults & HYPHA_FAULT_STAGNANT != 0,
-        ignored: view.supervision.ignored != 0,
-        dropped: health.overrun_total.wrapping_add(health.work_limit_drops_total),
-        rejected: counts.rejected,
-        undecodable: counts.undecodable,
+/// The record of `node` now: the state of its cycles and inputs, the checks of its
+/// application and the log engine's losses. Reading it has no side effect, and needs neither
+/// the `WaitSet` slot nor a step.
+#[must_use]
+pub fn node_record(node: &HyphaNode) -> NodeRecord {
+    let log = hypha_log::health();
+    NodeRecord {
+        name: node.name.clone(),
+        cycles: node.cycle_list.all().iter().map(|cycle| cycle_state(cycle)).collect(),
+        checks: crate::locked(&node.checks).all(),
+        log_lines_dropped: log.console_lines_dropped,
+        log_write_failures: log.write_failures,
     }
 }
 
-/// The judgement of every required, wired binding at its cycle's last capture, and one
-/// row per committed cycle. A binding whose cycle cannot be read counts as never arrived.
-fn judge(
-    node: &HyphaNode,
-    bindings: &[InputBindingRow],
-    subscribers: &[EndpointRow],
-) -> (Vec<Judged>, Vec<CycleState>) {
-    let waitset = crate::locked(&node.default_waitset);
-    let cycles = waitset.held().and_then(|set| set.cycles().ok());
-    let mut rows = Vec::new();
-    for cycle in cycles.iter().flat_map(|cycles| cycles.iter()) {
-        if !cycle.is_committed() {
-            continue;
-        }
-        let health = crate::locked(&cycle.snapshots.last_step).health;
-        let steps = crate::locked(&cycle.snapshots.step_times).summary();
-        rows.push(CycleState {
-            name: cycle.name().to_owned(),
-            steps: health.steps,
-            missed_periods: health.missed_periods,
-            last_step_nanos: health.last_step_nanos,
-            max_step_nanos: health.max_step_nanos,
-            overruns: health.overruns,
-            step_p50_nanos: steps.p50_nanos,
-            step_p90_nanos: steps.p90_nanos,
-            step_p99_nanos: steps.p99_nanos,
-            recent_step_p50_nanos: steps.recent_p50_nanos,
-            recent_step_p90_nanos: steps.recent_p90_nanos,
-            recent_step_p99_nanos: steps.recent_p99_nanos,
-            recent_step_max_nanos: steps.recent_max_nanos,
-        });
-    }
-    let view_of = |row: &InputBindingRow, subscriber: &EndpointRow| -> Option<Judged> {
-        let cycle = cycles.as_ref()?.iter().find(|cycle| cycle.name() == row.cycle)?;
-        let index = hypha_cycle::widen(row.index);
-        let last_step = crate::locked(&cycle.snapshots.last_step);
-        let view = last_step.bindings.get(index)?;
-        let source = last_step.input_counts.get(index).copied().unwrap_or_default();
-        Some(judged_from(row, subscriber, view, source))
-    };
-    let mut judged = Vec::new();
-    for row in bindings {
-        if row.role != InputRole::Required {
-            continue;
-        }
-        let Some(id) = row.subscriber else { continue };
-        let unknown = EndpointRow::new(row.topic.clone(), "");
-        let subscriber = subscribers.iter().find(|endpoint| endpoint.id == id).unwrap_or(&unknown);
-        let binding = view_of(row, subscriber).unwrap_or_else(|| Judged {
-            topic: row.topic.clone(),
-            data_type: subscriber.data_type.clone(),
-            md5: subscriber.md5.clone(),
-            verdict: RequiredInput::NEVER_ARRIVED,
-            ..Judged::default()
-        });
-        judged.push(binding);
-    }
-    (judged, rows)
-}
-
-/// The `~/state` message of `node` now: the input verdicts of its cycles, the checks of its
-/// application, its callback counts, the log engine's losses and whether the process runs on simulated time.
+/// The `~/state` message of `node` now: the verdicts of the required inputs of its cycles,
+/// the checks of its application and the log engine's losses.
 #[must_use]
 pub fn node_state(node: &HyphaNode) -> NodeState {
-    let snapshot = node.introspection.snapshot();
-    let (judged, cycles) = judge(node, &snapshot.input_bindings, &snapshot.subscribers);
-    let checks = crate::locked(&node.checks).all();
-    let mut state = state_of(&snapshot.identity.node, &judged, checks);
-    let (invoked, failures, slow) = node.health.callback_counts();
-    state.callbacks_invoked = invoked;
-    state.callback_failures = failures;
-    state.slow_callbacks = slow;
-    state.cycles = cycles;
-    let log = hypha_log::health();
-    state.log_lines_dropped = log.console_lines_dropped;
-    state.log_write_failures = log.write_failures;
-    state.sim_time = hypha_time::is_sim_time();
+    let record = node_record(node);
+    let required =
+        record.cycles.iter().flat_map(|cycle| &cycle.inputs).filter(|input| input.required);
+    let mut state = state_of(&record.name, required, record.checks.clone());
+    state.log_lines_dropped = record.log_lines_dropped;
+    state.log_write_failures = record.log_write_failures;
     state
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cycle::{InputCapture, Loss, Transport};
 
     /// The state of a node with no application checks.
-    fn inputs_state(node: &str, judged: &[Judged]) -> NodeState {
-        state_of(node, judged, Vec::new())
+    fn inputs_state(node: &str, inputs: &[InputState]) -> NodeState {
+        state_of(node, inputs, Vec::new())
+    }
+
+    /// A required input at the capture `verdict` and `ok` describe.
+    fn input(topic: &str, verdict: InputVerdict, ok: bool) -> InputState {
+        let capture = InputCapture { verdict, ok, ..InputCapture::default() };
+        InputState {
+            topic: topic.to_owned(),
+            required: true,
+            capture: Some(capture),
+            ..InputState::default()
+        }
     }
 
     fn check(name: &str, level: u8) -> NodeCheck {
         NodeCheck { name: name.to_owned(), level, message: format!("{name} says {level}") }
     }
 
-    fn judged(rows: &[(&str, u8, bool)]) -> Vec<Judged> {
-        rows.iter()
-            .map(|(topic, verdict, ok)| Judged {
-                topic: (*topic).to_owned(),
-                verdict: *verdict,
-                ok: *ok,
-                ..Judged::default()
-            })
-            .collect()
+    fn judged(rows: &[(&str, InputVerdict, bool)]) -> Vec<InputState> {
+        rows.iter().map(|(topic, verdict, ok)| input(topic, *verdict, *ok)).collect()
     }
 
     #[test]
@@ -314,9 +176,9 @@ mod tests {
         let state = inputs_state(
             "n",
             &judged(&[
-                ("/a", RequiredInput::USABLE, true),
-                ("/b", RequiredInput::STALE, false),
-                ("/a", RequiredInput::NEVER_ARRIVED, false),
+                ("/a", InputVerdict::Usable, true),
+                ("/b", InputVerdict::Stale, false),
+                ("/a", InputVerdict::NeverArrived, false),
             ]),
         );
         assert_eq!(state.state, NodeState::WAITING);
@@ -327,19 +189,16 @@ mod tests {
 
     #[test]
     fn two_schemas_of_one_topic_are_two_rows() {
-        let version = |md5: &str, verdict, ok| Judged {
-            topic: "/a".to_owned(),
+        let version = |md5: &str, verdict, ok| InputState {
             data_type: "pkg/T".to_owned(),
             md5: md5.to_owned(),
-            verdict,
-            ok,
-            ..Judged::default()
+            ..input("/a", verdict, ok)
         };
         let state = inputs_state(
             "n",
             &[
-                version("d9d213e8c146065ec958333c617eb1a6", RequiredInput::USABLE, true),
-                version("581e4b1bda6a172aa19e1038a38e01eb", RequiredInput::NEVER_ARRIVED, false),
+                version("d9d213e8c146065ec958333c617eb1a6", InputVerdict::Usable, true),
+                version("581e4b1bda6a172aa19e1038a38e01eb", InputVerdict::NeverArrived, false),
             ],
         );
         let rows: Vec<(&str, u8)> =
@@ -357,72 +216,66 @@ mod tests {
     fn a_stale_input_degrades_the_node() {
         let state = inputs_state(
             "n",
-            &judged(&[("/a", RequiredInput::USABLE, true), ("/b", RequiredInput::STALE, false)]),
+            &judged(&[("/a", InputVerdict::Usable, true), ("/b", InputVerdict::Stale, false)]),
         );
         assert_eq!(state.state, NodeState::DEGRADED);
     }
 
     #[test]
     fn the_state_follows_the_ok_bits_not_the_verdicts() {
-        let stagnant = inputs_state("n", &judged(&[("/a", RequiredInput::USABLE, false)]));
+        let stagnant = inputs_state("n", &judged(&[("/a", InputVerdict::Usable, false)]));
         assert_eq!(stagnant.state, NodeState::DEGRADED, "a usable stagnant input is not ok");
-        let ignored = inputs_state("n", &judged(&[("/a", RequiredInput::STALE, true)]));
-        assert_eq!(ignored.state, NodeState::INPUTS_USABLE, "an ignored stale input is ok");
-        let row = ignored.inputs.first().map(|input| input.verdict);
-        assert_eq!(row, Some(RequiredInput::STALE), "the row keeps its verdict");
-        let ignored_waiting =
-            inputs_state("n", &judged(&[("/a", RequiredInput::NEVER_ARRIVED, true)]));
-        assert_eq!(ignored_waiting.state, NodeState::INPUTS_USABLE);
     }
 
     #[test]
-    fn every_capture_verdict_has_its_code() {
-        assert_eq!(verdict_code(HYPHA_CYCLE_VERDICT_USABLE), RequiredInput::USABLE);
-        assert_eq!(verdict_code(HYPHA_CYCLE_VERDICT_STALE), RequiredInput::STALE);
-        assert_eq!(verdict_code(99), RequiredInput::NEVER_ARRIVED);
+    fn a_verdict_code_that_names_none_is_no_verdict() {
+        for code in [3, 99, u32::MAX] {
+            assert_eq!(InputVerdict::from_code(code), None, "{code}");
+        }
     }
 
     #[test]
     fn a_topic_row_takes_its_worst_binding_and_sums_what_was_dropped() {
-        let usable = Judged {
-            topic: "/a".to_owned(),
+        let usable = InputState {
             data_type: "pkg/T".to_owned(),
             md5: "d9d213e8c146065ec958333c617eb1a6".to_owned(),
-            verdict: RequiredInput::USABLE,
-            ok: true,
-            age_nanos: 5,
-            stagnant: true,
-            ignored: true,
-            dropped: 2,
-            rejected: 7,
+            capture: Some(InputCapture {
+                verdict: InputVerdict::Usable,
+                ok: true,
+                age_nanos: 5,
+                stagnant: true,
+                ..InputCapture::default()
+            }),
+            loss: Loss { overflow: 1, work_limit: 1, sequence: 0 },
+            transport: Transport { invalid_frame: 3, corrupt_payload: 4, ..Transport::default() },
             undecodable: 1,
+            ..input("/a", InputVerdict::Usable, true)
         };
-        let stale = Judged {
-            verdict: RequiredInput::STALE,
-            ok: false,
-            age_nanos: 900,
-            stagnant: false,
-            ignored: false,
-            dropped: 3,
+        let stale = InputState {
+            capture: Some(InputCapture {
+                verdict: InputVerdict::Stale,
+                ok: false,
+                age_nanos: 900,
+                ..InputCapture::default()
+            }),
+            loss: Loss { overflow: 3, ..Loss::default() },
             ..usable.clone()
         };
         let node = inputs_state("n", &[usable, stale]);
-        let rows: Vec<(u8, u64, bool, bool, u64, u64, u64)> = node
+        let rows: Vec<(u8, u64, bool, u64, u64, u64)> = node
             .inputs
             .iter()
             .map(|row| {
-                let RequiredInput {
-                    verdict, age_nanos, stagnant, ignored, dropped, rejected, ..
-                } = row;
-                (*verdict, *age_nanos, *stagnant, *ignored, *dropped, *rejected, row.undecodable)
+                let RequiredInput { verdict, age_nanos, stagnant, dropped, rejected, .. } = row;
+                (*verdict, *age_nanos, *stagnant, *dropped, *rejected, row.undecodable)
             })
             .collect();
-        assert_eq!(rows, [(RequiredInput::STALE, 900, true, false, 5, 7, 1)]);
+        assert_eq!(rows, [(RequiredInput::STALE, 900, true, 5, 7, 1)]);
     }
 
     #[test]
     fn an_error_check_degrades_a_node_whose_inputs_are_usable() {
-        let ok = judged(&[("/a", RequiredInput::USABLE, true)]);
+        let ok = judged(&[("/a", InputVerdict::Usable, true)]);
         for level in [NodeCheck::ERROR, NodeCheck::STALE] {
             let state = state_of("n", &ok, vec![check("Device", level)]);
             assert_eq!(state.state, NodeState::DEGRADED, "level {level}");
@@ -448,7 +301,7 @@ mod tests {
 
     #[test]
     fn an_input_that_never_arrived_stays_waiting_beside_an_error_check() {
-        let waiting = judged(&[("/a", RequiredInput::NEVER_ARRIVED, false)]);
+        let waiting = judged(&[("/a", InputVerdict::NeverArrived, false)]);
         let state = state_of("n", &waiting, vec![check("Device", NodeCheck::ERROR)]);
         assert_eq!(state.state, NodeState::WAITING);
     }

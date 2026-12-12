@@ -1,7 +1,6 @@
 //! The C API of the MCAP test reader, called through the `extern "C"` functions.
-
+#![cfg(test)]
 #![expect(unsafe_code, reason = "these tests call the C functions with raw pointers")]
-#![expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
 
 mod common;
 
@@ -120,6 +119,7 @@ fn drain(reader: *mut HyphaMcapReader) -> Vec<Seen> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn c_api_lists_channels_and_returns_selected_messages_in_log_time_order() {
     let file = TempFile::with_bytes("c-interleaved", &interleaved(Some(Compression::Zstd)));
     let reader = open(&file);

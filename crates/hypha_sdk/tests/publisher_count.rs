@@ -1,24 +1,18 @@
 //! The SDK view of the publisher count for a raw subscriber.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_sdk::{BusNode, SubscriberOptions};
 use hypha_testkit::unique_name;
 
 /// Polls `publisher_count` until it equals `expected` or one second passes.
 fn wait_for_count(subscriber: &hypha_sdk::RawSubscriber, expected: usize) -> Result<usize, String> {
-    let Some(deadline) = Instant::now().checked_add(Duration::from_secs(1)) else {
-        return subscriber.publisher_count();
-    };
-    loop {
-        let current = subscriber.publisher_count()?;
-        if current == expected || Instant::now() >= deadline {
-            return Ok(current);
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let mut last = subscriber.publisher_count();
+    hypha_testkit::wait_until(Duration::from_secs(1), || {
+        last = subscriber.publisher_count();
+        last.as_ref().map_or(true, |current| *current == expected)
+    });
+    last
 }
 
 #[test]

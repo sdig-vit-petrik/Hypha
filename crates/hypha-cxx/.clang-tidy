@@ -1,0 +1,29 @@
+# The checks of the C++ SDK's coding standard (docs/cpp-style.md). scripts/clang-tidy.sh
+# runs them and fails on a finding in shipped code: include/, src/, base/include/ and the
+# generated message headers. It passes the header filter on the command line.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  clang-analyzer-*,
+  performance-*,
+  -performance-enum-size,
+  -performance-inefficient-string-concatenation,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-interfaces-global-init,
+  cppcoreguidelines-narrowing-conversions,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-virtual-class-destructor
+CheckOptions:
+  # A class with only a defaulted destructor, or a deleted copy and no move, is complete.
+  cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor: true
+  cppcoreguidelines-special-member-functions.AllowMissingMoveFunctionsWhenCopyIsDeleted: true
+  # The generated messages name their setters set__<field>, as ROS 2 does, and their
+  # field types _<field>_type, as ROS 1 does.
+  bugprone-reserved-identifier.AllowedIdentifiers: '^set__;^_[A-Za-z0-9_]+_type$'
+  cert-dcl37-c.AllowedIdentifiers: '^set__;^_[A-Za-z0-9_]+_type$'
+  cert-dcl51-cpp.AllowedIdentifiers: '^set__;^_[A-Za-z0-9_]+_type$'

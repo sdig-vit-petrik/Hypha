@@ -1,8 +1,8 @@
 #pragma once
 
 /// @file
-/// The raw subscriber of one stream (subscribeRawOfType), and listNodes(). The raw
-/// publisher of the tests is in hypha/testing/raw_publisher.h.
+/// The raw subscriber of one stream (subscribeRawOfType), listNodes() and listTopics(). The raw
+/// publisher is in hypha/raw_publisher.h.
 
 #include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/introspection.h"
@@ -54,15 +54,15 @@ class RawSubscriber
     /// @throws std::runtime_error when the library refuses the read.
     uint64_t missingSequences() const
     {
-        return this->held ? this->held->missingSequences() : 0U;
+        return this->state().loss.sequence;
     }
 
-    /// @brief The counters of this subscriber, as Subscriber::metrics(). All zero for a
+    /// @brief The state of this subscriber, as Subscriber::state(). All zero for a
     ///        default-constructed subscriber.
     /// @throws std::runtime_error when the library refuses the read.
-    SubscriberMetrics metrics() const
+    InputState state() const
     {
-        return this->held ? this->held->counters() : SubscriberMetrics{};
+        return this->held ? this->held->state() : InputState{};
     }
 
   private:
@@ -103,6 +103,19 @@ inline std::expected<RawSubscriber, Status> subscribeRawOfType(
 inline std::vector<NodeInfo> listNodes()
 {
     return backend::listNodes();
+}
+
+/// @return Every stream of the domain with its publishers and subscribers outside this
+///         process's node, or the status that refused the listing (Backend: the services
+///         cannot be read). Its own ports are not counted, but its streams are listed.
+/// @throws std::runtime_error before a Node exists.
+inline std::expected<std::vector<TopicInfo>, Status> listTopics()
+{
+    HyphaNode* node = backend::nodeHandle();
+    if (node == nullptr) {
+        throw std::runtime_error("hypha: listTopics() before a Node exists");
+    }
+    return backend::listTopics(node);
 }
 
 }  // namespace hypha

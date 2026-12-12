@@ -18,8 +18,7 @@ use std::time::Duration;
 
 use hypha_sdk::clock::steady_now_nanos;
 use hypha_sdk::{
-    BusNode, Delivery, PublisherOptions, RawPublisher, SubscriberCounters, SubscriberOptions,
-    WaitSet,
+    BusNode, Delivery, PublisherOptions, RawPublisher, SubscriberOptions, SubscriberState, WaitSet,
 };
 
 use crate::load::histogram::{Histogram, P99};
@@ -189,7 +188,7 @@ fn sleep_until(until: i64, abort: &AtomicBool) {
 /// One subscriber of the worker.
 struct Subscription {
     topic: String,
-    counters: SubscriberCounters,
+    counters: SubscriberState,
     stats: Arc<Mutex<SubscriberStats>>,
 }
 
@@ -261,7 +260,7 @@ fn subscribe(
     for plan in plans {
         let options = SubscriberOptions::default().keeping(plan.depth);
         let subscriber = bus.subscribe_raw_with_schema(&plan.topic, PROBE_TYPE, md5, options)?;
-        let counters = subscriber.counters();
+        let counters = subscriber.state();
         let stats = Arc::new(Mutex::new(SubscriberStats::default()));
         let shared = Arc::clone(&stats);
         let work_ns = i64::try_from(plan.work_ns).map_err(|_| "work_us is too large")?;

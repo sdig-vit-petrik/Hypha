@@ -1,7 +1,7 @@
 //! `hypha topic echo`, `hz` and `bw` read every stream of a topic name (#209): each stream is
 //! labelled with its type and MD5 start, each is measured on its own, a stream that joins
 //! later is followed, and `--type`/`--md5` choose among them.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;
@@ -186,11 +186,10 @@ fn a_selector_that_matches_nothing_names_the_streams_the_name_has() {
     let mut echo = spawn(&["echo", &topic, "--type", "std_msgs/Other"]);
     // What it says is said once, when its first listing is made: as late as a loaded machine is.
     let mut errors = String::new();
-    let began = Instant::now();
-    while !errors.contains("waiting") && began.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(100));
+    hypha_testkit::wait_until(Duration::from_secs(30), || {
         errors.push_str(&echo.errors());
-    }
+        errors.contains("waiting")
+    });
     assert!(!echo.exited(), "it waits");
     assert!(errors.contains("has no stream with --type std_msgs/Other"), "{errors}");
     assert!(
@@ -223,7 +222,13 @@ fn a_selector_follows_one_stream_and_prints_it_as_a_topic_of_one() {
 fn echo_started_before_any_publisher_waits_and_follows_streams_as_they_join() {
     let (bus, topic) = setup("ts_late");
     let mut echo = spawn(&["echo", &topic]);
-    std::thread::sleep(Duration::from_millis(500));
+    // It says so once it has looked for the topic and found no publisher.
+    let mut errors = String::new();
+    let said = hypha_testkit::wait_until(Duration::from_secs(30), || {
+        errors.push_str(&echo.errors());
+        errors.contains("waiting for")
+    });
+    assert!(said, "it says it waits for the topic: {errors}");
     assert!(!echo.exited(), "it waits for the topic");
 
     let mut versions = Versions::publish_first(&bus, &topic);

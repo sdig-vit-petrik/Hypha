@@ -1,9 +1,8 @@
 //! A `NodeState` publisher's frame carries the compact hash of the message's MD5.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_sdk::BusNode;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const TOPIC: &str = "/identity_probe/state";
 /// The longest the subscriber may take to receive the first frame.
@@ -19,15 +18,13 @@ fn a_node_state_frame_carries_the_hash_of_its_md5() {
     let mut subscriber = listener_bus.subscribe_raw(TOPIC, 4).expect("a subscriber");
     let expected = hypha_sdk::schema_hash_from_md5(NodeState::SCHEMA_HASH).expect("a valid MD5");
 
-    let began = Instant::now();
-    loop {
+    let mut received = None;
+    hypha_testkit::wait_until(RECEIVE_LIMIT, || {
         assert!(publisher.publish(&[1, 2, 3]), "a frame on {TOPIC}");
-        if let Some(sample) = subscriber.try_receive().expect("the receive") {
-            let identity = sample.identity().expect("the frame's identity");
-            assert_eq!(identity.schema_hash, expected, "the frame carries the MD5's hash");
-            return;
-        }
-        assert!(began.elapsed() < RECEIVE_LIMIT, "no frame arrived on {TOPIC}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        received = subscriber.try_receive().expect("the receive");
+        received.is_some()
+    });
+    let sample = received.unwrap_or_else(|| panic!("no frame arrived on {TOPIC}"));
+    let identity = sample.identity().expect("the frame's identity");
+    assert_eq!(identity.schema_hash, expected, "the frame carries the MD5's hash");
 }

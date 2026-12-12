@@ -18,7 +18,7 @@ use crate::QosPolicy;
 use crate::ffi;
 use crate::loan::{RawSubscriber, StreamSubscribeError, subscribe_on, subscribe_stream_on};
 use crate::options::{PublisherOptions, SubscriberOptions};
-use crate::status::numbered_error;
+use crate::status::named_error;
 
 /// One process registered on the bus.
 #[derive(Debug, Clone)]
@@ -50,6 +50,11 @@ pub struct TopicInfo {
     pub subscribed: bool,
     /// How many subscribers exist outside the caller.
     pub subscribers: usize,
+    /// The node of each publisher outside the caller, sorted; empty for a node the registry
+    /// no longer names.
+    pub publisher_nodes: Vec<String>,
+    /// The node of each subscriber outside the caller, sorted.
+    pub subscriber_nodes: Vec<String>,
     /// The service policy the stream was created with, `None` when it cannot be read.
     pub policy: Option<QosPolicy>,
 }
@@ -67,9 +72,10 @@ impl BusNode {
     /// # Errors
     /// Returns a message when the library refuses the session.
     pub fn new(name: &str) -> Result<Self, String> {
-        ffi::node_create(name, None, None)
+        // A tool follows /clock, and `hypha play` reads the replay progress.
+        ffi::node_create(hypha_replay::source(), name, None, None)
             .map(|node| Self { node })
-            .map_err(|error| numbered_error(format!("cannot join the bus as '{name}'"), error))
+            .map_err(|error| named_error(format!("cannot join the bus as '{name}'"), error))
     }
 
     /// The node name: the name given to [`BusNode::new`].
@@ -83,8 +89,11 @@ impl BusNode {
     /// Subscribes to a literal topic or a wildcard pattern (`"**"`).
     ///
     /// A `*` must be a whole segment, and `**` must be the last one. It names no schema, so
-    /// it reads every stream of each matching topic, one per schema, that exists when it is
-    /// created; it is refused for a topic nobody has opened yet. A `depth` of zero keeps as
+    /// it reads every stream of each matching topic, one per schema. A wildcard reads the
+    /// streams that exist when it is created and joins each matching stream created later,
+    /// at a later read; with no match yet it is still accepted. A literal topic reads the
+    /// streams that exist when it is created and joins no later one; it is refused
+    /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps as
     /// many samples as the topic's service policy allows.
     /// # Errors
     /// Returns a message when the library refuses the subscription.
@@ -187,7 +196,7 @@ impl BusNode {
         };
         ffi::publish_with_qos(&self.node, topic, data_type, md5, definition, settings)
             .map(|publisher| RawPublisher { publisher })
-            .map_err(|error| numbered_error(format!("publish failed for '{topic}'"), error))
+            .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
     }
 
     /// Whether this session has not been asked to stop.

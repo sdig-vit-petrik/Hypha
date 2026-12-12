@@ -8,7 +8,6 @@
 #include "hypha/publisher.h"
 #include "hypha/raw.h"
 #include "hypha/raw_api.h"
-#include "hypha/service_client.h"
 #include "hypha/status.h"
 #include "hypha/subscriber.h"
 #include "hypha/topic.h"
@@ -96,7 +95,7 @@ class Node
     /// name and shares the process configuration: a process reads one parameter file, so
     /// the second Node names no file or the first Node's file, and any other file is
     /// refused.
-    /// @throws std::runtime_error when the node cannot be created; for another parameter
+    /// @throws StatusError when the node cannot be created; for another parameter
     ///         file than the process holds it names both files.
     Node(const std::string& name, const std::string& parameterFile);
 
@@ -104,7 +103,7 @@ class Node
     ///        latched, maxPayloadDynamic(), a Qos. With optionalTopic a table without a
     ///        topic gives a disabled publisher. Create endpoints before run().
     /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
+    ///         mismatches (QosMismatch); StatusError for any other refusal.
     template <typename M, PublisherOption... Options>
     [[nodiscard]] Publisher<M> advertise(std::string port, Options... options)
     {
@@ -117,7 +116,7 @@ class Node
 
     /// @brief A publisher on a topic that code fixes: `advertise<M>(hypha::Topic{"/tf"})`.
     ///        Options: latched, maxPayloadDynamic(), a Qos.
-    /// @throws ConfigError for a policy mismatch (QosMismatch); std::runtime_error for any
+    /// @throws ConfigError for a policy mismatch (QosMismatch); StatusError for any
     ///         other refusal.
     template <typename M, PublisherOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
@@ -134,7 +133,7 @@ class Node
     ///        optionalTopic a table without a topic gives a disabled subscriber. Create
     ///        endpoints before run().
     /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
+    ///         mismatches (QosMismatch); StatusError for any other refusal.
     template <typename M, SubscriberOption... Options>
     [[nodiscard]] Subscriber<M>
     subscribe(std::string port, typename Subscriber<M>::Callback callback = {}, Options... options)
@@ -149,7 +148,7 @@ class Node
     }
 
     /// @brief A subscriber on a topic, or a wildcard pattern, that code fixes. Option: a Qos.
-    /// @throws ConfigError for a policy mismatch (QosMismatch); std::runtime_error for any
+    /// @throws ConfigError for a policy mismatch (QosMismatch); StatusError for any
     ///         other refusal.
     template <typename M, SubscriberOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
@@ -165,56 +164,15 @@ class Node
 
     /// @brief Run `callback` every `period` of framework time; the first call comes one
     ///        period after the timer starts. Create timers before run(), or from a callback
-    ///        of the run on host time or on the node's own simulated clock: such a timer
-    ///        joins before the run next waits.
-    /// @throws std::runtime_error when the timer is refused: a period that is not
-    ///         positive (InvalidArgument), no session, another thread during a run, or a
-    ///         run on a simulated clock the node does not own (InvalidState).
+    ///        of the run: such a timer joins at the next work item.
+    /// @throws StatusError when the timer is refused: a period that is not
+    ///         positive (InvalidArgument), no session, or another thread during a run
+    ///         (InvalidState).
     [[nodiscard]] Timer timer(Duration period, std::function<void()> callback);
-
-    /// @brief The server of the service `[ports.servers.<port>]` names. The run calls
-    ///        @p handler for each request, which replies, refuses or defers it. Create
-    ///        servers before run().
-    /// @throws ConfigError for a missing or refused table, or a policy mismatch;
-    ///         std::runtime_error for any other refusal, a live server of the name among them.
-    template <typename Srv>
-    [[nodiscard]] ServiceServer
-    advertiseService(std::string port, std::function<void(Request<Srv>&)> handler)
-    {
-        return detail::serve<Srv>(
-            detail::declarationOf<Srv>(std::move(port), false), std::move(handler)
-        );
-    }
-
-    /// @brief The server of a service that code fixes: `hypha::Service{"~/set_exposure"}`.
-    template <typename Srv>
-    [[nodiscard]] ServiceServer
-    advertiseService(Service service, std::function<void(Request<Srv>&)> handler)
-    {
-        return detail::serve<Srv>(
-            detail::declarationOf<Srv>(std::move(service.name), true), std::move(handler)
-        );
-    }
-
-    /// @brief A client of the service `[ports.clients.<port>]` names, whose outcomes the run
-    ///        delivers. A server need not exist. Create clients before run().
-    /// @throws As advertiseService().
-    template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(std::string port)
-    {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(port), false));
-    }
-
-    template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(Service service)
-    {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(service.name), true));
-    }
 
     /// @brief Run this node's callbacks on the calling thread until it stops.
     ///
-    /// Attach every subscription and timer before this call: a subscription created
-    /// during a run is refused.
+    /// A subscription or timer created from a callback joins at the next work item.
     ///
     /// @return The outcome of both the call and the run; check ok().
     [[nodiscard]] RunResult run();
@@ -225,12 +183,6 @@ class Node
     [[nodiscard]] RunResult runFor(Duration limit);
 
   private:
-    template <typename Srv>
-    static backend::UniqueClient clientOf(std::string name, bool literal)
-    {
-        return backend::createClient(detail::declarationOf<Srv>(std::move(name), literal));
-    }
-
     bool joined_{false};
 };
 

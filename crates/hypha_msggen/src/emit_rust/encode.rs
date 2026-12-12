@@ -1,6 +1,6 @@
 //! Emitting the encode method and `encoded_len` method.
 
-use super::{base_type, field_ident, fixed_width, is_signed_byte, is_unsigned_byte};
+use super::{base_type, field_ident, is_signed_byte, is_unsigned_byte};
 use crate::put;
 use hypha_msgdef::spec::{Field, FieldType, MessageSpec, Multiplicity};
 
@@ -21,7 +21,7 @@ pub(super) fn emit_encoded_len_method(out: &mut String, spec: &MessageSpec) {
 
 /// The byte count of one element, as source: `target` names the element.
 fn item_len(field_type: &FieldType, target: &str) -> String {
-    match (fixed_width(field_type), field_type) {
+    match (field_type.width(), field_type) {
         (Some(width), _) => width.to_string(),
         (None, FieldType::Text) => format!("4usize.saturating_add({target}.len())"),
         (None, _) => format!("{target}.encoded_len()"),
@@ -52,7 +52,7 @@ fn encoded_len_field(field: &Field) -> String {
             [add_to_total("4"), encoded_len_loop(item, field, &item_len(field_type, "item"))]
                 .concat()
         }
-        Multiplicity::Fixed(count) => match (fixed_width(field_type), field_type) {
+        Multiplicity::Fixed(count) => match (field_type.width(), field_type) {
             (Some(width), _) => add_to_total(&count.saturating_mul(width).to_string()),
             (None, FieldType::Text) => encoded_len_loop("item", field, "4 + item.len()"),
             (None, _) => encoded_len_loop("item", field, "item.encoded_len()"),

@@ -1,10 +1,5 @@
 //! Held sample, received and delivered counts, and message stamp validity.
-
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 mod common;
 use common::RunIteration;
@@ -163,7 +158,6 @@ fn a_queued_capture_counts_the_overwritten_and_the_stale_samples() {
 
     assert_eq!(binding.lost_since_capture, 2);
     assert_eq!(binding.samples.len(), 1);
-    assert_eq!(binding.stale_since_capture, 1);
     assert_eq!(binding.received_total(), 5);
 }
 
@@ -182,7 +176,7 @@ fn the_message_stamp_is_copied_into_the_step_time_and_marked_valid() {
         |_, _| Ok(()),
     );
     assert_eq!(result, Ok(()));
-    assert_eq!(seen, Some((1_500_000_000, true)));
+    assert_eq!(seen, Some((Some(1_500_000_000), true)));
 }
 
 #[test]
@@ -245,5 +239,19 @@ fn an_unreadable_clock_gives_an_invalid_stamp_and_the_step_still_runs() {
         |_, _| Ok(()),
     );
     assert_eq!(result, Ok(()));
-    assert_eq!(seen, Some((0, false)));
+    assert_eq!(seen, Some((None, false)));
+}
+
+/// A reader may reject a sample before the binding captured anything: there is no
+/// judgement to repeat, so the binding is as it was.
+#[test]
+fn a_rejection_before_the_first_capture_leaves_the_binding_unjudged() {
+    let mut history = CycleHistory::new(4).expect("valid limits");
+    let sequence = history.push(&[1], 100, 100);
+    let mut binding = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("binding");
+    assert!(history.reject(sequence));
+    binding.reject(&history, sequence);
+    assert_eq!(binding.verdict, hypha_cycle::InputVerdict::NeverArrived);
+    assert_eq!((binding.received_total(), binding.stale()), (0, false));
+    assert!(binding.samples.is_empty() && binding.held().is_none());
 }

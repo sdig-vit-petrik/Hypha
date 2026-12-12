@@ -4,6 +4,9 @@
 # Every C ABI function and every public C++ header must appear in docs/features.md, in
 # backticks: by its name, or by a pattern such as `hypha_clock_*sim_time`. A new public surface
 # then needs a row (docs/features.md, rule 3).
+#
+# Every C ABI function also has exactly one mark, `subset` or `not needed`, in the table of
+# docs/safety-manual.md §4 (the safety subset), and that table names no other function.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,5 +32,27 @@ if missing:
     for name in missing:
         print("  " + name, file=sys.stderr)
     sys.exit(1)
+# The safety subset: the rows `| area | mark | functions |` of safety-manual.md §4.
+manual = pathlib.Path("docs/safety-manual.md").read_text()
+section = manual.partition("## 4. The safety subset of the C interface")[2].partition("\n#")[0]
+marks = {}
+errors = []
+for mark, cell in re.findall(r"^\|[^|\n]*\|([^|\n]*)\|([^|\n]*)\|$", section, re.M):
+    mark = mark.strip()
+    for name in re.findall(r"`(hypha_[a-z0-9_]+)`", cell):
+        if mark not in ("subset", "not needed"):
+            errors.append(f"{name}: the mark '{mark}' is neither 'subset' nor 'not needed'")
+        if name in marks:
+            errors.append(f"{name}: marked twice")
+        marks[name] = mark
+errors += [f"{name}: no mark" for name in functions if name not in marks]
+errors += [f"{name}: marked, but not in hypha_ffi.h" for name in sorted(marks) if name not in functions]
+if errors:
+    print("docs/safety-manual.md §4 (the safety subset):", file=sys.stderr)
+    for error in errors:
+        print("  " + error, file=sys.stderr)
+    sys.exit(1)
+subset = sum(1 for mark in marks.values() if mark == "subset")
+print(f"OK: the safety subset marks {subset} C ABI functions 'subset' and {len(marks) - subset} 'not needed'.")
 print(f"OK: docs/features.md covers {len(functions)} C ABI functions and {len(headers)} public headers.")
 EOF

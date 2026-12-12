@@ -21,18 +21,26 @@ import traceability  # noqa: E402
 SPECIFICATION = """\
 | ID | Requirement | Priority | Verify |
 |---|---|---|---|
-| **FSR-01** | The software **shall** send. | Reliability | T |
+| **FSR-01** | The software **shall** send. | SR | T |
 | **NFR-01** | One library. | Architecture | Reliability | I |
 """
 
 SOURCE = """\
 [[requirement]]
 id = "FSR-01"
+failure_modes = ["FM-01"]
 tests = ["alpha/sends", "cxx:test_send"]
 
 [[requirement]]
 id = "NFR-01"
 evidence = "Inspection: one library"
+"""
+
+FAILURE_ANALYSIS = """\
+| ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
+|---|---|---|---|---|---|---|
+| FM-01 | Corruption | Fault | Refused and counted. | `alpha/sends` | C | |
+| FM-02 | Insertion | Peer | Accepted. | — | U | AoU-01 |
 """
 
 GTEST_FILE = """\
@@ -72,6 +80,19 @@ GTEST_XML = """\
 """
 
 
+COBERTURA = """\
+<coverage><packages><package name="crates.alpha.src"><classes>
+  <class filename="crates/alpha/src/lib.rs"><methods><method><lines>
+    <line number="1" hits="4"/></lines></method></methods>
+    <lines><line number="1" hits="4"/><line number="2" hits="0"/></lines></class>
+  <class filename="crates/alpha/src/send.rs"><lines><line number="1" hits="1" branch="true"
+    condition-coverage="50% (1/2)"/></lines></class>
+  <class filename="crates/gamma/src/lib.rs"><lines><line number="1" hits="0"/></lines></class>
+  <class filename="crates/alpha/tests/sends.rs"><lines><line number="1" hits="0"/></lines></class>
+</classes></package></packages></coverage>
+"""
+
+
 class Tree:
     """A repository tree in a temporary directory."""
 
@@ -81,6 +102,7 @@ class Tree:
         self.root = Path(self.holder.name)
         self.write("docs/requirements-specification.md", SPECIFICATION)
         self.write("docs/traceability.toml", source)
+        self.write("docs/failure-analysis.md", FAILURE_ANALYSIS)
         self.write("crates/alpha/Cargo.toml", "")
         self.write("crates/alpha/tests/sends.rs", "")
         self.write("crates/hypha-cxx/test/test_send.cpp", GTEST_FILE)
@@ -138,6 +160,26 @@ class SourceChecks(unittest.TestCase):
         message = self.refused(SOURCE + '\n[[requirement]]\nid = "NFR-01"\n')
         self.assertIn("NFR-01 has two entries", message)
 
+    def test_a_safety_requirement_without_a_failure_mode_is_refused(self) -> None:
+        source = SOURCE.replace('failure_modes = ["FM-01"]\n', "")
+        self.assertIn("FSR-01: class SR names no failure mode", self.refused(source))
+
+    def test_a_failure_mode_on_a_requirement_of_another_class_is_refused(self) -> None:
+        source = SOURCE.replace('id = "NFR-01"\n', 'id = "NFR-01"\nfailure_modes = ["FM-02"]\n')
+        self.assertIn(
+            "NFR-01: failure modes on a requirement not of class SR", self.refused(source)
+        )
+
+    def test_a_failure_mode_the_analysis_does_not_list_is_refused(self) -> None:
+        source = SOURCE.replace('["FM-01"]', '["FM-01", "FM-09"]')
+        self.assertIn("FSR-01: FM-09 is not in failure-analysis.md", self.refused(source))
+
+    def test_a_contained_failure_mode_without_a_safety_requirement_is_refused(self) -> None:
+        source = SOURCE.replace('["FM-01"]', '["FM-02"]')
+        message = self.refused(source)
+        self.assertIn("FM-01 (class C) has no requirement of class SR", message)
+        self.assertNotIn("FM-02 (class U)", message)
+
     def test_an_unknown_key_is_refused(self) -> None:
         message = self.refused(SOURCE + 'note = "x"\n')
         self.assertIn("unknown key 'note'", message)
@@ -173,14 +215,14 @@ class Rendering(unittest.TestCase):
         tree = Tree(self)
         text = traceability.render(traceability.load_checked(tree.root))
         functional, non_functional = text.split("## Non-functional requirements")
-        self.assertIn("| FSR-01 | `alpha/sends`, `cxx:test_send` |  |", functional)
-        self.assertIn("| NFR-01 | Inspection: one library |  |", non_functional)
+        self.assertIn("| FSR-01 | FM-01 | `alpha/sends`, `cxx:test_send` |  |", functional)
+        self.assertIn("| NFR-01 |  | Inspection: one library |  |", non_functional)
 
     def test_a_requirement_with_no_evidence_reads_none(self) -> None:
         source = SOURCE.replace('evidence = "Inspection: one library"', 'gap = "Open."')
         tree = Tree(self, source)
         text = traceability.render(traceability.load_checked(tree.root))
-        self.assertIn("| NFR-01 | None | Open. |", text)
+        self.assertIn("| NFR-01 |  | None | Open. |", text)
 
 
 class ReferenceResults(unittest.TestCase):
@@ -264,12 +306,14 @@ class Report(unittest.TestCase):
         passed = tree.results()
         text, open_count, regressions = traceability.build_report(tree.root, requirements, passed)
         self.assertEqual((open_count, regressions), (0, 0))
-        self.assertIn("| FSR-01 | test | pass | 4 | 0 |  |", text)
+        self.assertIn("| FSR-01 | SR | FM-01 | test | pass | 4 | 0 |  |", text)
+        self.assertIn("- 1 safety requirements (class SR), 1 verified; not verified: none.", text)
 
         failed = tree.results(rust_failure="<failure/>")
         text, open_count, regressions = traceability.build_report(tree.root, requirements, failed)
         self.assertEqual((open_count, regressions), (1, 1), "a failed test is a regression")
         self.assertIn("1 not verified: FSR-01.", text)
+        self.assertIn("(class SR), 0 verified; not verified: FSR-01.", text)
         self.assertIn("| FSR-01 | `alpha/sends` | 2 | 1 |", text)
 
     def test_a_requirement_with_no_test_yet_and_a_recorded_gap_is_open_but_no_regression(
@@ -290,6 +334,80 @@ class Report(unittest.TestCase):
             tree.root, requirements, tree.results()
         )
         self.assertEqual((open_count, regressions), (1, 1), "an open requirement without a gap")
+
+    def test_coverage_is_counted_per_crate_of_the_item(self) -> None:
+        tree = Tree(self)
+        requirements = traceability.load_checked(tree.root)
+        results = tree.results()
+        text, _, _ = traceability.build_report(tree.root, requirements, results)
+        self.assertIn("Not measured: no coverage file was given.", text)
+
+        traceability.read_coverage(tree.write("cobertura.xml", COBERTURA), results)
+        with mock.patch.object(traceability, "item_crates", return_value=["alpha", "beta"]):
+            text, open_count, _ = traceability.build_report(tree.root, requirements, results)
+        self.assertIn("| alpha | 3 | 1 | 66.7 % | not measured |", text)
+        self.assertIn("| beta | 0 | 0 | no lines | not measured |", text)
+        self.assertIn("| the item | 3 | 1 | 66.7 % | not measured |", text)
+        self.assertNotIn("gamma", text, "a crate outside the item")
+        self.assertEqual(open_count, 0, "coverage verifies no requirement")
+
+        traceability.read_branches(tree.write("branches.xml", COBERTURA), results)
+        with mock.patch.object(traceability, "item_crates", return_value=["alpha", "beta"]):
+            text, _, _ = traceability.build_report(tree.root, requirements, results)
+        self.assertIn("| alpha | 3 | 1 | 66.7 % | 50.0 % (1/2) |", text)
+        self.assertIn("| beta | 0 | 0 | no lines | no branches |", text)
+        self.assertIn("| the item | 3 | 1 | 66.7 % | 50.0 % (1/2) |", text)
+
+    def test_a_coverage_mark_covers_its_block_and_nothing_past_it(self) -> None:
+        source = [
+            "fn f() -> u8 {",  # 1
+            "    match g() {",  # 2
+            "        Ok(v) => v,",  # 3
+            "        Err(cause) => { // COVERAGE: the kernel never refuses here",  # 4
+            "            log(cause);",  # 5
+            "            0",  # 6
+            "        }",  # 7
+            "        Err(_) => 1,",  # 8
+            "    }",  # 9
+            "    // COVERAGE: no caller passes zero",  # 10
+            "    let x = 2;",  # 11
+            "",  # 12
+            "    x",  # 13
+            "}",  # 14
+            "#[cfg(test)]",  # 15
+            "mod tests {",  # 16
+            "    fn h() {}",  # 17
+            "}",  # 18
+            "fn after() {}",  # 19
+        ]
+        left_out, marks = traceability.marked_lines(source)
+        self.assertEqual(marks[4], {4, 5, 6, 7}, "a trailing mark: its line and its block")
+        self.assertEqual(marks[10], {10, 11, 12, 13}, "an own-line mark: up to the closing line")
+        self.assertEqual(left_out - {4, 5, 6, 7, 10, 11, 12, 13}, {15, 16, 17, 18}, "a test module")
+        self.assertNotIn(19, left_out)
+
+    def test_an_unmarked_uncovered_line_and_a_stale_mark_are_named(self) -> None:
+        tree = Tree(self)
+        tree.write("crates/alpha/src/lib.rs", "fn a() {\n    b();\n}\n")
+        tree.write("crates/alpha/src/send.rs", "// COVERAGE: never taken\nfn s() {}\n")
+        cobertura = tree.write("cobertura.xml", COBERTURA)
+        with mock.patch.object(traceability, "REPO", tree.root):
+            unmarked, stale = traceability.uncovered_lines(cobertura, ["alpha"])
+        self.assertEqual(unmarked, ["crates/alpha/src/lib.rs:2"])
+        self.assertEqual(stale, ["crates/alpha/src/send.rs:1"], "a mark over lines all run")
+
+    def test_a_module_declared_for_tests_alone_is_left_out(self) -> None:
+        tree = Tree(self)
+        tree.write("crates/alpha/src/lib.rs", "fn a() {}\n#[cfg(test)]\nmod probe;\n")
+        tree.write("crates/alpha/src/probe.rs", "fn p() {\n    q();\n}\n")
+        cobertura = tree.write(
+            "cobertura.xml",
+            '<coverage><packages><package><classes><class filename="crates/alpha/src/probe.rs">'
+            '<lines><line number="2" hits="0"/></lines></class></classes></package></packages>'
+            "</coverage>",
+        )
+        with mock.patch.object(traceability, "REPO", tree.root):
+            self.assertEqual(traceability.uncovered_lines(cobertura, ["alpha"]), ([], []))
 
     def test_a_measurement_whose_limits_failed_changes_no_exit_status(self) -> None:
         for outcome in ("pass", "limits-fail"):

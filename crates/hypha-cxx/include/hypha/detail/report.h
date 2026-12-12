@@ -24,6 +24,11 @@ struct StepSamples
 /// the step with the most samples, whose bound an output that sends once per sample copies.
 std::string perStepText(const std::string& output, uint32_t bound, const StepSamples* busiest);
 
+/// The failure of output @p output, which sends on @p topic (empty when it has none), for a
+/// sample of @p bytes past its payload @p bound (#499). Zero is no bound the output declared.
+std::string
+tooLargeText(const std::string& output, const std::string& topic, size_t bytes, uint64_t bound);
+
 /// How often a recurring fault repeats in the log, in seconds.
 inline constexpr double FAULT_REPEAT_PERIOD_SECONDS = 10.0;
 
@@ -47,21 +52,6 @@ class RecurringFault
     std::atomic<uint64_t> occurrences{0};
     std::atomic<int64_t>  lastErrorWrite_{std::numeric_limits<int64_t>::min()};
     std::atomic<int64_t>  lastWarningWrite_{std::numeric_limits<int64_t>::min()};
-};
-
-/// @brief What Publisher::publishOrWarn() says about a refused message: one warning a
-///        second for each publisher, with the count of refusals so far. Copies of a
-///        publisher share one.
-class RefusalWarning
-{
-  public:
-    void note(const std::string& topic, std::string_view status);
-
-  private:
-    static constexpr double WARNING_PERIOD_SECONDS = 1.0;
-
-    std::atomic<uint64_t> refused_{0};
-    std::atomic<int64_t>  lastWrite_{std::numeric_limits<int64_t>::min()};
 };
 
 }  // namespace hypha::detail

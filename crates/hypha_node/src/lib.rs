@@ -1,88 +1,69 @@
 //! Safe Rust node runtime for hypha (`hypha_node::safe`).
 //!
-//! Only this crate depends on `hypha_iceoryx2` and `hypha_sys`. `hypha_ffi` wraps
+//! Only this crate depends on the transport backend (`hypha_shm`; module `backend`) and on
+//! `hypha_sys`. `hypha_ffi` wraps
 //! `hypha_node::safe` as the C ABI; the Rust SDK of the tools, the crate `hypha_sdk`,
 //! calls the same functions.
 //!
 //! # Module map
 //! - `safe`: safe Rust entrypoints wrapped by `hypha_ffi`
 //! - `node` / `domain` / `process_stop` / `clean`: session lifecycle, `HYPHA_DOMAIN`, `SIGINT`/`SIGTERM`, SHM cleanup
-//! - `publisher` / `subscriber` / `loan` / `sample` / `qos` / `topic_streams`: endpoints, loans, multi-MD5 stream tracking
-//! - `waitset`: single-threaded event loop, timers, subscriptions, lockstep progress
+//! - `publisher` / `subscriber` / `loan` / `sample` / `qos`: endpoints, loans
+//! - `waitset`: single-threaded event loop, timers, subscriptions
 //! - `cycle`: cycle registration, sources, tick execution, clock driver
 //! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
-//! - `clock` / `replay_restart` / `node_progress`: framework clock and rewind restarts
-//! - `schema` / `introspection` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
+//! - `clock`: the framework clock across the C boundary
+//! - `timeline`: where a node's time comes from, and its part in a replay
+//! - `schema` / `node_state` / `node_discovery` / `log`: schemas, reporting, logging
+//! - `lifecycle`: the exit code and the log line of a lifecycle that failed
 
+mod backend;
 pub mod clean;
 pub mod clock;
 pub mod config;
 pub mod cycle;
 pub mod domain;
-pub mod introspection;
+pub mod fieldbus;
 pub mod last_error;
+pub mod lifecycle;
 pub mod loan;
-pub mod log;
-pub mod metrics;
 pub mod node;
 pub mod node_checks;
 pub mod node_discovery;
-pub mod node_progress;
 pub mod node_state;
 pub mod param_topic;
 pub mod parameter_parse;
 pub mod process_stop;
 pub mod publisher;
 pub mod qos;
-pub mod replay_restart;
 pub mod safe;
 pub mod sample;
 pub mod schema;
-pub mod service;
 pub mod status;
 pub mod subscriber;
-mod topic_streams;
+pub mod timeline;
 pub mod waitset;
-pub use waitset::{
-    HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,
-    HyphaCallbackResult, HyphaContextRelease, HyphaDelivery, HyphaIntervalCallback,
-    HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport,
-};
+pub use waitset::{HyphaAttachmentId, HyphaWaitSet, HyphaWaitSetRunReport, WaitSetId};
 
 pub use config::HyphaConfig;
 pub use cycle::{
-    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
-    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
-    HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
-    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleHealth,
-    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleSampleView,
-    HyphaCycleStep, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest,
-    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
+    CycleHealth, CycleState, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
+    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP, HyphaClockDriverOptions,
+    HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleTime, HyphaInputSource,
+    HyphaInputSupervisionRequest, HyphaStep, HyphaSupervisionLimits, InputCapture, InputState,
+    InputVerdict, Loss, Transport,
 };
 
+pub use fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
 pub use loan::HyphaLoan;
-pub use log::{HyphaLogLevel, HyphaLogModule};
 pub use node::HyphaNode;
-pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
 
 pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
 };
-pub use parameter_parse::{
-    HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
-    HYPHA_CONFIG_VALUE_TEXT, HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult,
-};
-pub use publisher::{HyphaPublisher, HyphaPublisherOptions};
-pub use qos::HyphaQos;
+pub use publisher::HyphaPublisher;
+pub use qos::QosSettings;
 pub use sample::HyphaReceivedSample;
-pub use status::HyphaStatus;
-pub use subscriber::{
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_NOT_CHECKED, HyphaSampleIdentity,
-    HyphaSubscriber, HyphaSubscriberCounters, HyphaSubscriberOptions,
-};
+pub use subscriber::{HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber};
 
-/// The guard of `mutex`, taken as it is when a holder panicked.
-#[inline]
-pub(crate) fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use hypha_core::locked;

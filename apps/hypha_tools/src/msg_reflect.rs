@@ -1,4 +1,6 @@
-//! Dynamic ROS 1 wire format decoder driven by `.msg` definition text.
+//! The schema-driven codec for ROS 1 bytes: a `.msg` definition read at run time, a
+//! walk over a payload, a value tree read from and written to bytes, and the `echo`
+//! dump. The builtin scalar rules are in [`crate::msg_scalar`].
 
 use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
@@ -8,18 +10,14 @@ use std::sync::Arc;
 use hypha_sdk::codec::{CodecError, Reader};
 use hypha_sdk::msgdef::definition::parse_definition;
 use hypha_sdk::msgdef::resolve::SpecSet;
-use hypha_sdk::msgdef::spec::{Field, MAX_NESTING_DEPTH, Multiplicity, TypeName};
+use hypha_sdk::msgdef::spec::{Field, FieldType, MAX_NESTING_DEPTH, Multiplicity, TypeName};
 
-/// Builtin scalar and primitive types in ROS 1.
-pub const BUILTIN_TYPES: &[&str] = &[
-    "bool", "byte", "char", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64",
-    "uint64", "float32", "float64", "string", "time", "duration",
-];
+use crate::msg_scalar::{ScalarValue, encode_scalar, fixed_width, format_significant, read_scalar};
 
 /// Checks if a type string is a built-in primitive.
 #[must_use]
 pub fn is_builtin_type(t: &str) -> bool {
-    BUILTIN_TYPES.contains(&t)
+    FieldType::from_name(t).is_some()
 }
 
 /// A reflected field of a message type.
@@ -334,113 +332,39 @@ pub fn is_byte_array(field: &ReflectedField) -> bool {
 /// Reads one builtin value and returns its bytes in the payload.
 fn scalar_span(type_name: &str, reader: &mut Reader<'_>) -> Result<Range<usize>, CodecError> {
     let start = reader.position();
-    match type_name {
-        "bool" | "byte" | "int8" | "char" | "uint8" => {
-            reader.read_u8()?;
-        }
-        "int16" | "uint16" => {
-            reader.read_u16()?;
-        }
-        "int32" | "uint32" | "float32" => {
-            reader.read_u32()?;
-        }
-        "int64" | "uint64" | "float64" => {
-            reader.read_u64()?;
-        }
-        "string" => {
+    match FieldType::from_name(type_name) {
+        Some(FieldType::Text) => {
             reader.read_string()?;
         }
-        "time" => {
+        Some(FieldType::Time) => {
             reader.read_time()?;
         }
-        "duration" => {
+        Some(FieldType::Duration) => {
             reader.read_duration()?;
         }
-        _ => {}
+        Some(scalar) => {
+            if let Some(width) = scalar.width() {
+                reader.read_bytes(width)?;
+            }
+        }
+        None => {}
     }
     Ok(start..reader.position())
 }
 
-/// Formats `value` the way a stream with 6 significant digits and default
-/// (neither fixed nor scientific) float formatting would: whichever of
-/// fixed-point or scientific notation is shorter for the magnitude, trailing
-/// zeros dropped, and a signed two-digit exponent in scientific form.
-#[must_use]
-pub fn format_significant(value: f64) -> String {
-    let significant_digits: usize = 6;
-
-    if value.is_nan() {
-        return "nan".to_string();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() { "-inf" } else { "inf" }.to_string();
-    }
-    if value == 0.0 {
-        return if value.is_sign_negative() { "-0" } else { "0" }.to_string();
-    }
-
-    let fractional_digits = significant_digits.saturating_sub(1);
-    let scientific = format!("{value:.fractional_digits$e}");
-    let Some((mantissa, exponent_text)) = scientific.split_once('e') else {
-        return scientific;
+/// Prints one builtin in the `echo` form: `true`, a float at 6 significant digits, a
+/// string in quotes, `sec.nsec` for a time.
+fn print_scalar(out: &mut String, type_name: &str, wire: &[u8]) {
+    let _ = match read_scalar(type_name, wire) {
+        Ok(ScalarValue::Bool(flag)) => write!(out, "{flag}"),
+        Ok(ScalarValue::Int(number)) => write!(out, "{number}"),
+        Ok(ScalarValue::UInt(number)) => write!(out, "{number}"),
+        Ok(ScalarValue::Float(number)) => write!(out, "{}", format_significant(number)),
+        Ok(ScalarValue::Text(bytes)) => write!(out, "\"{}\"", String::from_utf8_lossy(&bytes)),
+        Ok(ScalarValue::Time(sec, nsec)) => write!(out, "{sec}.{nsec}"),
+        Ok(ScalarValue::Duration(sec, nsec)) => write!(out, "{sec}.{nsec}"),
+        Err(cause) => write!(out, "<{cause}>"),
     };
-    let exponent: i32 = exponent_text.parse().unwrap_or(0);
-
-    let use_fixed_point =
-        exponent >= -4 && exponent < i32::try_from(significant_digits).unwrap_or(i32::MAX);
-    if use_fixed_point {
-        let decimals_wanted =
-            i32::try_from(fractional_digits).unwrap_or(0).saturating_sub(exponent);
-        let decimals = usize::try_from(decimals_wanted.max(0)).unwrap_or(0);
-        strip_trailing_zeros(&format!("{value:.decimals$}"))
-    } else {
-        let sign = if exponent < 0 { '-' } else { '+' };
-        format!("{}e{sign}{:02}", strip_trailing_zeros(mantissa), exponent.abs())
-    }
-}
-
-fn strip_trailing_zeros(text: &str) -> String {
-    if !text.contains('.') {
-        return text.to_string();
-    }
-    text.trim_end_matches('0').trim_end_matches('.').to_string()
-}
-
-fn print_scalar(
-    out: &mut String,
-    type_name: &str,
-    reader: &mut Reader<'_>,
-) -> Result<(), CodecError> {
-    match type_name {
-        "bool" => out.push_str(if reader.read_u8()? != 0 { "true" } else { "false" }),
-        "byte" | "int8" => out.push_str(&reader.read_i8()?.to_string()),
-        "char" | "uint8" => out.push_str(&reader.read_u8()?.to_string()),
-        "int16" => out.push_str(&reader.read_i16()?.to_string()),
-        "uint16" => out.push_str(&reader.read_u16()?.to_string()),
-        "int32" => out.push_str(&reader.read_i32()?.to_string()),
-        "uint32" => out.push_str(&reader.read_u32()?.to_string()),
-        "int64" => out.push_str(&reader.read_i64()?.to_string()),
-        "uint64" => out.push_str(&reader.read_u64()?.to_string()),
-        "float32" => out.push_str(&format_significant(f64::from(reader.read_f32()?))),
-        "float64" => out.push_str(&format_significant(reader.read_f64()?)),
-        "string" => {
-            out.push('"');
-            out.push_str(&String::from_utf8_lossy(reader.read_string()?));
-            out.push('"');
-        }
-        "time" => {
-            let (sec, nsec) = reader.read_time()?;
-            let _ = write!(out, "{sec}.{nsec}");
-        }
-        "duration" => {
-            let (sec, nsec) = reader.read_duration()?;
-            let _ = write!(out, "{sec}.{nsec}");
-        }
-        _ => {
-            let _ = write!(out, "<unresolved type {type_name}>");
-        }
-    }
-    Ok(())
 }
 
 /// What a printer frame is the output of.
@@ -535,8 +459,7 @@ impl Printer<'_, '_> {
                 let Some(frame) = self.stack.last() else { return };
                 let shown = frame.kind == FrameKind::Scalar || frame.index < self.limit;
                 if shown && !self.hidden(below) {
-                    let wire = self.bytes.get(span).unwrap_or_default();
-                    let _ = print_scalar(self.out, type_name, &mut Reader::new(wire));
+                    print_scalar(self.out, type_name, self.bytes.get(span).unwrap_or_default());
                 }
             }
             WalkEvent::Unresolved { type_name } => {
@@ -590,4 +513,231 @@ impl Printer<'_, '_> {
         }
         self.stack.push(Frame { indent, kind, count: 0, index: 0 });
     }
+}
+
+/// A message as a tree: what [`read_tree`] reads and [`write_tree`] writes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    /// A builtin value, with its builtin type: a `float32` and a `float64` hold the
+    /// same [`ScalarValue`] but print apart.
+    Scalar(&'static str, ScalarValue),
+    /// The elements of an array.
+    Array(Vec<Value>),
+    /// The elements of an array of a one-byte builtin, held as the bytes themselves.
+    Bytes(&'static str, Vec<u8>),
+    /// The fields of a message, in schema order.
+    Message(Vec<(String, Value)>),
+}
+
+/// The static name of a builtin type, `None` for any other type.
+#[must_use]
+pub fn builtin_name(type_name: &str) -> Option<&'static str> {
+    FieldType::from_name(type_name)?.builtin_name()
+}
+
+fn undefined(type_name: &str) -> String {
+    format!("the definition holds no type {type_name}")
+}
+
+/// One open field of [`read_tree`].
+#[derive(Default)]
+struct TreeFrame {
+    name: String,
+    /// The type of the field, for a byte array's elements.
+    type_name: String,
+    array: bool,
+    /// True when the elements of an array are messages.
+    messages: bool,
+    /// An array's finished elements.
+    items: Vec<Value>,
+    /// The fields of the message being read: the field's own, or the open element's.
+    fields: Vec<(String, Value)>,
+    /// A byte array's bytes.
+    bytes: Option<Vec<u8>>,
+    /// The finished value of a scalar field or of an array.
+    value: Option<Value>,
+    element_open: bool,
+}
+
+impl TreeFrame {
+    /// Closes the open element of a message array.
+    fn close_element(&mut self) {
+        if self.messages && std::mem::take(&mut self.element_open) {
+            self.items.push(Value::Message(std::mem::take(&mut self.fields)));
+        }
+    }
+}
+
+/// Reads `bytes` as a `root` message into a tree, one [`Value::Message`].
+///
+/// # Errors
+/// Returns the reason when the type is not defined or the payload does not match
+/// the schema.
+pub fn read_tree(schema: &mut MessageSchema, root: &str, bytes: &[u8]) -> Result<Value, String> {
+    if schema.fields_for(root).is_none() {
+        return Err(undefined(root));
+    }
+    let mut frames = vec![TreeFrame::default()];
+    let mut failure: Option<String> = None;
+    let mut fail = |reason: String| {
+        failure.get_or_insert(reason);
+    };
+    let wire = |span: Range<usize>| bytes.get(span).unwrap_or_default();
+    walk(schema, root, bytes, &mut |event| {
+        let Some(top) = frames.last_mut() else { return };
+        match event {
+            WalkEvent::Enter { field } => frames.push(TreeFrame {
+                name: field.name.clone(),
+                type_name: field.type_name.clone(),
+                array: field.is_array,
+                messages: !is_builtin_type(&field.type_name),
+                ..TreeFrame::default()
+            }),
+            WalkEvent::Element { .. } => {
+                top.close_element();
+                top.element_open = true;
+            }
+            WalkEvent::Scalar { type_name, span } => {
+                match (builtin_name(type_name), read_scalar(type_name, wire(span))) {
+                    (Some(tag), Ok(value)) if top.array => {
+                        top.items.push(Value::Scalar(tag, value));
+                    }
+                    (Some(tag), Ok(value)) => top.value = Some(Value::Scalar(tag, value)),
+                    (_, Err(cause)) => fail(cause),
+                    (None, _) => fail(undefined(type_name)),
+                }
+            }
+            WalkEvent::Bytes { span, .. } => top.bytes = Some(wire(span).to_vec()),
+            WalkEvent::ArrayStart { .. } => {}
+            WalkEvent::ArrayEnd => {
+                top.close_element();
+                match (top.bytes.take(), builtin_name(&top.type_name)) {
+                    (Some(bytes), Some(tag)) => top.value = Some(Value::Bytes(tag, bytes)),
+                    (Some(_), None) => fail(undefined(&top.type_name)),
+                    (None, _) => top.value = Some(Value::Array(std::mem::take(&mut top.items))),
+                }
+            }
+            WalkEvent::Leave => {
+                if let Some(done) = frames.pop()
+                    && let Some(parent) = frames.last_mut()
+                {
+                    let value = done.value.unwrap_or(Value::Message(done.fields));
+                    parent.fields.push((done.name, value));
+                }
+            }
+            WalkEvent::Unresolved { type_name } => fail(undefined(type_name)),
+        }
+    })
+    .map_err(|cause| cause.to_string())?;
+    if let Some(reason) = failure {
+        return Err(reason);
+    }
+    match frames.pop() {
+        Some(root) if frames.is_empty() => Ok(Value::Message(root.fields)),
+        _ => Err("the payload does not match the schema".to_owned()),
+    }
+}
+
+/// Writes `value` as a `type_name` message of `schema`, appending its ROS 1 bytes to
+/// `out`. `value` holds every field of the message once, in any order.
+///
+/// # Errors
+/// Returns the reason, naming the field, when `value` does not fit the message: a
+/// field missing, a fixed array of another length, a scalar out of its type's range.
+pub fn write_tree(
+    schema: &mut MessageSchema,
+    type_name: &str,
+    value: &Value,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    write_message(schema, type_name, value, "", out)
+}
+
+fn join(path: &str, name: &str) -> String {
+    if path.is_empty() { name.to_owned() } else { format!("{path}.{name}") }
+}
+
+fn write_message(
+    schema: &mut MessageSchema,
+    type_name: &str,
+    value: &Value,
+    path: &str,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    let fields = schema.fields_for(type_name).ok_or_else(|| undefined(type_name))?;
+    let Value::Message(given) = value else {
+        return Err(format!("{path}: a {type_name} is a message of fields"));
+    };
+    if given.len() != fields.len() {
+        return Err(format!(
+            "{path}: {type_name} has {} fields, not {}",
+            fields.len(),
+            given.len()
+        ));
+    }
+    for field in fields.iter() {
+        let path = join(path, &field.name);
+        let (_, found) = given
+            .iter()
+            .find(|(name, _)| *name == field.name)
+            .ok_or_else(|| format!("{path}: no value"))?;
+        write_field(schema, field, found, &path, out)?;
+    }
+    Ok(())
+}
+
+fn write_field(
+    schema: &mut MessageSchema,
+    field: &ReflectedField,
+    value: &Value,
+    path: &str,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    if !field.is_array {
+        return write_element(schema, &field.type_name, value, path, out);
+    }
+    let count = match value {
+        Value::Array(items) => items.len(),
+        Value::Bytes(_, bytes) if fixed_width(&field.type_name) == Some(1) => bytes.len(),
+        _ => return Err(format!("{path}: a {}[] is an array", field.type_name)),
+    };
+    if field.is_fixed_length {
+        if count != field.array_length {
+            return Err(format!(
+                "{path}: a {}[{}] takes {} values, not {count}",
+                field.type_name, field.array_length, field.array_length
+            ));
+        }
+    } else {
+        let count = u32::try_from(count).map_err(|_| format!("{path}: too long"))?;
+        out.extend_from_slice(&count.to_le_bytes());
+    }
+    match value {
+        Value::Bytes(_, bytes) => out.extend_from_slice(bytes),
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                write_element(schema, &field.type_name, item, &format!("{path}[{index}]"), out)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn write_element(
+    schema: &mut MessageSchema,
+    type_name: &str,
+    value: &Value,
+    path: &str,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    if !is_builtin_type(type_name) {
+        return write_message(schema, type_name, value, path, out);
+    }
+    let Value::Scalar(_, scalar) = value else {
+        return Err(format!("{path}: a {type_name} is a single value"));
+    };
+    let wire = encode_scalar(type_name, scalar).map_err(|why| format!("{path}: {why}"))?;
+    out.extend_from_slice(&wire);
+    Ok(())
 }

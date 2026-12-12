@@ -1,6 +1,5 @@
 //! The pass limits of `hypha load`, checked as a pure function of a report.
-
-#![expect(clippy::expect_used, reason = "a test fails on the first refused step")]
+#![cfg(test)]
 
 use hypha_tools::load::histogram::HistogramSummary;
 use hypha_tools::load::limits::evaluate;

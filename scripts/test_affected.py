@@ -7,9 +7,13 @@ The workspace is a fixed table, so no case depends on cargo metadata.
 
 from __future__ import annotations
 
+import io
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import affected
@@ -19,6 +23,7 @@ WORKSPACE = {
     "crates/hypha_node": {"name": "hypha_node", "deps": {"hypha_core"}},
     "crates/hypha_ffi": {"name": "hypha_ffi", "deps": {"hypha_node", "hypha_core"}},
     "apps/hypha_tools": {"name": "hypha_tools", "deps": {"hypha_sdk"}},
+    "crates/hypha_shm": {"name": "hypha_shm", "deps": {"hypha_core"}},
 }
 
 CASES = [
@@ -70,7 +75,32 @@ CASES = [
     ),
     ("scripts/agent-hooks/hypha_hooks.py", ["python3 -I scripts/agent-hooks/test_hooks.py"], []),
     ("scripts/traceability.py", ["python3 -I scripts/test_traceability.py"], []),
-    ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh"]),
+    ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh", "./scripts/check-vehicle.sh"]),
+    ("crates/hypha_node/src/node.rs", ["./scripts/check-vehicle.sh"], []),
+    ("scripts/check-vehicle.sh", ["./scripts/check-vehicle.sh"], []),
+    ("apps/hypha_tools/src/main.rs", [], ["./scripts/check-vehicle.sh"]),
+    (
+        "crates/hypha_shm/src/ring.rs",
+        ["./scripts/loom.sh", "cargo nextest run --locked -p hypha_shm"],
+        [],
+    ),
+    (
+        "crates/hypha_shm/tests/loom.rs",
+        ["./scripts/loom.sh"],
+        ["cargo nextest run --locked -p hypha_shm --test loom"],
+    ),
+    ("crates/hypha_shm/src/publisher.rs", [], ["./scripts/loom.sh"]),
+    ("crates/hypha_time/src/cadence.rs", ["./scripts/kani.sh"], []),
+    ("crates/hypha_wire/src/crc32c.rs", [], ["./scripts/kani.sh"]),
+    ("crates/hypha-cxx/src/report.cpp", ["./build.sh --tests", "./scripts/clang-tidy.sh"], []),
+    ("crates/hypha-cxx/.clang-tidy", ["./scripts/clang-tidy.sh"], []),
+    # Files every build reads run the whole test.sh, and not the steps it covers.
+    ("Cargo.lock", ["./test.sh", "./check.sh"], ["cargo nextest", "./build.sh --tests"]),
+    ("rust-toolchain.toml", ["./test.sh"], []),
+    ("docker/Dockerfile", ["./test.sh"], []),
+    ("CMakeLists.txt", ["./test.sh"], ["ctest"]),
+    ("site/src/App.vue", ["./check.sh"], ["./test.sh", "cargo"]),
+    ("crates/hypha-cxx/test/test_cycle_node.cpp", [], ["./scripts/clang-tidy.sh"]),
 ]
 
 
@@ -106,6 +136,60 @@ class Plans(unittest.TestCase):
         self.assertNotIn(
             "cargo nextest run --locked -p hypha_ffi --test argument_preamble", commands
         )
+
+    def test_helper_module_reading_examples_is_not_a_test_target(self) -> None:
+        workspace = {
+            **WORKSPACE,
+            "crates/hypha_fieldbus": {"name": "hypha_fieldbus", "deps": set()},
+        }
+        commands = [c for c, _ in affected.plan(["examples/gateway/udp.toml"], workspace).steps]
+        self.assertIn("cargo nextest run --locked -p hypha_fieldbus --test manifest", commands)
+        self.assertFalse(any("--test mod" in c for c in commands), commands)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests_dir = root / "crates" / "demo" / "tests"
+            (tests_dir / "common").mkdir(parents=True)
+            (tests_dir / "common" / "mod.rs").write_text("// examples/demo\n", encoding="utf-8")
+            (tests_dir / "real_test.rs").write_text("// examples/demo\n", encoding="utf-8")
+            with mock.patch.object(affected, "REPO", root):
+                affected.git("init")
+                affected.git("add", "crates/demo/tests")
+                demo_ws = {"crates/demo": {"name": "demo", "deps": set()}}
+                demo_cmds = [c for c, _ in affected.plan(["examples/demo/c.toml"], demo_ws).steps]
+        self.assertIn("cargo nextest run --locked -p demo --test real_test", demo_cmds)
+        self.assertFalse(any("--test mod" in c for c in demo_cmds), demo_cmds)
+
+
+class Run(unittest.TestCase):
+    """--run on a host that lacks a program: an optional tool is not run, any other fails."""
+
+    def run_steps(self, steps: list[tuple[str, str]], missing: str) -> tuple[int, str]:
+        which = lambda program: None if program == missing else f"/usr/bin/{program}"  # noqa: E731
+        plan = affected.Plan()
+        for command, why in steps:
+            plan.add(command, why)
+        out = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["affected.py", "--run", "x"]),
+            mock.patch.object(affected, "members", return_value={}),
+            mock.patch.object(affected, "plan", return_value=plan),
+            mock.patch.object(affected.shutil, "which", which),
+            mock.patch.object(affected.subprocess, "run") as run,
+            redirect_stdout(out),
+        ):
+            run.return_value.returncode = 0
+            return affected.main(), out.getvalue()
+
+    def test_a_missing_tool(self) -> None:
+        steps = [("claude plugin test scripts/claude-hud", "hud"), ("./check.sh", "style")]
+        status, out = self.run_steps(steps, "claude")
+        self.assertEqual(status, 0)
+        self.assertIn("not run: claude is not installed here", out)
+        self.assertIn("PASS · 1 checks, not run: claude plugin test scripts/claude-hud", out)
+        status, out = self.run_steps([("cargo-kani --version", "kani")], "cargo-kani")
+        self.assertEqual(status, 127)
+        self.assertIn("FAIL in cargo-kani --version (cargo-kani is not installed)", out)
 
 
 if __name__ == "__main__":

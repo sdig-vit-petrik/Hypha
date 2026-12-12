@@ -328,9 +328,9 @@ void publishOne(hypha::Publisher<Float64>& p) {
         "raw_publish_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 #include <vector>
-void sendRaw(const hypha::testing::RawPublisher& p) {
+void sendRaw(const hypha::RawPublisher& p) {
   p.publish(std::vector<uint8_t>{0x01});
 }
 """,
@@ -339,9 +339,9 @@ void sendRaw(const hypha::testing::RawPublisher& p) {
         "publish_loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/testing/raw_publisher.h"
-void sendLoan(hypha::testing::RawPublisher& p) {
-  std::expected<hypha::testing::LoanedBuffer, hypha::Status> loaned = p.loan(8);
+#include "hypha/raw_publisher.h"
+void sendLoan(hypha::RawPublisher& p) {
+  std::expected<hypha::LoanedBuffer, hypha::Status> loaned = p.loan(8);
   if (!loaned) {
     return;
   }
@@ -353,8 +353,8 @@ void sendLoan(hypha::testing::RawPublisher& p) {
         "loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/testing/raw_publisher.h"
-void reserveLoan(const hypha::testing::RawPublisher& p) {
+#include "hypha/raw_publisher.h"
+void reserveLoan(const hypha::RawPublisher& p) {
   p.loan(8);
 }
 """,

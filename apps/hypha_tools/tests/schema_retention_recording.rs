@@ -1,7 +1,5 @@
 //! Recorder schema-retention integration tests.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
 use std::time::Duration;
 
 use hypha_sdk::{BusNode, SampleIdentity};
@@ -15,7 +13,8 @@ fn unresolved_schema_never_creates_a_non_self_describing_record() {
     let topic = format!("/{node_name}/unknown");
     let output = std::env::temp_dir().join(format!("{node_name}.mcap"));
     let bus = BusNode::new(&node_name).expect("test node must start");
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), false);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
     let sample = SampleIdentity {
         topic: &topic,
         transport_sent_nanos: 1,

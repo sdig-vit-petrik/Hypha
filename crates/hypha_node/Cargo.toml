@@ -8,11 +8,15 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# The headless step cycle behind `hypha::testing::StepHarness`; a vehicle build leaves it out.
+testing = ["hypha_cycle/testing"]
+
 [dependencies]
 hypha_core = { path = "../hypha_core" }
 hypha_cycle = { path = "../hypha_cycle" }
+hypha_fieldbus = { path = "../hypha_fieldbus" }
 hypha_sys = { path = "../hypha_sys" }
-hypha_iceoryx2 = { path = "../hypha_iceoryx2" }
 hypha_log = { path = "../hypha_log" }
 hypha_msgdef = { path = "../hypha_msgdef" }
 hypha_msgs = { path = "../hypha_msgs" }
@@ -20,35 +24,23 @@ hypha_time = { path = "../hypha_time" }
 hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
+hypha_shm = { path = "../hypha_shm" }
+
+# The step-harness tests need the `testing` feature; `cargo test --workspace` turns it on through
+# hypha_ffi, and a run of this package alone passes `--features testing`.
+[[test]]
+name = "step_emissions"
+required-features = ["testing"]
+
+[[test]]
+name = "step_inputs"
+required-features = ["testing"]
+
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }
-hypha_msggen = { path = "../hypha_msggen" }
+# The runtime tests follow /clock: they install the replay source, which links this crate,
+# and run the deterministic executor, which is behind its `testing` feature.
+hypha_replay = { path = "../hypha_replay", features = ["testing"] }
 
-# This crate forbids `unsafe`, as the workspace does: the C boundary is in hypha_ffi
-# and the operating-system calls are in hypha_sys. Every lint the workspace sets is
-# repeated here, so relaxing one does not relax the rest.
-[lints.rust]
-dead_code = "deny"
-unsafe_code = "forbid"
-missing_docs = "deny"
-unreachable_pub = "deny"
-rust_2018_idioms = { level = "warn", priority = -1 }
-
-[lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-unreachable = "deny"
-exit = "deny"
-indexing_slicing = "deny"
-arithmetic_side_effects = "deny"
-todo = "deny"
-unimplemented = "deny"
-missing_safety_doc = "deny"
-rc_buffer = "deny"
-rc_mutex = "deny"
-non_send_fields_in_send_ty = "deny"
-needless_pass_by_value = "allow"
-module_name_repetitions = "allow"
+[lints]
+workspace = true

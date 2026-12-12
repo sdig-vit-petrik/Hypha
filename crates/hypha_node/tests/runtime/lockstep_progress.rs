@@ -2,7 +2,6 @@
 //! `/clock` sample with its send time, after the outputs of its steps, never before a
 //! deadline it names has stepped. The report's fields are computed in `hypha_cycle`
 //! (`replay_progress`).
-#![expect(clippy::indexing_slicing, reason = "a test asserts on known values and fails loudly")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -207,13 +206,13 @@ fn report(name: &str, clock_nanos: u64) -> Vec<u8> {
 
 #[test]
 fn a_progress_input_keeps_one_report_of_each_publisher_and_counts_a_burst_past_its_depth() {
-    // iceoryx2 gives each publisher connection its own queue, so a depth bounds the unread
+    // `hypha_shm` gives each publisher its own ring, so a depth bounds the unread
     // reports of one publisher, not of all of them.
     let bus = Bus::new("progress_premise");
     let message = (
         ReplayProgress::TYPE_NAME,
         ReplayProgress::SCHEMA_HASH,
-        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION,
+        hypha_replay::rules::replay_progress::REPLAY_PROGRESS_DEFINITION,
     );
     let drain = |input: &HyphaSubscriber| {
         (std::iter::from_fn(|| receive(input)).count(), input.missing_sequences())

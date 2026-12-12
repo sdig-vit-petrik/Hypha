@@ -1,6 +1,5 @@
 //! The workload file of `hypha load`: what parses, and each refusal with its reason.
-
-#![expect(clippy::expect_used, reason = "a test fails on the first refused step")]
+#![cfg(test)]
 
 use std::cmp::Ordering;
 use std::path::Path;

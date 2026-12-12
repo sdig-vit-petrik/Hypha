@@ -54,21 +54,6 @@ for header in include/std_msgs/Header.h include/hypha_msgs/NodeState.h include/h
     exit 1
   fi
 done
-# The companion headers of sensor_msgs sit beside the generated messages.
-for header in point_cloud2_iterator image_encodings distortion_models; do
-  if [ ! -f "${PREFIX}/include/sensor_msgs/${header}.h" ]; then
-    echo "ERROR: installed sensor_msgs/${header}.h is missing." >&2
-    exit 1
-  fi
-done
-if [ ! -f "${PREFIX}/include/sensor_msgs/impl/point_cloud2_iterator.h" ]; then
-  echo "ERROR: installed sensor_msgs/impl/point_cloud2_iterator.h is missing." >&2
-  exit 1
-fi
-if [ -e "${PREFIX}/include/sensor_msgs/vendor.toml" ] || [ -e "${PREFIX}/include/vendor.toml" ]; then
-  echo "ERROR: a vendor manifest was installed." >&2
-  exit 1
-fi
 if [ -e "${PREFIX}/include/hypha_msgs/std_msgs" ]; then
   echo "ERROR: message headers are still installed under the hypha_msgs/ prefix." >&2
   exit 1
@@ -177,8 +162,13 @@ HYPHA_DOMAIN="${SHORT_DOMAIN}" "${PREFIX}/bin/hytopic" list
 # The installed hypha clean removes a domain nobody uses, then has nothing to remove.
 echo "==> Running the installed hypha clean on a scratch test domain..."
 readonly CLEAN_DOMAIN="t_$$_sdk_clean"
-readonly CLEAN_FILE="/tmp/iceoryx2/iox2-${CLEAN_DOMAIN}-x.event"
-mkdir -p /tmp/iceoryx2
+# Linux keeps a domain in /dev/shm (hypha_shm); macOS in /tmp.
+if [ "$(uname -s)" = "Linux" ]; then
+  readonly CLEAN_FILE="/dev/shm/hypha-${CLEAN_DOMAIN}/x"
+else
+  readonly CLEAN_FILE="/tmp/hypha-${CLEAN_DOMAIN}/x"
+fi
+mkdir -p "$(dirname "${CLEAN_FILE}")"
 : >"${CLEAN_FILE}"
 "${PREFIX}/bin/hypha" clean --domain "${CLEAN_DOMAIN}"
 if [ -e "${CLEAN_FILE}" ]; then
@@ -274,39 +264,33 @@ cat >"${RUN_NODE_DIR}/main.cpp" <<'EOF_RUN_NODE'
 #include <hypha/hypha.h>
 #include <std_srvs/SetBool.h>
 
-// The probe calls a service of its own and stops its run on the answer, so it needs no
-// other process; any other outcome (none comes later than the 1 s timeout) fails it.
+// The probe sends a std_srvs/SetBool request on a topic of its own and stops its run when
+// the request arrives, so it needs no other process. A .srv half is a plain message.
 class Probe final : public hypha::CycleNode
 {
   public:
     void setup(hypha::Node& node) override
     {
         this->setRate(hypha::Hz(100.0));
-        this->server = node.advertiseService<std_srvs::SetBool>(
-            hypha::Service{"~/set_enabled"}, [](hypha::Request<std_srvs::SetBool>& request) {
-                static_cast<void>(request.reply({.success = request->data, .message = "on"}));
-            });
-        this->client = node.serviceClient<std_srvs::SetBool>(hypha::Service{"~/set_enabled"});
-        const hypha::CallStatus status = this->client.call(
-            {.data = true}, [this](const hypha::CallResult<std_srvs::SetBool>& result) {
-                if (result.ok() && result.response().success) {
+        this->requests = node.subscribe<std_srvs::SetBool::Request>(
+            hypha::Topic{"~/set_enabled/request"},
+            [](const hypha::Subscriber<std_srvs::SetBool::Request>::ConstPtr& request) {
+                if (request->data) {
                     hypha::requestStop();
-                } else {
-                    this->failRun("set_enabled: " + hypha::describe(result));
                 }
             });
-        if (status != hypha::CallStatus::Sent) {
-            this->failRun(std::string("set_enabled: ") + hypha::toString(status));
-        }
+        this->sender = node.advertise<std_srvs::SetBool::Request>(
+            hypha::Topic{"~/set_enabled/request"});
     }
 
     void step(const hypha::CycleTime&) override
     {
+        static_cast<void>(this->sender.publish({.data = true}));
     }
 
   private:
-    hypha::ServiceServer                       server;
-    hypha::ServiceClient<std_srvs::SetBool> client;
+    hypha::Subscriber<std_srvs::SetBool::Request> requests;
+    hypha::Publisher<std_srvs::SetBool::Request>  sender;
 };
 
 int main(int argc, char** argv)
@@ -325,6 +309,103 @@ set -e
 if [ "${RUN_NODE_USAGE}" -ne 2 ]; then
   echo "ERROR: runNode with two arguments returned ${RUN_NODE_USAGE}, expected 2." >&2
   exit 1
+fi
+
+if [ -f "${PREFIX}/lib/cmake/hypha/hyphaGatewayTargets.cmake" ]; then
+  echo "==> Building a custom gateway against installed hypha::gateway..."
+  readonly GATEWAY_DIR="${WORK_DIR}/gateway-src"
+  mkdir -p "${GATEWAY_DIR}"
+  cat >"${GATEWAY_DIR}/CMakeLists.txt" <<'EOF_GATEWAY'
+cmake_minimum_required(VERSION 3.20)
+project(hypha_gateway_probe LANGUAGES CXX)
+find_package(hypha CONFIG REQUIRED)
+hypha_add_node(custom_gateway main.cpp)
+target_link_libraries(custom_gateway PRIVATE hypha::gateway)
+EOF_GATEWAY
+  cat >"${GATEWAY_DIR}/main.cpp" <<'EOF_GATEWAY'
+#include <hypha_gateway/bridge.h>
+#include <hypha_gateway/can.h>
+#include <hypha_gateway/trdp.h>
+#include <hypha_gateway/udp.h>
+
+class StubTrdp final : public hypha::gateway::trdp::ITrdpDriver
+{
+  public:
+    std::expected<void, std::string> openSink(const hypha::gateway::trdp::PdPort&) override
+    {
+        return {};
+    }
+    std::expected<void, std::string> openSource(const hypha::gateway::trdp::PdPort&) override
+    {
+        return {};
+    }
+    void close(uint32_t) override {}
+    hypha::gateway::trdp::PdReceive get(uint32_t, std::span<uint8_t>) override
+    {
+        return {};
+    }
+    std::expected<void, std::string> put(uint32_t, std::span<const uint8_t>) override
+    {
+        return {};
+    }
+    void stop(uint32_t) override {}
+    void process() override {}
+};
+
+class CustomBusBridge final : public hypha::gateway::Bridge
+{
+  public:
+    explicit CustomBusBridge(hypha::gateway::EndpointManager& manager) : endpoints(manager) {}
+    std::string_view kind() const override { return "my_proprietary_bus"; }
+    std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
+    add(const hypha::fieldbus::Route& route) override
+    {
+        hypha::gateway::EndpointParams params(route, this->kind());
+        static_cast<void>(params.requiredInt("channel", 0, 255));
+        if (auto done = params.finish(); !done.has_value()) {
+            return std::unexpected(std::move(done.error()));
+        }
+        return this->endpoints.add(route);
+    }
+    bool remove(hypha::gateway::RouteId id) override { return this->endpoints.remove(id); }
+    void cycle() override {}
+    hypha::HealthCheck health() const override
+    {
+        return hypha::gateway::makeHealthCheck(
+            "bridge/my_proprietary_bus", hypha::gateway::HealthLevel::Ok, "ok"
+        );
+    }
+
+  private:
+    hypha::gateway::EndpointManager& endpoints;
+};
+
+int main(int argc, char** argv)
+{
+    return hypha::gateway::runGateway(argc, argv, "custom_gateway", {
+        hypha::gateway::udpBridge(),
+        hypha::gateway::trdpBridge([]() -> std::expected<std::unique_ptr<hypha::gateway::trdp::ITrdpDriver>, std::string> {
+            return std::make_unique<StubTrdp>();
+        }),
+        [](hypha::gateway::EndpointManager& endpoints)
+            -> std::expected<std::unique_ptr<hypha::gateway::Bridge>, hypha::fieldbus::Error> {
+            return std::make_unique<CustomBusBridge>(endpoints);
+        },
+    });
+}
+EOF_GATEWAY
+  cmake -S "${GATEWAY_DIR}" -B "${WORK_DIR}/gateway" -DCMAKE_PREFIX_PATH="${PREFIX}"
+  cmake --build "${WORK_DIR}/gateway"
+  set +e
+  "${WORK_DIR}/gateway/custom_gateway" >/dev/null 2>&1
+  readonly GW_USAGE=$?
+  "${WORK_DIR}/gateway/custom_gateway" /nonexistent/manifest.toml >/dev/null 2>&1
+  readonly GW_MISSING=$?
+  set -e
+  if [ "${GW_USAGE}" -ne 2 ] || [ "${GW_MISSING}" -ne 78 ]; then
+    echo "ERROR: custom_gateway returned usage=${GW_USAGE} missing=${GW_MISSING}, expected 2 and 78." >&2
+    exit 1
+  fi
 fi
 
 echo "==> Installed SDK: OK"

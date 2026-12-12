@@ -1,15 +1,10 @@
 //! The Rust client facade: raw round trips and the schema filter.
 
-use hypha_sdk::{BusNode, PublisherOptions, RawSubscriber, SubscriberOptions};
+use hypha_sdk::{BusNode, PublisherOptions, SubscriberOptions};
 use hypha_testkit::unique_name as unique;
 
 const TYPE_NAME: &str = "std_msgs/MessageForCoverage";
 const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
-
-/// One named metric of a subscriber, or `None` when the read fails or it is not emitted.
-fn metric(subscriber: &RawSubscriber, name: &str) -> Option<u64> {
-    subscriber.metrics().ok()?.into_iter().find(|(metric, _)| metric == name).map(|(_, v)| v)
-}
 
 #[test]
 fn node_raw_pub_sub_and_registry_round_trip() {
@@ -72,7 +67,7 @@ fn a_schema_filtered_subscription_passes_matching_frames() {
     assert!(matches!(sample, Ok(Some(_))));
     let Ok(Some(sample)) = sample else { return };
     assert_eq!(sample.bytes(), Some(b"valid".as_slice()));
-    assert_eq!(metric(&subscriber, "integrity.schema_mismatch"), Some(0));
+    assert_eq!(subscriber.state().read().transport.schema_mismatch, 0);
 }
 
 #[test]
@@ -97,5 +92,5 @@ fn a_version_skewed_publisher_is_another_stream_that_a_schema_subscription_never
     assert!(skew.publish(b"valid"));
     // The skewed frame travels on its own stream: no refusal, nothing counted.
     assert!(matches!(subscriber.try_receive(), Ok(None)));
-    assert_eq!(metric(&subscriber, "integrity.schema_mismatch"), Some(0));
+    assert_eq!(subscriber.state().read().transport.schema_mismatch, 0);
 }

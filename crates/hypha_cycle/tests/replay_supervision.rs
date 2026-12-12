@@ -1,9 +1,8 @@
 //! Replay steps and supervision: accepted counts, and samples a cut can never admit.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, TestError};
 use hypha_cycle::{
     BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime, FAULT_STALE,
     QueueOverflowPolicy, SupervisionLimits,
@@ -22,7 +21,7 @@ fn queued(max_samples_per_iteration: usize) -> BindingOptions {
 }
 
 /// One replay step at `cut`, with the inputs cut at that deadline.
-fn replay_step(runtime: &mut CycleRuntime, cut: u64) -> Result<(), i32> {
+fn replay_step(runtime: &mut CycleRuntime, cut: u64) -> Result<(), TestError> {
     let time = CycleTime {
         scheduled_nanos: i64::try_from(cut).expect("cut fits"),
         capture_steady_nanos: 0,
@@ -45,11 +44,7 @@ fn replay_steps_over_one_drain_are_not_silent_while_data_exists_in_each_period()
     let mut runtime = CycleRuntime::new();
     runtime.add_binding(Arc::clone(&history), queued(8)).expect("binding");
     runtime
-        .set_supervision(
-            0,
-            SupervisionLimits { silence_nanos: 50 * MS, stagnation_nanos: 0 },
-            false,
-        )
+        .set_supervision(0, SupervisionLimits { silence_nanos: 50 * MS, stagnation_nanos: 0 })
         .expect("supervision");
 
     for step in 1..=10_u64 {

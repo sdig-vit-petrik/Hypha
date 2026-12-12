@@ -1,8 +1,8 @@
 // The standard services of ROS 1 that the SDK ships beside the messages of their package
 // (nav_msgs/GetMap, sensor_msgs/SetCameraInfo, ...): each under its ROS name and with the
-// MD5 of ROS (the values of ROS 1's genmsg, also pinned in hypha_msgdef's golden_srv_md5.txt),
-// a GetMap and a SetCameraInfo through a real server and client, and what an application
-// adds to the package sensor_msgs without redefining the SDK's messages.
+// MD5 of ROS (the values of ROS 1's genmsg, also pinned in hypha_msgdef's golden_srv_md5.txt).
+// A half of a service is a plain message: a request and a reply travel on topics. The
+// application's own service added to the package sensor_msgs works beside the SDK's messages.
 
 #include "test_types.h"
 
@@ -16,6 +16,8 @@
 #include <sensor_msgs/FocusState.h>
 #include <sensor_msgs/SetCameraInfo.h>
 #include <sensor_msgs/SetRegion.h>
+#include <std_srvs/SetBool.h>
+#include <std_srvs/Trigger.h>
 #include <tf2_msgs/FrameGraph.h>
 
 #include <chrono>
@@ -88,6 +90,29 @@ TEST(StandardServices, TheConstantsOfLoadMapAreThoseOfRos)
     EXPECT_EQ(nav_msgs::LoadMapResponse::RESULT_UNDEFINED_FAILURE, 255);
 }
 
+TEST(StandardServices, EachHalfIsAMessageWithTheMd5OfRos)
+{
+    // ROS 1 hashes a half as a message of its own text: `bool data` is std_msgs/Bool's.
+    const Expected halves[] = {
+        {"std_srvs/SetBoolRequest",
+         std_srvs::SetBool::Request::TYPE_NAME,
+         "8b94c1b53db61fb6aed406028ad6332a",
+         std_srvs::SetBool::Request::MD5},
+        {"std_srvs/SetBoolResponse",
+         std_srvs::SetBool::Response::TYPE_NAME,
+         "937c9679a518e3a18d831e57125ea522",
+         std_srvs::SetBool::Response::MD5},
+        {"std_srvs/TriggerRequest",
+         std_srvs::Trigger::Request::TYPE_NAME,
+         "d41d8cd98f00b204e9800998ecf8427e",
+         std_srvs::Trigger::Request::MD5},
+    };
+    for (const Expected& half : halves) {
+        EXPECT_EQ(half.actualTypeName, half.typeName);
+        EXPECT_EQ(half.actualMd5, half.md5) << half.typeName;
+    }
+}
+
 class StandardServiceFixture : public ::testing::Test
 {
   protected:
@@ -97,87 +122,42 @@ class StandardServiceFixture : public ::testing::Test
         this->node.emplace("standard_service_test");
     }
 
-    template <typename Srv>
-    hypha::CallResult<Srv>
-    callAndRun(hypha::ServiceClient<Srv>& client, const typename Srv::Request& request)
+    /// @brief Publish @p message on @p topic and return what a subscriber of the same
+    ///        process received, or nothing within the wait.
+    template <typename M>
+    std::optional<M> roundTrip(const std::string& topic, const M& message)
     {
-        std::optional<hypha::CallResult<Srv>> result;
-        EXPECT_EQ(
-            client.call(
-                request,
-                [&result](const hypha::CallResult<Srv>& r) {
-                    result = r;
-                }
-            ),
-            hypha::CallStatus::Sent
+        std::optional<M> received;
+        auto             subscriber = this->node->template subscribe<M>(
+            hypha::Topic{topic},
+            [&received](const typename hypha::Subscriber<M>::ConstPtr& sample) {
+                received = *sample;
+            }
         );
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (!result && std::chrono::steady_clock::now() < until) {
-            static_cast<void>(this->node->runFor(hypha::Duration::fromMillis(5)));
-        }
-        EXPECT_TRUE(result.has_value()) << "no outcome within 5 s";
-        return result.value_or(hypha::CallResult<Srv>::notSent(hypha::CallStatus::Busy));
+        auto publisher = this->node->template advertise<M>(hypha::Topic{topic});
+        static_cast<void>(hypha_test::runUntil(*this->node, [&] {
+            return received.has_value() || !publisher.publish(message);
+        }));
+        return received;
     }
 
     std::optional<hypha::Node> node;
 };
 
-TEST_F(StandardServiceFixture, AGetMapRequestIsAnsweredWithTheMapOfTheServer)
+TEST_F(StandardServiceFixture, AGetMapReplyTravelsOnATopicAsAMessage)
 {
-    nav_msgs::OccupancyGrid map;
-    map.header.frame_id = "map";
-    map.info.resolution = 0.05F;
-    map.info.width = 16;
-    map.info.height = 8;
-    map.info.origin.position.x = -4.0;
-    map.info.origin.orientation.w = 1.0;
-    map.data.resize(16U * 8U);
-    for (std::size_t cell = 0; cell < map.data.size(); ++cell) {
-        map.data[cell] = static_cast<int8_t>(cell % 3U == 0U ? 100 : (cell % 5U == 0U ? -1 : 0));
+    nav_msgs::GetMap::Response reply;
+    reply.map.header.frame_id = "map";
+    reply.map.info.resolution = 0.05F;
+    reply.map.info.width = 16;
+    reply.map.info.height = 8;
+    reply.map.data.resize(16U * 8U);
+    for (std::size_t cell = 0; cell < reply.map.data.size(); ++cell) {
+        reply.map.data[cell] = static_cast<int8_t>(cell % 3U == 0U ? 100 : 0);
     }
-
-    auto server = this->node->advertiseService<nav_msgs::GetMap>(
-        hypha::Service{testTopic("/static_map")},
-        [&map](hypha::Request<nav_msgs::GetMap>& request) {
-            static_cast<void>(request.reply({.map = map}));
-        }
-    );
-    auto client =
-        this->node->serviceClient<nav_msgs::GetMap>(hypha::Service{testTopic("/static_map")});
-
-    const auto result = this->callAndRun(client, {});
-    ASSERT_TRUE(result.ok()) << result.description();
-    EXPECT_EQ(result.response().map, map);
-    EXPECT_EQ(result.response().map.header.frame_id, "map");
-    EXPECT_EQ(result.response().map.data.size(), 16U * 8U);
-}
-
-TEST_F(StandardServiceFixture, ASetCameraInfoRequestReachesTheServerWithItsCalibration)
-{
-    sensor_msgs::CameraInfo seen;
-    auto                    server = this->node->advertiseService<sensor_msgs::SetCameraInfo>(
-        hypha::Service{testTopic("/set_camera_info")},
-        [&seen](hypha::Request<sensor_msgs::SetCameraInfo>& request) {
-            seen = request->camera_info;
-            static_cast<void>(request.reply({.success = true, .status_message = "stored"}));
-        }
-    );
-    auto client = this->node->serviceClient<sensor_msgs::SetCameraInfo>(
-        hypha::Service{testTopic("/set_camera_info")}
-    );
-
-    sensor_msgs::SetCameraInfo::Request request;
-    request.camera_info.width = 640;
-    request.camera_info.height = 480;
-    request.camera_info.distortion_model = "plumb_bob";
-    request.camera_info.D = {0.1, -0.2, 0.0, 0.0, 0.01};
-    request.camera_info.K = {500.0, 0.0, 320.0, 0.0, 500.0, 240.0, 0.0, 0.0, 1.0};
-
-    const auto result = this->callAndRun(client, request);
-    ASSERT_TRUE(result.ok()) << result.description();
-    EXPECT_TRUE(result.response().success);
-    EXPECT_EQ(result.response().status_message, "stored");
-    EXPECT_EQ(seen, request.camera_info);
+    const auto received = this->roundTrip(testTopic("/static_map/reply"), reply);
+    ASSERT_TRUE(received.has_value());
+    EXPECT_EQ(*received, reply);
 }
 
 TEST_F(StandardServiceFixture, AServiceAddedToSensorMsgsWorksBesideTheMessagesOfTheSdk)
@@ -188,22 +168,14 @@ TEST_F(StandardServiceFixture, AServiceAddedToSensorMsgsWorksBesideTheMessagesOf
     static_assert(std::string_view(sensor_msgs::FocusState::TYPE_NAME) == "sensor_msgs/FocusState");
     EXPECT_NE(std::string_view(sensor_msgs::SetRegion::MD5), sensor_msgs::SetCameraInfo::MD5);
 
-    auto server = this->node->advertiseService<sensor_msgs::SetRegion>(
-        hypha::Service{testTopic("/set_region")},
-        [](hypha::Request<sensor_msgs::SetRegion>& request) {
-            static_cast<void>(request.reply({.success = request->roi.width > 0}));
-        }
-    );
-    auto client =
-        this->node->serviceClient<sensor_msgs::SetRegion>(hypha::Service{testTopic("/set_region")});
-    sensor_msgs::RegionOfInterest roi;
-    roi.width = 64;
-    const auto result = this->callAndRun(client, {.roi = roi});
-    ASSERT_TRUE(result.ok()) << result.description();
-    EXPECT_TRUE(result.response().success);
+    sensor_msgs::SetRegion::Request request;
+    request.roi.width = 64;
+    const auto received = this->roundTrip(testTopic("/set_region/request"), request);
+    ASSERT_TRUE(received.has_value());
+    EXPECT_EQ(received->roi.width, 64U);
 
     sensor_msgs::FocusState focus;
-    focus.focus = roi;
+    focus.focus = request.roi;
     focus.sharpness = 0.5F;
     EXPECT_EQ(focus.focus.width, 64U);
 }

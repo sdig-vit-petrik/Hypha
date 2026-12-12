@@ -49,8 +49,8 @@ class Arrivals final : public Input<M>
 
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <ArrivalsOption... Options>
-    Arrivals(detail::OwnerRef owner, std::string name, Options... options)
-        : Arrivals(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
+    Arrivals(detail::OwnerRef owner, const std::string& name, Options... options)
+        : Arrivals(owner, name, detail::settingsOf<detail::InputSettings>(options...))
     {
         static_assert(
             defaultPerStepFits<Options...>,
@@ -106,7 +106,7 @@ class Arrivals final : public Input<M>
   private:
     friend class testing::StepHarness;
 
-    Arrivals(Cycle& owner, std::string name, detail::InputSettings settings)
+    Arrivals(Cycle& owner, const std::string& name, detail::InputSettings settings)
         : Base(owner, Base::portTopic(name, settings), name, settings, true)
     {
     }
@@ -142,10 +142,10 @@ class Arrivals final : public Input<M>
         this->bindInputHeadless(cycle, true);
     }
 
-    ::HyphaStatus capture(const HyphaCycleImage* image) override
+    ::HyphaStatus capture(HyphaStep image) override
     {
-        HyphaCycleBindingView view{};
-        const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
+        HyphaInputState     view = detail::emptyInputState();
+        const ::HyphaStatus status = hypha_cycle_image_binding(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }
@@ -153,14 +153,14 @@ class Arrivals final : public Input<M>
         if (read != HYPHA_STATUS_OK) {
             return read;
         }
-        this->heldReport_ = view.held;
+        this->heldReport_ = view.capture;
         return this->captureSupervision(image, view);
     }
 
     /// A sample that does not decode is reported to the library and left out.
-    ::HyphaStatus captureSamples(const HyphaCycleImage* image, HyphaCycleBindingView& view)
+    ::HyphaStatus captureSamples(HyphaStep image, HyphaInputState& view)
     {
-        const size_t sampleCount = view.health.capture.sample_count;
+        const size_t sampleCount = view.capture.sample_count;
         // Decode into the second buffer: a failed capture keeps the previous batch whole.
         if (this->decoded_.size() < sampleCount) {
             this->decoded_.resize(sampleCount);
@@ -184,7 +184,7 @@ class Arrivals final : public Input<M>
             ++kept;
         }
         const std::expected<InputVerdict, ::HyphaStatus> mapped =
-            detail::verdictFromRaw(view.health.capture.verdict);
+            detail::verdictFromRaw(view.capture.verdict);
         if (!mapped.has_value()) {
             return mapped.error();
         }
@@ -195,7 +195,7 @@ class Arrivals final : public Input<M>
     }
 
     /// Pushes the alive value of the newest sample, or the last one when this step has none.
-    ::HyphaStatus captureSupervision(const HyphaCycleImage* image, HyphaCycleBindingView& view)
+    ::HyphaStatus captureSupervision(HyphaStep image, HyphaInputState& view)
     {
         const std::span<const Sample> batch = this->samples();
         const bool                    sawSample = !batch.empty();

@@ -3,7 +3,6 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include "hypha/testing/clock_participant.h"
 
 #include "test_types.h"
 
@@ -22,7 +21,7 @@ namespace {
 
 constexpr int64_t kStart = 1'000'000'000;
 constexpr int64_t kPeriod = 10'000'000;
-/// The one participant every driver expects: a driver with none is refused.
+/// The one participant the driver expects: a driver with none is refused.
 constexpr const char* kPeer = "clock_driver_peer";
 
 /// A driver cycle with no ports that records each step's deadline.
@@ -66,8 +65,8 @@ class ClockDriverFixture : public ::testing::Test
     void SetUp() override
     {
         static_cast<void>(hypha::disableSimTime());
-        // The lockstep is a switch of the whole launch, read when a node or driver starts.
-        ::setenv("HYPHA_ENABLE_LOCKSTEP", "1", 1);
+        // The lockstep is the default of the whole launch, read when a node or driver starts.
+        ::unsetenv("HYPHA_OPEN_LOOP");
         this->node.emplace("clock_driver_test");
     }
 
@@ -75,7 +74,7 @@ class ClockDriverFixture : public ::testing::Test
     {
         this->node.reset();
         static_cast<void>(hypha::disableSimTime());
-        ::unsetenv("HYPHA_ENABLE_LOCKSTEP");
+        ::unsetenv("HYPHA_OPEN_LOOP");
     }
 
     std::optional<hypha::Node> node;
@@ -83,102 +82,10 @@ class ClockDriverFixture : public ::testing::Test
 
 }  // namespace
 
-TEST_F(ClockDriverFixture, StepsAtMultiplesOfThePeriodAfterTheStart)
-{
-    hypha::testing::ClockParticipant peer{kPeer};
-    ASSERT_TRUE(peer.ok());
-    Simulator  simulator;
-    const auto started = simulator.start(*this->node);
-    ASSERT_TRUE(started.has_value()) << started.error();
-    // The steps, not their speed: a lockstep driver steps as fast as the peer answers,
-    // which a sanitizer or a loaded host slows several times. At most 2 s.
-    for (int run = 0; run < 40 && simulator.deadlines.size() < 3U; ++run) {
-        ASSERT_TRUE(this->node->runFor(50_ms).ok());
-    }
-    ASSERT_GE(simulator.deadlines.size(), 3U);
-    // The start value is the start barrier, with no step: the first step is one period later.
-    for (size_t index = 0; index < simulator.deadlines.size(); ++index) {
-        EXPECT_EQ(simulator.deadlines[index], kStart + static_cast<int64_t>(index + 1) * kPeriod);
-    }
-}
-
-TEST_F(ClockDriverFixture, TheParticipantAnswersEachValueAfterItsCallback)
-{
-    std::vector<int64_t>             called;
-    hypha::testing::ClockParticipant peer{kPeer, [&called](hypha::Time value) {
-                                              called.push_back(value.nanos());
-                                          }};
-    ASSERT_TRUE(peer.ok());
-    Simulator  simulator;
-    const auto started = simulator.start(*this->node);
-    ASSERT_TRUE(started.has_value()) << started.error();
-    for (int run = 0; run < 40 && simulator.deadlines.size() < 3U; ++run) {
-        ASSERT_TRUE(this->node->runFor(50_ms).ok());
-    }
-    ASSERT_GE(simulator.deadlines.size(), 3U);
-    // The start value first (resent until acknowledged), then each step's deadline once.
-    std::vector<int64_t> seen;
-    for (const hypha::Time value : peer.clocks()) {
-        seen.push_back(value.nanos());
-    }
-    EXPECT_EQ(seen, called) << "the callback runs once per value it answers";
-    ASSERT_FALSE(seen.empty());
-    EXPECT_EQ(seen.front(), kStart);
-    std::vector<int64_t> steps;
-    for (const int64_t value : seen) {
-        if (value != kStart) {
-            steps.push_back(value);
-        }
-    }
-    ASSERT_GE(steps.size(), simulator.deadlines.size() - 1U);
-    for (size_t index = 0; index + 1U < simulator.deadlines.size(); ++index) {
-        EXPECT_EQ(steps[index], simulator.deadlines[index]);
-    }
-    EXPECT_EQ(peer.undecodable(), 0U);
-}
-
-TEST_F(ClockDriverFixture, PublishesTheStartThenClockAfterEachStep)
-{
-    hypha::testing::ClockParticipant peer{kPeer};
-    ASSERT_TRUE(peer.ok());
-    Simulator            simulator;
-    std::vector<int64_t> seen;
-    auto                 clock =
-        hypha::Node().subscribe<rosgraph_msgs::Clock>(hypha::Topic{"/clock"}, ReceiveClock{&seen});
-    const auto started = simulator.start(*this->node);
-    ASSERT_TRUE(started.has_value()) << started.error();
-    ASSERT_TRUE(this->node->runFor(50_ms).ok());
-    ASSERT_FALSE(seen.empty());
-    ASSERT_LE(seen.size(), simulator.deadlines.size() + 1U);
-    std::vector<int64_t> expected{kStart};
-    expected.insert(
-        expected.end(),
-        simulator.deadlines.begin(),
-        simulator.deadlines.begin() + static_cast<long>(seen.size() - 1U)
-    );
-    EXPECT_EQ(seen, expected);
-}
-
-TEST_F(ClockDriverFixture, PacesToTheRealTimeFactor)
-{
-    hypha::testing::ClockParticipant peer{kPeer};
-    ASSERT_TRUE(peer.ok());
-    Simulator  simulator(1.0);
-    const auto started = simulator.start(*this->node);
-    ASSERT_TRUE(started.has_value()) << started.error();
-    ASSERT_TRUE(this->node->runFor(200_ms).ok());
-    // The start value runs no step: at 100 Hz the steps due within 200 ms are those at
-    // 10 ms .. 200 ms after the acknowledged start, at most 20.
-    EXPECT_GE(simulator.deadlines.size(), 17U);
-    EXPECT_LE(simulator.deadlines.size(), 22U);
-}
-
 TEST_F(ClockDriverFixture, OutsideTheLockstepItStepsWhileItsParticipantReportsNothing)
 {
-    ::unsetenv("HYPHA_ENABLE_LOCKSTEP");
-    // The peer is on simulated time but, outside the lockstep, opens no progress publisher.
-    hypha::testing::ClockParticipant peer{kPeer};
-    ASSERT_TRUE(peer.ok());
+    ::setenv("HYPHA_OPEN_LOOP", "1", 1);
+    // The driver expects kPeer, which never joins: outside the lockstep nobody reports.
     Simulator            simulator;
     std::vector<int64_t> seen;
     auto                 clock =

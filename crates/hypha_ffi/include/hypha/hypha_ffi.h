@@ -3,28 +3,23 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 27
+#define HYPHA_ABI_REVISION 44
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+// Freshness verdict: the newest admitted sample is within the silence limit (for a latest
+// binding with none retained, its held sample). A queued binding with no new sample is
+// usable. The three verdict codes are those of the `hypha_msgs/RequiredInput` verdict.
+#define HYPHA_CYCLE_VERDICT_USABLE 0
+
 // Freshness verdict: no sample admitted since the binding was created.
-#define HYPHA_CYCLE_VERDICT_NEVER_ARRIVED 0
+#define HYPHA_CYCLE_VERDICT_NEVER_ARRIVED 1
 
-// The newest admitted sample is within the silence limit (for a latest binding with
-// none retained, its held sample). A queued binding with no new sample is usable.
-#define HYPHA_CYCLE_VERDICT_USABLE 1
-
-// The newest admitted sample is older than the silence limit or stamped after the
-// capture clock.
+// Freshness verdict: the newest admitted sample is older than the silence limit or stamped
+// after the capture clock.
 #define HYPHA_CYCLE_VERDICT_STALE 2
-
-// Fault bit: the input is stale, its newest sample older than the silence limit.
-#define HYPHA_FAULT_STALE 1
-
-// Fault bit: the alive counter unchanged within the stagnation limit.
-#define HYPHA_FAULT_STAGNANT 2
 
 // The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration`.
 #define HYPHA_DEFAULT_ARRIVALS_PER_STEP 8
@@ -57,19 +52,6 @@
 // ABI value zero disables the warning.
 #define HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS 5000000000
 
-// `HyphaSubscriberCounters.other_schemas` before the other streams of the subscriber's
-// topic were checked, and for a subscriber of no single stream.
-#define HYPHA_NOT_CHECKED UINT64_MAX
-
-// What the callback asks the run loop to do next.
-#define HYPHA_ACTION_CONTINUE 0
-
-// Stop the run and report a requested stop.
-#define HYPHA_ACTION_STOP 1
-
-// Stop the run and report a failure.
-#define HYPHA_ACTION_FAIL 2
-
 // Why a run returned.
 #define HYPHA_RUN_REASON_STOPPED 0
 
@@ -82,46 +64,30 @@
 // A bounded run reached its time limit. The application asked for no stop.
 #define HYPHA_RUN_REASON_DEADLINE 3
 
-// A subscription that runs when its subscriber receives a sample.
-#define HYPHA_ATTACH_SUBSCRIPTION 0
+// A work item of a run: one sample of a subscription.
+#define HYPHA_WORK_SAMPLE 1
 
-// A periodic registration on framework time, owned by the `WaitSet`.
-#define HYPHA_ATTACH_TIMER 2
+// A work item of a run: one due period of a timer.
+#define HYPHA_WORK_TIMER 2
 
-// `hypha_client_call` sent the request, or holds it until a server appears: one outcome
-// follows.
-#define HYPHA_CALL_SENT 0
+// The run is over: `HyphaWork::report` tells how.
+#define HYPHA_WORK_END 3
 
-// `hypha_client_call` refused: the client has its limit of calls in flight.
-#define HYPHA_CALL_BUSY 1
+// A work item of a run: one step of a cycle.
+#define HYPHA_WORK_STEP 4
 
-// `hypha_client_call` refused: the request is above the service's bound.
-#define HYPHA_CALL_TOO_LARGE 2
+// The exit code of a run that stopped as requested.
+#define HYPHA_EXIT_CLEAN 0
 
-// The outcome of a call: the server answered.
-#define HYPHA_CALL_ANSWERED 0
+// The exit code of a process whose arguments are wrong.
+#define HYPHA_EXIT_USAGE 2
 
-// The server refused, or left the request unanswered.
-#define HYPHA_CALL_REFUSED 1
+// The exit code of a run that failed, or of a start-up that failed for a reason other than
+// the configuration. A supervisor may restart it.
+#define HYPHA_EXIT_RUNTIME 70
 
-// No live server of the stream until the timeout.
-#define HYPHA_CALL_NO_SERVER 2
-
-// Nothing was sent: the transport refused the request.
-#define HYPHA_CALL_NOT_SENT 3
-
-// The server crashed or left, failed while it handled the call, or its answer did not
-// verify.
-#define HYPHA_CALL_SERVER_LOST 4
-
-// No answer within the timeout.
-#define HYPHA_CALL_TIMEOUT 5
-
-// Answer a request with a response: `bytes` is the encoded response.
-#define HYPHA_ANSWER_REPLY 0
-
-// Refuse a request: `bytes` is the reason, UTF-8, possibly empty.
-#define HYPHA_ANSWER_REFUSE 1
+// The exit code of a refused configuration. A restart cannot fix it.
+#define HYPHA_EXIT_CONFIGURATION 78
 
 // Set an input usable with the given payloads (`StepHarness::set`).
 #define HYPHA_STEP_SET_USABLE 0
@@ -137,22 +103,6 @@
 
 // Clear forced stagnation (`StepHarness::setStagnant(port, false)`).
 #define HYPHA_STEP_SET_NOT_STAGNANT 4
-
-// A delivered request no step has read yet.
-#define HYPHA_STEP_REQUEST_QUEUED 0
-
-// A step read the request and deferred it; it has no answer yet.
-#define HYPHA_STEP_REQUEST_DEFERRED 1
-
-// Answered with a response: the bytes are the encoded response.
-#define HYPHA_STEP_REQUEST_REPLIED 2
-
-// Refused (`refuse()`, left unanswered by the step that read it, a response above the
-// bound): the bytes are the reason.
-#define HYPHA_STEP_REQUEST_REFUSED 3
-
-// The step that held it failed; its client reads `ServerLost`: the bytes are the reason.
-#define HYPHA_STEP_REQUEST_FAILED 4
 
 // What a call reports back.
 //
@@ -218,29 +168,59 @@ typedef int32_t HyphaStatus;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Result of reading a parameter.
-enum HyphaParamResult
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : int32_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  // The parameter was present and was written to the output.
-  HYPHA_PARAM_RESULT_OK = 0,
-  // The parameter was not available.
-  HYPHA_PARAM_RESULT_ABSENT = 1,
-  // The parameter was present but is not a value the read can return: a list
-  // read as a scalar, or a table element read as a scalar.
-  HYPHA_PARAM_RESULT_MALFORMED = 2,
-  // An input pointer was null, or a key was not UTF-8.
-  HYPHA_PARAM_RESULT_INVALID_ARGUMENT = 3,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum HyphaParamResult HyphaParamResult;
-#else
-typedef int32_t HyphaParamResult;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
+// Which way a route carries data.
+typedef enum HyphaFieldbusDirection {
+  // From the fieldbus to a bus topic: the bridge publishes.
+  HYPHA_FIELDBUS_DIRECTION_IN = 0,
+  // From a bus topic to the fieldbus: the bridge subscribes.
+  HYPHA_FIELDBUS_DIRECTION_OUT = 1,
+} HyphaFieldbusDirection;
+
+// The byte order of a dataset's multi-byte fields.
+typedef enum HyphaFieldbusEndianness {
+  // Most significant byte first.
+  HYPHA_FIELDBUS_ENDIANNESS_BIG = 0,
+  // Least significant byte first.
+  HYPHA_FIELDBUS_ENDIANNESS_LITTLE = 1,
+} HyphaFieldbusEndianness;
+
+// The type of one parameter in a route's `[routes.endpoint]` table.
+typedef enum HyphaFieldbusParamKind {
+  // `string_value` / `string_value_len`.
+  HYPHA_FIELDBUS_PARAM_KIND_STRING = 0,
+  // `int_value`.
+  HYPHA_FIELDBUS_PARAM_KIND_INTEGER = 1,
+  // `float_value`.
+  HYPHA_FIELDBUS_PARAM_KIND_FLOAT = 2,
+  // `bool_value` (0 or 1).
+  HYPHA_FIELDBUS_PARAM_KIND_BOOL = 3,
+} HyphaFieldbusParamKind;
+
+// The container type of a dataset field.
+typedef enum HyphaFieldbusScalar {
+  // One byte, 0 false.
+  HYPHA_FIELDBUS_SCALAR_BOOL = 0,
+  // `uint8_t`.
+  HYPHA_FIELDBUS_SCALAR_U8 = 1,
+  // `uint16_t`.
+  HYPHA_FIELDBUS_SCALAR_U16 = 2,
+  // `uint32_t`.
+  HYPHA_FIELDBUS_SCALAR_U32 = 3,
+  // `uint64_t`.
+  HYPHA_FIELDBUS_SCALAR_U64 = 4,
+  // `int8_t`.
+  HYPHA_FIELDBUS_SCALAR_I8 = 5,
+  // `int16_t`.
+  HYPHA_FIELDBUS_SCALAR_I16 = 6,
+  // `int32_t`.
+  HYPHA_FIELDBUS_SCALAR_I32 = 7,
+  // `int64_t`.
+  HYPHA_FIELDBUS_SCALAR_I64 = 8,
+  // `float`.
+  HYPHA_FIELDBUS_SCALAR_F32 = 9,
+  // `double`.
+  HYPHA_FIELDBUS_SCALAR_F64 = 10,
+} HyphaFieldbusScalar;
 
 // How one cycle input binding consumes retained samples.
 enum HyphaCycleInputMode
@@ -265,6 +245,70 @@ enum HyphaCycleInputMode
 typedef enum HyphaCycleInputMode HyphaCycleInputMode;
 #else
 typedef uint32_t HyphaCycleInputMode;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+// What ended the lifecycle. The function takes the failure as a plain `u32`, so a value from
+// C that names no failure is refused.
+enum HyphaLifecycleFailure
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // A configuration error escaped a phase.
+  HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR = 0,
+  // Any other error escaped a phase.
+  HYPHA_LIFECYCLE_FAILURE_EXCEPTION = 1,
+  // The application asked for its run to fail, with a reason.
+  HYPHA_LIFECYCLE_FAILURE_FAIL_RUN = 2,
+  // The application asked for its run to fail with a configuration error.
+  HYPHA_LIFECYCLE_FAILURE_FAIL_RUN_CONFIGURATION = 3,
+  // The run returned; `status` of `hypha_lifecycle_end` tells how.
+  HYPHA_LIFECYCLE_FAILURE_RUN_ENDED = 4,
+  // The arguments are wrong.
+  HYPHA_LIFECYCLE_FAILURE_USAGE = 5,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum HyphaLifecycleFailure HyphaLifecycleFailure;
+#else
+typedef uint32_t HyphaLifecycleFailure;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+// The step of the lifecycle that a failure ended. The function takes the phase as a plain
+// `u32`, so a value from C that names no phase is refused.
+enum HyphaLifecyclePhase
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // The command-line arguments.
+  HYPHA_LIFECYCLE_PHASE_ARGUMENTS = 0,
+  // Reading the parameter file.
+  HYPHA_LIFECYCLE_PHASE_CONFIGURATION_LOADING = 1,
+  // Building the application object.
+  HYPHA_LIFECYCLE_PHASE_APPLICATION_CONSTRUCTION = 2,
+  // Joining the bus.
+  HYPHA_LIFECYCLE_PHASE_NODE_CREATION = 3,
+  // The application's setup.
+  HYPHA_LIFECYCLE_PHASE_SETUP = 4,
+  // Committing the cycles.
+  HYPHA_LIFECYCLE_PHASE_CYCLE_START = 5,
+  // Looking for parameters that nothing read.
+  HYPHA_LIFECYCLE_PHASE_CONFIGURATION_CHECK = 6,
+  // Publishing the node's report.
+  HYPHA_LIFECYCLE_PHASE_NODE_REPORT = 7,
+  // The application's started step.
+  HYPHA_LIFECYCLE_PHASE_STARTED = 8,
+  // The run loop.
+  HYPHA_LIFECYCLE_PHASE_RUN = 9,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum HyphaLifecyclePhase HyphaLifecyclePhase;
+#else
+typedef uint32_t HyphaLifecyclePhase;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -325,30 +369,25 @@ typedef uint32_t HyphaNumberConstraint;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// A client, owned by its caller. Dropping it drops the outcomes of its calls in flight
-// without calling them: their callbacks belong to an owner that is gone.
-typedef struct HyphaClient HyphaClient;
-
 // A loaded parameter configuration, independent of any bus session. Opaque to the caller.
 typedef struct HyphaConfig HyphaConfig;
 
 // One cycle registration. Opaque to callers.
 //
-// The cycle owns its handle and frees it with itself, at `hypha_cycle_destroy` or the
-// destruction of the `WaitSet`.
+// The caller owns the handle and frees it with `hypha_cycle_destroy`, also after the
+// destruction of the node: the cycle is gone with its `WaitSet` then, and the destroy only
+// frees the handle.
 typedef struct HyphaCycle HyphaCycle;
 
-// One callback-scoped output emission collection. Opaque to callers.
-//
-// Each message is one reservation (`hypha_cycle_emission_reserve`), written once
-// straight into shared memory, and one commit; the library sends or releases the bytes
-// after the step, and the caller never frees them. The first error of a step latches:
-// the step sends nothing and the run fails. A later send failure cannot undo an earlier
-// send. A `STOP` result, or `CONTINUE` with a status, sends nothing.
-typedef struct HyphaCycleEmission HyphaCycleEmission;
+// A loaded route manifest.
+typedef struct HyphaFieldbusManifest HyphaFieldbusManifest;
 
-// One callback-scoped frozen input image. Opaque to callers.
-typedef struct HyphaCycleImage HyphaCycleImage;
+// A route's compiled plan, with the supervision state of its bus input.
+typedef struct HyphaFieldbusPlan HyphaFieldbusPlan;
+
+// One listing of the bus, taken at once by `hypha_graph_snapshot` or
+// `hypha_graph_snapshot_nodes`: its entries do not change while it lives. Opaque to C.
+typedef struct HyphaGraph HyphaGraph;
 
 // An owned managed input source. Opaque to callers.
 typedef struct HyphaInputSource HyphaInputSource;
@@ -363,28 +402,19 @@ typedef struct HyphaLoan HyphaLoan;
 //
 // `hypha_node_create` reads two on/off variables, each `1` or `true` for on and `0`,
 // `false` or unset for off, in any letter case; any other value is `InvalidArgument`.
-// `HYPHA_USE_SIM_TIME` puts the node on simulated time. `HYPHA_ENABLE_LOCKSTEP` puts a
-// node on simulated time in the replay lockstep; without it the node follows `/clock` in
-// an open-loop playback. A node on host time ignores it. A refused parameter file or
-// `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock another process
-// holds or a second, different `[log]`
-// table. Each `WaitSet` on the node co-owns it, so the node outlives it whatever order
-// (or thread) the caller destroys them in.
+// `HYPHA_USE_SIM_TIME` puts the node on simulated time, in the replay lockstep.
+// `HYPHA_OPEN_LOOP` takes a node on simulated time out of the lockstep: it then follows
+// `/clock` in an open-loop playback. A node on host time ignores it. A refused
+// parameter file or `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock
+// another process holds or a second, different `[log]` table. Each `WaitSet` on the node
+// co-owns it, so the node outlives it whatever order (or thread) the caller destroys them
+// in.
 typedef struct HyphaNode HyphaNode;
 
 // A sending endpoint. Opaque to the caller.
 typedef struct HyphaPublisher HyphaPublisher;
 
-// A request of a server: borrowed by a handler for its call or by a cycle step, or
-// deferred and owned by its caller, who may answer it from any thread. Dropped open, it
-// refuses the request.
-typedef struct HyphaRequest HyphaRequest;
-
-// A server, owned by its caller. Dropping it ends every request it holds: their clients
-// read `ServerLost`, and a deferred handle's later answer is refused with `Disconnected`.
-typedef struct HyphaServer HyphaServer;
-
-// A headless cycle for step tests: real capture, outputs, deadlines and services with no bus.
+// A headless cycle for step tests: real capture, outputs and deadlines with no bus.
 typedef struct HyphaStepCycle HyphaStepCycle;
 
 // A receiving endpoint. Opaque to the caller.
@@ -397,17 +427,16 @@ typedef struct HyphaSubscriber HyphaSubscriber;
 // The `WaitSet` of one node, which owns it. Opaque to the caller.
 //
 // One thread at a time uses it: between runs any thread, during a run the thread that
-// called `hypha_waitset_run`. During a run another thread may call
-// `hypha_waitset_request_stop`, `hypha_waitset_request_failure`, `hypha_cycle_health` and
-// `hypha_cycle_binding`; any other call that names this `WaitSet`, one of its cycles or
-// input sources returns `InvalidState` on that thread and changes nothing. On the run's
-// own thread a callback may also detach a registration, applied when the run returns;
-// attach a timer whose wake needs no native attachment, which joins the dispatch before
-// the next wait; and cancel, reset or read a timer. Any other attach, a second run, and
-// a call that creates, configures or destroys a cycle or an input source return
-// `InvalidState`. Each call and each run claims the `WaitSet` for the calling thread,
-// so a run or a call that another thread starts while one is inside a call returns
-// `InvalidState` too (#83).
+// opened it with its first `hypha_waitset_next`. During a run another thread may call
+// `hypha_waitset_request_stop`, `hypha_waitset_request_failure` and `hypha_cycle_state`; any
+// other call that names this `WaitSet`, one of its cycles or input sources returns
+// `InvalidState` on that thread and changes nothing. On the run's
+// own thread the caller may attach, detach, and create, configure or destroy a cycle or an
+// input source, between two calls of `hypha_waitset_next` and while it holds an item; the
+// change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
+// `InvalidState`. Each call claims the `WaitSet` for the calling thread, and a run holds the
+// claim from its first `hypha_waitset_next` to its end, so a call or a run that another
+// thread starts meanwhile returns `InvalidState` (#83).
 typedef struct HyphaWaitSet HyphaWaitSet;
 
 // A configured value as it is stored. Only the field named by `kind` is
@@ -470,82 +499,108 @@ typedef struct HyphaCycleHealth {
   uint64_t overruns;
 } HyphaCycleHealth;
 
-// Capture result for one input binding.
-typedef struct HyphaCycleBindingReport {
-  // One of the `HYPHA_CYCLE_VERDICT_*` values.
-  uint32_t verdict;
-  // Usable samples selected for this iteration.
-  size_t sample_count;
-  // Queued retained samples still pending through the high-water mark. Zero for a
-  // latest binding.
-  size_t backlog_samples;
-  // The oldest excess pending samples discarded in this step, and the samples a
-  // newest-only trigger passed for a newer one since its last step.
-  uint64_t work_limit_drops;
-  // Samples overwritten before this binding examined them since last capture.
-  uint64_t lost_since_capture;
-  // Cumulative samples lost to internal history retention for this binding.
-  uint64_t lost_total;
-  // Samples older than the silence limit, and late triggers, in this capture.
-  uint64_t stale_since_capture;
-  // Cumulative samples rejected by age for this binding.
-  uint64_t stale_total;
-} HyphaCycleBindingReport;
+// The head of `hypha_cycle_state`: the number of inputs of the cycle and its cumulative
+// outcomes as of the last finished step. The caller owns the struct, which holds no pointer
+// and needs no destroy.
+//
+// `size` is `sizeof(HyphaCycleState)` of the caller's header, set by the caller; it must
+// equal the library's, or the call is `HYPHA_STATUS_INVALID_ARGUMENT`.
+typedef struct HyphaCycleState {
+  // Set by the caller to `sizeof(HyphaCycleState)`; the library checks it exactly.
+  uint32_t size;
+  // The number of inputs of the cycle: the entries `hypha_cycle_state` fills, one per
+  // binding, in binding order. Set also when the call is `HYPHA_STATUS_TOO_LARGE`.
+  uint32_t input_count;
+  // The cycle's counters.
+  struct HyphaCycleHealth health;
+} HyphaCycleState;
 
-// Cumulative outcomes for one input binding. Every count wraps.
-typedef struct HyphaCycleBindingHealth {
-  // Most recent image report.
-  struct HyphaCycleBindingReport capture;
-  // Cumulative history losses and, for a queued binding, transport sequence gaps; a
-  // latest binding counts neither.
-  uint64_t overrun_total;
-  // Cumulative samples intentionally discarded by queued work policies, newest-only
-  // passes included.
-  uint64_t work_limit_drops_total;
-  // Cumulative age rejections.
-  uint64_t age_rejections_total;
-  // Latest iterations with no usable value.
-  uint64_t latest_unavailable_iterations;
-  // Transitions from usable to stale latest value.
-  uint64_t usable_to_stale_transitions;
-} HyphaCycleBindingHealth;
-
-// The held sample facts of one input binding: the newest usable sample it captured.
-typedef struct HyphaCycleHeldReport {
+// What a cycle's last step captured from one input. A plain subscriber has none.
+typedef struct HyphaInputCapture {
+  // The age the verdict compared with the silence limit, on the capture clock.
+  uint64_t age_nanos;
   // Samples the source had accepted at capture. Wraps.
   uint64_t received_total;
-  // Nonzero when a held sample exists.
-  uint8_t has_held;
-  // Sequence of the held sample. Zero when `has_held` is zero.
+  // The sequence of the held sample. Zero when `has_held` is 0.
   uint64_t held_sequence;
-} HyphaCycleHeldReport;
-
-// The supervision state of one input binding.
-typedef struct HyphaSupervisionReport {
-  // Bit mask of `HYPHA_FAULT_*`, also when ignored. Zero when unsupervised.
-  uint32_t faults;
-  // Nonzero when the fault is overridden.
-  uint8_t ignored;
-} HyphaSupervisionReport;
-
-// Everything one input binding reports: in a step from the image
-// (`hypha_cycle_image_binding`), or from the snapshot of the last finished step
-// (`hypha_cycle_binding`, from any thread).
-typedef struct HyphaCycleBindingView {
-  // The cumulative counts, with the capture of the step the view describes.
-  struct HyphaCycleBindingHealth health;
-  // The held sample facts at that capture.
-  struct HyphaCycleHeldReport held;
-  // The supervision faults and the ignore flag at that capture. Zero for an
-  // unsupervised binding.
-  struct HyphaSupervisionReport supervision;
-  // 1 when the binding is ok for its node: unwired, advisory (`optional`), ignored,
-  // or usable and not stagnant.
+  // Samples the step discarded as work-limit drops, and samples a newest-only trigger
+  // passed.
+  uint64_t work_limit_drops;
+  // Usable samples selected for the step.
+  size_t sample_count;
+  // One of the `HYPHA_CYCLE_VERDICT_*` values.
+  uint32_t verdict;
+  // 1 when a held sample exists, else 0.
+  uint8_t has_held;
+  // 1 when the alive counter stood unchanged within the stagnation limit, else 0.
+  uint8_t stagnant;
+  // 1 when no sample came within the silence limit, an input that never arrived and
+  // has passed its limit included; else 0. It can stand beside a verdict of never
+  // arrived. Always 0 for an unsupervised input.
+  uint8_t late;
+  // 1 when the input is ok for its node: unwired, advisory, or usable and not
+  // stagnant; else 0.
   uint8_t ok;
-  // The age the verdict compared with the silence limit, on the capture clock: of
-  // the newest admitted sample, or, before any sample, the time since the first capture.
-  uint64_t age_nanos;
-} HyphaCycleBindingView;
+} HyphaInputCapture;
+
+// Samples one input lost, by cause. Every count wraps. A plain value: nothing to destroy.
+typedef struct HyphaInputLoss {
+  // Samples overwritten in the history before the input examined them.
+  uint64_t overflow;
+  // Samples discarded by a queued work policy, newest-only passes included.
+  uint64_t work_limit;
+  // Samples the transport lost, from sequence gaps. A subscriber counts every gap; a
+  // cycle input counts them only when it needs every sample.
+  uint64_t sequence;
+} HyphaInputLoss;
+
+// What the transport of one input counted: seven `uint64_t` of plain data, read one by
+// one and not at one instant. Every counter but `loan_budget` and `loan_held` only grows,
+// and wraps.
+typedef struct HyphaInputTransport {
+  // Frames refused because their sequence was not newer than the last accepted one of
+  // their publisher. A lost frame is not one: it counts in `HyphaInputLoss.sequence`.
+  uint64_t not_newer;
+  // Frames whose layout is not an hypha frame.
+  uint64_t invalid_frame;
+  // Frames whose CRC-32C does not match.
+  uint64_t corrupt_payload;
+  // Frames whose header names another schema than the stream they arrived on, a fault
+  // of their sender.
+  uint64_t schema_mismatch;
+  // The owning samples the subscriber may hold at once.
+  uint64_t loan_budget;
+  // The owning samples it holds now.
+  uint64_t loan_held;
+  // Owning receives refused because the budget was full.
+  uint64_t loan_refused;
+} HyphaInputTransport;
+
+// The state of one input: what `hypha_subscriber_state` writes for a subscriber. The
+// library fills every field; the caller sets `size` and nothing else, and owns the struct.
+// There is nothing to destroy and no pointer in it.
+//
+// `size` is `sizeof(HyphaInputState)` of the caller's header, and it must equal the
+// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT` and nothing is written.
+typedef struct HyphaInputState {
+  // Set by the caller to `sizeof(HyphaInputState)`; the library checks it exactly.
+  uint32_t size;
+  // 1 when `capture` holds a cycle's capture, else 0. Always 0 for a subscriber.
+  uint8_t has_capture;
+  // The last step's capture. Zero when `has_capture` is 0.
+  struct HyphaInputCapture capture;
+  // The samples the input never delivered.
+  struct HyphaInputLoss loss;
+  // Samples rejected because they were older than the silence limit. Wraps.
+  uint64_t age_rejections;
+  // The counters of the input's subscriber.
+  struct HyphaInputTransport transport;
+} HyphaInputState;
+
+// Names the step a caller works on, from `hypha_waitset_next` (or the step harness) to its
+// `hypha_waitset_done`: the `token` of a `HYPHA_WORK_STEP` item. The library checks it; zero
+// names no step. The image and emission calls take it.
+typedef uint64_t HyphaStep;
 
 // Borrowed payload selected for one binding during the cycle callback.
 typedef struct HyphaCycleSampleView {
@@ -563,60 +618,6 @@ typedef struct HyphaCycleSampleView {
   uint64_t publisher_sequence;
 } HyphaCycleSampleView;
 
-// What a callback asks the run loop to do next.
-typedef struct HyphaCallbackResult {
-  // One of the `HYPHA_ACTION_*` values.
-  uint32_t action;
-  // An [`HyphaStatus`] value. Zero reports success. A nonzero status with
-  // the continue action reports a failure that does not stop the run.
-  int32_t status;
-} HyphaCallbackResult;
-
-// Time observed for one cycle iteration.
-typedef struct HyphaCycleTime {
-  // The time the timer was scheduled to fire: simulated time under simulated time, else
-  // the monotonic host clock. Not a wall-clock stamp.
-  int64_t scheduled_nanos;
-  // Framework time at entry to the SDK callback, which every frame the step sends
-  // carries. A replay step under simulated time takes its deadline.
-  int64_t callback_start_nanos;
-  // Host monotonic time used to evaluate binding ages.
-  int64_t capture_steady_nanos;
-  // Time between the previous step and this one: the monotonic clock's difference on host
-  // time, the simulated clock's under simulated time.
-  int64_t elapsed_nanos;
-  // Periods that passed since the previous step without a step: 0 when the step is on
-  // time, in a replay step and in a triggered step.
-  uint64_t missed_periods;
-  // Nonzero when elapsed time is present.
-  uint8_t has_elapsed;
-  // Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
-  // no trigger reads stale because of it.
-  uint8_t at_deadline;
-  // Header stamp of this iteration, in nanoseconds since the Unix epoch.
-  // Framework time under simulated time, otherwise wall time.
-  int64_t message_stamp_nanos;
-  // Nonzero when a `RosTime` can hold the stamp. Zero also when the wall clock reads
-  // before the Unix epoch; the step still runs, so the caller checks the flag.
-  uint8_t message_stamp_valid;
-} HyphaCycleTime;
-
-// The SDK's one call for a cycle iteration.
-//
-// # Safety
-// Must not unwind. Image and emission views are valid only for this call.
-typedef struct HyphaCallbackResult (*HyphaCycleStep)(const struct HyphaCycleImage *image,
-                                                     const struct HyphaCycleTime *time,
-                                                     struct HyphaCycleEmission *emission,
-                                                     void *context);
-
-// Releases a callback context. A successful attach transfers ownership of the
-// context to the registration when this function is supplied.
-//
-// # Safety
-// Must not unwind. Runs exactly once, after no callback can run again.
-typedef void (*HyphaContextRelease)(void *context);
-
 // Capture policy for one cycle input binding.
 typedef struct HyphaCycleBindingOptions {
   // Latest or queued capture, a `HyphaCycleInputMode`. Another value is
@@ -627,7 +628,8 @@ typedef struct HyphaCycleBindingOptions {
   // newest mode, nonzero too: the samples the binding keeps pending between steps; a
   // step examines one.
   size_t max_samples_per_iteration;
-  // Nonzero excludes the binding from node health. A disabled input is never judged.
+  // 1 excludes the binding from node health, 0 keeps it in. A disabled input is never
+  // judged. Any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
   uint8_t optional;
 } HyphaCycleBindingOptions;
 
@@ -647,11 +649,11 @@ typedef struct HyphaInputSupervisionRequest {
   const char *name;
   // The byte length of `name`.
   size_t name_len;
-  // Nonzero when the port is tagged `unsupervised`: it runs without `silence_ms`.
+  // 1 when the port is tagged `unsupervised`: it runs without `silence_ms`. Else 0.
   uint8_t unsupervised;
-  // Nonzero when the port reads `stagnation_ms` (it has an alive counter).
+  // 1 when the port reads `stagnation_ms` (it has an alive counter). Else 0.
   uint8_t check_stagnation;
-  // Nonzero when the port reads its topic from the table, so a `topic` key is allowed.
+  // 1 when the port reads its topic from the table, so a `topic` key is allowed. Else 0.
   uint8_t takes_topic;
 } HyphaInputSupervisionRequest;
 
@@ -668,11 +670,121 @@ typedef struct HyphaSupervisionLimits {
 typedef struct HyphaInputSupervisionResult {
   // Nonzero when limits attached: the input is supervised.
   uint8_t attached;
-  // The table's `ignored` flag. Zero unless `attached` is nonzero.
-  uint8_t ignored;
   // The limits that attached, in nanoseconds; zero when `attached` is zero.
   struct HyphaSupervisionLimits limits;
 } HyphaInputSupervisionResult;
+
+// The manifest-wide settings.
+typedef struct HyphaFieldbusManifestInfo {
+  // `[cycle] rate_hz`.
+  uint32_t rate_hz;
+  // `[supervision] silence_ms`, 0 when off.
+  uint32_t silence_ms;
+  // `[supervision] stagnation_ms`, 0 when off.
+  uint32_t stagnation_ms;
+  // The routes, indexed from 0.
+  size_t route_count;
+} HyphaFieldbusManifestInfo;
+
+// One route's settings, transport-agnostic. Endpoint parameters are read by index with
+// `hypha_fieldbus_endpoint_param_info`.
+typedef struct HyphaFieldbusRouteInfo {
+  // The route's name.
+  const char *name;
+  // The bytes of `name`.
+  size_t name_len;
+  // The bus topic.
+  const char *shm_topic;
+  // The bytes of `shm_topic`.
+  size_t shm_topic_len;
+  // The ROS type, `package/Name`.
+  const char *msg_type;
+  // The bytes of `msg_type`.
+  size_t msg_type_len;
+  // Which way the route carries data.
+  enum HyphaFieldbusDirection direction;
+  // The queue depth of the bus endpoint.
+  size_t qos_depth;
+  // The byte order of the dataset's multi-byte scalars.
+  enum HyphaFieldbusEndianness endianness;
+  // The opaque transport kind (`endpoint.kind`).
+  const char *endpoint_kind;
+  // The bytes of `endpoint_kind`.
+  size_t endpoint_kind_len;
+  // The parameters in `endpoint`, indexed from 0.
+  size_t endpoint_param_count;
+  // The dataset's bytes as the manifest gives them: 0 for an auto-packed route (no
+  // `[[routes.fields]]`), whose size the schema sets. The size of every route is
+  // `HyphaFieldbusPlanInfo::dataset_size`.
+  size_t dataset_size;
+  // The least incoming payload length, 0 for exactly `dataset_size`.
+  size_t min_len;
+  // The fields the manifest lists, indexed from 0: none for an auto-packed route.
+  size_t field_count;
+} HyphaFieldbusRouteInfo;
+
+// One scalar parameter from a route's `[routes.endpoint]` table. Fields of the other
+// kinds are zero or null.
+typedef struct HyphaFieldbusEndpointParamInfo {
+  // The parameter key.
+  const char *key;
+  // The bytes of `key`.
+  size_t key_len;
+  // Which value field is active.
+  enum HyphaFieldbusParamKind kind;
+  // Active when `kind == String`.
+  const char *string_value;
+  // The bytes of `string_value`.
+  size_t string_value_len;
+  // Active when `kind == Integer`.
+  int64_t int_value;
+  // Active when `kind == Float`.
+  double float_value;
+  // Active when `kind == Bool` (0 or 1).
+  uint8_t bool_value;
+} HyphaFieldbusEndpointParamInfo;
+
+// One field of a route.
+typedef struct HyphaFieldbusFieldInfo {
+  // The ROS field path.
+  const char *msg;
+  // The bytes of `msg`.
+  size_t msg_len;
+  // The first byte of the container in the dataset.
+  size_t offset;
+  // The bytes of the container.
+  size_t size;
+  // The container's type.
+  enum HyphaFieldbusScalar scalar;
+  // The first bit of a bit field.
+  uint32_t bit;
+  // The width of a bit field, 0 for the whole container.
+  uint32_t bits;
+  // The opaque transport-specific address string, null when absent.
+  const char *address;
+  // The bytes of `address`, 0 when absent.
+  size_t address_len;
+} HyphaFieldbusFieldInfo;
+
+// A compiled plan's ROS type and sizes.
+typedef struct HyphaFieldbusPlanInfo {
+  // The type name.
+  const char *data_type;
+  // The bytes of `data_type`.
+  size_t data_type_len;
+  // The MD5 identity.
+  const char *md5;
+  // The bytes of `md5`.
+  size_t md5_len;
+  // The canonical definition.
+  const char *definition;
+  // The bytes of `definition`.
+  size_t definition_len;
+  // The bytes of each message `execute_rx` writes.
+  size_t message_len;
+  // The bytes of the dataset.
+  size_t dataset_size;
+} HyphaFieldbusPlanInfo;
 
 // The identifier of a registered module.
 typedef uint32_t HyphaLogModule;
@@ -693,21 +805,37 @@ typedef struct HyphaNodeCheck {
   size_t message_len;
 } HyphaNodeCheck;
 
-// Node information reported by `hypha_list_nodes`.
+// One node of a [`HyphaGraph`], as `hypha_graph_node` reads it. The strings are UTF-8,
+// not NUL-terminated, and stay valid until `hypha_graph_destroy`.
 typedef struct HyphaNodeInfo {
   // The node's registered name.
   const char *name;
-  // The node's executable name/path.
+  // The byte count of `name`.
+  size_t name_len;
+  // The node's executable name or path; empty when unknown.
   const char *executable;
+  // The byte count of `executable`.
+  size_t executable_len;
   // Process ID.
   int32_t pid;
   // Whether the process is alive (1) or dead (0).
   int32_t alive;
 } HyphaNodeInfo;
 
-// Called once per node registered on the bus, by `hypha_list_nodes`.
-typedef void (*HyphaNodeCallback)(const struct HyphaNodeInfo *info,
-                                  void *user_data);
+// One stream of a [`HyphaGraph`], a topic and a schema, as `hypha_graph_topic` reads it.
+typedef struct HyphaTopicInfo {
+  // The topic name: UTF-8, not NUL-terminated, valid until `hypha_graph_destroy`.
+  const char *name;
+  // The byte count of `name`.
+  size_t name_len;
+  // The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
+  // stream of no schema.
+  uint64_t schema_hash;
+  // The publishers of the stream outside the node that took the listing.
+  size_t publishers;
+  // The subscribers of the stream outside the node that took the listing.
+  size_t subscribers;
+} HyphaTopicInfo;
 
 // The service policy an endpoint declares, and the payload bound of a publisher.
 // The struct holds no allocation and needs no destruction. The name is UTF-8, not
@@ -755,7 +883,8 @@ typedef struct HyphaQos {
 // `HYPHA_STATUS_TOO_LARGE` and sends nothing. A growable publisher's first slot size is
 // `qos.initial_payload`, 4096 bytes when zero.
 typedef struct HyphaPublisherOptions {
-  // Non-zero enables late-joiner replay.
+  // 1 enables late-joiner replay, 0 does not. Any other value is
+  // `HYPHA_STATUS_INVALID_ARGUMENT`.
   int32_t latch;
   // Samples this publisher may hold on loan at once. Zero selects the framework
   // default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is
@@ -765,115 +894,6 @@ typedef struct HyphaPublisherOptions {
   struct HyphaQos qos;
 } HyphaPublisherOptions;
 
-// The limits of a service. A `name_len` of 0 selects `defaultService` and every other
-// field must then be 0.
-typedef struct HyphaServicePolicy {
-  // The policy's name, `name_len` bytes of UTF-8; not NUL-terminated.
-  const char *name;
-  // Bytes of `name`.
-  size_t name_len;
-  // Clients the service admits, beyond the three for tools.
-  uint32_t clients;
-  // Calls one client may have in flight.
-  uint32_t outstanding;
-  // The largest request payload, in bytes.
-  uint64_t request_bytes;
-  // The largest response payload, in bytes.
-  uint64_t response_bytes;
-  // A call's timeout when its client names none.
-  uint64_t timeout_nanos;
-} HyphaServicePolicy;
-
-// What a server or a client is made of. Each text is `*_len` bytes of UTF-8, not
-// NUL-terminated, borrowed for the call.
-typedef struct HyphaServiceDesc {
-  // The port, whose `[ports.servers.<port>]` or `[ports.clients.<port>]` table names the
-  // service; or, with `literal` 1, the service: absolute, relative or `~/`.
-  const char *name;
-  // Bytes of `name`.
-  size_t name_len;
-  // 1 when `name` is the service, 0 when it is a port.
-  uint8_t literal;
-  // The `.srv` type, as `std_srvs/SetBool`.
-  const char *type_name;
-  // Bytes of `type_name`.
-  size_t type_name_len;
-  // The `.srv` MD5: 32 lower-case hexadecimal digits.
-  const char *md5;
-  // Bytes of `md5`: 32.
-  size_t md5_len;
-  // The limits, which both ends of the service declare alike. A client's timeout is the
-  // policy's unless its table's `timeout_ms` sets one.
-  struct HyphaServicePolicy policy;
-  // A server: the definition of the request half (`<type>Request`) with its
-  // dependencies, registered in the schema store so tools can encode a request. Null
-  // with length 0 for none. A client: unused.
-  const char *request_definition;
-  // Bytes of `request_definition`.
-  size_t request_definition_len;
-  // A server: the definition of the response half; null with length 0 for none.
-  const char *response_definition;
-  // Bytes of `response_definition`.
-  size_t response_definition_len;
-} HyphaServiceDesc;
-
-// One request, borrowed for the handler's call.
-typedef struct HyphaRequestView {
-  // Answer it with `hypha_request_answer`, or take it over with `hypha_request_defer`;
-  // left alone, it is refused when the handler returns. Valid during the call only.
-  struct HyphaRequest *request;
-  // The encoded request.
-  const uint8_t *payload;
-  // Bytes of `payload`.
-  size_t payload_len;
-  // The client's node name; empty when it cannot be read.
-  const char *client_node;
-  // Bytes of `client_node`.
-  size_t client_node_len;
-} HyphaRequestView;
-
-// Called for each request of a server, on the thread that runs the node's `WaitSet`.
-// A failing result answers an open request as failed (the client reads `ServerLost`) and
-// fails the run.
-//
-// # Safety
-// Must not unwind. `view` is valid only for the call.
-typedef struct HyphaCallbackResult (*HyphaServeCallback)(const struct HyphaRequestView *view,
-                                                         void *context);
-
-// The one outcome of a call, borrowed for the outcome callback.
-typedef struct HyphaCallResult {
-  // One of the `HYPHA_CALL_ANSWERED` ... `HYPHA_CALL_TIMEOUT` outcomes.
-  uint32_t outcome;
-  // The encoded response of an answered call; null and 0 otherwise.
-  const uint8_t *response;
-  // Bytes of `response`.
-  size_t response_len;
-  // What became of the call, as one line: `refused: not armed`,
-  // `timeout after 1 s (policy defaultService)`.
-  const char *description;
-  // Bytes of `description`.
-  size_t description_len;
-  // The client's framework time of the call, in nanoseconds.
-  int64_t sent_nanos;
-  // The client's framework time of the outcome, in nanoseconds.
-  int64_t done_nanos;
-} HyphaCallResult;
-
-// Called once with the outcome of a call, on the thread of the node's `WaitSet`; a failing
-// result fails the run.
-//
-// # Safety
-// Must not unwind. `result` is valid only for the call.
-typedef struct HyphaCallbackResult (*HyphaCallDoneCallback)(const struct HyphaCallResult *result,
-                                                            void *context);
-
-// What `hypha_client_status` reads.
-typedef struct HyphaClientStatus {
-  // 1 when a live server of the client's stream exists now.
-  uint8_t ready;
-} HyphaClientStatus;
-
 // Declaration of one input binding of a [`HyphaStepCycle`].
 typedef struct HyphaStepInputSpec {
   // Capture options (mode, max samples per step, advisory/optional health flag).
@@ -882,11 +902,11 @@ typedef struct HyphaStepInputSpec {
   const char *port_name;
   // Byte length of `port_name`.
   size_t port_name_len;
-  // Nonzero when the port reads its topic from `[ports.inputs.<name>]`.
+  // 1 when the port reads its topic from `[ports.inputs.<name>]`, else 0.
   uint8_t from_param;
-  // Nonzero when the port is tagged `optionalTopic`.
+  // 1 when the port is tagged `optionalTopic`, else 0.
   uint8_t optional_topic;
-  // Nonzero when the port is tagged `unsupervised`.
+  // 1 when the port is tagged `unsupervised`, else 0.
   uint8_t unsupervised;
 } HyphaStepInputSpec;
 
@@ -898,23 +918,11 @@ typedef struct HyphaStepOutputSpec {
   const char *port_name;
   // Byte length of `port_name`.
   size_t port_name_len;
-  // Nonzero when the output reads its topic from `[ports.outputs.<name>]`.
+  // 1 when the output reads its topic from `[ports.outputs.<name>]`, else 0.
   uint8_t from_param;
-  // Nonzero when the output is tagged `optionalTopic`.
+  // 1 when the output is tagged `optionalTopic`, else 0.
   uint8_t optional_topic;
 } HyphaStepOutputSpec;
-
-// One step of a headless test: run it with `image`, `emission`, `at_deadline` and `context`;
-// return 1 when it succeeded, 0 when it threw or failed.
-typedef uint8_t (*HyphaStepCycleStep)(const struct HyphaCycleImage *image,
-                                      struct HyphaCycleEmission *emission,
-                                      uint8_t at_deadline,
-                                      void *context);
-
-// Receives one encoded output payload from the last headless step, borrowed for the callback.
-typedef void (*HyphaStepBytesCallback)(const uint8_t *bytes,
-                                       size_t len,
-                                       void *context);
 
 // One encoded payload slice passed into a headless step input.
 typedef struct HyphaStepPayload {
@@ -923,29 +931,6 @@ typedef struct HyphaStepPayload {
   // Byte length of `data`.
   size_t len;
 } HyphaStepPayload;
-
-// What became of a delivered request, borrowed for the callback.
-typedef struct HyphaStepRequestState {
-  // One of the `HYPHA_STEP_REQUEST_*` states.
-  uint32_t state;
-  // The response or the reason, as `state` says; null and 0 for none.
-  const uint8_t *bytes;
-  // Bytes of `bytes`.
-  size_t bytes_len;
-  // The framework time the answer carries: that of the step it left after, or of the
-  // answer of a deferred request given outside a step. 0 without an answer.
-  int64_t answered_nanos;
-} HyphaStepRequestState;
-
-// Receives what became of one request, with the caller's context.
-typedef void (*HyphaStepRequestStateCallback)(const struct HyphaStepRequestState *state,
-                                              void *context);
-
-// Receives one call a client sent: its encoded request, `len` bytes, and its stamp.
-typedef void (*HyphaStepSentCallback)(const uint8_t *request,
-                                      size_t len,
-                                      int64_t sent_nanos,
-                                      void *context);
 
 // Endpoint and resource options of a subscriber, passed to `hypha_subscribe_typed`.
 //
@@ -963,35 +948,9 @@ typedef struct HyphaSubscriberOptions {
   struct HyphaQos qos;
 } HyphaSubscriberOptions;
 
-// The counters of one subscriber, as `hypha_subscriber_counters` writes them: nine
-// `uint64_t`, 72 bytes, owned by the caller, with nothing to destroy. Every counter but
-// `loan_budget`, `loan_held` and `other_schemas` only grows, and wraps.
-typedef struct HyphaSubscriberCounters {
-  // `integrity.sequence_gap`: frames refused because their sequence was not newer
-  // than the last accepted one of their publisher. A lost frame is not one.
-  uint64_t sequence_gap;
-  // `integrity.invalid_frame`: frames whose layout is not an hypha frame.
-  uint64_t invalid_frame;
-  // `integrity.corrupt_payload`: frames whose CRC-32C does not match.
-  uint64_t corrupt_payload;
-  // `integrity.schema_mismatch`: frames whose header names another schema than the
-  // stream they arrived on, a fault of their sender.
-  uint64_t schema_mismatch;
-  // `integrity.invalid_timestamp`: frames sent later than the host clock reads.
-  uint64_t invalid_timestamp;
-  // `loan.budget`: the owning samples the subscriber may hold at once.
-  uint64_t loan_budget;
-  // `loan.held`: the owning samples it holds now.
-  uint64_t loan_held;
-  // `loan.refused`: owning receives refused because the budget was full.
-  uint64_t loan_refused;
-  // `topic.other_schemas`: the other schemas (MD5s) of the subscriber's topic that a
-  // live publisher sends, as the node's housekeeping last found them, at most a second
-  // old while its default `WaitSet` runs. [`HYPHA_NOT_CHECKED`] before the first check,
-  // and for a subscriber of no single stream. A fact about the topic, not a fault count:
-  // a migration has two versions on it.
-  uint64_t other_schemas;
-} HyphaSubscriberCounters;
+// Identifies one registration. Never zero, and never the identifier of
+// another live registration.
+typedef uint64_t HyphaAttachmentId;
 
 // Identity joined from the subscription topic and the frame header.
 typedef struct HyphaSampleIdentity {
@@ -1008,61 +967,46 @@ typedef struct HyphaSampleIdentity {
   uint64_t schema_hash;
 } HyphaSampleIdentity;
 
-// One taken sample, handed to a subscription callback.
-//
-// A frame that did not parse is still delivered, with `payload` null and
-// `payload_len` zero; `identity.topic` is filled in regardless.
+// One taken sample of a work item. Its payload and topic are valid until the item is done.
 typedef struct HyphaDelivery {
-  // The message payload, or null when the frame did not parse.
+  // The message payload.
   const uint8_t *payload;
-  // Payload byte count. Zero when `payload` is null.
+  // Payload byte count.
   size_t payload_len;
-  // Topic, and, when the frame parsed, schema hash and send time.
+  // Topic, schema hash and send times.
   struct HyphaSampleIdentity identity;
-  // Nanoseconds between the send and this delivery, on the host monotonic
-  // clock. Zero when `payload` is null.
+  // Nanoseconds between the send and this delivery, on the host monotonic clock.
   uint64_t transport_age_nanos;
 } HyphaDelivery;
 
-// Called for each sample a subscription registration accepts.
-//
-// # Safety
-// Must not unwind. `delivery` is valid only for the call.
-typedef struct HyphaCallbackResult (*HyphaSubscriptionCallback)(const struct HyphaDelivery *delivery,
-                                                                void *context);
-
-// Called once for each period a timer registration is due.
-//
-// # Safety
-// Must not unwind.
-typedef struct HyphaCallbackResult (*HyphaIntervalCallback)(uint64_t missed_periods,
-                                                            void *context);
-
-// Describes one registration. `kind` is one of the `HYPHA_ATTACH_*` values.
-// Each kind reads only the fields its documentation names; every other field must
-// hold its cleared value. A subscription shares its subscriber until the detach; the
-// caller's `hypha_subscriber_destroy` releases only its own handle.
-typedef struct HyphaAttachment {
-  // One of the `HYPHA_ATTACH_*` values.
-  uint32_t kind;
-  // Caller context for the callback. Transferred on a successful attach.
-  void *context;
-  // Releases `context`. May be null when `context` needs no release.
-  HyphaContextRelease release;
-  // Subscription: the subscriber. The registration shares it until the detach.
-  struct HyphaSubscriber *subscriber;
-  // Subscription: called for each sample the subscription accepts.
-  HyphaSubscriptionCallback subscription_callback;
-  // Timer: the period in nanoseconds. Must be positive and at most the largest
-  // framework duration (`InvalidArgument` otherwise).
-  uint64_t period_nanos;
-  // Timer: called once for each due period.
-  HyphaIntervalCallback periodic_callback;
-} HyphaAttachment;
-
-// Identifies one registration. Never zero, and never the identifier of
-// another live registration.
-typedef uint64_t HyphaAttachmentId;
+// Time observed for one cycle iteration.
+typedef struct HyphaCycleTime {
+  // The time the timer was scheduled to fire: simulated time under simulated time, else
+  // the monotonic host clock. Not a wall-clock stamp.
+  int64_t scheduled_nanos;
+  // Framework time at entry to the SDK callback, which every frame the step sends
+  // carries. A replay step under simulated time takes its deadline.
+  int64_t callback_start_nanos;
+  // Host monotonic time used to evaluate binding ages.
+  int64_t capture_steady_nanos;
+  // Time between the previous step and this one: the monotonic clock's difference on host
+  // time, the simulated clock's under simulated time.
+  int64_t elapsed_nanos;
+  // Periods that passed since the previous step without a step: 0 when the step is on
+  // time, in a replay step and in a triggered step.
+  uint64_t missed_periods;
+  // Nonzero when elapsed time is present.
+  uint8_t has_elapsed;
+  // Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
+  // no trigger reads stale because of it.
+  uint8_t at_deadline;
+  // Header stamp of this iteration, in nanoseconds since the Unix epoch.
+  // Framework time under simulated time, otherwise wall time.
+  int64_t message_stamp_nanos;
+  // Nonzero when a `RosTime` can hold the stamp. Zero also when the wall clock reads
+  // before the Unix epoch; the step still runs, so the caller checks the flag.
+  uint8_t message_stamp_valid;
+} HyphaCycleTime;
 
 // The outcome of one run.
 typedef struct HyphaWaitSetRunReport {
@@ -1077,6 +1021,28 @@ typedef struct HyphaWaitSetRunReport {
   uint64_t slow_callbacks;
 } HyphaWaitSetRunReport;
 
+// One item `hypha_waitset_next` hands out. Only the parts of its `kind` are filled; the
+// others are zero.
+typedef struct HyphaWork {
+  // One of the `HYPHA_WORK_*` values. Never zero after a call that returned `Ok`.
+  uint32_t kind;
+  // The registration the item belongs to. Zero for `HYPHA_WORK_END`.
+  HyphaAttachmentId attachment;
+  // Names the item for `hypha_waitset_done`. Zero for `HYPHA_WORK_END`.
+  uint64_t token;
+  // `HYPHA_WORK_SAMPLE`: the sample, valid until `hypha_waitset_done` for `token`.
+  struct HyphaDelivery sample;
+  // `HYPHA_WORK_TIMER`: the periods missed since the previous call, 0 on time.
+  uint64_t missed_periods;
+  // `HYPHA_WORK_STEP`: the cycle the step belongs to, the id `hypha_cycle_create` wrote.
+  uint64_t cycle;
+  // `HYPHA_WORK_STEP`: the time of the step. `token` names the step in the image and
+  // emission calls until `hypha_waitset_done`.
+  struct HyphaCycleTime step_time;
+  // `HYPHA_WORK_END`: how the run ended.
+  struct HyphaWaitSetRunReport report;
+} HyphaWork;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -1088,10 +1054,12 @@ extern "C" {
 uint32_t hypha_abi_revision(void);
 
 // Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
-// terminator; empty when none was recorded since the last `hypha_cycle_create` or
-// `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-// of a start value it refuses. `*out_len` receives the length; `TooLarge`, with
-// `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
+// terminator. Every other call clears the reason on entry and leaves one when it returns a
+// status other than `Ok`: its own, or a generic one that names the call and the status. The
+// text is empty after a call that succeeded, and after a call that returns no status and
+// fails. This call neither clears nor records, so a `TooLarge` retry reads the same reason.
+// `*out_len` receives the length; `TooLarge`, with `out` untouched, when `capacity` is too
+// small. `InvalidArgument` for a null `out_len`.
 //
 // # Safety
 // `out` is null or `capacity` writable bytes. `out_len` points to a writable `size_t`.
@@ -1113,22 +1081,22 @@ int32_t hypha_clock_is_sim_time(void);
 // simulation; not beside a sim-time node or a clock-driver cycle.
 //
 // Returns `HyphaStatus::InvalidArgument` when `initial_nanos` is negative.
-int32_t hypha_clock_enable_sim_time(int64_t initial_nanos);
+HyphaStatus hypha_clock_enable_sim_time(int64_t initial_nanos);
 
 // Disable simulated time and restore the UTC wall clock. Returns `HyphaStatus::Ok`.
-int32_t hypha_clock_disable_sim_time(void);
+HyphaStatus hypha_clock_disable_sim_time(void);
 
 // Set the simulated clock value.
 //
 // Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 // `nanos` is negative.
-int32_t hypha_clock_set_sim_time(int64_t nanos);
+HyphaStatus hypha_clock_set_sim_time(int64_t nanos);
 
 // Advance the simulated clock by `delta_nanos`.
 //
 // Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 // `delta_nanos` is negative.
-int32_t hypha_clock_advance_sim_time(int64_t delta_nanos);
+HyphaStatus hypha_clock_advance_sim_time(int64_t delta_nanos);
 
 // Load a parameter file without joining the bus; a zero `parameter_file_len` creates
 // an empty configuration. On success the caller owns `*out` and releases it with
@@ -1168,6 +1136,17 @@ HyphaStatus hypha_config_unread_keys(const struct HyphaConfig *config,
                                      char *out,
                                      size_t out_capacity,
                                      size_t *out_len);
+
+// Check that every key of `config` was read or ignored. `Ok` when it was. `InvalidArgument`
+// when a key was not, or `config` is null; `hypha_last_error` then holds `unread parameter(s):
+// a, b`, the unread keys sorted, as `hypha_config_unread_keys` lists them (`node.name` and
+// ignored keys are not unread). That reason is recorded and not logged: the caller logs the
+// failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
+// `config`; nothing is allocated or returned to free.
+//
+// # Safety
+// `config` is live or null.
+HyphaStatus hypha_config_check_unread(const struct HyphaConfig *config);
 
 // Write to `out` where `key`, which `config` does not set, is set instead: the nearest
 // scopes that set the same last name, as `found in [height_filter]` or `found at the top
@@ -1224,13 +1203,12 @@ HyphaStatus hypha_config_resolve_key(const struct HyphaConfig *config,
                                      size_t *out_len);
 
 // Read the topic of port `name`, as written, from the parameter file of `node` into
-// `out`. `direction` is a `HYPHA_PORT_*` value. An input's topic may be a subscription
-// pattern (`/*/state`; a `*` is a whole segment, `**` the last). `rule`
-// `HYPHA_PORT_TOPIC_REQUIRED` refuses an unset topic with `NotAvailable` and
-// `topic = ""` with `InvalidArgument`; `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for
-// both. `InvalidArgument`: another direction or rule, an empty name or an entry that is
-// not a table with a text `topic`. `InvalidTopic`: an invalid topic, or a pattern of an
-// output. `TooLarge`: a short buffer.
+// `out`. `direction` is a `HYPHA_PORT_*` value. `rule` `HYPHA_PORT_TOPIC_REQUIRED`
+// refuses an unset topic with `NotAvailable` and `topic = ""` with `InvalidArgument`;
+// `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for both. `InvalidArgument`: another
+// direction or rule, an empty name or an entry that is not a table with a text `topic`.
+// `InvalidTopic`: an invalid topic or a subscription pattern (`/*/state`). `TooLarge`: a
+// short buffer.
 //
 // # Safety
 // `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`
@@ -1246,44 +1224,46 @@ HyphaStatus hypha_param_topic(const struct HyphaNode *node,
 
 // Read the scalar parameter `name` of `config` into `out`, unconverted.
 //
-// `Absent`: no scalar has that name. `Malformed`: `name` is a list. `InvalidArgument`:
-// a null pointer or non-UTF-8 `name`. `out` is written only on `Ok`; a text value
-// borrows `config`.
+// `NotAvailable`: no scalar has that name. `InvalidArgument`: `name` is a list, a null
+// pointer, or not UTF-8; the reason in `hypha_last_error` tells which. `out` is written
+// only on `Ok`; a text value borrows `config`.
 //
 // # Safety
 // `config` is live. `name` holds `name_len` bytes. `out` points to one writable
 // `HyphaConfigValue`.
-HyphaParamResult hypha_config_value(const struct HyphaConfig *config,
-                                    const char *name,
-                                    size_t name_len,
-                                    struct HyphaConfigValue *out);
+HyphaStatus hypha_config_value(const struct HyphaConfig *config,
+                               const char *name,
+                               size_t name_len,
+                               struct HyphaConfigValue *out);
 
 // Write the number of elements of the list `name` in `config` to `out_len`.
-// `Absent`: no list has that name. `Malformed`: a scalar. `InvalidArgument`: a null
-// pointer or non-UTF-8 `name`. `out_len` is written only on `Ok`.
+// `NotAvailable`: no list has that name. `InvalidArgument`: a scalar, a null pointer, or a
+// non-UTF-8 `name`; the reason in `hypha_last_error` tells which. `out_len` is written only
+// on `Ok`.
 //
 // # Safety
 // `config` is live. `name` holds `name_len` bytes. `out_len` points to a writable `usize`.
-HyphaParamResult hypha_config_list_len(const struct HyphaConfig *config,
-                                       const char *name,
-                                       size_t name_len,
-                                       size_t *out_len);
+HyphaStatus hypha_config_list_len(const struct HyphaConfig *config,
+                                  const char *name,
+                                  size_t name_len,
+                                  size_t *out_len);
 
 // Read element `index` of the list `name` in `config`, or its `field` when the element
-// is a table (empty `field`: the element itself), into `out`. `Absent`: no such list,
-// index or field. `Malformed`: a table with an empty `field`. `InvalidArgument`: a null
-// pointer or a non-UTF-8 name. `out` is written only on `Ok`; a text value borrows `config`.
+// is a table (empty `field`: the element itself), into `out`. `NotAvailable`: no such list,
+// index or field. `InvalidArgument`: a table with an empty `field`, a null pointer or a
+// non-UTF-8 name; the reason in `hypha_last_error` tells which. `out` is written only on
+// `Ok`; a text value borrows `config`.
 //
 // # Safety
 // `config` is live. `name` and `field` hold `name_len` and `field_len` bytes. `out`
 // points to one writable `HyphaConfigValue`.
-HyphaParamResult hypha_config_list_value(const struct HyphaConfig *config,
-                                         const char *name,
-                                         size_t name_len,
-                                         size_t index,
-                                         const char *field,
-                                         size_t field_len,
-                                         struct HyphaConfigValue *out);
+HyphaStatus hypha_config_list_value(const struct HyphaConfig *config,
+                                    const char *name,
+                                    size_t name_len,
+                                    size_t index,
+                                    const char *field,
+                                    size_t field_len,
+                                    struct HyphaConfigValue *out);
 
 // Validate a numeric value against a `HyphaNumberConstraint` (any other value:
 // `InvalidArgument`). Bounds are read only for `Range`, inclusive. NaN and infinity
@@ -1308,7 +1288,7 @@ HyphaStatus hypha_param_validate_nonempty(const char *value,
 // start below zero or of 2^32 seconds or more (`/clock` carries seconds in 32 bits; the
 // reason is then `hypha_last_error`), a zero timeout, a factor that is negative or not finite, a cycle
 // without a rate, or a triggered cycle.
-// `InvalidState`: committed cycle, or its `WaitSet` runs.
+// `InvalidState`: committed cycle.
 //
 // # Safety
 // `cycle` is null or a live handle; `options` is null or readable.
@@ -1318,7 +1298,7 @@ HyphaStatus hypha_cycle_set_clock_driver(struct HyphaCycle *cycle,
 // Add the node `name` to the participants that must acknowledge a driver cycle's start
 // value before its first step. `name` points to `name_len` UTF-8 bytes, read for the call only.
 // `InvalidArgument`: null cycle, empty or non-UTF-8 name, a cycle without
-// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle, or its `WaitSet` runs.
+// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle.
 //
 // # Safety
 // `cycle` is null or a live handle; `name` is null or points to `name_len` bytes.
@@ -1326,30 +1306,40 @@ HyphaStatus hypha_cycle_expect_participant(struct HyphaCycle *cycle,
                                            const char *name,
                                            size_t name_len);
 
-// Read cumulative cycle health as of the last finished step. Counts wrap.
+// Write the state of `cycle` as of its last finished step: its counters and the count of its
+// inputs into `*head`, and one `HyphaInputState` per input, in binding order, into `inputs`.
+// `inputs[i]` is the input the caller bound with index `i`; it carries no name (`~/state`
+// does). Before the first step the counters are zero and an input has no capture. Any thread
+// may call it, while the cycle runs too.
+//
+// The caller owns `*head` and `inputs`; nothing is allocated and nothing is destroyed. The
+// caller sets `head->size` to `sizeof(HyphaCycleState)` and the `size` of each of the first
+// `head->input_count` entries of `inputs` to `sizeof(HyphaInputState)`, and nothing else.
+// The library checks every size exactly: any other value is `InvalidArgument`, and nothing
+// is written. A null `cycle` or `head`, or a null `inputs` with a `capacity` above zero, is
+// `InvalidArgument` too. `inputs` may be null with a `capacity` of 0, to ask for the count.
+//
+// `Ok` fills `*head` and the first `head->input_count` entries. When `capacity` is less than
+// the count, `TooLarge` is returned, `head->input_count` holds the count, and nothing else is
+// written: call again with room for that many. Entries past the count are not touched.
 //
 // # Safety
-// `cycle` and `out` must be live pointers.
-HyphaStatus hypha_cycle_health(const struct HyphaCycle *cycle,
-                               struct HyphaCycleHealth *out);
+// `cycle` is null or a live cycle handle. `head` is null or one writable
+// `HyphaCycleState` whose `size` is initialised. `inputs` is null or `capacity` writable
+// `HyphaInputState`, each with an initialised `size`.
+HyphaStatus hypha_cycle_state(const struct HyphaCycle *cycle,
+                              struct HyphaCycleState *head,
+                              struct HyphaInputState *inputs,
+                              size_t capacity);
 
-// Fill `out` with the health, held sample and supervision of binding `binding_index`
-// as of the last finished step; zero before the first step. `InvalidArgument` for a
-// null pointer or an unknown binding.
+// Read sample `sample_index` of binding `binding_index` from the image of `step`: a
+// borrowed view, valid until the step is done. `InvalidArgument` for an unknown binding or
+// token; `InvalidState` for a token that is not open on this thread; `NotAvailable` for an
+// index past the samples of the step.
 //
 // # Safety
-// `cycle` and `out` must be live pointers.
-HyphaStatus hypha_cycle_binding(const struct HyphaCycle *cycle,
-                                uint32_t binding_index,
-                                struct HyphaCycleBindingView *out);
-
-// Read sample `sample_index` of binding `binding_index` from the current image: a
-// borrowed view, valid only during the callback. `InvalidArgument` for a null pointer or
-// an unknown binding; `NotAvailable` for an index past the samples of the step.
-//
-// # Safety
-// `image` and `out` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_sample(const struct HyphaCycleImage *image,
+// `out` must be writable.
+HyphaStatus hypha_cycle_image_sample(HyphaStep step,
                                      uint32_t binding_index,
                                      size_t sample_index,
                                      struct HyphaCycleSampleView *out);
@@ -1357,36 +1347,39 @@ HyphaStatus hypha_cycle_image_sample(const struct HyphaCycleImage *image,
 // Reserve a transport loan of `len` payload bytes for one message of `output_index`. On
 // `HYPHA_STATUS_OK`, `*out` is exactly `len` writable bytes, owned by the library until
 // `hypha_cycle_emission_commit` or the end of the step. The bytes are unspecified until
-// written: the caller writes every byte of the message. A null `*out` with
-// `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
-// unknown index, a `len` above the payload limit, a message past the per-step count, an
-// allocation failure or a reserve while one is open is latched and returned. A null
-// `emission` or `out` is `InvalidArgument` and latches nothing.
+// written: the caller writes every byte of the message. `HYPHA_STATUS_POOL_EXHAUSTED` means
+// the message was dropped, because no loan was free (or the output holds all its loans):
+// `*out` is null, write nothing and do not commit; the step goes on and its run fails at
+// dispatch. An unknown index, a `len` above the payload limit, a message past the per-step
+// count, an allocation failure or a reserve while one is open is latched and returned. A
+// null `out` is `InvalidArgument` and latches nothing; so is a token that names no open
+// step.
 // # Safety
-// `emission` must be valid for the current callback. `out` must be writable.
-HyphaStatus hypha_cycle_emission_reserve(struct HyphaCycleEmission *emission,
+// `out` must be writable.
+HyphaStatus hypha_cycle_emission_reserve(HyphaStep step,
                                          uint32_t output_index,
                                          size_t len,
                                          uint8_t **out);
 
 // Seal the reservation of the last `hypha_cycle_emission_reserve` for dispatch after
 // the step. `HYPHA_STATUS_INVALID_STATE`, latched, when no reservation is open. A
-// reservation still open when the step returns fails the step.
+// reservation still open when the step is done fails the step.
 //
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_commit(struct HyphaCycleEmission *emission);
+// Always safe to call; the token is checked.
+HyphaStatus hypha_cycle_emission_commit(HyphaStep step);
 
 // Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
 // nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
-// `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
+// `armed` 0 drop the request and ignore `at_nanos`. `armed` is 0 or 1; any other value is
+// `InvalidArgument`. A request replaces the earlier one;
 // the step at it clears it, a sample before it leaves it, and an instant not after the
 // current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
-// else is latched; `InvalidArgument` for a null `emission`.
+// else is latched; `InvalidArgument` for a token that names no step.
 //
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_set_deadline(struct HyphaCycleEmission *emission,
+// Always safe to call; the token is checked.
+HyphaStatus hypha_cycle_emission_set_deadline(HyphaStep step,
                                               int64_t at_nanos,
                                               uint8_t armed);
 
@@ -1402,8 +1395,8 @@ HyphaStatus hypha_cycle_emission_set_deadline(struct HyphaCycleEmission *emissio
 // pointer; `*out` is null and `*token` zero on any of them. The latched error of the step
 // is returned as such.
 // # Safety
-// `emission` must be valid for the current callback. `out` and `token` must be writable.
-HyphaStatus hypha_cycle_emission_lend(struct HyphaCycleEmission *emission,
+// `out` and `token` must be writable.
+HyphaStatus hypha_cycle_emission_lend(HyphaStep step,
                                       uint32_t output_index,
                                       size_t capacity,
                                       uint8_t **out,
@@ -1415,8 +1408,8 @@ HyphaStatus hypha_cycle_emission_lend(struct HyphaCycleEmission *emission,
 // a token the step does not hold (sent, returned, or of another step) or a `len` past the
 // loan; the latched error of the step as such.
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_send(struct HyphaCycleEmission *emission,
+// Always safe to call; the step is checked.
+HyphaStatus hypha_cycle_emission_send(HyphaStep step,
                                       uint64_t token,
                                       size_t len);
 
@@ -1424,89 +1417,120 @@ HyphaStatus hypha_cycle_emission_send(struct HyphaCycleEmission *emission,
 // against the output's per-step count. `InvalidArgument` for a token the step does not
 // hold.
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_return(struct HyphaCycleEmission *emission,
+// Always safe to call; the step is checked.
+HyphaStatus hypha_cycle_emission_return(HyphaStep step,
                                         uint64_t token);
 
 // Read the held sample of one image binding: the newest usable sample it captured. The
-// payload is valid only during the callback. `NotAvailable` while `has_held` is zero;
-// `InvalidArgument` for a null pointer or an unknown binding.
+// payload is valid until the step is done. `NotAvailable` while `has_held` is zero;
+// `InvalidArgument` for a null pointer, an unknown binding or a token that names no step.
 //
 // # Safety
-// `image` and `view` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_held(const struct HyphaCycleImage *image,
+// `view` must be writable.
+HyphaStatus hypha_cycle_image_held(HyphaStep step,
                                    uint32_t binding_index,
                                    struct HyphaCycleSampleView *view);
 
-// Report the alive counter of the newest sample this callback read, applied after the
-// step. Valid only during the step callback; the last value per binding counts.
-// `InvalidArgument` for a null `image` or an unknown binding.
+// Report the alive counter of the newest sample this step read, applied after the step; the
+// last value per binding counts. `InvalidArgument` for an unknown binding or a token that
+// names no step.
 //
 // # Safety
-// `image` must be a callback-live pointer.
-HyphaStatus hypha_cycle_image_alive(const struct HyphaCycleImage *image,
+// Always safe to call; the step is checked.
+HyphaStatus hypha_cycle_image_alive(HyphaStep step,
                                     uint32_t binding_index,
                                     uint64_t value);
 
-// Override (nonzero `ignore`) or restore the fault of one binding; the fault bits do
-// not change. Valid only during the step callback; applied after the step returns.
-// `InvalidArgument` for a null `image` or an unknown binding.
+// Fill `*out` with the state of binding `binding_index` at this step: its capture (verdict,
+// flags, age, held sample, sample count), its loss and age rejections, and the counters of
+// its subscriber as of this call. `has_capture` is always 1. The caller owns `*out`, which
+// holds no pointer and needs no destroy; it sets `out->size` to `sizeof(HyphaInputState)`
+// and nothing else.
+//
+// `InvalidArgument`, with `*out` unchanged: a null `out`, a `size` that is not the library's
+// exactly, an index past the last binding, a token that names no step.
 //
 // # Safety
-// `image` must be a callback-live pointer.
-HyphaStatus hypha_cycle_image_set_ignored(const struct HyphaCycleImage *image,
-                                          uint32_t binding_index,
-                                          uint8_t ignore);
-
-// Fill `out` with the health, held sample and supervision of binding `binding_index`
-// at this step. `InvalidArgument` for a null pointer or an index past the last binding;
-// `out` is unchanged on an error.
-//
-// # Safety
-// `image` and `out` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_binding(const struct HyphaCycleImage *image,
+// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
+HyphaStatus hypha_cycle_image_binding(HyphaStep step,
                                       uint32_t binding_index,
-                                      struct HyphaCycleBindingView *out);
+                                      struct HyphaInputState *out);
 
 // Report that the sample `sequence` of binding `binding_index` did not decode.
 //
-// Valid only in the step callback, for a sample this capture selected. No binding
-// selects it again; the binding is judged again without it and `out` receives that
-// view. `InvalidArgument`: null `image` or `out`, an index past the last binding.
+// For a sample this capture selected. No binding selects it again; the binding is judged
+// again without it and `*out` receives its state, as `hypha_cycle_image_binding` writes it.
+// The caller sets `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`:
+// null `out`, a wrong `size`, an index past the last binding, a token that names no step.
 // `NotAvailable`: a sequence the capture did not select. Calling it twice is harmless.
 //
 // # Safety
-// `image` and `out` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_reject_sample(const struct HyphaCycleImage *image,
+// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
+HyphaStatus hypha_cycle_image_reject_sample(HyphaStep step,
                                             uint32_t binding_index,
                                             uint64_t sequence,
-                                            struct HyphaCycleBindingView *out);
+                                            struct HyphaInputState *out);
 
-// Create an uncommitted cycle registration, owned by `waitset`.
+// Begin one headless step at framework time `now_nanos`: capture the inputs and open the
+// step. `*out_step` receives the token that names the step in the image and emission calls
+// until `hypha_step_cycle_end`, and `*out_at_deadline` is 1 when the step runs at the
+// deadline it asked for, else 0. Both are zero first, and stay zero on a refusal.
 //
-// `*out` is borrowed: the `WaitSet` destroys the cycle, its callback context and handle
-// when it is destroyed; `hypha_cycle_destroy` releases it earlier. A refused create
-// leaves `context` to the caller. `period_nanos` is at most `i64::MAX`; zero makes a
-// triggered cycle, which needs `hypha_cycle_set_trigger` before `hypha_cycle_commit`.
-// `InvalidArgument`: a name another cycle of the `WaitSet` holds. `InvalidState`: a
-// running `WaitSet`.
+// `InvalidArgument`: a null `cycle`, `out_step` or `out_at_deadline`, or a `now_nanos` before
+// the epoch (nothing is open). `InvalidState`: a step is open already.
 //
 // # Safety
-// `waitset`, name bytes, callback context and `out` must be valid.
+// `cycle` is a live handle that no other thread uses. `out_step` and `out_at_deadline` are
+// null or writable.
+HyphaStatus hypha_step_cycle_begin(struct HyphaStepCycle *cycle,
+                                   int64_t now_nanos,
+                                   HyphaStep *out_step,
+                                   uint8_t *out_at_deadline);
+
+// End the step `step` that `hypha_step_cycle_begin` opened, which the caller worked on.
+//
+// `status` is a `HyphaStatus` value, what the caller's step came to. `HYPHA_STATUS_OK` keeps
+// what the step sent on the outputs that are enabled; any other status sends nothing, as a
+// failed step of a run does. Returns any latched emission error (such as `ResourceLimit`
+// past `perStep`), even if the caller caught it, and else `status` when it is not `Ok`. A
+// `status` that is no status value ends the step too, sends nothing, and the call returns
+// `InvalidArgument`.
+//
+// `InvalidArgument`: a null `cycle`, a `step` that never was handed out or began on another
+// cycle. `InvalidState`: a `step` that is already ended or began on another thread.
+//
+// # Safety
+// `cycle` is a live handle that no other thread uses.
+HyphaStatus hypha_step_cycle_end(struct HyphaStepCycle *cycle,
+                                 HyphaStep step,
+                                 int32_t status);
+
+// Create an uncommitted cycle registration in `waitset`, and write its handle to `out` and
+// its id to `out_id`, both zero first so that a refusal leaves zero. The caller owns the
+// handle and frees it with `hypha_cycle_destroy`, also after the node's destruction. The id
+// is the `cycle` of the `HYPHA_WORK_STEP` items of the cycle. The steps of a committed cycle
+// come out of `hypha_waitset_next`.
+//
+// `period_nanos` is at most `i64::MAX`; zero makes a triggered cycle, which needs
+// `hypha_cycle_set_trigger` before `hypha_cycle_commit`. `InvalidArgument`: a null
+// `waitset`, `name`, `out` or `out_id`, an empty name or one another cycle of the `WaitSet`
+// holds. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
+//
+// # Safety
+// `waitset` is null or a live `WaitSet` handle. `name` is null or points to `name_len`
+// readable bytes. `out` and `out_id` are null or writable.
 HyphaStatus hypha_cycle_create(struct HyphaWaitSet *waitset,
                                const char *name,
                                size_t name_len,
                                uint64_t period_nanos,
-                               HyphaCycleStep callback,
-                               void *context,
-                               HyphaContextRelease release,
-                               struct HyphaCycle **out);
+                               struct HyphaCycle **out,
+                               uint64_t *out_id);
 
 // Bind one source to an uncommitted cycle with `options`, read for the call, and write
 // its input index to `out_index` (from zero in declaration order, apart from outputs).
 // The cycle keeps the source's subscriber and history until it is destroyed; the caller
-// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet` or an
-// unknown mode. `InvalidState`: a committed cycle or a running `WaitSet`.
+// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet`, an
+// unknown mode, or an `optional` that is not 0 or 1. `InvalidState`: a committed cycle.
 //
 // # Safety
 // `cycle`, `source`, `options`, and `out_index` must be live pointers.
@@ -1520,7 +1544,7 @@ HyphaStatus hypha_cycle_bind_input(struct HyphaCycle *cycle,
 // A disabled input reads its keys and attaches nothing. `out` receives what attached,
 // and a refusal writes its cause to `detail` (`detail_capacity` bytes; `detail_len`
 // receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
-// committed or its `WaitSet` runs.
+// committed or its `WaitSet` runs. `InvalidArgument` for a request flag that is not 0 or 1.
 // # Safety
 // `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
 // is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
@@ -1555,7 +1579,7 @@ HyphaStatus hypha_cycle_bind_output(struct HyphaCycle *cycle,
 // Commit requires each trigger's silence limit to be positive; after the shortest limit
 // without a step a fallback step runs. `InvalidArgument`: null cycle, unknown, latest or
 // unwired binding, or a binding whose source another trigger reads. `ResourceLimit`:
-// more than 64 triggers. `InvalidState`: committed cycle or running `WaitSet`.
+// more than 64 triggers. `InvalidState`: committed cycle.
 //
 // # Safety
 // `cycle` is null or a live handle.
@@ -1564,7 +1588,8 @@ HyphaStatus hypha_cycle_set_trigger(struct HyphaCycle *cycle,
 
 // Mark a class-based cycle so its `[cycle]` and input tables may override code
 // defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
-// commit. `InvalidState`: a committed cycle or a running `WaitSet`.
+// commit. `InvalidArgument`: a `class_based` that is not 0 or 1. `InvalidState`: a committed
+// cycle.
 //
 // # Safety
 // `cycle` must be a live handle.
@@ -1575,7 +1600,7 @@ HyphaStatus hypha_cycle_set_class_based(struct HyphaCycle *cycle,
 // uncommitted cycle never runs. `InvalidArgument`: neither a period nor a trigger, both,
 // or a refused `[cycle]` key. A trigger binding without a silence limit is untimed: it
 // runs no fallback of its own, and a cycle of untimed triggers runs no fallback.
-// `InvalidState`: a committed cycle, a running `WaitSet`, any cycle on a CLI tool node
+// `InvalidState`: a committed cycle, any cycle on a CLI tool node
 // or on a node with a clock driver, and a driver in a process already on simulated
 // time, on a node with another cycle, or while another process publishes `/clock`. A
 // driver commit enables simulated time. A refusal reason goes to `hypha_last_error`.
@@ -1583,22 +1608,29 @@ HyphaStatus hypha_cycle_set_class_based(struct HyphaCycle *cycle,
 // `cycle` must be a live handle.
 HyphaStatus hypha_cycle_commit(struct HyphaCycle *cycle);
 
-// Destroy a cycle before its `WaitSet`: release its callback context, publishers and
-// source references and free the handle. A running `WaitSet` refuses with
-// `InvalidState` and changes nothing. A destroyed `WaitSet` destroys its cycles.
-// Destroying a clock driver, or its `WaitSet`, turns process simulated time off.
+// Destroy a cycle: free the handle now, and release its publishers and source references,
+// and drop its open step, if any. Null does nothing. A destroy never fails and the handle is
+// never valid afterwards. When the `WaitSet` is free the cycle leaves it at once. When
+// another thread is inside a call or a run on the `WaitSet`, or the caller works on a step of
+// the cycle (an open item, between `hypha_waitset_next` and `hypha_waitset_done`), the cycle
+// leaves it at the next safe point of the thread that holds the `WaitSet`: the start of its
+// next `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run. Until
+// then a step the caller works on stays valid, and that thread's `hypha_waitset_next` hands out
+// no further step of the cycle. After the node's destruction the cycle is gone already, and
+// this frees the handle alone. Destroying a clock driver turns process simulated time off.
 //
 // # Safety
-// `cycle` must be a live handle.
-HyphaStatus hypha_cycle_destroy(struct HyphaCycle *cycle);
+// `cycle` is null or a handle from `hypha_cycle_create` that is not destroyed yet.
+void hypha_cycle_destroy(struct HyphaCycle *cycle);
 
 // Open a managed receiver that stores accepted message bytes in bounded shared
 // history. Success transfers `subscriber`; failure leaves it to the caller. A null
 // `subscriber` makes an unwired input, which captures as `NeverArrived`.
 //
 // `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
+// `InvalidTopic`: a subscriber of a pattern (`/*/state`).
 // `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
-// receive, or belongs to another input source. `InvalidState`: the `WaitSet` runs.
+// receive, or belongs to another input source. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
 // `ResourceLimit`: no room for another source. The caller destroys the handle with
 // `hypha_input_source_destroy`.
 //
@@ -1608,14 +1640,180 @@ HyphaStatus hypha_input_source_create(struct HyphaWaitSet *waitset,
                                       struct HyphaSubscriber *subscriber,
                                       struct HyphaInputSource **out);
 
-// Release the source handle. A cycle that binds the source keeps its subscriber and
-// history alive until that cycle is destroyed, so the handle of a bound source is
-// released at any time. For a source no cycle binds, a running `WaitSet` refuses with
-// `InvalidState` and keeps the handle valid.
+// Release the source handle. Null does nothing. A destroy never fails and the handle is never
+// valid afterwards. A cycle that binds the source keeps its subscriber and history alive until
+// that cycle is destroyed, so the handle of a bound source is released at any time. For a source
+// no cycle binds, a `WaitSet` that another thread is inside frees the receiver and the history
+// at the next safe point of the thread that holds the `WaitSet`: the start of its next
+// `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run.
 //
 // # Safety
-// `source` must be a live source handle.
-HyphaStatus hypha_input_source_destroy(struct HyphaInputSource *source);
+// `source` is null or a live source handle.
+void hypha_input_source_destroy(struct HyphaInputSource *source);
+
+// Read and check the route manifest at `path` (`path_len` bytes of UTF-8, no
+// terminator). `NotAvailable` when the file cannot be read, `InvalidArgument` when it is
+// not a valid manifest or an argument is null; `hypha_last_error` gives the reason.
+//
+// # Safety
+// `path` is null or `path_len` readable bytes. `out` is null or writable. The caller
+// releases the manifest with `hypha_fieldbus_manifest_destroy`; plans compiled from it
+// stay valid.
+HyphaStatus hypha_fieldbus_manifest_load(const char *path,
+                                         size_t path_len,
+                                         struct HyphaFieldbusManifest **out);
+
+// Release a manifest. Null is allowed and does nothing. A plan compiled from it stays
+// valid.
+//
+// # Safety
+// `manifest` comes from `hypha_fieldbus_manifest_load` and is not used afterwards.
+void hypha_fieldbus_manifest_destroy(struct HyphaFieldbusManifest *manifest);
+
+// Write the manifest-wide settings to `out`. `InvalidArgument` for a null argument.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_manifest_info(const struct HyphaFieldbusManifest *manifest,
+                                         struct HyphaFieldbusManifestInfo *out);
+
+// Write the settings of route `route` to `out`. `InvalidArgument` for a null argument or
+// an index past the last route.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_route_info(const struct HyphaFieldbusManifest *manifest,
+                                      size_t route,
+                                      struct HyphaFieldbusRouteInfo *out);
+
+// Write endpoint parameter `param` of route `route` to `out`. `InvalidArgument` for a
+// null argument or an index past the last route or parameter.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_endpoint_param_info(const struct HyphaFieldbusManifest *manifest,
+                                               size_t route,
+                                               size_t param,
+                                               struct HyphaFieldbusEndpointParamInfo *out);
+
+// Write field `field` of route `route` to `out`. `InvalidArgument` for a null argument or
+// an index past the last route or field.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_field_info(const struct HyphaFieldbusManifest *manifest,
+                                      size_t route,
+                                      size_t field,
+                                      struct HyphaFieldbusFieldInfo *out);
+
+// Compile route `route` of `manifest` on `node` against the schema of the topic's live
+// stream. `InvalidArgument` for a null argument, an index past the last route or a route
+// the schema refuses; `InvalidSchema` for a topic of two schemas; `NotAvailable` when no
+// live stream has opened the topic yet; `InvalidState` inside a `WaitSet` run.
+// `hypha_last_error` gives the reason.
+//
+// # Safety
+// `node` and `manifest` are null or live handles. `out` is null or writable. The caller
+// releases the plan with `hypha_fieldbus_plan_destroy`.
+HyphaStatus hypha_fieldbus_plan_compile(const struct HyphaNode *node,
+                                        const struct HyphaFieldbusManifest *manifest,
+                                        size_t route,
+                                        struct HyphaFieldbusPlan **out);
+
+// Release a plan. Null is allowed and does nothing.
+//
+// # Safety
+// `plan` comes from `hypha_fieldbus_plan_compile` and is not used afterwards.
+void hypha_fieldbus_plan_destroy(struct HyphaFieldbusPlan *plan);
+
+// Write the plan's ROS type and sizes to `out`. `InvalidArgument` for a null argument.
+//
+// # Safety
+// `plan` is null or a live plan. `out` is null or writable.
+HyphaStatus hypha_fieldbus_plan_info(const struct HyphaFieldbusPlan *plan,
+                                     struct HyphaFieldbusPlanInfo *out);
+
+// Translate the fieldbus bytes `input` (`input_len`) into one ROS 1 message in `out`
+// (`out_capacity` bytes, at least `message_len` of the plan info); `*written` receives
+// its length. `InvalidFrame` for a dataset of the wrong size or a value out of range,
+// `CorruptPayload` for a failed integrity check, `TooLarge` for a small `out`,
+// `InvalidArgument` for a null argument or for an `out` that overlaps `input`. Nothing in
+// `out` is valid after a refusal.
+//
+// # Safety
+// `plan` is null or a live plan. `input` is null or `input_len` readable bytes; `out` is
+// null or `out_capacity` writable bytes. The two ranges must not overlap: the call refuses
+// an overlap before it reads. `written` is null or writable.
+HyphaStatus hypha_fieldbus_execute_rx(const struct HyphaFieldbusPlan *plan,
+                                      const uint8_t *input,
+                                      size_t input_len,
+                                      uint8_t *out,
+                                      size_t out_capacity,
+                                      size_t *written);
+
+// Translate the ROS 1 message `input` (`input_len`) into the dataset `out`
+// (`out_capacity` bytes, at least `dataset_size` of the plan info); `*written` receives
+// its length. The message counts as an arrival of the route's bus input at the
+// framework clock's now (`hypha_fieldbus_plan_health`). `InvalidFrame` for a message
+// that is not one of the type or holds a value out of range, `TooLarge` for a small
+// `out`, `InvalidArgument` for a null argument or for an `out` that overlaps `input`.
+//
+// # Safety
+// `plan` is null or a live plan no other thread uses during the call. `input` is null or
+// `input_len` readable bytes; `out` is null or `out_capacity` writable bytes. The two
+// ranges must not overlap: the call refuses an overlap before it reads. `written` is null
+// or writable.
+HyphaStatus hypha_fieldbus_execute_tx(struct HyphaFieldbusPlan *plan,
+                                      const uint8_t *input,
+                                      size_t input_len,
+                                      uint8_t *out,
+                                      size_t out_capacity,
+                                      size_t *written);
+
+// Write the health of the route's bus input at the framework clock's now, as a cycle input's
+// capture reports it: the verdict to `*verdict`, and the flags `*stagnant` and `*late`.
+// The verdict is one of the `HYPHA_CYCLE_VERDICT_*` values: never arrived while no
+// message was accepted, stale when the last one is older than the manifest's
+// `silence_ms`, else usable. `*late` is 1 exactly when the verdict is stale (an input that
+// never arrived is not late). `*stagnant` is 1 when the alive field kept one value for longer
+// than `stagnation_ms`, whatever the verdict. A flag is 0 or 1. `Ok` means all three outputs
+// are written. A null argument is `InvalidArgument` and nothing is written.
+//
+// # Safety
+// `plan` is null or a live plan no other thread writes during the call. `verdict` is null
+// or writable storage for one `uint32_t`, `stagnant` and `late` for one `uint8_t` each;
+// the caller owns all three, and the plan keeps no pointer to them.
+HyphaStatus hypha_fieldbus_plan_health(const struct HyphaFieldbusPlan *plan,
+                                       uint32_t *verdict,
+                                       uint8_t *stagnant,
+                                       uint8_t *late);
+
+// Decide how a process ends after `failure` ended `phase`, and log the error that escaped
+// a phase (`node failed in <phase>: <what>`, at level error, module `hypha`).
+//
+// `phase` is a `HyphaLifecyclePhase` and `failure` a `HyphaLifecycleFailure`. `status` is a
+// `HyphaStatus` and is read for `RunEnded` only: `HYPHA_STATUS_OK` is a clean stop,
+// `HYPHA_STATUS_CLOCK_REWOUND` a restart, any other status a failed run. `what` is the text
+// of the error that escaped, `what_len` bytes, not terminated, any bytes; it is logged for
+// `ConfigError` and `Exception` only. Null is valid with a length of zero.
+//
+// `*out_exit` receives the exit code: one of `HYPHA_EXIT_*`. `*out_restart` receives 1 when
+// simulated time went back and the caller builds the node again instead of exiting; then
+// `*out_exit` holds `HYPHA_EXIT_RUNTIME`, the code of a caller that cannot restart. Otherwise
+// it receives 0. `Ok` fills both. `InvalidArgument`, with a reason for `hypha_last_error`
+// and both outputs untouched: a null output, an unknown phase, failure or status, or a null
+// `what` with a length above zero.
+//
+// # Safety
+// `what` is null or points to `what_len` readable bytes. `out_exit` and `out_restart` are
+// null or point to writable storage for one value each.
+HyphaStatus hypha_lifecycle_end(uint32_t phase,
+                                uint32_t failure,
+                                int32_t status,
+                                const char *what,
+                                size_t what_len,
+                                int32_t *out_exit,
+                                uint8_t *out_restart);
 
 // Borrow a payload buffer of `payload_size` bytes for one sample.
 //
@@ -1682,9 +1880,9 @@ HyphaStatus hypha_loan_send(struct HyphaLoan *loan,
 void hypha_loan_drop(struct HyphaLoan *loan);
 
 // Register a module by name; the same name gives the same identifier. Once 256 modules
-// (`default` included) exist, a new name gives `HYPHA_STATUS_OK` and the identifier of
-// `default` (0). A name has 1 to 64 bytes from `A-Z`, `a-z`, `0-9`, `_` and `/`.
-// `InvalidArgument` for a null `out` or an invalid name.
+// (`default` included) exist, a new name gives `HYPHA_STATUS_RESOURCE_LIMIT`, `out`
+// untouched and the reason for `hypha_last_error`. A name has 1 to 64 bytes from `A-Z`,
+// `a-z`, `0-9`, `_` and `/`. `InvalidArgument` for a null `out` or an invalid name.
 //
 // # Safety
 // `name` holds `name_len` bytes. `out` points to writable storage for one identifier.
@@ -1692,21 +1890,29 @@ HyphaStatus hypha_log_module_register(const char *name,
                                       size_t name_len,
                                       HyphaLogModule *out);
 
-// One when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one target,
-// otherwise zero, as for an unknown module or an invalid level. Lock-free.
-int32_t hypha_log_enabled(HyphaLogModule module,
-                          uint32_t level);
+// Write 1 to `out` when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one
+// target, otherwise 0, as for an unknown module. Lock-free. `InvalidArgument`: a null `out`
+// or an unknown `level`, and `out` is left unchanged. A success leaves `hypha_last_error` as
+// it is, so a caller may log a failure before it reads the reason.
+//
+// # Safety
+// `out` is null or writable.
+HyphaStatus hypha_log_enabled(HyphaLogModule module,
+                              uint32_t level,
+                              uint8_t *out);
 
-// Write one line at `level`, a [`HyphaLogLevel`] value. No status: a rejected line (an
-// unknown module, an invalid level, the level off, or a null `text` with a length above
-// zero) is counted. The text need not be UTF-8; a message above 16 KiB is cut.
+// Write one line at `level`, a [`HyphaLogLevel`] value. The text need not be UTF-8; a message
+// above 16 KiB is cut. `InvalidArgument`: an unknown `level`, or a null `text` with a
+// `text_len` above zero. `Ok` for every other line, also one that no target takes (an
+// unknown module, the level off). A refused line is counted. A success leaves
+// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
 //
 // # Safety
 // `text` must be null, or point to `text_len` readable bytes.
-void hypha_log_write(HyphaLogModule module,
-                     uint32_t level,
-                     const char *text,
-                     size_t text_len);
+HyphaStatus hypha_log_write(HyphaLogModule module,
+                            uint32_t level,
+                            const char *text,
+                            size_t text_len);
 
 // Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 // `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no
@@ -1746,14 +1952,16 @@ HyphaStatus hypha_node_create(const char *name,
 // Every endpoint made from it must be released first.
 void hypha_node_destroy(struct HyphaNode *node);
 
-// Non-zero while the node has not been asked to stop, by `hypha_node_shutdown` or by
-// SIGINT or SIGTERM, which stop every node of the process for good.
+// Write 1 to `out` while the node has not been asked to stop, by `hypha_node_shutdown` or by
+// SIGINT or SIGTERM, which stop every node of the process for good, else 0.
+// `InvalidArgument`: a null `node` or `out`, and `out` is left unchanged.
 //
 // # Safety
-// `node` must come from `hypha_node_create`, or be null.
-int32_t hypha_node_ok(const struct HyphaNode *node);
+// `node` must come from `hypha_node_create`, or be null. `out` is null or writable.
+HyphaStatus hypha_node_ok(const struct HyphaNode *node,
+                          uint8_t *out);
 
-// Ask the node to stop: `hypha_node_ok` then returns 0 for it. Null does nothing.
+// Ask the node to stop: `hypha_node_ok` then writes 0 for it. Null does nothing.
 //
 // # Safety
 // `node` must come from `hypha_node_create`, or be null.
@@ -1797,28 +2005,60 @@ HyphaStatus hypha_node_state(const struct HyphaNode *node,
                              size_t capacity,
                              size_t *out_len);
 
-// Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
-// `hypha_msgs/NodeIntrospection`.
+// Take one listing of the bus: every node the registry knows, and every stream of the
+// domain with its publishers and subscribers outside `node`. A topic of two schemas is
+// listed twice. The counts go to `node_count` and `topic_count`; read the entries with
+// `hypha_graph_node` and `hypha_graph_topic`. The caller owns `*out` and releases it with
+// `hypha_graph_destroy`. `*out` is set to null first, so it is null after any error.
+// `InvalidArgument`: a null argument. `Backend`: the registry or the services cannot be
+// read. `InvalidFrame`: a topic name could not be listed.
 //
-// `out_len` receives the snapshot length. When `capacity` is smaller, nothing is copied
-// and `TooLarge` is returned; a retry takes a new snapshot, which may have grown. `out`
-// may be null only when `capacity` is 0. The caller owns `out`.
 // # Safety
-// `node` must be a live node. `out` must be null or point to `capacity`
-// writable bytes. `out_len` must point to a writable `size_t`.
-HyphaStatus hypha_node_introspect(const struct HyphaNode *node,
-                                  uint8_t *out,
-                                  size_t capacity,
-                                  size_t *out_len);
+// `node` is live or null. `out`, `node_count` and `topic_count` are null or writable.
+HyphaStatus hypha_graph_snapshot(const struct HyphaNode *node,
+                                 struct HyphaGraph **out,
+                                 size_t *node_count,
+                                 size_t *topic_count);
 
-// List every node registered on the bus: `callback` runs once for each, before the
-// call returns. `InvalidArgument`: a null `callback`. `Backend`: the node registry
-// cannot be inspected.
+// Take one listing of the nodes the registry knows, without a node of this process: it
+// holds no stream. The count goes to `node_count`; read the entries with
+// `hypha_graph_node`. The caller owns `*out` and releases it with `hypha_graph_destroy`.
+// `*out` is set to null first, so it is null after any error. `InvalidArgument`: a null
+// argument. `Backend`: the registry cannot be read.
 //
 // # Safety
-// `user_data` is passed through to `callback` unexamined.
-HyphaStatus hypha_list_nodes(HyphaNodeCallback callback,
-                             void *user_data);
+// `out` and `node_count` are null or writable.
+HyphaStatus hypha_graph_snapshot_nodes(struct HyphaGraph **out,
+                                       size_t *node_count);
+
+// Read node `index` of `graph` into `info`. Its strings stay valid until
+// `hypha_graph_destroy`. `InvalidArgument`: a null argument, or `index` not below the
+// count `hypha_graph_snapshot` gave.
+//
+// # Safety
+// `graph` is null or comes from `hypha_graph_snapshot` and is not destroyed. `info` is
+// null or writable.
+HyphaStatus hypha_graph_node(const struct HyphaGraph *graph,
+                             size_t index,
+                             struct HyphaNodeInfo *info);
+
+// Read stream `index` of `graph` into `info`. Its name stays valid until
+// `hypha_graph_destroy`. `InvalidArgument`: a null argument, or `index` not below the
+// count `hypha_graph_snapshot` gave.
+//
+// # Safety
+// `graph` is null or comes from `hypha_graph_snapshot` and is not destroyed. `info` is
+// null or writable.
+HyphaStatus hypha_graph_topic(const struct HyphaGraph *graph,
+                              size_t index,
+                              struct HyphaTopicInfo *info);
+
+// Release a listing and every string read from it. Passing null is allowed and does
+// nothing.
+//
+// # Safety
+// `graph` is null or comes from `hypha_graph_snapshot`, and is not used afterwards.
+void hypha_graph_destroy(struct HyphaGraph *graph);
 
 // Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
 // transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.
@@ -1830,13 +2070,14 @@ HyphaStatus hypha_topic_validate_public_name(const char *topic,
 
 // Publish `topic` with the endpoint `options`.
 //
-// With a non-zero `options.latch`, a late subscriber still receives the most recent
-// samples. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
+// With `options.latch` 1, a late subscriber still receives the most recent samples; 0
+// switches that off, and any other value is `InvalidArgument`. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
 // a CLI tool node. `InvalidArgument`: a null `node`, `options` or `out`.
 // # Safety
 // `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
-// `options` points to an initialized [`HyphaPublisherOptions`]. The caller releases
-// the publisher with `hypha_publisher_destroy`.
+// `options` points to an initialized [`HyphaPublisherOptions`]. `node` is null or a live
+// node handle. `out` is null or writable. The caller releases the publisher with
+// `hypha_publisher_destroy`.
 HyphaStatus hypha_publish_with_qos(struct HyphaNode *node,
                                    const char *topic,
                                    size_t topic_len,
@@ -1856,242 +2097,43 @@ HyphaStatus hypha_publish_with_qos(struct HyphaNode *node,
 // Every loan taken from it must be released first.
 void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 
-// Writes the number of subscribers connected to the publisher's topic and returns 1.
-// Returns 0, with `count` unmodified, when an argument is null.
+// Write the number of subscribers connected to the publisher's topic to `out`.
+// `InvalidArgument`: a null `publisher` or `out`, and `out` is left unchanged.
+// `NotAvailable`: the transport cannot count them.
 //
 // # Safety
-// `publisher` must come from `hypha_publish_with_qos`, or be null.
-int32_t hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
-                                         size_t *count);
+// `publisher` must come from `hypha_publish_with_qos`, or be null. `out` is null or
+// writable.
+HyphaStatus hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
+                                             size_t *out);
 
-// Bind the server `desc` describes to an uncommitted cycle, as a `Requests` port: the
-// cycle's steps read its requests with `hypha_cycle_requests` and answer them, and each
-// answer leaves after the step (`docs/design/native-services.md` §2). `out_index`
-// receives its index among the cycle's servers, from zero. Its table
-// (`[ports.servers.<port>]`) may set `per_step`, the requests one step takes (default 8).
-// The cycle owns the server: destroying the cycle ends every request it holds.
-//
-// The errors of `hypha_service_server_create`, and `InvalidState` for a committed cycle
-// or a running `WaitSet`.
-//
-// # Safety
-// `cycle` is a live handle; `desc` is readable with its texts; `out_index` is writable.
-HyphaStatus hypha_cycle_bind_server(struct HyphaCycle *cycle,
-                                    const struct HyphaServiceDesc *desc,
-                                    uint32_t *out_index);
-
-// Bind a client of the service `desc` describes to an uncommitted cycle, as a `Calls`
-// port: a step stages calls with `hypha_cycle_call`, sent after the step succeeds, and a
-// later step reads their outcomes with `hypha_cycle_next_result`
-// (`docs/design/native-services.md` §3). `out_index` receives its index among the
-// cycle's clients, from zero. Its calls in flight are at most the table's `outstanding`,
-// else one. A server need not exist.
-//
-// The errors of `hypha_service_client_create`, and `InvalidState` for a committed cycle
-// or a running `WaitSet`.
-//
-// # Safety
-// `cycle` is a live handle; `desc` is readable with its texts; `out_index` is writable.
-HyphaStatus hypha_cycle_bind_client(struct HyphaCycle *cycle,
-                                    const struct HyphaServiceDesc *desc,
-                                    uint32_t *out_index);
-
-// Read the requests of the step's server `server`: `each` runs once per request, in
-// order, with `context`; its result is ignored. On the first call of a step these are the
-// requests due (on simulated time, those stamped before the step's time, in the order of
-// stamp, client node, client port and sequence), at most the port's `per_step`; a later
-// call in the same step gives the same ones. Each request is answered with
-// `hypha_request_answer` or deferred with `hypha_request_defer` during the step; the
-// answer leaves after the step. One left alone is refused after the step; a failed step
-// answers every request it read as failed (the client reads `ServerLost`). A step that
-// never calls this reads none, and its requests stay queued.
-//
-// `InvalidArgument`: a null argument or an unknown server.
-//
-// # Safety
-// `emission` is the step's emission handle, during the step; `view->request` is valid for
-// the step.
-HyphaStatus hypha_cycle_requests(struct HyphaCycleEmission *emission,
-                                 uint32_t server,
-                                 HyphaServeCallback each,
-                                 void *context);
-
-// Read the next outcome of the step's client `client`, in call order: `found` receives 1
-// and `done` runs with it and `context` (its result ignored), or 0 when the step has read
-// every outcome it holds. A step holds the outcomes that came before it (on simulated
-// time, stamped before its time) and those of calls that timed out by its time; one it
-// does not read is dropped after it, and counted.
-//
-// `InvalidArgument`: a null argument or an unknown client.
-//
-// # Safety
-// `emission` is the step's emission handle, during the step; `found` is writable.
-HyphaStatus hypha_cycle_next_result(struct HyphaCycleEmission *emission,
-                                    uint32_t client,
-                                    HyphaCallDoneCallback done,
-                                    void *context,
-                                    uint8_t *found);
-
-// Stage a call of the step's client `client` with the encoded `request`: `status`
-// receives `HYPHA_CALL_SENT`, and the call leaves after the step succeeds, stamped with
-// its time (a failed step ends it `NotSent`, read by the next step); or
-// `HYPHA_CALL_BUSY` (the client has its limit of calls in flight, those staged in this
-// step included) or `HYPHA_CALL_TOO_LARGE`: nothing is sent and no outcome follows.
-//
-// `InvalidArgument`: a null argument or an unknown client.
-//
-// # Safety
-// `emission` is the step's emission handle, during the step; `request` points to `len`
-// readable bytes (null when `len` is 0); `status` is writable.
-HyphaStatus hypha_cycle_call(struct HyphaCycleEmission *emission,
-                             uint32_t client,
-                             const uint8_t *request,
-                             size_t len,
-                             uint32_t *status);
-
-// Read how many outcomes of the step's client `client` successful steps did not read and
-// dropped, since the client was bound: `out` receives the count, which wraps. A failed
-// step drops none: what it did not read goes to the next step.
-//
-// `InvalidArgument`: a null argument or an unknown client.
-//
-// # Safety
-// `emission` is the step's emission handle, during the step; `out` is writable.
-HyphaStatus hypha_cycle_unread_results(struct HyphaCycleEmission *emission,
-                                       uint32_t client,
-                                       uint64_t *out);
-
-// Create the client `desc` describes. A server need not exist. It is attached to the
-// node's `WaitSet`, whose run delivers its outcomes; create it before the run.
-//
-// `InvalidArgument`, `InvalidTopic`, `QosMismatch`, `InvalidState`: as for
-// `hypha_service_server_create`; `ResourceLimit`: the stream's clients of this kind are
-// at their limit (a tool node takes one of three slots of its own).
-//
-// # Safety
-// `node` is live; `desc` is readable with its texts; `out` is writable.
-HyphaStatus hypha_service_client_create(struct HyphaNode *node,
-                                        const struct HyphaServiceDesc *desc,
-                                        struct HyphaClient **out);
-
-// Destroy a client. The outcomes of its calls in flight are dropped uncalled, and their
-// contexts released. Null does nothing.
-//
-// # Safety
-// `client` is null or comes from `hypha_service_client_create`, used no more.
-void hypha_service_client_destroy(struct HyphaClient *client);
-
-// Call with the encoded `request`. `status` receives `HYPHA_CALL_SENT`: `done` runs once
-// with the outcome, on the `WaitSet` thread at a later turn. Or `HYPHA_CALL_BUSY` (the
-// client has its limit of calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above
-// the bound): nothing is sent and `done` is not called. `release` runs once with `context`
-// in every case. `InvalidArgument`: a null argument.
-//
-// # Safety
-// `client` is live; `request` points to `len` readable bytes (null when `len` is 0);
-// `status` is writable.
-HyphaStatus hypha_client_call(const struct HyphaClient *client,
-                              const uint8_t *request,
-                              size_t len,
-                              HyphaCallDoneCallback done,
-                              void *context,
-                              HyphaContextRelease release,
-                              uint32_t *status);
-
-// Read whether a live server of the client's stream exists now. Any thread may call it.
-//
-// # Safety
-// `client` is live; `out` is writable.
-HyphaStatus hypha_client_status(const struct HyphaClient *client,
-                                struct HyphaClientStatus *out);
-
-// Create the server `desc` describes and attach it to the node's `WaitSet`, whose run
-// calls `serve` with `context` for each request. Create it before the run. `release`
-// runs once with `context`: when the server is destroyed, or at once on a refusal.
-//
-// `InvalidArgument`: a null argument, text that is not UTF-8, a policy with a name of
-// length 0 and a field that is not 0, or a port with no table (the
-// reason names the stanza to add); `InvalidTopic`: an invalid service name;
-// `ResourceLimit`: a live node serves the name (the reason names it); `QosMismatch`: the
-// service exists with another policy; `InvalidState`: during a run. `hypha_last_error`
-// gives the reason of each.
-//
-// # Safety
-// `node` is live; `desc` is readable with its texts; `out` is writable.
-HyphaStatus hypha_service_server_create(struct HyphaNode *node,
-                                        const struct HyphaServiceDesc *desc,
-                                        HyphaServeCallback serve,
-                                        void *context,
-                                        HyphaContextRelease release,
-                                        struct HyphaServer **out);
-
-// Destroy a server: every request it holds ends (their clients read `ServerLost`, and a
-// deferred request's later answer is `Disconnected`), and its handler's context is
-// released. Null does nothing.
-//
-// # Safety
-// `server` is null or comes from `hypha_service_server_create`, used no more.
-void hypha_service_server_destroy(struct HyphaServer *server);
-
-// Answer `request`: `kind` `HYPHA_ANSWER_REPLY` with the encoded response in `bytes`, or
-// `HYPHA_ANSWER_REFUSE` with the reason. A request is answered once, from the handler or,
-// deferred, from any thread; afterwards it is answered whatever the status.
-//
-// `InvalidState`: answered or deferred already; `TooLarge`: a response above the bound
-// (the client is refused with the sizes); `Disconnected`: the client or the server is
-// gone; `InvalidArgument`: a null argument, another kind, a reason that is not UTF-8.
-//
-// # Safety
-// `request` is the handler's request during its call, or a live deferred one; `bytes`
-// points to `len` readable bytes (it may be null when `len` is 0).
-HyphaStatus hypha_request_answer(struct HyphaRequest *request,
-                                 uint32_t kind,
-                                 const uint8_t *bytes,
-                                 size_t len);
-
-// Take the handler's `request` over, to answer later from any thread: `out` receives the
-// deferred request, which `hypha_request_destroy` releases. The handler's request is then
-// answered. `InvalidState`: answered, deferred already, or itself a deferred request.
-//
-// # Safety
-// `request` is the handler's request during its call; `out` is writable.
-HyphaStatus hypha_request_defer(struct HyphaRequest *request,
-                                struct HyphaRequest **out);
-
-// Release a deferred request. One still unanswered is refused, and counted and logged
-// once per server. Any thread may call it. Null does nothing.
-//
-// # Safety
-// `request` is null or comes from `hypha_request_defer`, used no more.
-void hypha_request_destroy(struct HyphaRequest *request);
-
-// Create a headless cycle named `cycle_name` (`cycle_name_len` UTF-8 bytes) for a step test,
-// with no node and no bus. `config` is null or a live configuration handle. `triggered` is
-// nonzero for a triggered cycle (which allows `setDeadline()`).
+// Create a headless cycle for a step test, with no node and no bus. `config` is null or a
+// live configuration handle. `triggered` is 1 for a triggered cycle (which allows
+// `setDeadline()`) and 0 for a rate cycle; any other value is `InvalidArgument`.
 //
 // `*out` (null on refusal) is owned by the caller and freed with `hypha_step_cycle_destroy`.
-// `InvalidArgument`: null `out`, non-UTF-8 name.
+// `InvalidArgument`: null `out`, or a `triggered` that is not 0 or 1.
 //
 // # Safety
-// `config` is null or live for the call. `cycle_name` holds `cycle_name_len` bytes.
-// `out` is null or writable.
+// `config` is null or live for the call. `out` is null or writable.
 HyphaStatus hypha_step_cycle_create(const struct HyphaConfig *config,
-                                    const char *cycle_name,
-                                    size_t cycle_name_len,
                                     uint8_t triggered,
                                     struct HyphaStepCycle **out);
 
-// Destroy `cycle` and all its fed inputs, outputs and services. Null is accepted.
+// Destroy `cycle` and all its fed inputs and outputs; a step it has open ends with it. Null
+// does nothing. A destroy never fails. A library built without the `testing` feature hands out
+// no handle, so a non-null `cycle` is never valid there.
 //
 // # Safety
 // `cycle` is null or a live handle that no thread uses during the call.
-HyphaStatus hypha_step_cycle_destroy(struct HyphaStepCycle *cycle);
+void hypha_step_cycle_destroy(struct HyphaStepCycle *cycle);
 
 // Bind an input port described by `spec` to `cycle`. `*out_index` receives its binding index;
 // `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 //
 // `InvalidArgument`, `InvalidTopic`, or `InvalidSchema` for a malformed optional port table
-// (with reason recorded in `hypha_last_error`).
+// (with reason recorded in `hypha_last_error`). `InvalidArgument` also for a flag of `spec`,
+// or its `options.optional`, that is not 0 or 1.
 //
 // # Safety
 // `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
@@ -2103,6 +2145,7 @@ HyphaStatus hypha_step_cycle_bind_input(struct HyphaStepCycle *cycle,
 
 // Bind an output port described by `spec` to `cycle`. `*out_index` receives its output index;
 // `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
+// `InvalidArgument` for a flag of `spec` that is not 0 or 1.
 //
 // # Safety
 // `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
@@ -2112,31 +2155,27 @@ HyphaStatus hypha_step_cycle_bind_output(struct HyphaStepCycle *cycle,
                                          uint32_t *out_index,
                                          uint8_t *out_enabled);
 
-// Run one headless step at framework time `now_nanos`. `step` receives the frozen
-// `HyphaCycleImage`, mutable `HyphaCycleEmission`, `at_deadline` flag and `context`, and
-// returns 1 on success or 0 on failure.
-//
-// Returns any latched emission error (such as `ResourceLimit` past `perStep`), even if `step`
-// caught it and returned 1. `InvalidArgument` for null `cycle` or null `step`.
+// How many encoded payloads output `output` sent in the last step, to `*out` (zero first).
+// `InvalidArgument`: a null `cycle` or `out`, or an unknown `output`.
 //
 // # Safety
-// `cycle` is live; `step` is callable with `context`.
-HyphaStatus hypha_step_cycle_step(struct HyphaStepCycle *cycle,
-                                  int64_t now_nanos,
-                                  HyphaStepCycleStep step,
-                                  void *context);
+// `cycle` is a live handle. `out` is null or writable.
+HyphaStatus hypha_step_cycle_sent_count(const struct HyphaStepCycle *cycle,
+                                        uint32_t output,
+                                        size_t *out);
 
-// Call `on_message` for each encoded payload that output `output` sent in the last step, in
-// send order. Bytes are borrowed for the callback only.
-//
-// `InvalidArgument`: null `cycle`, null `on_message`, or unknown `output`.
+// The encoded payload number `index` that output `output` sent in the last step, in send
+// order, as a `HyphaStepPayload` in `*out` (cleared first). The bytes belong to the harness
+// and stay valid until the next `hypha_step_cycle_begin` or `hypha_step_cycle_destroy`; an
+// empty payload has a null `data` and a zero `len`. `InvalidArgument`: a null `cycle` or
+// `out`, an unknown `output`, or an `index` past the count.
 //
 // # Safety
-// `cycle` is live; `on_message` is callable with `context`.
-HyphaStatus hypha_step_cycle_sent_outputs(const struct HyphaStepCycle *cycle,
+// `cycle` is a live handle. `out` is null or writable.
+HyphaStatus hypha_step_cycle_sent_message(const struct HyphaStepCycle *cycle,
                                           uint32_t output,
-                                          HyphaStepBytesCallback on_message,
-                                          void *context);
+                                          size_t index,
+                                          struct HyphaStepPayload *out);
 
 // Read the armed wake-up deadline of `cycle`: `*out_armed` is 1 and `*out_nanos` holds the
 // instant when armed, else `*out_armed` is 0 and `*out_nanos` is 0.
@@ -2176,93 +2215,34 @@ HyphaStatus hypha_step_cycle_deliver_input(struct HyphaStepCycle *cycle,
                                            int64_t *out_silence_nanos);
 
 // Apply one direct input state action (`HYPHA_STEP_SET_*`) to input `binding` and write the
-// resulting binding view to `out_view` (when non-null). `payloads` / `count` are read only
-// for `HYPHA_STEP_SET_USABLE`.
+// resulting state of the binding to `*out_state`, as `hypha_cycle_image_binding` writes it,
+// when `out_state` is not null. The caller owns `*out_state` and sets its `size` to
+// `sizeof(HyphaInputState)`; a wrong `size` is `InvalidArgument` and the action is not
+// applied. `payloads` / `count` are read only for `HYPHA_STEP_SET_USABLE`.
 //
 // # Safety
 // `cycle` is live; `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`;
-// `out_view` is null or writable.
+// `out_state` is null or one writable `HyphaInputState` whose `size` is initialised.
 HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
                                        uint32_t binding,
                                        uint32_t action,
                                        const struct HyphaStepPayload *payloads,
                                        size_t count,
-                                       struct HyphaCycleBindingView *out_view);
+                                       struct HyphaInputState *out_state);
 
-// Bind the server (`client` 0) or the client (`client` 1) that `desc` describes to `cycle`.
-// `*out_index` receives its index among servers or clients, from zero.
-//
-// `InvalidArgument`: null argument, malformed declaration or table.
-//
-// # Safety
-// `cycle` is live; `desc` is readable with its texts; `out_index` is writable.
-HyphaStatus hypha_step_cycle_bind_service(struct HyphaStepCycle *cycle,
-                                          const struct HyphaServiceDesc *desc,
-                                          uint8_t client,
-                                          uint32_t *out_index);
-
-// Deliver the encoded `request` (`len` bytes) from `client_node` to server `server`, sent at
-// `sent_nanos` when `stamped` is 1, or just before the next step when 0. `*out_id` receives
-// the request's id for `hypha_step_cycle_request_state`.
-//
-// # Safety
-// `cycle` is live; `request` holds `len` bytes (null when 0); `client_node` holds
-// `client_node_len` bytes; `out_id` is writable.
-HyphaStatus hypha_step_cycle_deliver_request(struct HyphaStepCycle *cycle,
-                                             uint32_t server,
-                                             const uint8_t *request,
-                                             size_t len,
-                                             const char *client_node,
-                                             size_t client_node_len,
-                                             int64_t sent_nanos,
-                                             uint8_t stamped,
-                                             uint64_t *out_id);
-
-// Give the oldest call in flight of client `client` its `outcome` (`HYPHA_CALL_ANSWERED`,
-// `_REFUSED`, `_TIMEOUT`, `_NO_SERVER`, `_SERVER_LOST`, `_NOT_SENT`).
-//
-// # Safety
-// `cycle` is live; `bytes` holds `len` bytes (null when 0).
-HyphaStatus hypha_step_cycle_feed_call(struct HyphaStepCycle *cycle,
-                                       uint32_t client,
-                                       uint32_t outcome,
-                                       const uint8_t *bytes,
-                                       size_t len,
-                                       int64_t stamp_nanos,
-                                       uint8_t stamped);
-
-// Call `on_state` with what became of request `id` of server `server`. The bytes are borrowed
-// for the callback only.
-//
-// # Safety
-// `cycle` is live; `on_state` is callable with `context`.
-HyphaStatus hypha_step_cycle_request_state(const struct HyphaStepCycle *cycle,
-                                           uint32_t server,
-                                           uint64_t id,
-                                           HyphaStepRequestStateCallback on_state,
-                                           void *context);
-
-// Call `on_call` for each call client `client` sent after the last step, in call order.
-//
-// # Safety
-// `cycle` is live; `on_call` is callable with `context`.
-HyphaStatus hypha_step_cycle_sent_calls(const struct HyphaStepCycle *cycle,
-                                        uint32_t client,
-                                        HyphaStepSentCallback on_call,
-                                        void *context);
-
-// Subscribe to `topic` with `options` and record `data_type` (null: empty) in the node
+// Subscribe to `topic` with `options` and record `data_type` (length 0: empty) in the node
 // introspection. A topic carries one stream for each schema: with `expected_md5` the
 // subscriber reads that schema's stream alone, and without one (length 0) every stream of
 // the topic that exists at creation, polled, creating none (`NotAvailable` when there is
 // none). `definition` (length 0: none) is the definition of `expected_md5`
 // (length 0: none); with one, a non-empty `data_type` and a valid `expected_md5` are
 // required (`InvalidSchema` otherwise). `InvalidArgument`: a null `node`, `options` or
-// `out`. `InvalidTopic`: a `~/` topic on a CLI tool node.
+// `out`, and a null `data_type`, `expected_md5` or `definition` with a length above zero. `InvalidTopic`: a `~/` topic on a CLI tool node.
 // # Safety
 // `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
-// `options` points to an initialized [`HyphaSubscriberOptions`]. The caller releases the
-// subscriber with `hypha_subscriber_destroy`.
+// `options` points to an initialized [`HyphaSubscriberOptions`]. `node` is null or a live
+// node handle. `out` is null or writable. The caller releases the subscriber with
+// `hypha_subscriber_destroy`.
 HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const char *topic,
                                   size_t topic_len,
@@ -2275,26 +2255,19 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the nine counters of `subscriber` to `*out`: eight are the values of the
-// subscriber metrics of the same names, and `other_schemas`, which may be
-// `HYPHA_NOT_CHECKED`, has no metric. Each is read atomically, the nine not at one instant. Any
-// thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
-// `out` is null.
+// Write the state of `subscriber` to `*out`: the frames it lost before it read them by
+// cause (`loss`), the frames it refused and its loan budget (`transport`). It is a bare
+// reader: `has_capture` is 0 and the age rejections are 0. Each counter is read
+// atomically, the whole not at one instant. Any thread may call it. `*out` is caller
+// storage of one `HyphaInputState`, with nothing to destroy; the caller sets
+// `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`, with
+// `*out` unwritten, when `subscriber` or `out` is null or `out->size` is another value.
 //
 // # Safety
 // `subscriber` is null or live for the call. `out` is null or one writable
-// `HyphaSubscriberCounters`.
-HyphaStatus hypha_subscriber_counters(const struct HyphaSubscriber *subscriber,
-                                      struct HyphaSubscriberCounters *out);
-
-// Write the cumulative count of frames this subscriber lost before it read them (the
-// sequence values skipped between accepted frames, per publisher) to `out`.
-// `InvalidArgument`, with `out` unwritten, when `subscriber` or `out` is null.
-//
-// # Safety
-// `subscriber` is null or live. `out` is null or one writable `uint64_t`.
-HyphaStatus hypha_subscriber_missing_sequences(const struct HyphaSubscriber *subscriber,
-                                               uint64_t *out);
+// `HyphaInputState` whose `size` is initialised.
+HyphaStatus hypha_subscriber_state(const struct HyphaSubscriber *subscriber,
+                                   struct HyphaInputState *out);
 
 // Write the topic `subscriber` resolved at creation, and its length to `out_len`.
 // `TooLarge` when `capacity` is too small; `out_len` then holds the length.
@@ -2317,56 +2290,101 @@ void hypha_subscriber_destroy(struct HyphaSubscriber *subscriber);
 // Return this node's `WaitSet`, creating it on first use.
 //
 // The node owns it and it stays valid as long as the node; `hypha_node_destroy`
-// releases it with its cycles and every registration context.
+// releases it with its cycles and registrations.
 //
 // # Safety
 // `node` must be a live node handle. `out` must be writable.
 HyphaStatus hypha_node_default_waitset(struct HyphaNode *node,
                                        struct HyphaWaitSet **out);
 
-// Attach a registration of any kind (see `HyphaAttachment`) and write its id to `out`.
+// Attach a subscription: each sample `subscriber` takes comes out of `hypha_waitset_next`
+// as a `HYPHA_WORK_SAMPLE` item. The registration shares the subscriber until the detach or
+// the node's destruction; the caller's `hypha_subscriber_destroy` frees only its own handle,
+// and the caller keeps the handle whatever the result. Writes the registration's id to
+// `out`, zero first so that a refusal leaves zero. During a run, from the thread that pulls
+// it, the registration joins at the next `hypha_waitset_next`.
 //
-// `InvalidArgument`: a `kind` other than `HYPHA_ATTACH_SUBSCRIPTION` or
-// `HYPHA_ATTACH_TIMER`, a missing callback, or an uncleared field the kind does not
-// read. Success transfers `context` and `release`, released once at the detach or the
-// node's destruction; a refused attach transfers nothing. `InvalidState`: during a run,
-// or a subscriber another registration dispatches.
+// `InvalidArgument`: a null `waitset`, `subscriber` or `out`. `InvalidState`: another thread
+// inside a call or a run on the `WaitSet`, or a subscriber another registration dispatches. `InvalidOperation`: a subscriber an
+// owning receive claimed. `ResourceLimit`: the registration limit.
 //
-// During a run a callback, on the run's thread, may attach a `HYPHA_ATTACH_TIMER` when
-// the node runs on host time or on its own simulated clock (`use_sim_time`): it joins
-// the dispatch before the run's next wait, and its first call comes one period after
-// the attach. Its id lies above every id a registration attached between runs takes.
-// The attach is `InvalidState` from any other thread, for any other kind, and for a
-// timer on a simulated clock driven from outside the node, which needs a native poll.
 // # Safety
-// `waitset` and `attachment` are live; `out` is writable. The subscriber of
-// `attachment` is null or a live handle from `hypha_subscribe_typed`.
-HyphaStatus hypha_waitset_attach(struct HyphaWaitSet *waitset,
-                                 const struct HyphaAttachment *attachment,
-                                 HyphaAttachmentId *out);
+// `waitset` is live. `subscriber` is a live handle from `hypha_subscribe_typed`. `out` is
+// writable.
+HyphaStatus hypha_waitset_attach_subscription(struct HyphaWaitSet *waitset,
+                                              struct HyphaSubscriber *subscriber,
+                                              HyphaAttachmentId *out);
 
-// Remove a registration and release its context.
+// Attach a timer on framework time: each due period comes out of `hypha_waitset_next` as a
+// `HYPHA_WORK_TIMER` item with the periods missed since the previous one (0 on time). Writes
+// the registration's id to `out`, zero first so that a refusal leaves zero.
 //
-// From a callback of this `WaitSet` the registration is never dispatched again, and its
-// context is released when the run returns. From another thread during a run:
-// `InvalidState`. An unknown registration: `InvalidArgument`.
+// Simulated time earlier than the timer has seen fires nothing and ends the run with
+// `ClockRewound`. During a run, from the thread that pulls it, the timer joins at the next
+// `hypha_waitset_next`, and its first period comes one period after the attach.
+//
+// `InvalidArgument`: a null `waitset` or `out`, a `period_nanos` of zero or above the largest
+// framework duration. `InvalidState`: another thread inside a call or a run on the
+// `WaitSet`. `ResourceLimit`: the registration limit.
+//
+// # Safety
+// `waitset` is live. `out` is writable.
+HyphaStatus hypha_waitset_attach_timer(struct HyphaWaitSet *waitset,
+                                       uint64_t period_nanos,
+                                       HyphaAttachmentId *out);
+
+// Remove a registration and release what it owns.
+//
+// During a run, from the thread that pulls it, the registration is never handed out again;
+// an item already handed out stays valid until its `hypha_waitset_done`. From another thread
+// during a run: `InvalidState`. An unknown registration: `InvalidArgument`.
 //
 // # Safety
 // `waitset` must be a live handle.
 HyphaStatus hypha_waitset_detach(struct HyphaWaitSet *waitset,
                                  HyphaAttachmentId attachment);
 
-// Run on the calling thread until a stop or a failure, or for at most `limit_nanos` of
-// host time when it is nonzero (reason `HYPHA_RUN_REASON_DEADLINE`, status `Ok`). A
-// second run of the `WaitSet` returns `InvalidState` and fills no report. A completed
-// invocation returns [`HyphaStatus::Ok`] and fills the report, even when the run itself
-// failed; a nonzero report status is a run failure.
+// Hand out the next work item of a run, or its end, as plain data in `out`.
+//
+// The first call opens a run and claims the `WaitSet` for the calling thread until the run
+// ends; `limit_nanos` is read only then, and a nonzero value ends the run after that much
+// host time (`HYPHA_RUN_REASON_DEADLINE`, status `Ok`). Zero means no limit. `out` is zeroed
+// first. On `Ok`, `out->kind` is `HYPHA_WORK_SAMPLE`, `HYPHA_WORK_TIMER` or `HYPHA_WORK_STEP`,
+// an item to work on and then give to `hypha_waitset_done` on this thread before the next
+// call (for a step, its `token` names it in the image and emission calls), or
+// `HYPHA_WORK_END`, with `out->report` filling in how the run ended, also when it failed. The
+// next call after an end opens a new run. A call with an item still open ends the run with
+// `InvalidState` in its report.
+//
+// `InvalidArgument`: a null `waitset` or `out`. `InvalidState`: a run inside a run, another
+// thread inside a call or a run on the `WaitSet`, or a call from inside a cycle step of this
+// run (the run goes on).
 //
 // # Safety
-// `waitset` is live. `out_report` points to one writable [`HyphaWaitSetRunReport`].
-HyphaStatus hypha_waitset_run(struct HyphaWaitSet *waitset,
-                              uint64_t limit_nanos,
-                              struct HyphaWaitSetRunReport *out_report);
+// `waitset` is live. `out` points to one writable `HyphaWork`.
+HyphaStatus hypha_waitset_next(struct HyphaWaitSet *waitset,
+                               uint64_t limit_nanos,
+                               struct HyphaWork *out);
+
+// Give back the work item `token` named, which the caller worked on, and release its
+// sample.
+//
+// `result` is a `HyphaStatus` value: `HYPHA_STATUS_OK` goes on with the run, and any other
+// status ends it as failed with that status, reported against the item's registration. For a
+// step, `OK` also sends the messages it staged, and any other status returns their loans
+// unsent. A
+// value that is no status ends the run with `InvalidArgument`, and the call returns
+// `InvalidArgument`. To stop the run without failing it, call `hypha_waitset_request_stop`.
+//
+// `InvalidArgument`: a null `waitset`, a `token` that is not the open item's (the item
+// stays open), or a `result` that is no status. `InvalidState`: no item is open on this
+// thread for this `WaitSet`, or another thread is inside a call or a run on it.
+//
+// # Safety
+// `waitset` is live.
+HyphaStatus hypha_waitset_done(struct HyphaWaitSet *waitset,
+                               uint64_t token,
+                               int32_t result);
 
 // Ask a `WaitSet` to stop. Idempotent. With no run in progress it returns
 // `InvalidState` and still records the stop, so the next run returns at once. Null:

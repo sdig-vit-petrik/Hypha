@@ -6,10 +6,18 @@ Part of [Command-line tools](../tools.md).
 
 ### `hypha_ros_bridge` — connect ROS 1 and hypha topics
 
-Bridges ROS 1 Noetic topics and same-name hypha topics in one process, or the routes of an explicit
-manifest. It carries message bodies as opaque bytes. A bridged ROS 1 sample's transport age starts at the
-bridge, because ROS 1 sends no send time. Options, manifest format and limits:
+Bridges ROS 1 Noetic topics and same-name hypha topics in one process, discovering the routes itself. It
+carries message bodies as opaque bytes. A bridged ROS 1 sample's transport age starts at the
+bridge, because ROS 1 sends no send time. Options and limits:
 [`apps/hypha_ros_bridge/README.md`](../../apps/hypha_ros_bridge/README.md).
+
+### `bus_udp_bridge` and `hypha::gateway` — connect fieldbuses and hypha topics
+
+Transport-agnostic bridge between binary fieldbuses and hypha topics from a TOML manifest, with
+no compiled-in message type. `bus_udp_bridge` runs UDP routes out of the box; applications link
+`hypha::gateway` against the installed SDK to plug in proprietary TRDP or CANopen stacks or any
+custom `Bridge` transport. Running, adapter wiring, manifest keys and limits:
+[gateway.md](../gateway.md).
 
 ### `hypha foxglove` — view the bus in Foxglove Studio
 

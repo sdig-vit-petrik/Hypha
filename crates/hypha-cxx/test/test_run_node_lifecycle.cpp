@@ -535,13 +535,11 @@ std::filesystem::path parameterFile(const char* name, const std::string& body)
 
 }  // namespace
 
-TEST(RunNodeLifecycle, ExitCodesHaveTheirDocumentedValues)
-{
-    EXPECT_EQ(hypha::kExitClean, 0);
-    EXPECT_EQ(hypha::kExitUsage, 2);
-    EXPECT_EQ(hypha::kExitRuntime, 70);
-    EXPECT_EQ(hypha::kExitConfiguration, 78);
-}
+// The documented exit codes, which the library gives the C++ and the Rust nodes alike.
+static_assert(hypha::kExitClean == 0);
+static_assert(hypha::kExitUsage == 2);
+static_assert(hypha::kExitRuntime == 70);
+static_assert(hypha::kExitConfiguration == 78);
 
 TEST(RunNodeLifecycle, AMissingParameterFileReturnsTheConfigurationCode)
 {

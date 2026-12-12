@@ -1,30 +1,13 @@
 //! The application checks of a node in `hypha top` (#121): their rows on the node card and
 //! the badge of a node they make `DEGRADED`.
 
+use hypha_tools::health::{check_blocks, check_level_word};
 use hypha_tools::theme::{ERR, MUTED, OK, WARN};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 /// The most checks shown line by line; the rest are counted.
 const CHECK_LINES_SHOWN: usize = 4;
-
-/// The word of a check level, as `diagnostic_msgs` names it.
-pub(super) fn check_level_word(level: u8) -> String {
-    use hypha_sdk::msgs::hypha_msgs::NodeCheck;
-    match level {
-        NodeCheck::OK => "OK".to_owned(),
-        NodeCheck::WARN => "WARN".to_owned(),
-        NodeCheck::ERROR => "ERROR".to_owned(),
-        NodeCheck::STALE => "STALE".to_owned(),
-        other => format!("LEVEL {other}"),
-    }
-}
-
-/// Whether the state counts the check against the node: any level but `OK` and `WARN`.
-pub(super) fn check_blocks(check: &hypha_sdk::msgs::hypha_msgs::NodeCheck) -> bool {
-    use hypha_sdk::msgs::hypha_msgs::NodeCheck;
-    !matches!(check.level, NodeCheck::OK | NodeCheck::WARN)
-}
 
 /// One line of a check that is not `OK`: its name, level and message.
 pub(super) fn check_line_text(check: &hypha_sdk::msgs::hypha_msgs::NodeCheck) -> String {
@@ -71,11 +54,7 @@ pub(super) fn check_lines(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> Vec
 /// The badge of a `DEGRADED` node, with what degrades it: an input that is not usable, a
 /// check at `ERROR` or `STALE`.
 fn degraded_badge(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> String {
-    use hypha_sdk::msgs::hypha_msgs::RequiredInput;
-    let input_not_ok = state
-        .inputs
-        .iter()
-        .any(|input| !input.ignored && (input.verdict != RequiredInput::USABLE || input.stagnant));
+    let input_not_ok = state.inputs.iter().any(hypha_tools::health::input_unusable);
     let mut reasons = Vec::new();
     if input_not_ok {
         reasons.push("STALE INPUTS");

@@ -1,11 +1,12 @@
-// test-layer: unit (no node, no bus, no C function; #336)
 #include "hypha_base/clock.h"
 
 #include <gtest/gtest.h>
 
 #include <thread>
+#include <type_traits>
 
 using hypha::Duration;
+using hypha::SteadyTime;
 using hypha::Time;
 using namespace hypha::literals;
 
@@ -19,6 +20,19 @@ class ClockFixture : public ::testing::Test
         EXPECT_TRUE(hypha::disableSimTime());
     }
 };
+
+// Framework time and steady time are separate domains: mixing them must not compile.
+template <class A, class B>
+concept Subtractable = requires(A a, B b) { a - b; };
+template <class A, class B>
+concept Comparable = requires(A a, B b) { a < b; };
+
+static_assert(!std::is_convertible_v<SteadyTime, Time>);
+static_assert(!std::is_convertible_v<Time, SteadyTime>);
+static_assert(!Subtractable<Time, SteadyTime> && !Subtractable<SteadyTime, Time>);
+static_assert(!Comparable<Time, SteadyTime>);
+static_assert(std::is_same_v<decltype(hypha::steadyNow()), SteadyTime>);
+static_assert(SteadyTime::fromNanos(5) + 3_ns - SteadyTime::fromNanos(2) == 6_ns);
 
 }  // namespace
 
@@ -118,7 +132,7 @@ TEST_F(ClockFixture, SteadyClockAdvancesIndependentlyOfSimulation)
 {
     ASSERT_TRUE(hypha::enableSimTime(Time::fromSeconds(100.0)));
 
-    const Time started = hypha::steadyNow();
+    const SteadyTime started = hypha::steadyNow();
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     EXPECT_GT(hypha::steadyNow(), started);
     EXPECT_TRUE(hypha::isSimTime());

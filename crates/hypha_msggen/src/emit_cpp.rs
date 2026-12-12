@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::put;
 use hypha_msgdef::constant::{ConstantValue, constant_value};
-use hypha_msgdef::resolve::{ResolveError, ServiceIdentity, SpecSet, definition_text};
+use hypha_msgdef::resolve::{ResolveError, ServiceIdentity, SpecSet, definition_text_with_padding};
 use hypha_msgdef::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, ServiceSpec};
 
 /// The three C++ files generated for one service.
@@ -29,8 +29,8 @@ pub fn emit_service(
     spec: &ServiceSpec,
     identity: &ServiceIdentity,
 ) -> Result<ServiceOutput, ResolveError> {
-    let request_definition = definition_text(specs, &spec.request.type_name)?;
-    let response_definition = definition_text(specs, &spec.response.type_name)?;
+    let request_definition = definition_text_with_padding(specs, &spec.request.type_name)?;
+    let response_definition = definition_text_with_padding(specs, &spec.response.type_name)?;
     let request =
         emit_message_with_definition(&spec.request, &identity.request, &request_definition);
     let response =
@@ -44,7 +44,7 @@ pub fn emit_service(
     Ok(ServiceOutput { request, response, service })
 }
 
-/// Emits the C++ header for one message type, with the [`definition_text`] of `spec`.
+/// Emits the C++ header for one message type, with its runtime definition and private annotations.
 ///
 /// # Errors
 /// Returns a [`ResolveError`] when `spec`, or a type it reaches, has no
@@ -54,7 +54,7 @@ pub fn emit_message(
     spec: &MessageSpec,
     md5: &str,
 ) -> Result<String, ResolveError> {
-    let definition = definition_text(specs, &spec.type_name)?;
+    let definition = definition_text_with_padding(specs, &spec.type_name)?;
     Ok(emit_message_with_definition(spec, md5, &definition))
 }
 
@@ -255,16 +255,7 @@ fn emit_serializer(output: &mut String, spec: &MessageSpec) {
 /// would have to be filled in the head. The fixed tail (`PointCloud2::is_dense`) is placed
 /// after however many bytes the field turns out to hold.
 fn loaned_field(spec: &MessageSpec) -> Option<&Field> {
-    let is_number = |field_type: &FieldType| {
-        !matches!(
-            field_type,
-            FieldType::Bool
-                | FieldType::Text
-                | FieldType::Time
-                | FieldType::Duration
-                | FieldType::Message(_)
-        )
-    };
+    let is_number = |field_type: &FieldType| field_type.kind().is_number();
     let is_number_array = |field: &Field| {
         field.multiplicity == Multiplicity::Variable && is_number(&field.field_type)
     };
@@ -301,10 +292,7 @@ fn emit_view(output: &mut String, spec: &MessageSpec) {
     let Some(loaned) = loaned_field(spec) else {
         return;
     };
-    let is_byte = matches!(
-        loaned.field_type,
-        FieldType::UInt8 | FieldType::Int8 | FieldType::Char | FieldType::Byte
-    );
+    let is_byte = loaned.field_type.width() == Some(1) && loaned.field_type.kind().is_number();
     if !is_byte {
         return;
     }

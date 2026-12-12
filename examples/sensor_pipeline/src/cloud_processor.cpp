@@ -3,34 +3,30 @@
 /// heavy work.
 ///   hypha_cloud_processor examples/sensor_pipeline/config/processor.toml
 
-#include <hypha/handover.h>
 #include <hypha/hypha.h>
-#include <hypha/tf/transform_buffer.h>
-#include <hypha/worker.h>
 
 #include "sensor_pipeline_qos.h"
 
 #include <geometry_msgs/PointStamped.h>
-#include <geometry_msgs/TransformStamped.h>
 #include <sensor_msgs/Imu.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <sensor_msgs/PointField.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <exception>
-#include <expected>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
-#include <variant>
 #include <vector>
 
 HYPHA_LOG_MODULE_INIT("cloud_processor")
@@ -39,21 +35,16 @@ namespace {
 
 using ImuPtr = hypha::MessagePtr<sensor_msgs::Imu>;
 using CloudPtr = hypha::MessagePtr<sensor_msgs::PointCloud2>;
-using CloudHandover = hypha::Handover<CloudPtr>;
 using CentroidPublisher = hypha::Publisher<geometry_msgs::PointStamped>;
-using TransformResult = std::expected<geometry_msgs::TransformStamped, hypha::TransformError>;
 using Milliseconds = std::chrono::milliseconds;
 
 struct ProcessorSettings
 {
-    int64_t                    reportPeriodMs;
-    uint32_t                   handoverDepth;
-    std::string                targetFrame;
-    int64_t                    tfWaitMs;
-    std::array<std::string, 2> staticCheck;  // target, source
-    bool                       slowEnabled;
-    int64_t                    slowWorkerDelayMs;
-    int64_t                    slowStallMs;
+    int64_t  reportPeriodMs;
+    uint32_t handoverDepth;
+    bool     slowEnabled;
+    int64_t  slowWorkerDelayMs;
+    int64_t  slowStallMs;
 };
 
 int64_t requiredMillis(const hypha::ConfigView& view, const std::string& key)
@@ -77,10 +68,6 @@ ProcessorSettings readSettings()
     if (settings.handoverDepth == 0U) {
         throw hypha::ConfigError("hypha: parameter 'handover_depth': must be at least 1");
     }
-    settings.targetFrame =
-        root.required<std::string>("target_frame", hypha::constraints::nonempty());
-    settings.tfWaitMs = requiredMillis(root, "tf_wait_ms");
-    settings.staticCheck = root.requiredArray<std::string, 2>("static_check");
     const hypha::ConfigView slow{"slow"};
     settings.slowEnabled = slow.required<bool>("enabled");
     settings.slowWorkerDelayMs = requiredMillis(slow, "worker_delay_ms");
@@ -95,55 +82,70 @@ struct WorkerCounters
     std::atomic<uint64_t> published{0};
     std::atomic<uint64_t> publishFailed{0};
     std::atomic<uint64_t> badCloud{0};
-    std::atomic<uint64_t> invalidFrame{0};
-    std::atomic<uint64_t> unknownFrame{0};
-    std::atomic<uint64_t> notConnected{0};
-    std::atomic<uint64_t> beforeBuffer{0};
-    std::atomic<uint64_t> afterBuffer{0};
-    std::atomic<uint64_t> refused{0};
 };
 
-void countLookupFailure(WorkerCounters& counters, hypha::TransformError error)
+/// The bounded queue from the run() thread to the worker. A full queue drops its oldest
+/// cloud and counts it. pop() waits for a cloud or the node's stop; after the stop it returns
+/// what is queued, then none, so the worker drains and ends.
+class CloudQueue
 {
-    switch (error) {
-        case hypha::TransformError::InvalidFrame:
-            counters.invalidFrame.fetch_add(1U, std::memory_order_relaxed);
-            return;
-        case hypha::TransformError::UnknownFrame:
-            counters.unknownFrame.fetch_add(1U, std::memory_order_relaxed);
-            return;
-        case hypha::TransformError::NotConnected:
-            counters.notConnected.fetch_add(1U, std::memory_order_relaxed);
-            return;
-        case hypha::TransformError::BeforeBuffer:
-            counters.beforeBuffer.fetch_add(1U, std::memory_order_relaxed);
-            return;
-        case hypha::TransformError::AfterBuffer:
-            counters.afterBuffer.fetch_add(1U, std::memory_order_relaxed);
-            return;
-        case hypha::TransformError::Refused:
-            counters.refused.fetch_add(1U, std::memory_order_relaxed);
-            return;
+  public:
+    CloudQueue(uint32_t depth, std::stop_token stop) : depth_(depth), stop_(std::move(stop))
+    {
     }
-}
 
-const char* transformErrorName(hypha::TransformError error)
-{
-    switch (error) {
-        case hypha::TransformError::InvalidFrame:
-            return "InvalidFrame";
-        case hypha::TransformError::UnknownFrame:
-            return "UnknownFrame";
-        case hypha::TransformError::NotConnected:
-            return "NotConnected";
-        case hypha::TransformError::BeforeBuffer:
-            return "BeforeBuffer";
-        case hypha::TransformError::AfterBuffer:
-            return "AfterBuffer";
-        case hypha::TransformError::Refused:
-            return "Refused";
+    void push(CloudPtr cloud)
+    {
+        {
+            const std::lock_guard<std::mutex> lock(this->mutex_);
+            if (this->clouds_.size() >= this->depth_) {
+                this->clouds_.pop_front();
+                this->dropped_.fetch_add(1U, std::memory_order_relaxed);
+                HYPHA_LOG_WARN_THROTTLE(1.0, "hand-over full: the oldest cloud is dropped");
+            }
+            this->clouds_.push_back(std::move(cloud));
+        }
+        this->ready_.notify_one();
     }
-    return "unknown";
+
+    std::optional<CloudPtr> pop()
+    {
+        std::unique_lock<std::mutex> lock(this->mutex_);
+        this->ready_.wait(lock, this->stop_, [this] {
+            return !this->clouds_.empty();
+        });
+        if (this->clouds_.empty()) {
+            return std::nullopt;
+        }
+        CloudPtr cloud = std::move(this->clouds_.front());
+        this->clouds_.pop_front();
+        return cloud;
+    }
+
+    uint64_t dropped() const
+    {
+        return this->dropped_.load(std::memory_order_relaxed);
+    }
+
+  private:
+    const size_t                depth_;
+    std::stop_token             stop_;
+    std::mutex                  mutex_;
+    std::condition_variable_any ready_;
+    std::deque<CloudPtr>        clouds_;
+    std::atomic<uint64_t>       dropped_{0};
+};
+
+/// Sleeps for @p span, or until @p stop is requested; false at the stop.
+bool sleepFor(const std::stop_token& stop, Milliseconds span)
+{
+    std::mutex                   mutex;
+    std::condition_variable_any  wake;
+    std::unique_lock<std::mutex> lock(mutex);
+    (void)wake.wait_for(lock, stop, span, [] {
+        return false;
+    });
+    return !stop.stop_requested();
 }
 
 struct Vector3
@@ -212,51 +214,29 @@ std::optional<Vector3> centroidOf(const sensor_msgs::PointCloud2& cloud)
     return Vector3{sum.x / count, sum.y / count, sum.z / count};
 }
 
-/// @p point mapped by @p transform: rotate by the unit quaternion, then translate.
-Vector3 applyTransform(const geometry_msgs::Transform& transform, const Vector3& point)
-{
-    const geometry_msgs::Quaternion& q = transform.rotation;
-    // t = 2 q.xyz x p; p' = p + w t + q.xyz x t
-    const double tx = 2.0 * (q.y * point.z - q.z * point.y);
-    const double ty = 2.0 * (q.z * point.x - q.x * point.z);
-    const double tz = 2.0 * (q.x * point.y - q.y * point.x);
-    Vector3      rotated{
-        point.x + q.w * tx + (q.y * tz - q.z * ty),
-        point.y + q.w * ty + (q.z * tx - q.x * tz),
-        point.z + q.w * tz + (q.x * ty - q.y * tx),
-    };
-    rotated.x += transform.translation.x;
-    rotated.y += transform.translation.y;
-    rotated.z += transform.translation.z;
-    return rotated;
-}
-
 /// The worker thread's body. A named functor: std::thread keeps it for the thread's life.
 /// It owns the result publisher; nothing else touches it.
 struct CloudWorker
 {
-    CloudHandover*                handover;
-    std::stop_token               stop;
-    const hypha::TransformBuffer* tf;
-    WorkerCounters*               counters;
-    CentroidPublisher             centroids;
-    std::string                   targetFrame;
-    Milliseconds                  tfWait;
-    std::optional<Milliseconds>   slowDelay;
+    CloudQueue*                 queue;
+    std::stop_token             stop;
+    WorkerCounters*             counters;
+    CentroidPublisher           centroids;
+    std::optional<Milliseconds> slowDelay;
 
     void operator()()
     {
         for (;;) {
             // Empty only at the node's stop, once the queue is drained.
-            const std::optional<CloudHandover::Item> cloud = this->handover->pop();
+            const std::optional<CloudPtr> cloud = this->queue->pop();
             if (!cloud.has_value()) {
                 return;
             }
             if (this->slowDelay.has_value()) {
                 // A stop ends the delay: the clouds still queued are processed without it.
-                (void)hypha::sleepFor(this->stop, *this->slowDelay);
+                (void)sleepFor(this->stop, *this->slowDelay);
             }
-            this->process(*std::get<CloudPtr>(*cloud));
+            this->process(**cloud);
             this->counters->processed.fetch_add(1U, std::memory_order_relaxed);
         }
     }
@@ -270,18 +250,12 @@ struct CloudWorker
             this->counters->badCloud.fetch_add(1U, std::memory_order_relaxed);
             return;
         }
-        const TransformResult found = this->lookupAt(cloud.header.frame_id, *stamp);
-        if (!found) {
-            countLookupFailure(*this->counters, found.error());
-            return;
-        }
-        const Vector3               mapped = applyTransform(found->transform, *centroid);
         geometry_msgs::PointStamped result;
         result.header.stamp = cloud.header.stamp;  // the source stamp, never the host time
-        result.header.frame_id = this->targetFrame;
-        result.point.x = mapped.x;
-        result.point.y = mapped.y;
-        result.point.z = mapped.z;
+        result.header.frame_id = cloud.header.frame_id;
+        result.point.x = centroid->x;
+        result.point.y = centroid->y;
+        result.point.z = centroid->z;
         const bool sent = this->centroids.publish(result);
         if (!sent) {
             this->counters->publishFailed.fetch_add(1U, std::memory_order_relaxed);
@@ -291,27 +265,6 @@ struct CloudWorker
             return;
         }
         this->counters->published.fetch_add(1U, std::memory_order_relaxed);
-    }
-
-    /// The run() thread fills the buffer, so the /tf message at the cloud's stamp may still
-    /// be in its queue: an AfterBuffer answer is asked again every 1 ms for at most
-    /// tf_wait_ms of host time, as ROS lookupTransform() with a timeout does.
-    TransformResult lookupAt(const std::string& sourceFrame, hypha::Time stamp)
-    {
-        TransformResult found = this->tf->lookup(this->targetFrame, sourceFrame, stamp);
-        const std::chrono::steady_clock::time_point deadline =
-            std::chrono::steady_clock::now() + this->tfWait;
-        for (;;) {
-            const bool tooEarly = !found && found.error() == hypha::TransformError::AfterBuffer;
-            if (!tooEarly) {
-                return found;
-            }
-            const bool waitedEnough = std::chrono::steady_clock::now() >= deadline;
-            if (waitedEnough || !hypha::sleepFor(this->stop, Milliseconds(1))) {
-                return found;
-            }
-            found = this->tf->lookup(this->targetFrame, sourceFrame, stamp);
-        }
     }
 };
 
@@ -338,14 +291,14 @@ class ImuCounter
 class CloudForwarder
 {
   public:
-    explicit CloudForwarder(CloudHandover& handover) : handover_(handover)
+    explicit CloudForwarder(CloudQueue& queue) : queue_(queue)
     {
     }
 
     void onCloud(const CloudPtr& cloud)
     {
         ++this->received_;
-        this->handover_.push(cloud);
+        this->queue_.push(cloud);
     }
 
     uint64_t received() const
@@ -354,8 +307,8 @@ class CloudForwarder
     }
 
   private:
-    CloudHandover& handover_;
-    uint64_t       received_{0};
+    CloudQueue& queue_;
+    uint64_t    received_{0};
 };
 
 /// The timer callback, on the run() thread: prints the diagnostics every report_period_ms,
@@ -370,7 +323,7 @@ class Reporter
         const CloudForwarder&                              cloudForwarder,
         const hypha::Subscriber<sensor_msgs::Imu>&         imu,
         const hypha::Subscriber<sensor_msgs::PointCloud2>& clouds,
-        const CloudHandover&                               handover,
+        const CloudQueue&                                  queue,
         const WorkerCounters&                              counters
     )
         : settings_(settings)
@@ -378,16 +331,15 @@ class Reporter
         , cloudForwarder_(cloudForwarder)
         , imu_(imu)
         , clouds_(clouds)
-        , handover_(handover)
+        , queue_(queue)
         , counters_(counters)
     {
     }
 
-    /// Called from setup() once the timer and the transform buffer exist.
-    void watch(const hypha::Timer& timer, const hypha::TransformBuffer& tf)
+    /// Called from setup() once the timer exists.
+    void watch(const hypha::Timer& timer)
     {
         this->timer_ = &timer;
-        this->tf_ = &tf;
     }
 
     void onTick()
@@ -401,21 +353,9 @@ class Reporter
     void print(const char* kind) const
     {
         const double seconds = static_cast<double>(hypha::now().nanos()) / 1e9;
+        printSubscriber(kind, seconds, "imu", this->imuCounter_.received(), this->imu_.state());
         printSubscriber(
-            kind,
-            seconds,
-            "imu",
-            this->imuCounter_.received(),
-            this->imu_.missingSequences(),
-            this->imu_.metrics()
-        );
-        printSubscriber(
-            kind,
-            seconds,
-            "cloud",
-            this->cloudForwarder_.received(),
-            this->clouds_.missingSequences(),
-            this->clouds_.metrics()
+            kind, seconds, "cloud", this->cloudForwarder_.received(), this->clouds_.state()
         );
         const uint64_t timerMissed = this->timer_ != nullptr ? this->timer_->missedCount() : 0U;
         std::printf(
@@ -424,29 +364,11 @@ class Reporter
             kind,
             seconds,
             static_cast<unsigned long long>(timerMissed),
-            static_cast<unsigned long long>(this->handover_.dropped()),
+            static_cast<unsigned long long>(this->queue_.dropped()),
             load(this->counters_.processed),
             load(this->counters_.published),
             load(this->counters_.publishFailed),
             load(this->counters_.badCloud)
-        );
-        const TransformResult statics =
-            this->tf_->lookupLatest(this->settings_.staticCheck[0], this->settings_.staticCheck[1]);
-        const char* staticText = statics ? "found" : transformErrorName(statics.error());
-        std::printf(
-            "%s t=%.3f tf static_%s_%s=%s lookup_failed invalid_frame=%llu unknown_frame=%llu "
-            "not_connected=%llu before_buffer=%llu after_buffer=%llu refused=%llu\n",
-            kind,
-            seconds,
-            this->settings_.staticCheck[0].c_str(),
-            this->settings_.staticCheck[1].c_str(),
-            staticText,
-            load(this->counters_.invalidFrame),
-            load(this->counters_.unknownFrame),
-            load(this->counters_.notConnected),
-            load(this->counters_.beforeBuffer),
-            load(this->counters_.afterBuffer),
-            load(this->counters_.refused)
         );
         std::fflush(stdout);
     }
@@ -458,31 +380,30 @@ class Reporter
     }
 
     static void printSubscriber(
-        const char*                     kind,
-        double                          seconds,
-        const char*                     name,
-        uint64_t                        received,
-        uint64_t                        missing,
-        const hypha::SubscriberMetrics& metrics
+        const char*              kind,
+        double                   seconds,
+        const char*              name,
+        uint64_t                 received,
+        const hypha::InputState& state
     )
     {
+        const hypha::InputTransport& transport = state.transport;
         std::printf(
-            "%s t=%.3f %s received=%llu missing=%llu sequence_gap=%llu invalid_frame=%llu "
-            "corrupt_payload=%llu schema_mismatch=%llu invalid_timestamp=%llu loan_budget=%llu "
+            "%s t=%.3f %s received=%llu missing=%llu not_newer=%llu invalid_frame=%llu "
+            "corrupt_payload=%llu schema_mismatch=%llu loan_budget=%llu "
             "loan_held=%llu loan_refused=%llu\n",
             kind,
             seconds,
             name,
             static_cast<unsigned long long>(received),
-            static_cast<unsigned long long>(missing),
-            static_cast<unsigned long long>(metrics.sequenceGap),
-            static_cast<unsigned long long>(metrics.invalidFrame),
-            static_cast<unsigned long long>(metrics.corruptPayload),
-            static_cast<unsigned long long>(metrics.schemaMismatch),
-            static_cast<unsigned long long>(metrics.invalidTimestamp),
-            static_cast<unsigned long long>(metrics.loanBudget),
-            static_cast<unsigned long long>(metrics.loanHeld),
-            static_cast<unsigned long long>(metrics.loanRefused)
+            static_cast<unsigned long long>(state.loss.sequence),
+            static_cast<unsigned long long>(transport.notNewer),
+            static_cast<unsigned long long>(transport.invalidFrame),
+            static_cast<unsigned long long>(transport.corruptPayload),
+            static_cast<unsigned long long>(transport.schemaMismatch),
+            static_cast<unsigned long long>(transport.loanBudget),
+            static_cast<unsigned long long>(transport.loanHeld),
+            static_cast<unsigned long long>(transport.loanRefused)
         );
     }
 
@@ -491,10 +412,9 @@ class Reporter
     const CloudForwarder&                              cloudForwarder_;
     const hypha::Subscriber<sensor_msgs::Imu>&         imu_;
     const hypha::Subscriber<sensor_msgs::PointCloud2>& clouds_;
-    const CloudHandover&                               handover_;
+    const CloudQueue&                                  queue_;
     const WorkerCounters&                              counters_;
     const hypha::Timer*                                timer_{nullptr};
-    const hypha::TransformBuffer*                      tf_{nullptr};
 };
 
 /// The node. The constructor reads the parameters, so a bad file ends the run with exit 78
@@ -506,9 +426,9 @@ class CloudProcessorNode final : public hypha::ApplicationNode
   public:
     CloudProcessorNode()
         : settings_(readSettings())
-        , handover_(settings_.handoverDepth, this->stopToken())
-        , cloudForwarder_(handover_)
-        , reporter_(settings_, imuCounter_, cloudForwarder_, imu_, clouds_, handover_, counters_)
+        , queue_(settings_.handoverDepth, this->stopToken())
+        , cloudForwarder_(queue_)
+        , reporter_(settings_, imuCounter_, cloudForwarder_, imu_, clouds_, queue_, counters_)
     {
     }
 
@@ -541,7 +461,6 @@ class CloudProcessorNode final : public hypha::ApplicationNode
             hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_),
             sensor_pipeline::CLOUD_QOS
         );
-        this->tf_.emplace(node);
         // 40 bytes and the frame name: a bound, so a bounded deployment admits the topic.
         this->centroids_ =
             node.advertise<geometry_msgs::PointStamped>("centroid", hypha::maxPayloadDynamic(256));
@@ -549,7 +468,7 @@ class CloudProcessorNode final : public hypha::ApplicationNode
             hypha::Duration::fromMillis(this->settings_.reportPeriodMs),
             hypha::bind<&Reporter::onTick>(this->reporter_)
         );
-        this->reporter_.watch(this->timer_, *this->tf_);
+        this->reporter_.watch(this->timer_);
     }
 
     void started(hypha::Node& /*node*/) override
@@ -561,13 +480,10 @@ class CloudProcessorNode final : public hypha::ApplicationNode
         // The publisher moves into the worker: from here on the worker owns it alone.
         this->worker_ = std::thread(
             CloudWorker{
-                &this->handover_,
+                &this->queue_,
                 this->stopToken(),
-                &*this->tf_,
                 &this->counters_,
                 std::move(this->centroids_),
-                this->settings_.targetFrame,
-                Milliseconds(this->settings_.tfWaitMs),
                 slowDelay,
             }
         );
@@ -579,13 +495,12 @@ class CloudProcessorNode final : public hypha::ApplicationNode
 
   private:
     const ProcessorSettings                     settings_;
-    CloudHandover                               handover_;
+    CloudQueue                                  queue_;
     WorkerCounters                              counters_;
     ImuCounter                                  imuCounter_;
     CloudForwarder                              cloudForwarder_;
     hypha::Subscriber<sensor_msgs::Imu>         imu_;
     hypha::Subscriber<sensor_msgs::PointCloud2> clouds_;
-    std::optional<hypha::TransformBuffer>       tf_;
     CentroidPublisher                           centroids_;
     hypha::Timer                                timer_;
     Reporter                                    reporter_;

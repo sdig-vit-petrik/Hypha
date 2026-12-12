@@ -1,15 +1,18 @@
 #include "hypha/application_node.h"
 #include "hypha/backend/cycle.h"
+#include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/session.h"
+#include "hypha/backend/subscriber_handle.h"
 #include "hypha/backend/text_readers.h"
+#include "hypha/backend/typed.h"
 #include "hypha/cycle_clock_driver.h"
 #include "hypha/cycle_node.h"
 #include "hypha/cycle_port.h"
 #include "hypha/cycle_runtime.h"
 #include "hypha/cycle_supervision.h"
-#include "hypha/cycle_timer.h"
 #include "hypha/detail/report.h"
 #include "hypha/node.h"
+#include "hypha/source.h"
 #include "hypha/status.h"
 
 #include <algorithm>
@@ -39,40 +42,22 @@ std::string failureText(std::string_view context, Status status, std::string_vie
     return text;
 }
 
+std::string currentFailureText(std::string_view context, Status status)
+{
+    return failureText(context, status, backend::lastError());
+}
+
 void throwFailure(std::string_view context, Status status)
 {
+    std::string reason = backend::lastError();
+    std::string text = failureText(context, status, reason);
     if (status == Status::QosMismatch) {
-        throw ConfigError(failureText(context, status));
+        throw ConfigError(text, status, std::move(reason));
     }
-    throw std::runtime_error(failureText(context, status));
+    throw StatusError(status, text, std::move(reason));
 }
 
-int exitCodeFor(std::string_view phase, Failure failure)
-{
-    if (failure == Failure::FailRun) {
-        return kExitRuntime;
-    }
-    if (failure == Failure::FailRunConfiguration) {
-        return kExitConfiguration;
-    }
-    if (failure == Failure::RunResult) {
-        return kExitRuntime;
-    }
-    if (phase == kPhaseRun) {
-        return kExitRuntime;
-    }
-    if (failure == Failure::ConfigError) {
-        return kExitConfiguration;
-    }
-    const bool configurationPhase =
-        phase == kPhaseConfigurationLoading || phase == kPhaseConfigurationCheck;
-    if (configurationPhase) {
-        return kExitConfiguration;
-    }
-    return kExitRuntime;
-}
-
-bool RunFailure::record(const std::string& reason, Failure kind)
+bool RunFailure::record(const std::string& reason, HyphaLifecycleFailure kind)
 {
     const std::lock_guard<std::mutex> lock(this->mutex_);
     if (this->reason_.has_value()) {
@@ -83,7 +68,7 @@ bool RunFailure::record(const std::string& reason, Failure kind)
     return true;
 }
 
-Failure RunFailure::kind() const
+HyphaLifecycleFailure RunFailure::kind() const
 {
     const std::lock_guard<std::mutex> lock(this->mutex_);
     return this->kind_;
@@ -113,22 +98,28 @@ StopOnExit::~StopOnExit()
 }
 
 NodeReport::NodeReport(Node& node)
-    : manifest_(node.advertise<hypha_msgs::NodeIntrospection>(Topic{"~/introspection"}, latched))
-    , state_(node.advertise<hypha_msgs::NodeState>(Topic{"~/state"}))
+    : state_(node.advertise<hypha_msgs::NodeState>(Topic{"~/state"}))
     , timer_(node.timer(Duration::fromSeconds(1.0), Tick{this}))
 {
-    const bool manifestSent = this->manifest_.publish(require(introspect(), "node manifest"));
-    if (!manifestSent) {
-        require(this->manifest_.lastPublishStatus(), "node manifest");
-    }
     this->publishState();
 }
 
 void NodeReport::publishState()
 {
+    // Nobody reads the state: build and send nothing, so the report takes no locks and no
+    // loan. A count the transport cannot tell publishes.
+    if (this->state_.subscriberCount() == std::optional<size_t>{0}) {
+        return;
+    }
     const std::expected<hypha_msgs::NodeState, Status> state = nodeState();
     if (state) {
-        static_cast<void>(this->state_.publishOrWarn(*state));
+        if (!this->state_.publish(*state)) {
+            // A report above its bound is counted and warned about once a period.
+            static_cast<void>(this->refusals_.noteWarning(
+                "hypha: node state not sent: "
+                + std::string(this->state_.lastPublishStatus().name())
+            ));
+        }
     }
 }
 
@@ -161,7 +152,7 @@ StepLeave::~StepLeave()
     }
 }
 
-StepEmission::StepEmission(CycleLink& owner, HyphaCycleEmission* emission) : link(owner)
+StepEmission::StepEmission(CycleLink& owner, HyphaStep emission) : link(owner)
 {
     this->link.emission = emission;
     for (Port* port : this->link.ports) {
@@ -171,10 +162,144 @@ StepEmission::StepEmission(CycleLink& owner, HyphaCycleEmission* emission) : lin
 
 StepEmission::~StepEmission()
 {
-    this->link.emission = nullptr;
+    this->link.emission = 0;
     for (Port* port : this->link.ports) {
-        port->setEmission(nullptr);
+        port->setEmission(0);
     }
+}
+
+::HyphaStatus CycleRunner::run(HyphaStep step, const HyphaCycleTime& time) noexcept
+{
+    try {
+        return this->invoke(step, time);
+    } catch (const StepFailure& failure) {
+        this->logThrow(failure.what());
+        return failure.status;
+    } catch (const std::bad_alloc& error) {
+        this->logThrow(error.what());
+        return HYPHA_STATUS_RESOURCE_LIMIT;
+    } catch (const std::exception& error) {
+        this->logThrow(error.what());
+        return HYPHA_STATUS_PANIC;
+    } catch (...) {
+        this->logThrow(nullptr);
+        return HYPHA_STATUS_PANIC;
+    }
+}
+
+::HyphaStatus CycleRunner::invoke(HyphaStep step, const HyphaCycleTime& rawTime)
+{
+    if (this->link_->released) {
+        return HYPHA_STATUS_INVALID_STATE;
+    }
+    const std::expected<CycleTime, ::HyphaStatus> time = cycleTimeFrom(rawTime);
+    if (!time) {
+        return time.error();
+    }
+    return this->invokeWith(step, *time);
+}
+
+::HyphaStatus CycleRunner::invokeWith(HyphaStep step, const CycleTime& time)
+{
+    const StepLeave leave{this->link_->ports};
+    for (Port* port : this->link_->ports) {
+        port->endStep();
+    }
+    for (Port* port : this->link_->ports) {
+        const ::HyphaStatus status = port->capture(step);
+        if (status != HYPHA_STATUS_OK) {
+            return status;
+        }
+    }
+    {
+        const StepEmission emissionScope{*this->link_, step};
+        this->step_(time);
+    }
+    // A send the step refused and caught still fails the step.
+    for (Port* port : this->link_->ports) {
+        if (const std::optional<::HyphaStatus> failure = port->takeStepFailure()) {
+            return *failure;
+        }
+    }
+    return HYPHA_STATUS_OK;
+}
+
+void CycleRunner::logThrow(const char* what) const noexcept
+{
+    try {
+        const std::string text = what != nullptr
+                                   ? std::string("step threw: ") + what
+                                   : "step threw an exception that is not a std::exception";
+        detail::error("hypha: cycle '" + this->link_->name + "': " + text);
+    } catch (...) {
+        return;
+    }
+}
+
+namespace {
+
+/// Open a source on @p topic for messages of @p type with subscriber @p qos. An empty @p topic
+/// gives a disabled source.
+std::expected<InputSource, Status> openSource(
+    HyphaWaitSet*                 waitset,
+    const std::string&            topic,
+    const MessageType&            type,
+    const HyphaSubscriberOptions& qos
+)
+{
+    if (waitset == nullptr) {
+        return std::unexpected(Status::InvalidState);
+    }
+    HyphaSubscriber* subscriber = nullptr;
+    if (!topic.empty()) {
+        const Status topicStatus = validateTopicName(topic);
+        if (topicStatus != Status::Ok) {
+            return std::unexpected(topicStatus);
+        }
+        backend::LoanedRawSubscriberHandle opened = backend::subscribeLoanedTypedWithQos(
+            topic, type.dataType, type.md5, type.definition, qos
+        );
+        if (!opened.isValid()) {
+            return std::unexpected(opened.status());
+        }
+        subscriber = opened.release();
+    }
+    std::expected<backend::UniqueInputSource, ::HyphaStatus> created =
+        backend::createInputSource(waitset, subscriber);
+    if (!created) {
+        return std::unexpected(Status(created.error()));
+    }
+    if (!*created) {
+        return std::unexpected(Status::InvalidState);
+    }
+    return InputSource{std::move(*created), topic.empty()};
+}
+
+}  // namespace
+
+::HyphaStatus
+ensureSource(SourceSlot& slot, uint32_t depth, const MessageType& type, bool& tableRefused)
+{
+    if (slot.source.valid()) {
+        return HYPHA_STATUS_OK;
+    }
+    const std::expected<std::string, Status> resolved = slot.topic.resolve();
+    if (!resolved) {
+        // A bad `topic` in the port's table: a restart cannot fix it.
+        tableRefused = true;
+        return static_cast<::HyphaStatus>(resolved.error());
+    }
+    std::expected<InputSource, Status> opened = openSource(
+        backend::defaultWaitSet(),
+        *resolved,
+        type,
+        backend::declaredSubscriberOptions(slot.policy, depth)
+    );
+    if (!opened) {
+        return static_cast<::HyphaStatus>(opened.error());
+    }
+    slot.source = std::move(*opened);
+    return HYPHA_STATUS_OK;
 }
 
 ::HyphaStatus bindClockDriver(HyphaCycle* cycle, const ClockDriverOptions& options)
@@ -216,16 +341,27 @@ InputSupervision::InputSupervision(std::string name, bool readsSource)
 {
 }
 
-::HyphaStatus InputSupervision::view(const HyphaCycle* cycle, HyphaCycleBindingView& out) const
+std::expected<InputState, Status> InputSupervision::state(const HyphaCycle* cycle) const
 {
-    if (this->image_ != nullptr) {
-        out = this->view_;
-        return this->viewStatus_;
+    if (this->image_ != 0 && this->viewStatus_ != HYPHA_STATUS_OK) {
+        return std::unexpected(Status(this->viewStatus_));
     }
-    if (cycle != nullptr) {
-        return hypha_cycle_binding(cycle, this->index_, &out);
+    if (this->image_ != 0) {
+        // The image holds this step's whole state: capture, counts and transport.
+        return backend::toInputState(this->view_);
     }
-    return HYPHA_STATUS_INVALID_STATE;
+    if (cycle == nullptr) {
+        return std::unexpected(Status::InvalidState);
+    }
+    const std::expected<backend::CycleStateRead, ::HyphaStatus> read =
+        backend::readCycleState(cycle);
+    if (!read) {
+        return std::unexpected(Status(read.error()));
+    }
+    if (this->index_ >= read->inputs.size()) {
+        return std::unexpected(Status::InvalidArgument);
+    }
+    return read->inputs[this->index_];
 }
 
 ::HyphaStatus
@@ -256,9 +392,7 @@ InputSupervision::bind(HyphaCycle* cycle, uint32_t index, const InputSettings& s
     return HYPHA_STATUS_OK;
 }
 
-void InputSupervision::capture(
-    const HyphaCycleImage* image, uint32_t index, const HyphaCycleBindingView& captured
-)
+void InputSupervision::capture(HyphaStep image, uint32_t index, const HyphaInputState& captured)
 {
     this->image_ = image;
     this->index_ = index;
@@ -268,25 +402,7 @@ void InputSupervision::capture(
 
 void InputSupervision::endStep()
 {
-    this->image_ = nullptr;
-}
-
-void InputSupervision::setIgnored(uint32_t index, bool ignore)
-{
-    if (this->image_ == nullptr) {
-        throw std::logic_error("hypha: setIgnored() outside step()");
-    }
-    if (!this->bound_) {
-        throw std::logic_error("hypha: setIgnored() needs a supervised port");
-    }
-    const ::HyphaStatus status =
-        hypha_cycle_image_set_ignored(this->image_, index, static_cast<uint8_t>(ignore ? 1 : 0));
-    if (status != HYPHA_STATUS_OK) {
-        throw std::runtime_error(
-            "hypha: setIgnored() failed with status " + std::to_string(static_cast<int>(status))
-        );
-    }
-    this->viewStatus_ = hypha_cycle_image_binding(this->image_, this->index_, &this->view_);
+    this->image_ = 0;
 }
 
 void InputSupervision::bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept
@@ -298,14 +414,13 @@ void InputSupervision::bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) n
 void InputSupervision::unbindHeadless() noexcept
 {
     this->stepCycle_ = nullptr;
-    this->image_ = nullptr;
+    this->image_ = 0;
     this->silenceNanos_ = 0;
 }
 
 std::string InputSupervision::describe(const TopicSource& topic) const
 {
-    const std::string port =
-        this->named() ? "input '" + this->name_ + "'" : describePort("input", topic);
+    std::string port = this->named() ? "input '" + this->name_ + "'" : describePort("input", topic);
     if (this->detail_.empty()) {
         return port;
     }
@@ -313,6 +428,28 @@ std::string InputSupervision::describe(const TopicSource& topic) const
 }
 
 }  // namespace detail
+
+std::optional<int> endLifecycle(
+    HyphaLifecyclePhase   phase,
+    HyphaLifecycleFailure failure,
+    ::HyphaStatus         status,
+    std::string_view      what
+)
+{
+    int32_t             exitCode = 0;
+    uint8_t             restart = 0;
+    const ::HyphaStatus ended =
+        hypha_lifecycle_end(phase, failure, status, what.data(), what.size(), &exitCode, &restart);
+    if (ended != HYPHA_STATUS_OK) {
+        // The arguments are typed, so this is a broken library. A supervisor restarts on 70.
+        detail::error(detail::currentFailureText("lifecycle end", ended));
+        return kExitRuntime;
+    }
+    if (restart != 0) {
+        return std::nullopt;
+    }
+    return exitCode;
+}
 
 void require(const std::expected<void, Status>& result, std::string_view context)
 {
@@ -381,9 +518,9 @@ Node::Node(const std::string& name, const std::string& parameterFile)
     std::string  refusal;
     const Status status = backend::init(name, parameterFile, nullptr, &refusal);
     this->joined_ = status == Status::Ok;
-    if (status != Status::Ok) {
-        throw std::runtime_error(
-            detail::failureText("node '" + name + "' creation", status, refusal)
+    if (!status.ok()) {
+        throw StatusError(
+            status, detail::failureText("node '" + name + "' creation", status, refusal), refusal
         );
     }
 }
@@ -410,15 +547,15 @@ std::stop_token ApplicationNode::stopToken() const
 
 void ApplicationNode::failRun(const std::string& reason)
 {
-    this->fail(reason, detail::Failure::FailRun);
+    this->fail(reason, HYPHA_LIFECYCLE_FAILURE_FAIL_RUN);
 }
 
 void ApplicationNode::failRun(const ConfigError& error)
 {
-    this->fail(error.what(), detail::Failure::FailRunConfiguration);
+    this->fail(error.what(), HYPHA_LIFECYCLE_FAILURE_FAIL_RUN_CONFIGURATION);
 }
 
-void ApplicationNode::fail(const std::string& reason, detail::Failure kind)
+void ApplicationNode::fail(const std::string& reason, HyphaLifecycleFailure kind)
 {
     const bool firstFailure = this->failure_ == nullptr || this->failure_->record(reason, kind);
     if (!firstFailure) {
@@ -433,46 +570,55 @@ std::expected<void, std::string> ApplicationNode::commit(Node&)
     return {};
 }
 
+namespace {
+
+/// The status that tells the library how @p result ended: OK for a run that stopped as asked,
+/// and never OK for a run that did not.
+::HyphaStatus runEndStatus(const RunResult& result)
+{
+    if (result.ok()) {
+        return HYPHA_STATUS_OK;
+    }
+    return result.status().ok() ? HYPHA_STATUS_BACKEND
+                                : static_cast<::HyphaStatus>(result.status());
+}
+
+}  // namespace
+
 std::optional<int> ApplicationNode::runLifecycle(
-    Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, const char*& phase
+    Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, HyphaLifecyclePhase& phase
 )
 {
-    phase = "setup";
+    phase = HYPHA_LIFECYCLE_PHASE_SETUP;
     lifecycle.setup(node);
     if (failure.failed()) {
-        return detail::exitCodeFor(phase, failure.kind());
+        return endLifecycle(phase, failure.kind());
     }
-    phase = "cycle start";
+    phase = HYPHA_LIFECYCLE_PHASE_CYCLE_START;
     const std::expected<void, std::string> committed = lifecycle.commit(node);
     if (!committed) {
         throw std::runtime_error(committed.error());
     }
-    phase = detail::kPhaseConfigurationCheck;
-    const std::vector<std::string> unread = config().unreadKeys();
-    if (!unread.empty()) {
-        std::string joined;
-        for (const std::string& key : unread) {
-            joined += (joined.empty() ? "" : ", ") + key;
-        }
-        throw std::runtime_error("unread parameter(s): " + joined);
+    phase = HYPHA_LIFECYCLE_PHASE_CONFIGURATION_CHECK;
+    if (const HyphaConfig* parameters = backend::configHandle();
+        parameters != nullptr && ::hypha_config_check_unread(parameters) != HYPHA_STATUS_OK) {
+        throw std::runtime_error(backend::lastError());
     }
-    phase = "node report";
+    phase = HYPHA_LIFECYCLE_PHASE_NODE_REPORT;
     const detail::NodeReport report(node);
-    phase = "started";
+    phase = HYPHA_LIFECYCLE_PHASE_STARTED;
     lifecycle.started(node);
     if (failure.failed()) {
-        return detail::exitCodeFor(phase, failure.kind());
+        return endLifecycle(phase, failure.kind());
     }
-    phase = detail::kPhaseRun;
-    const RunResult result = node.run();
-    if (result.status() == Status::ClockRewound) {
-        return std::nullopt;
-    }
-    if (!result.ok()) {
+    phase = HYPHA_LIFECYCLE_PHASE_RUN;
+    const RunResult          result = node.run();
+    const std::optional<int> exitCode =
+        endLifecycle(phase, HYPHA_LIFECYCLE_FAILURE_RUN_ENDED, runEndStatus(result));
+    if (exitCode && *exitCode != kExitClean) {
         detail::error("node run failed: " + detail::describeRun(result));
-        return detail::exitCodeFor(phase, detail::Failure::RunResult);
     }
-    return kExitClean;
+    return exitCode;
 }
 
 Cycle::Cycle(std::string name) : name_(std::move(name))
@@ -486,6 +632,9 @@ Cycle::Cycle() : classBased_(true)
 Cycle::~Cycle()
 {
     this->release();
+    for (Port* port : this->ports_) {
+        port->owner_ = nullptr;
+    }
 }
 
 void Cycle::setRate(Hz rate)
@@ -506,17 +655,95 @@ void Cycle::setTrigger(const Port& port)
     }
 }
 
+std::expected<void, std::string>
+Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
+{
+    if (this->started_) {
+        return std::unexpected("hypha: cycle '" + this->name_ + "': already started");
+    }
+    this->startRefusedByConfiguration_ = false;
+    const bool takesNodeName = this->classBased_ && this->name_.empty();
+    if (takesNodeName) {
+        this->name_ = backend::nodeName();
+    }
+    // The cycle joins the session's node, which owns it from here on.
+    static_cast<void>(node);
+    if (waitset == nullptr) {
+        return std::unexpected(detail::cycleFailure(this->name_, "", HYPHA_STATUS_INVALID_STATE));
+    }
+
+    std::shared_ptr<detail::CycleLink> link = std::make_shared<detail::CycleLink>();
+    link->name = this->name_;
+    link->ports = this->ports_;
+    std::shared_ptr<detail::CycleRunner> runner =
+        std::make_shared<detail::CycleRunner>(std::move(step), link);
+    uint64_t                                  id = 0;
+    std::expected<HyphaCycle*, ::HyphaStatus> created = backend::createCycle(
+        waitset, this->name_, static_cast<uint64_t>(this->period_.nanos()), id
+    );
+    if (!created) {
+        return std::unexpected(detail::cycleFailure(this->name_, "", created.error()));
+    }
+    // The runner serves the steps of the cycle until the cycle is released.
+    backend::registerCycle(id, [runner](HyphaStep token, const HyphaCycleTime& time) {
+        return runner->run(token, time);
+    });
+    HyphaCycle*             raw = *created;
+    detail::CycleSetupGuard guard{raw, id};
+
+    const ::HyphaStatus classBased = hypha_cycle_set_class_based(raw, this->classBased_ ? 1 : 0);
+    if (classBased != HYPHA_STATUS_OK) {
+        return std::unexpected(detail::cycleFailure(this->name_, "", classBased));
+    }
+
+    for (Port* port : this->ports_) {
+        const ::HyphaStatus bound = port->bind(raw);
+        if (bound != HYPHA_STATUS_OK) {
+            this->startRefusedByConfiguration_ =
+                bound == HYPHA_STATUS_QOS_MISMATCH || port->bindRefusedByConfiguration();
+            return std::unexpected(
+                detail::cycleFailure(this->name_, port->describeFailure(), bound)
+            );
+        }
+    }
+    for (const Port* trigger : this->triggers_) {
+        const std::optional<uint32_t> index = trigger->triggerIndex();
+        if (!index.has_value()) {
+            return std::unexpected(
+                "hypha: cycle '" + this->name_ + "': the trigger must be an Arrivals port"
+            );
+        }
+        const ::HyphaStatus set = hypha_cycle_set_trigger(raw, *index);
+        if (set != HYPHA_STATUS_OK) {
+            return std::unexpected(
+                detail::cycleFailure(this->name_, trigger->describeFailure(), set)
+            );
+        }
+    }
+    if (this->clockDriver_.has_value()) {
+        const ::HyphaStatus set = detail::bindClockDriver(raw, *this->clockDriver_);
+        if (set != HYPHA_STATUS_OK) {
+            return std::unexpected(detail::cycleFailure(this->name_, "clock driver", set));
+        }
+    }
+    const ::HyphaStatus committed = hypha_cycle_commit(raw);
+    if (committed != HYPHA_STATUS_OK) {
+        this->startRefusedByConfiguration_ = committed == HYPHA_STATUS_INVALID_ARGUMENT;
+        return std::unexpected(detail::cycleFailure(this->name_, "", committed));
+    }
+    guard.release();
+    this->cycle_ = raw;
+    this->id_ = id;
+    this->generation_ = backend::sessionGeneration();
+    this->link_ = link;
+    this->started_ = true;
+    return {};
+}
+
 void Cycle::setClockDriver(ClockDriverOptions options)
 {
     this->refuseAfterStart("setClockDriver()");
     this->clockDriver_ = std::move(options);
-}
-
-bool Cycle::inputsOk() const
-{
-    return std::ranges::all_of(this->ports_, [](const Port* port) {
-        return port->inputOk();
-    });
 }
 
 std::expected<CycleHealth, Status> Cycle::health() const
@@ -525,12 +752,12 @@ std::expected<CycleHealth, Status> Cycle::health() const
     if (notRunning) {
         return std::unexpected(Status::InvalidState);
     }
-    CycleHealth         health{};
-    const ::HyphaStatus status = hypha_cycle_health(this->cycle_, &health);
-    if (status != HYPHA_STATUS_OK) {
-        return std::unexpected(Status(status));
+    const std::expected<backend::CycleStateRead, ::HyphaStatus> read =
+        backend::readCycleState(this->cycle_);
+    if (!read) {
+        return std::unexpected(Status(read.error()));
     }
-    return health;
+    return read->health;
 }
 
 bool Cycle::nodeOwnsCycle() const noexcept
@@ -547,14 +774,14 @@ void Cycle::release() noexcept
     this->link_->released = true;
     this->link_->ports.clear();
     this->cycle_ = nullptr;
-    if (!this->nodeOwnsCycle()) {
-        return;
+    // After the end of its session only the handle is left, and the destroy frees it. While a
+    // WaitSet runs on another thread, or a step of this cycle is open, the library frees the
+    // handle now and the cycle leaves the WaitSet at the next safe point of the run.
+    const bool inSession = this->nodeOwnsCycle();
+    hypha_cycle_destroy(cycle);
+    if (inSession) {
+        backend::unregisterCycle(this->id_);
     }
-    const ::HyphaStatus status = hypha_cycle_destroy(cycle);
-    if (status == HYPHA_STATUS_OK) {
-        return;
-    }
-    detail::warn("a cycle was released while its WaitSet runs; it fails at its next tick");
 }
 
 void Cycle::refuseAfterStart(const char* call) const
@@ -578,12 +805,15 @@ void Cycle::removePort(Port* port) noexcept
 {
     std::erase(this->ports_, port);
     std::erase(this->triggers_, port);
+    if (this->link_) {
+        std::erase(this->link_->ports, port);
+    }
 }
 
 void Cycle::requestDeadline(const char* call, Time at, bool armed)
 {
-    HyphaCycleEmission* const emission = this->link_ ? this->link_->emission : nullptr;
-    if (emission == nullptr) {
+    HyphaStep const emission = this->link_ ? this->link_->emission : 0;
+    if (emission == 0) {
         throw std::logic_error("hypha: cycle '" + this->name_ + "': " + call + " outside a step");
     }
     const ::HyphaStatus status =
@@ -605,15 +835,16 @@ void Cycle::clearDeadline()
     this->requestDeadline("clearDeadline()", Time{}, false);
 }
 
-Port::Port(Cycle& owner) : owner_(owner)
+Port::Port(Cycle& owner) : owner_(&owner)
 {
-    this->owner_.addPort(this);
+    owner.addPort(this);
 }
 
 Port::~Port()
 {
-    this->owner_.release();
-    this->owner_.removePort(this);
+    if (this->owner_ != nullptr) {
+        this->owner_->removePort(this);
+    }
 }
 
 ::HyphaStatus Port::bindInputSource(
@@ -638,10 +869,12 @@ Port::~Port()
 void Port::failPerStep(const std::string& output, uint32_t bound)
 {
     std::optional<detail::StepSamples> busiest;
-    for (const Port* trigger : this->owner_.triggers_) {
-        std::optional<detail::StepSamples> step = trigger->stepSamples();
-        if (step.has_value() && (!busiest.has_value() || step->samples > busiest->samples)) {
-            busiest = std::move(step);
+    if (this->owner_ != nullptr) {
+        for (const Port* trigger : this->owner_->triggers_) {
+            std::optional<detail::StepSamples> step = trigger->stepSamples();
+            if (step.has_value() && (!busiest.has_value() || step->samples > busiest->samples)) {
+                busiest = std::move(step);
+            }
         }
     }
     const detail::StepSamples* named = busiest.has_value() ? &*busiest : nullptr;
@@ -658,27 +891,31 @@ void Port::failStep(::HyphaStatus status, const std::string& what)
 
 bool Port::started() const
 {
-    return this->owner_.started_;
+    return this->owner_ != nullptr && this->owner_->started_;
 }
 
 void Port::refuseAfterStart(const char* call) const
 {
-    if (this->owner_.started_) {
+    if (this->owner_ != nullptr && this->owner_->started_) {
         throw std::logic_error(
-            std::string("hypha: cycle '") + this->owner_.name_ + "': " + call + " after start()"
+            std::string("hypha: cycle '") + this->owner_->name_ + "': " + call + " after start()"
         );
     }
 }
 
 const std::string& Port::cycleName() const
 {
-    return this->owner_.name_;
+    static const std::string none;
+    return this->owner_ != nullptr ? this->owner_->name_ : none;
 }
 
 HyphaCycle* Port::liveCycle() const
 {
-    const bool live = this->owner_.cycle_ != nullptr && this->owner_.nodeOwnsCycle();
-    return live ? this->owner_.cycle_ : nullptr;
+    if (this->owner_ == nullptr) {
+        return nullptr;
+    }
+    const bool live = this->owner_->cycle_ != nullptr && this->owner_->nodeOwnsCycle();
+    return live ? this->owner_->cycle_ : nullptr;
 }
 
 std::expected<void, std::string> CycleNode::start(Node& node)
@@ -705,41 +942,6 @@ std::expected<void, std::string> CycleNode::commit(Node& node)
         throw ConfigError(started.error());
     }
     return started;
-}
-
-CycleTimer::CycleTimer(Duration period) : period_(checked(period))
-{
-}
-
-CycleTimer::CycleTimer(Hz rate) : CycleTimer(detail::periodFromHz(rate))
-{
-}
-
-CycleTimer::Tick CycleTimer::poll(const CycleTime& time)
-{
-    const Time now = time.now;
-    const bool wentBack = this->anchored_ && now < this->lastPoll_;
-    this->lastPoll_ = now;
-    if (!this->anchored_ || wentBack) {
-        this->anchored_ = true;
-        this->next_ = now + this->period_;
-        return {};
-    }
-    if (now < this->next_) {
-        return {};
-    }
-    const int64_t period = this->period_.nanos();
-    const int64_t passed = (now - this->next_).nanos() / period + 1;
-    this->next_ = this->next_ + Duration::fromNanos(detail::saturatingMul(passed, period));
-    return Tick{static_cast<uint64_t>(passed)};
-}
-
-Duration CycleTimer::checked(Duration period)
-{
-    if (period.nanos() <= 0) {
-        throw std::invalid_argument("hypha: a CycleTimer period must be positive");
-    }
-    return period;
 }
 
 }  // namespace hypha

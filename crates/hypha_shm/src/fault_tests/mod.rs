@@ -1,0 +1,88 @@
+//! The fault tests of the transport (#593): a process killed at each step of a loan, a
+//! send, a receive and a release ([`kill`]); shared words overwritten by a faulty peer
+//! ([`corruption`]); endpoints that join and leave while samples flow ([`churn`]); both at
+//! once, at moments nobody chose ([`storm`]); a process that dies at each step that
+//! changes a file or a table, in turn ([`crash`]); a process short of file descriptors at
+//! each point of its start ([`exhaust`]). Each counts and none times (#64). They read the slot masks and rings in place, so they live
+//! in the crate.
+//!
+//! A frame of these tests carries its sequence as its eight-byte payload and its publisher
+//! in `publisher_id`, so a receiver can check what it got against what was sent.
+
+mod churn;
+mod corruption;
+pub(crate) mod crash;
+mod exhaust;
+mod kill;
+mod limits;
+mod storm;
+
+use hypha_core::port::{PortError, QosRequest, TopicSpec};
+use hypha_wire::frame::{FrameMetadata, verify};
+
+use crate::{Publisher, Sample, Subscriber};
+
+/// The steady clock now, in nanoseconds, for the send stamps of a test.
+fn steady_nanos() -> Result<u64, PortError> {
+    u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| PortError::Backend(3))
+}
+
+/// A pseudo-random schedule from a fixed seed: the same steps on every run.
+struct Schedule(u64);
+
+impl Schedule {
+    /// The next number below `bound`.
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 =
+            self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33).checked_rem(bound).unwrap_or(0)
+    }
+}
+
+/// The schema hash every frame of these tests is sealed with.
+const SCHEMA_HASH: u64 = 1;
+
+/// A topic of `depth`-deep queues, under the default policy that every endpoint declares,
+/// as a node's do: its subscribers are not the few slots kept for tools.
+pub(crate) fn spec(topic: &str, depth: usize) -> TopicSpec {
+    TopicSpec::new(topic)
+        .with_type("std_msgs/String")
+        .with_qos(QosRequest::Declared(hypha_core::port::qos::default_policy()))
+        .keeping(depth)
+}
+
+/// Send frame `sequence` of publisher `publisher_id`.
+pub(crate) fn send(
+    publisher: &Publisher,
+    publisher_id: u64,
+    sequence: u64,
+) -> Result<(), PortError> {
+    let mut loan = publisher.loan(8)?;
+    loan.as_mut_bytes().copy_from_slice(&sequence.to_le_bytes());
+    let now = steady_nanos()?;
+    let metadata = FrameMetadata {
+        schema_hash: SCHEMA_HASH,
+        publisher_id,
+        sequence,
+        transport_sent_nanos: now,
+        framework_sent_nanos: now,
+    };
+    loan.send_frame(metadata, 0)
+}
+
+/// The publisher and sequence of a sample whose frame verifies and whose payload is its
+/// sequence: a whole frame of these tests.
+fn whole_frame(sample: &Sample) -> (u64, u64) {
+    let header = sample.header();
+    let frame = verify(sample.topic_code(), &header, sample.payload()).expect("a whole frame");
+    let metadata = header.metadata;
+    assert_eq!(frame.payload(), metadata.sequence.to_le_bytes(), "the payload is the sequence");
+    (metadata.publisher_id, metadata.sequence)
+}
+
+/// Take every pending sample, check that each is a whole frame, and drop it: the sequences.
+fn drain(subscriber: &Subscriber) -> Vec<u64> {
+    std::iter::from_fn(|| subscriber.try_receive().expect("a receive"))
+        .map(|sample| whole_frame(&sample).1)
+        .collect()
+}

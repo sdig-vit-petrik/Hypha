@@ -13,36 +13,40 @@ name = "hypha_ffi"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["testing"]
-testing = []
+default = ["replay", "testing"]
+# Simulated time on /clock, the replay lockstep and the /clock driver. Without it each of
+# their C functions refuses with NotAvailable.
+replay = ["dep:hypha_replay"]
+# The headless step harness (`hypha::testing::StepHarness`). Without it each of its C functions
+# refuses with NotAvailable.
+testing = ["hypha_node/testing"]
 
 [dependencies]
 hypha_node = { path = "../hypha_node" }
+hypha_replay = { path = "../hypha_replay", optional = true }
 hypha_core = { path = "../hypha_core" }
 hypha_log = { path = "../hypha_log" }
-hypha_msgs = { path = "../hypha_msgs" }
 log = { workspace = true }
 
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }
 hypha_cycle = { path = "../hypha_cycle" }
-hypha_wire = { path = "../hypha_wire" }
 libc = "0.2"
-hypha_msggen = { path = "../hypha_msggen" }
 criterion = { workspace = true }
 
 [[bench]]
 name = "cycle"
 harness = false
 
-# The workspace forbids `unsafe`. This crate is the boundary where raw pointers
-# from C are turned back into Rust values, so it cannot. Every other lint the
-# workspace sets is repeated here, so relaxing one does not relax the rest.
+# Tier A of docs/rust-style.md: the workspace lints. The workspace forbids `unsafe`;
+# this crate is the boundary where raw pointers from C are turned back into Rust values,
+# so it cannot. scripts/check-size-and-boundaries.sh checks the table against its tier.
 [lints.rust]
 dead_code = "deny"
 missing_docs = "deny"
 unreachable_pub = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(kani)"] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -60,5 +64,8 @@ missing_safety_doc = "deny"
 rc_buffer = "deny"
 rc_mutex = "deny"
 non_send_fields_in_send_ty = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+allow_attributes_without_reason = "deny"
 needless_pass_by_value = "allow"
 module_name_repetitions = "allow"

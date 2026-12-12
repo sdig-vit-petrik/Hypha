@@ -1,23 +1,22 @@
 //! Nodes in the replay lockstep, driven as the player drives them: a node runs a deadline
 //! once its upstream reported it, so chains, loops and triggers give the same output in any
-//! turn order. The player's rounds are `hypha_cycle::clock_barrier` (tested there).
+//! turn order. The player's rounds are `hypha_replay::rules::clock_barrier` (tested there).
 //!
 //! A step identifies a sample by its publisher sequence: the k-th frame of a publisher
 //! carries k ([`Step::samples`]).
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
+    reason = "test step counts and timestamps are small known constants"
 )]
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use hypha_core::message::DecodeOwned as _;
-use hypha_cycle::clock_barrier::{Activity, Participants, Round, next_value, round_state};
 use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
 use hypha_node::safe::{self, CallbackAction, HyphaInputSource, HyphaPublisher, HyphaSubscriber};
+use hypha_replay::rules::clock_barrier::{Activity, Participants, Round, next_value, round_state};
 
 use crate::common::step::push;
 use crate::common::{
@@ -121,7 +120,7 @@ pub(crate) struct Stage {
     _inputs: Vec<(HyphaInputSource, HyphaPublisher)>,
     steps: Log<Record>,
     pairs: Log<(Vec<u64>, Vec<u64>)>,
-    bus: Bus,
+    pub(crate) bus: Bus,
 }
 
 impl Stage {

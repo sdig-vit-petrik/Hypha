@@ -1,23 +1,23 @@
-//! A node on simulated time is outside the replay lockstep unless `HYPHA_ENABLE_LOCKSTEP=1`
-//! (#102): a replay cycle that lost input samples warns and keeps running. Each lockstep
+//! A node on simulated time is in the replay lockstep unless `HYPHA_OPEN_LOOP=1` (#102,
+//! #549): a replay cycle that lost input samples warns and keeps running. Each lockstep
 //! case beside it shows the lockstep. Plain
 //! callbacks run as their samples arrive in both modes (#153).
-#![expect(clippy::expect_used, reason = "a test fails on a refused setup step")]
+#![cfg(test)]
 #![expect(clippy::arithmetic_side_effects, reason = "test times are small constants")]
+
+#[path = "support/pulled_run.rs"]
+mod pulled_run;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use hypha_node::cycle::{
-    CycleSnapshots, CycleStepHandler, EmissionView, HyphaCycleBindingOptions, HyphaCycleInputMode,
-    HyphaCycleTime, ImageView,
-};
+use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use hypha_node::safe;
-use hypha_node::safe::CallbackAction;
-use hypha_node::status::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, WaitSet};
 use hypha_testkit::unique_name;
+use pulled_run::run_pulled;
 
 const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
 const DATA_TYPE: &str = "std_msgs/UInt8";
@@ -30,18 +30,18 @@ const BASE: u64 = 1_791_460_800 * SECOND;
 /// One run: long enough for the `WaitSet` to read the samples already queued.
 const TURN: Duration = Duration::from_millis(50);
 
-/// Create a node with `create` on simulated time, with `HYPHA_ENABLE_LOCKSTEP` set to `lockstep` (`None`:
-/// the variable unset, the open loop). The variables are removed again, so the feeder
-/// that the test creates next is on host time and takes no part in the replay.
-fn on_simulated_time<T>(lockstep: Option<&str>, create: impl FnOnce() -> T) -> T {
+/// Create a node with `create` on simulated time, with `HYPHA_OPEN_LOOP` set to `open_loop`
+/// (`None`: the variable unset, the lockstep). The variables are removed again, so the
+/// feeder that the test creates next is on host time and takes no part in the replay.
+fn on_simulated_time<T>(open_loop: Option<&str>, create: impl FnOnce() -> T) -> T {
     hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-    match lockstep {
-        Some(value) => hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", value),
-        None => hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP"),
+    match open_loop {
+        Some(value) => hypha_testkit::set_env("HYPHA_OPEN_LOOP", value),
+        None => hypha_testkit::remove_env("HYPHA_OPEN_LOOP"),
     }
     let created = create();
     hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
-    hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP");
+    hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
     created
 }
 
@@ -116,9 +116,9 @@ impl Feeder {
 
 /// Run a node with one plain subscription: the clock stands at `BASE`, and one sample
 /// stamped ten seconds later is queued. Returns how many callbacks ran.
-fn callbacks_run_for_a_sample_ahead_of_the_clock(lockstep: Option<&str>) -> usize {
+fn callbacks_run_for_a_sample_ahead_of_the_clock(open_loop: Option<&str>) -> usize {
     let node =
-        on_simulated_time(lockstep, || BusNode::new(&unique_name("callbacks"))).expect("node");
+        on_simulated_time(open_loop, || BusNode::new(&unique_name("callbacks"))).expect("node");
     let mut feeder = Feeder::new();
     let subscriber = node.subscribe_raw(&feeder.topic, 8).expect("subscriber");
     let ran = Arc::new(AtomicUsize::new(0));
@@ -141,28 +141,13 @@ fn callbacks_run_for_a_sample_ahead_of_the_clock(lockstep: Option<&str>) -> usiz
 
 #[test]
 fn an_open_loop_callback_runs_as_its_sample_arrives() {
-    assert_eq!(callbacks_run_for_a_sample_ahead_of_the_clock(None), 1);
+    assert_eq!(callbacks_run_for_a_sample_ahead_of_the_clock(Some("1")), 1);
 }
 
 #[test]
 fn a_lockstep_callback_runs_as_its_sample_arrives_too() {
     // Only cycles take part in the lockstep (#153): a plain callback is not held.
-    assert_eq!(callbacks_run_for_a_sample_ahead_of_the_clock(Some("1")), 1);
-}
-
-/// Counts the steps of a cycle.
-struct CountSteps(Arc<AtomicUsize>);
-
-impl CycleStepHandler for CountSteps {
-    fn step(
-        &mut self,
-        _image: &ImageView<'_>,
-        _time: &HyphaCycleTime,
-        _emission: &mut EmissionView<'_, '_>,
-    ) -> CallbackAction {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        CallbackAction::Continue
-    }
+    assert_eq!(callbacks_run_for_a_sample_ahead_of_the_clock(None), 1);
 }
 
 /// What one replay cycle's runs showed.
@@ -184,17 +169,18 @@ enum Upstream {
     Silent,
 }
 
-/// A node on simulated time, with the lockstep `lockstep`, that runs a 20 ms replay
+/// A node on simulated time, with `HYPHA_OPEN_LOOP` at `open_loop`, that runs a 20 ms replay
 /// cycle over one four-deep queued input. `drive` feeds it and runs its `WaitSet`, and
 /// returns the report of the last run.
 fn run_replay_cycle(
-    lockstep: Option<&str>,
+    open_loop: Option<&str>,
     upstream: Upstream,
     drive: impl FnOnce(&mut Feeder, &safe::HyphaWaitSet, &AtomicUsize) -> safe::HyphaWaitSetRunReport,
 ) -> Cycled {
-    let node =
-        on_simulated_time(lockstep, || safe::node_create(&unique_name("cycled"), None, None))
-            .expect("node");
+    let node = on_simulated_time(open_loop, || {
+        safe::node_create(hypha_replay::source(), &unique_name("cycled"), None, None)
+    })
+    .expect("node");
     let mut feeder = match upstream {
         Upstream::None => Feeder::new(),
         Upstream::Silent => Feeder::silent_upstream(),
@@ -216,26 +202,19 @@ fn run_replay_cycle(
     let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
     let source = source.expect("input source");
     let steps = Arc::new(AtomicUsize::new(0));
-    let handler = CountSteps(Arc::clone(&steps));
-    let snapshots = Arc::new(std::sync::OnceLock::new());
-    let kept = Arc::clone(&snapshots);
-    let adopt = move |_, held: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> {
-        kept.get_or_init(|| Arc::clone(held));
-        Box::new(handler)
-    };
-    let cycle =
-        safe::cycle_create(set, "cycled", 20 * MILLISECOND, Some(adopt)).expect("cycle created");
+    let cycle = safe::cycle_create(set, "cycled", 20 * MILLISECOND).expect("cycle created");
+    let snapshots = safe::cycle_snapshots(set, cycle).expect("the snapshots of the cycle");
     let bind = HyphaCycleBindingOptions {
-        mode: HyphaCycleInputMode::Queued as u32,
+        mode: HyphaCycleInputMode::Queued,
         max_samples_per_iteration: 64,
-        optional: 0,
+        optional: false,
     };
     safe::cycle_bind_input(set, cycle, &source, &bind).expect("input bound");
     safe::cycle_commit(set, cycle).expect("cycle committed");
 
     let report = drive(&mut feeder, set, &steps);
-    let binding = snapshots.get().map(|held| safe::cycle_binding(held, 0));
-    let lost = binding.expect("the cycle's snapshots").expect("binding 0").health.overrun_total;
+    let counted = safe::cycle_state(&snapshots).inputs[0].loss;
+    let lost = counted.overflow + counted.sequence;
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
     assert!(safe::input_source_destroy(source).is_ok(), "source destroyed");
     drop(lease);
@@ -245,64 +224,64 @@ fn run_replay_cycle(
 
 /// The first clock value anchors the grid; one sample, which the step at 20 ms takes,
 /// gives the transport a sequence to compare a burst with.
-fn anchor(feeder: &mut Feeder, set: &safe::HyphaWaitSet) {
+fn anchor(feeder: &mut Feeder, set: &safe::HyphaWaitSet, steps: &AtomicUsize) {
     feeder.clock(BASE);
-    let anchored = safe::waitset_run(set, Some(TURN)).expect("the anchoring run");
+    let anchored = run_pulled(set, Some(TURN), steps);
     assert_eq!(anchored.status, 0, "the anchoring run fails nothing");
     feeder.send(0, BASE + MILLISECOND);
     feeder.clock(BASE + 25 * MILLISECOND);
-    let first = safe::waitset_run(set, Some(TURN)).expect("the first run");
+    let first = run_pulled(set, Some(TURN), steps);
     assert_eq!(first.status, 0, "the first run fails nothing");
 }
 
 /// A burst of sixteen samples overflows the four-deep queue before the clock reaches
 /// 200 ms.
-fn after_a_replay_loss(lockstep: Option<&str>) -> Cycled {
-    run_replay_cycle(lockstep, Upstream::None, |feeder, set, steps| {
-        anchor(feeder, set);
+fn after_a_replay_loss(open_loop: Option<&str>) -> Cycled {
+    run_replay_cycle(open_loop, Upstream::None, |feeder, set, steps| {
+        anchor(feeder, set, steps);
         assert_eq!(steps.load(Ordering::Relaxed), 1, "the step at 20 ms ran");
         // Stamped after the deadlines that have run: the queue keeps the last four.
         for value in 1..=16_u8 {
             feeder.send(value, BASE + 30 * MILLISECOND + 10 * MILLISECOND * u64::from(value));
         }
         feeder.clock(BASE + 200 * MILLISECOND);
-        safe::waitset_run(set, Some(TURN)).expect("the lossy run")
+        run_pulled(set, Some(TURN), steps)
     })
 }
 
 /// The input's publisher is on `/clock_progress` and never reports.
-fn with_a_silent_upstream(lockstep: Option<&str>) -> Cycled {
-    run_replay_cycle(lockstep, Upstream::Silent, |feeder, set, _| {
+fn with_a_silent_upstream(open_loop: Option<&str>) -> Cycled {
+    run_replay_cycle(open_loop, Upstream::Silent, |feeder, set, steps| {
         feeder.clock(BASE);
-        let anchored = safe::waitset_run(set, Some(TURN)).expect("the anchoring run");
+        let anchored = run_pulled(set, Some(TURN), steps);
         assert_eq!(anchored.status, 0, "the anchoring run fails nothing");
         feeder.send(0, BASE + MILLISECOND);
         feeder.clock(BASE + 100 * MILLISECOND);
-        safe::waitset_run(set, Some(TURN)).expect("the run")
+        run_pulled(set, Some(TURN), steps)
     })
 }
 
 /// A cycle holds no deadline for another node, in the open loop or in the lockstep: the
 /// scheduler orders a lockstep replay, and a node reads no report of another.
-fn holds_no_deadline_for_a_silent_node(lockstep: Option<&str>) {
-    let cycled = with_a_silent_upstream(lockstep);
+fn holds_no_deadline_for_a_silent_node(open_loop: Option<&str>) {
+    let cycled = with_a_silent_upstream(open_loop);
     assert_eq!(cycled.status, 0, "{}", cycled.status);
     assert_eq!(cycled.steps, 5, "the deadlines 20 ms to 100 ms ran");
 }
 
 #[test]
 fn an_open_loop_replay_cycle_holds_no_deadline_for_a_silent_node_on_the_progress_topic() {
-    holds_no_deadline_for_a_silent_node(None);
-}
-
-#[test]
-fn a_lockstep_replay_cycle_holds_no_deadline_for_a_silent_node_on_the_progress_topic() {
     holds_no_deadline_for_a_silent_node(Some("1"));
 }
 
 #[test]
+fn a_lockstep_replay_cycle_holds_no_deadline_for_a_silent_node_on_the_progress_topic() {
+    holds_no_deadline_for_a_silent_node(None);
+}
+
+#[test]
 fn an_open_loop_replay_cycle_warns_of_a_lost_sample_and_keeps_running() {
-    let lossy = after_a_replay_loss(Some("FALSE"));
+    let lossy = after_a_replay_loss(Some("TRUE"));
     assert_eq!(lossy.status, 0, "a loss outside the lockstep fails no run");
     assert_eq!(lossy.steps, 10, "every deadline up to the clock ran a step");
     assert!(lossy.lost > 0, "the loss is counted, never silent");
@@ -310,35 +289,27 @@ fn an_open_loop_replay_cycle_warns_of_a_lost_sample_and_keeps_running() {
 
 #[test]
 fn a_lockstep_replay_cycle_fails_its_run_on_a_lost_sample() {
-    let lossy = after_a_replay_loss(Some("1"));
-    assert_eq!(lossy.status, HyphaStatus::SequenceGap as i32, "a lossy lockstep step fails");
+    let lossy = after_a_replay_loss(None);
+    assert_eq!(lossy.status, Error::SequenceGap as i32, "a lossy lockstep step fails");
     assert!(lossy.lost > 0, "the loss is counted");
 }
 
 #[test]
-fn a_lockstep_value_that_is_not_a_switch_refuses_the_node() {
+fn an_open_loop_value_that_is_not_a_switch_refuses_the_node() {
     let refused = on_simulated_time(Some("off"), || BusNode::new(&unique_name("refused")));
-    assert!(refused.is_err(), "'off' is not a lockstep value");
-    let kept = on_simulated_time(Some("TRUE"), || BusNode::new(&unique_name("lockstep")));
-    assert!(kept.is_ok(), "'TRUE' turns the lockstep on");
-}
-
-/// The retired variable had the opposite default: a launch that still sets it is refused.
-#[test]
-fn the_retired_lockstep_variable_refuses_the_node() {
-    hypha_testkit::set_env("HYPHA_REPLAY_LOCKSTEP", "1");
-    let refused = on_simulated_time(Some("1"), || BusNode::new(&unique_name("retired")));
-    hypha_testkit::remove_env("HYPHA_REPLAY_LOCKSTEP");
-    assert!(refused.is_err(), "HYPHA_REPLAY_LOCKSTEP is gone");
+    assert!(refused.is_err(), "'off' is not an open-loop value");
+    let kept = on_simulated_time(Some("FALSE"), || BusNode::new(&unique_name("lockstep")));
+    assert!(kept.is_ok(), "'FALSE' keeps the lockstep");
 }
 
 /// A cycle triggered by two inputs of two publishers (#412). It steps on input A's sample
 /// stamped 87 ms; input B's sample, stamped 2 ms, arrives after that step. Returns the
 /// status of the second run and the steps run.
-fn two_triggers_out_of_order(lockstep: Option<&str>) -> (i32, usize) {
-    let node =
-        on_simulated_time(lockstep, || safe::node_create(&unique_name("two_triggers"), None, None))
-            .expect("node");
+fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
+    let node = on_simulated_time(open_loop, || {
+        safe::node_create(hypha_replay::source(), &unique_name("two_triggers"), None, None)
+    })
+    .expect("node");
     let mut first = Feeder::new();
     let mut second = Feeder::new();
     let identity = safe::SubscriberIdentity {
@@ -354,14 +325,11 @@ fn two_triggers_out_of_order(lockstep: Option<&str>) -> (i32, usize) {
     let lease = safe::node_default_waitset(&node).expect("waitset");
     let set = lease.waitset().expect("the lent waitset");
     let steps = Arc::new(AtomicUsize::new(0));
-    let handler = CountSteps(Arc::clone(&steps));
-    let adopt =
-        move |_, _: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> { Box::new(handler) };
-    let cycle = safe::cycle_create(set, "two_triggers", 0, Some(adopt)).expect("cycle created");
+    let cycle = safe::cycle_create(set, "two_triggers", 0).expect("cycle created");
     let bind = HyphaCycleBindingOptions {
-        mode: HyphaCycleInputMode::Queued as u32,
+        mode: HyphaCycleInputMode::Queued,
         max_samples_per_iteration: 4,
-        optional: 0,
+        optional: false,
     };
     let mut sources = Vec::new();
     for topic in [first.topic.clone(), second.topic.clone()] {
@@ -378,12 +346,12 @@ fn two_triggers_out_of_order(lockstep: Option<&str>) -> (i32, usize) {
     first.clock(BASE);
     first.send(1, BASE + 87 * MILLISECOND);
     first.clock(BASE + 100 * MILLISECOND);
-    let stepped = safe::waitset_run(set, Some(TURN)).expect("the first run");
+    let stepped = run_pulled(set, Some(TURN), &steps);
     assert_eq!(stepped.status, 0, "the first run fails nothing");
     assert_eq!(steps.load(Ordering::Relaxed), 1, "the step at 87 ms ran");
     second.send(2, BASE + 2 * MILLISECOND);
     first.clock(BASE + 110 * MILLISECOND);
-    let report = safe::waitset_run(set, Some(TURN)).expect("the second run");
+    let report = run_pulled(set, Some(TURN), &steps);
 
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
     for source in sources {
@@ -396,14 +364,14 @@ fn two_triggers_out_of_order(lockstep: Option<&str>) -> (i32, usize) {
 
 #[test]
 fn an_open_loop_cycle_steps_on_a_trigger_of_another_publisher_stamped_before_its_last_step() {
-    let (status, steps) = two_triggers_out_of_order(None);
+    let (status, steps) = two_triggers_out_of_order(Some("1"));
     assert_eq!(status, 0, "the late trigger stops nothing");
     assert_eq!(steps, 2, "the late trigger runs the next step");
 }
 
 #[test]
 fn a_lockstep_cycle_refuses_a_trigger_stamped_before_its_last_step() {
-    let (status, steps) = two_triggers_out_of_order(Some("1"));
-    assert_eq!(status, HyphaStatus::SequenceGap as i32, "the lockstep's order is kept");
+    let (status, steps) = two_triggers_out_of_order(None);
+    assert_eq!(status, Error::SequenceGap as i32, "the lockstep's order is kept");
     assert_eq!(steps, 1);
 }

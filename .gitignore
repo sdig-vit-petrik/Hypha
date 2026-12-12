@@ -11,6 +11,7 @@ log/
 target/
 target-asan/
 target-miri/
+target-loom/
 target-tsan/
 build-asan/
 build-tsan/
@@ -66,9 +67,8 @@ coverage/
 # Local coding-agent overlays (installed via ./scripts/agent-hooks/install.sh)
 /CLAUDE.md
 /.agent-allowed-paths
-/.claude/*
-# The shared skills are tracked; worktrees and local settings stay ignored.
-!/.claude/skills/
+/.claude/
+/.claude-plugin/
 /.gemini/
 /.agents/
 /.codex/
@@ -91,6 +91,7 @@ build-*/
 /image-refs.txt
 builder.env
 ctest-junit.xml
+*.profraw
 
 # Personal agent path allowlist
 .agent-allowed-paths.local

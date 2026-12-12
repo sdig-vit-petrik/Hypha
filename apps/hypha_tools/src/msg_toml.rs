@@ -1,7 +1,7 @@
-//! A message as TOML, against a runtime schema: the request that `hypha service call`
-//! encodes, its template, and the response it prints.
+//! A message as TOML, against a runtime schema: the message that `hypha topic pub`
+//! encodes, its template, and the decoding back to TOML.
 //!
-//! A request is a TOML document whose keys are the message's fields: `data = true`; a
+//! A message is a TOML document whose keys are the message's fields: `data = true`; a
 //! nested message is an inline table or dotted keys (`goal = { x = 1.0, y = 2.0 }` or
 //! `goal.x = 1.0`), an array a TOML array, an array of messages an array of inline tables,
 //! a `time` or `duration` the table `{ secs = 1, nsecs = 500 }`, and a `uint8[]`
@@ -9,19 +9,18 @@
 //! parses the text; a field the text leaves out takes its zero value, as in ROS. A key
 //! that is no field, a value of another TOML type than its field's (text for a number, a
 //! float for an integer), a number out of its field's range and a fixed array of another
-//! length are refused, each naming the field. A response and a template are printed in
-//! the same form, a nested message as dotted keys, so either is a request again.
+//! length are refused, each naming the field. A decoded message and a template are printed
+//! in the same form, a nested message as dotted keys, so either is a message again.
 
 use std::fmt::Write as _;
-use std::ops::Range;
 
-use hypha_sdk::msgdef::spec::MAX_NESTING_DEPTH;
 use toml::{Table, Value};
 
-use crate::msg_patch::{ScalarValue, encode_scalar, read_scalar};
 use crate::msg_reflect::{
-    MessageSchema, ReflectedField, WalkEvent, is_builtin_type, is_byte_array, walk,
+    MessageSchema, ReflectedField, Value as Tree, builtin_name, is_builtin_type, is_byte_array,
+    read_tree, write_tree,
 };
+use crate::msg_scalar::{ScalarValue, byte_scalar, integer_width, stamp_value, zero_scalar};
 
 /// Parses `input`, a TOML document; empty text is an empty table.
 ///
@@ -41,23 +40,25 @@ pub fn encode_message(
     type_name: &str,
     table: &Table,
 ) -> Result<Vec<u8>, String> {
+    let tree = Converter { schema: &mut *schema }.message(type_name, Some(table), "")?;
     let mut out = Vec::new();
-    Encoder { schema }.message(type_name, Some(table), "", &mut out)?;
+    write_tree(schema, type_name, &tree, &mut out)?;
     Ok(out)
 }
 
-struct Encoder<'s> {
+/// Builds the codec's value tree of a message from TOML, field by field of the schema.
+struct Converter<'s> {
     schema: &'s mut MessageSchema,
 }
 
-impl Encoder<'_> {
+impl Converter<'_> {
+    /// A message from its table; no table is every field at its zero.
     fn message(
         &mut self,
         type_name: &str,
         table: Option<&Table>,
         path: &str,
-        out: &mut Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<Tree, String> {
         let fields = self
             .schema
             .fields_for(type_name)
@@ -74,11 +75,13 @@ impl Encoder<'_> {
                 }
             }
         }
+        let mut converted = Vec::with_capacity(fields.len());
         for field in fields.iter() {
             let given = table.and_then(|table| table.get(&field.name));
-            self.field(field, given, &joined(path, &field.name), out)?;
+            let value = self.field(field, given, &joined(path, &field.name))?;
+            converted.push((field.name.clone(), value));
         }
-        Ok(())
+        Ok(Tree::Message(converted))
     }
 
     fn field(
@@ -86,17 +89,19 @@ impl Encoder<'_> {
         field: &ReflectedField,
         value: Option<&Value>,
         path: &str,
-        out: &mut Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<Tree, String> {
         if !field.is_array {
-            return self.element(&field.type_name, value, path, out);
+            return self.element(&field.type_name, value, path);
         }
         let given: Vec<Option<&Value>> = match value {
             Some(Value::Array(items)) => items.iter().map(Some).collect(),
             None if field.is_fixed_length => vec![None; field.array_length],
             None => Vec::new(),
             Some(Value::String(text)) if is_byte_array(field) => {
-                return Self::bytes(field, text.as_bytes(), path, out);
+                // A byte array written as a string: its UTF-8 bytes.
+                let tag = builtin_name(&field.type_name)
+                    .ok_or_else(|| format!("{} is not a builtin type", field.type_name))?;
+                return Ok(Tree::Bytes(tag, text.as_bytes().to_vec()));
             }
             Some(other) => {
                 return Err(format!(
@@ -106,44 +111,11 @@ impl Encoder<'_> {
                 ));
             }
         };
-        Self::length(field, given.len(), path, out)?;
+        let mut items = Vec::with_capacity(given.len());
         for (index, item) in given.into_iter().enumerate() {
-            self.element(&field.type_name, item, &format!("{path}[{index}]"), out)?;
+            items.push(self.element(&field.type_name, item, &format!("{path}[{index}]"))?);
         }
-        Ok(())
-    }
-
-    /// A byte array written as a string: its UTF-8 bytes.
-    fn bytes(
-        field: &ReflectedField,
-        bytes: &[u8],
-        path: &str,
-        out: &mut Vec<u8>,
-    ) -> Result<(), String> {
-        Self::length(field, bytes.len(), path, out)?;
-        out.extend_from_slice(bytes);
-        Ok(())
-    }
-
-    /// Checks a fixed array's length, or writes a variable array's.
-    fn length(
-        field: &ReflectedField,
-        count: usize,
-        path: &str,
-        out: &mut Vec<u8>,
-    ) -> Result<(), String> {
-        if field.is_fixed_length {
-            if count != field.array_length {
-                return Err(format!(
-                    "{path}: a {}[{}] takes {} values, not {count}",
-                    field.type_name, field.array_length, field.array_length
-                ));
-            }
-            return Ok(());
-        }
-        let count = u32::try_from(count).map_err(|_| format!("{path}: too long"))?;
-        out.extend_from_slice(&count.to_le_bytes());
-        Ok(())
+        Ok(Tree::Array(items))
     }
 
     fn element(
@@ -151,8 +123,7 @@ impl Encoder<'_> {
         type_name: &str,
         value: Option<&Value>,
         path: &str,
-        out: &mut Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<Tree, String> {
         if !is_builtin_type(type_name) {
             let table = match value {
                 None => None,
@@ -165,19 +136,24 @@ impl Encoder<'_> {
                     ));
                 }
             };
-            return self.message(type_name, table, path, out);
+            return self.message(type_name, table, path);
         }
         let scalar = scalar_of(type_name, value).map_err(|why| format!("{path}: {why}"))?;
-        let wire = encode_scalar(type_name, &scalar).map_err(|why| format!("{path}: {why}"))?;
-        out.extend_from_slice(&wire);
-        Ok(())
+        scalar_node(type_name, Ok(scalar))
     }
+}
+
+/// A builtin value as a tree leaf.
+fn scalar_node(type_name: &str, scalar: Result<ScalarValue, String>) -> Result<Tree, String> {
+    let tag =
+        builtin_name(type_name).ok_or_else(|| format!("{type_name} is not a builtin type"))?;
+    scalar.map(|value| Tree::Scalar(tag, value))
 }
 
 /// The value of a builtin field; no value is its zero.
 fn scalar_of(type_name: &str, value: Option<&Value>) -> Result<ScalarValue, String> {
     let Some(value) = value else {
-        return Ok(zero(type_name));
+        return Ok(zero_scalar(type_name));
     };
     let refused = || format!("expected {}, found {}", expected(type_name), kind(value));
     match (type_name, value) {
@@ -191,9 +167,7 @@ fn scalar_of(type_name: &str, value: Option<&Value>) -> Result<ScalarValue, Stri
         )]
         ("float32" | "float64", Value::Integer(number)) => Ok(ScalarValue::Float(*number as f64)),
         ("time" | "duration", Value::Table(table)) => time_of(type_name, table),
-        (_, Value::Integer(number))
-            if !matches!(type_name, "bool" | "string" | "time" | "duration") =>
-        {
+        (_, Value::Integer(number)) if integer_width(type_name).is_some() => {
             Ok(ScalarValue::Int(*number))
         }
         _ => Err(refused()),
@@ -210,30 +184,7 @@ fn time_of(type_name: &str, table: &Table) -> Result<ScalarValue, String> {
         Some(Value::Integer(number)) => Ok(*number),
         Some(other) => Err(format!("{name}: expected an integer, found {}", kind(other))),
     };
-    let (secs, nsecs) = (part("secs")?, part("nsecs")?);
-    let range = |name: &str| format!("{name} is out of range for a {type_name}");
-    if type_name == "time" {
-        Ok(ScalarValue::Time(
-            u32::try_from(secs).map_err(|_| range("secs"))?,
-            u32::try_from(nsecs).map_err(|_| range("nsecs"))?,
-        ))
-    } else {
-        Ok(ScalarValue::Duration(
-            i32::try_from(secs).map_err(|_| range("secs"))?,
-            i32::try_from(nsecs).map_err(|_| range("nsecs"))?,
-        ))
-    }
-}
-
-fn zero(type_name: &str) -> ScalarValue {
-    match type_name {
-        "bool" => ScalarValue::Bool(false),
-        "string" => ScalarValue::Text(Vec::new()),
-        "float32" | "float64" => ScalarValue::Float(0.0),
-        "time" => ScalarValue::Time(0, 0),
-        "duration" => ScalarValue::Duration(0, 0),
-        _ => ScalarValue::Int(0),
-    }
+    stamp_value(type_name, part("secs")?, part("nsecs")?)
 }
 
 fn expected(type_name: &str) -> String {
@@ -267,21 +218,13 @@ fn shown(path: &str) -> &str {
     if path.is_empty() { "the message" } else { path }
 }
 
-/// A message as a tree, in field order, of TOML values already written out.
-#[derive(Debug, Clone, PartialEq)]
-enum Node {
-    Value(String),
-    Array(Vec<Node>),
-    Message(Vec<(String, Node)>),
-}
-
 /// Writes `fields` as TOML lines: a nested message of fields as dotted keys, the rest as
 /// `key = value`.
-fn write_fields(out: &mut String, prefix: &str, fields: &[(String, Node)]) {
+fn write_fields(out: &mut String, prefix: &str, fields: &[(String, Tree)]) {
     for (name, node) in fields {
         let key = format!("{prefix}{name}");
         match node {
-            Node::Message(inner) if !inner.is_empty() => {
+            Tree::Message(inner) if !inner.is_empty() => {
                 write_fields(out, &format!("{key}."), inner);
             }
             _ => {
@@ -291,15 +234,22 @@ fn write_fields(out: &mut String, prefix: &str, fields: &[(String, Node)]) {
     }
 }
 
-fn inline(node: &Node) -> String {
+fn inline(node: &Tree) -> String {
     match node {
-        Node::Value(text) => text.clone(),
-        Node::Array(items) => {
+        Tree::Scalar(type_name, value) => scalar_text(type_name, value),
+        Tree::Array(items) => {
             let items: Vec<String> = items.iter().map(inline).collect();
             format!("[{}]", items.join(", "))
         }
-        Node::Message(fields) if fields.is_empty() => "{}".to_owned(),
-        Node::Message(fields) => {
+        Tree::Bytes(type_name, bytes) => {
+            let items: Vec<String> = bytes
+                .iter()
+                .map(|byte| scalar_text(type_name, &byte_scalar(type_name, *byte)))
+                .collect();
+            format!("[{}]", items.join(", "))
+        }
+        Tree::Message(fields) if fields.is_empty() => "{}".to_owned(),
+        Tree::Message(fields) => {
             let fields: Vec<String> =
                 fields.iter().map(|(name, node)| format!("{name} = {}", inline(node))).collect();
             format!("{{ {} }}", fields.join(", "))
@@ -363,44 +313,20 @@ fn scalar_text(type_name: &str, value: &ScalarValue) -> String {
 }
 
 /// The TOML of a `type_name` message with every field at its zero value, as
-/// `hypha service call <service>` prints it to start a request from; empty for a message
-/// of no fields.
+/// `hypha topic pub` prints it to start a message from; empty for a message of no fields.
 #[must_use]
 pub fn template(schema: &mut MessageSchema, type_name: &str) -> String {
-    let fields = zero_fields(schema, type_name, 0);
-    let mut out = String::new();
-    write_fields(&mut out, "", &fields);
-    out
+    let zero = Converter { schema }.message(type_name, None, "");
+    match zero {
+        Ok(Tree::Message(fields)) => message_text(&fields),
+        _ => String::new(),
+    }
 }
 
-fn zero_fields(schema: &mut MessageSchema, type_name: &str, depth: usize) -> Vec<(String, Node)> {
-    let Some(fields) = schema.fields_for(type_name) else {
-        return Vec::new();
-    };
-    if depth >= MAX_NESTING_DEPTH {
-        return Vec::new();
-    }
-    fields
-        .iter()
-        .map(|field| {
-            let mut single = || {
-                if is_builtin_type(&field.type_name) {
-                    Node::Value(scalar_text(&field.type_name, &zero(&field.type_name)))
-                } else {
-                    Node::Message(zero_fields(schema, &field.type_name, depth.saturating_add(1)))
-                }
-            };
-            let node = if !field.is_array {
-                single()
-            } else if field.is_fixed_length {
-                let item = single();
-                Node::Array(vec![item; field.array_length])
-            } else {
-                Node::Array(Vec::new())
-            };
-            (field.name.clone(), node)
-        })
-        .collect()
+fn message_text(fields: &[(String, Tree)]) -> String {
+    let mut out = String::new();
+    write_fields(&mut out, "", fields);
+    out
 }
 
 /// The `type_name` message in `bytes` as TOML, in the form [`template`] prints; empty for
@@ -413,122 +339,8 @@ pub fn decode_message(
     type_name: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
-    if schema.fields_for(type_name).is_none() {
-        return Err(format!("the definition holds no type {type_name}"));
-    }
-    let mut builder = Builder { bytes, stack: vec![Frame::Message(Vec::new())], failure: None };
-    let walked = walk(schema, type_name, bytes, &mut |event| builder.on(event));
-    walked.map_err(|cause| cause.to_string())?;
-    if let Some(failure) = builder.failure {
-        return Err(failure);
-    }
-    let Some(Frame::Message(fields)) = builder.stack.pop() else {
-        return Err("the payload does not match the schema".to_owned());
-    };
-    let mut out = String::new();
-    write_fields(&mut out, "", &fields);
-    Ok(out)
-}
-
-/// One open part of the tree that [`decode_message`] builds.
-enum Frame {
-    /// A field; `None` until its value is complete.
-    Field(String, Option<Node>),
-    /// A message: the root, a nested field's or an array element's.
-    Message(Vec<(String, Node)>),
-    /// An array; true when its elements are messages.
-    Array(Vec<Node>, bool),
-}
-
-struct Builder<'b> {
-    bytes: &'b [u8],
-    stack: Vec<Frame>,
-    failure: Option<String>,
-}
-
-impl Builder<'_> {
-    fn fail(&mut self, reason: String) {
-        self.failure.get_or_insert(reason);
-    }
-
-    fn wire(&self, span: Range<usize>) -> &[u8] {
-        self.bytes.get(span).unwrap_or_default()
-    }
-
-    /// Puts a finished `node` into the open frame below it.
-    fn place(&mut self, node: Node) {
-        match self.stack.last_mut() {
-            Some(Frame::Field(_, value)) => *value = Some(node),
-            Some(Frame::Array(items, _)) => items.push(node),
-            _ => self.fail("the payload does not match the schema".to_owned()),
-        }
-    }
-
-    /// Closes an array element that is a message, if one is open.
-    fn close_element(&mut self) {
-        if let Some(Frame::Message(_)) = self.stack.last()
-            && matches!(self.stack.iter().rev().nth(1), Some(Frame::Array(_, true)))
-            && let Some(Frame::Message(fields)) = self.stack.pop()
-        {
-            self.place(Node::Message(fields));
-        }
-    }
-
-    fn on(&mut self, event: WalkEvent<'_>) {
-        match event {
-            WalkEvent::Enter { field } => {
-                self.stack.push(Frame::Field(field.name.clone(), None));
-                if !field.is_array && !is_builtin_type(&field.type_name) {
-                    self.stack.push(Frame::Message(Vec::new()));
-                }
-                if field.is_array {
-                    let messages = !is_builtin_type(&field.type_name);
-                    self.stack.push(Frame::Array(Vec::new(), messages));
-                }
-            }
-            WalkEvent::Element { .. } => {
-                self.close_element();
-                if let Some(Frame::Array(_, true)) = self.stack.last() {
-                    self.stack.push(Frame::Message(Vec::new()));
-                }
-            }
-            WalkEvent::Scalar { type_name, span } => {
-                match read_scalar(type_name, self.wire(span)) {
-                    Ok(value) => self.place(Node::Value(scalar_text(type_name, &value))),
-                    Err(cause) => self.fail(cause),
-                }
-            }
-            WalkEvent::Bytes { span, .. } => {
-                let items: Vec<Node> =
-                    self.wire(span).iter().map(|byte| Node::Value(byte.to_string())).collect();
-                if let Some(Frame::Array(held, _)) = self.stack.last_mut() {
-                    held.extend(items);
-                }
-            }
-            WalkEvent::ArrayStart { .. } => {}
-            WalkEvent::ArrayEnd => {
-                self.close_element();
-                if let Some(Frame::Array(items, _)) = self.stack.pop() {
-                    self.place(Node::Array(items));
-                }
-            }
-            WalkEvent::Leave => {
-                if let Some(Frame::Message(_)) = self.stack.last()
-                    && let Some(Frame::Message(fields)) = self.stack.pop()
-                {
-                    self.place(Node::Message(fields));
-                }
-                match self.stack.pop() {
-                    Some(Frame::Field(name, Some(node))) => match self.stack.last_mut() {
-                        Some(Frame::Message(fields)) => fields.push((name, node)),
-                        _ => self.fail("the payload does not match the schema".to_owned()),
-                    },
-                    _ => self.fail("the payload does not match the schema".to_owned()),
-                }
-            }
-            WalkEvent::Unresolved { type_name } => {
-                self.fail(format!("the definition holds no type {type_name}"));
-            }
-        }
+    match read_tree(schema, type_name, bytes)? {
+        Tree::Message(fields) => Ok(message_text(&fields)),
+        _ => Err("the payload does not match the schema".to_owned()),
     }
 }

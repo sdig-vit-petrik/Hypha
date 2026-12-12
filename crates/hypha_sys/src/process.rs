@@ -90,6 +90,8 @@ pub fn set_scheduling(command: &mut Command, scheduling: &Scheduling) -> std::io
     if scheduling.policy.is_some() || !scheduling.cpus.is_empty() {
         return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
     }
+    // COVERAGE: the hook runs in the forked child between fork and exec, where the coverage
+    // counters die with the exec; `set_nice` and `apply` are tested in process.
     let hook = move || {
         if let Some(nice) = nice {
             set_nice(nice)?;
@@ -104,12 +106,69 @@ pub fn set_scheduling(command: &mut Command, scheduling: &Scheduling) -> std::io
     Ok(())
 }
 
+/// Lock the pages of this process, now and in the future, into memory, so that none is
+/// paged out and a real-time loop meets no page fault. On Linux it is
+/// `mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)`: a page is locked when it is first
+/// touched, so a sparse mapping (a `hypha_shm` pool) stays sparse. `execve(2)` drops the
+/// locks, so a launcher cannot set it for a child.
+///
+/// # Errors
+/// The system's error when it refuses: `EPERM` without `CAP_IPC_LOCK` and a `RLIMIT_MEMLOCK`
+/// too low, `ENOMEM` when the locked memory would pass that limit. `InvalidInput` off
+/// Linux, which has no such call here.
+pub fn lock_memory() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let flags = libc::MCL_CURRENT | libc::MCL_FUTURE | libc::MCL_ONFAULT;
+        // SAFETY: `mlockall` takes flags only and reads no memory of this process.
+        let result = unsafe { libc::mlockall(flags) };
+        if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err(std::io::Error::from_raw_os_error(libc::EINVAL))
+}
+
+/// Stop this process on a broken internal invariant: write `hypha: fail-stop: <reason>` to
+/// standard error and abort (`SIGABRT`), with no unwinding and no destructors.
+///
+/// This is the defined safe reaction of hypha when its own state contradicts itself
+/// (`docs/rust-style.md`, fail-stop rule): the integrator's supervisor sees the death
+/// and brings the system to its safe state. Bad input is an error, never a `fail_stop`.
+pub fn fail_stop(reason: &str) -> ! {
+    use std::io::Write as _;
+    let mut stderr = std::io::stderr().lock();
+    // The process aborts next: a failed write has no one left to report to.
+    let _ = writeln!(stderr, "hypha: fail-stop: {reason}");
+    let _ = stderr.flush();
+    std::process::abort()
+}
+
 /// Set the nice value of this process; the raw errno on a refusal.
 fn set_nice(nice: c_int) -> std::io::Result<()> {
     // SAFETY: `setpriority` of this process (`who` 0) takes the value and has no other
     // precondition; `PRIO_PROCESS` has the platform's type of its `which` argument.
     let result = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) };
     if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(test)]
+mod nice_tests {
+    use super::set_nice;
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getpriority")]
+    fn the_nice_value_it_holds_is_kept_and_a_raise_needs_a_privilege() {
+        // SAFETY: `getpriority` of this thread (`who` 0) has no other precondition.
+        let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        set_nice(current).expect("the value it already has");
+        // SAFETY: `geteuid` has no precondition.
+        if unsafe { libc::geteuid() } != 0 && current > -20 {
+            let error = set_nice(current.saturating_sub(1)).expect_err("no privilege to raise");
+            assert_eq!(error.raw_os_error(), Some(libc::EACCES), "{error}");
+            // SAFETY: as above.
+            assert_eq!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }, current);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -163,11 +222,11 @@ mod linux {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a test asserts the refusal")]
 mod tests {
     use super::{Scheduling, set_scheduling};
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri supports only stream socket pairs")]
     fn a_child_runs_at_the_nice_value_and_a_refused_one_does_not_run() {
         let lowered = Scheduling { nice: Some(7), ..Scheduling::default() };
         let mut command = std::process::Command::new("/bin/sh");
@@ -189,6 +248,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[cfg_attr(miri, ignore = "Miri supports only stream socket pairs")]
     fn a_child_runs_on_its_cpu_set_and_a_missing_cpu_is_refused() {
         let pinned = Scheduling { cpus: vec![0], ..Scheduling::default() };
         let mut command = std::process::Command::new("/bin/sh");
@@ -214,9 +274,42 @@ mod tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[expect(clippy::expect_used, reason = "a test asserts the refusal")]
 mod death_signal_tests {
-    use super::{parent_is, set_parent_death_signal};
+    use super::{death_signal_hook, parent_is, set_parent_death_signal};
+
+    /// The parent-death signal of this thread, 0 for none.
+    fn death_signal() -> libc::c_int {
+        let mut signal: libc::c_int = -1;
+        // SAFETY: `PR_GET_PDEATHSIG` stores one `int` through the pointer, a live local.
+        let status = unsafe { libc::prctl(libc::PR_GET_PDEATHSIG, &raw mut signal) };
+        assert_eq!(status, 0, "PR_GET_PDEATHSIG");
+        signal
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getppid")]
+    fn the_pre_exec_step_sets_the_signal_then_checks_the_parent() {
+        // SAFETY: `getppid` has no precondition and cannot fail.
+        let parent = unsafe { libc::getppid() };
+        // SIGWINCH is ignored by default: no harm if the parent ends during the test.
+        death_signal_hook(parent, libc::SIGWINCH).expect("the parent is the parent");
+        assert_eq!(death_signal(), libc::SIGWINCH);
+        // The signal is set first, then the parent is checked: a changed parent refuses.
+        let error = death_signal_hook(parent.wrapping_add(1), 0).expect_err("another parent");
+        assert_eq!(error.raw_os_error(), Some(libc::ESRCH));
+        assert_eq!(death_signal(), 0, "the earlier call's signal was replaced before the check");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getppid")]
+    fn a_signal_number_the_kernel_refuses_fails_the_pre_exec_step() {
+        // SAFETY: `getppid` has no precondition and cannot fail.
+        let parent = unsafe { libc::getppid() };
+        let before = death_signal();
+        let error = death_signal_hook(parent, 1000).expect_err("no such signal");
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+        assert_eq!(death_signal(), before, "a refused number changes nothing");
+    }
 
     #[test]
     fn a_node_started_after_its_supervisor_died_does_not_run() {
@@ -235,5 +328,103 @@ mod death_signal_tests {
         }
         let mut command = std::process::Command::new("true");
         assert!(set_parent_death_signal(&mut command, libc::SIGTERM).is_ok());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod scheduling_tests {
+    use super::Policy;
+    use super::linux::apply;
+
+    /// The CPUs this thread may run on.
+    fn affinity() -> libc::cpu_set_t {
+        // SAFETY: an all-zero `cpu_set_t` is the empty set.
+        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::cpu_set_t>();
+        // SAFETY: `set` is writable for its whole size; pid 0 is this thread.
+        let status = unsafe { libc::sched_getaffinity(0, size, &raw mut set) };
+        assert_eq!(status, 0, "sched_getaffinity");
+        set
+    }
+
+    fn cpu_count(set: &libc::cpu_set_t) -> i32 {
+        // SAFETY: `set` is a whole `cpu_set_t`.
+        unsafe { libc::CPU_COUNT(set) }
+    }
+
+    #[test]
+    fn nothing_to_apply_is_ok() {
+        apply(None, None).expect("nothing");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call sched_setscheduler")]
+    fn the_default_policy_applies_and_a_real_time_policy_without_a_priority_is_refused() {
+        apply(Some(Policy::Other), None).expect("SCHED_OTHER at priority 0");
+        // A real-time policy needs a priority of 1 to 99: the kernel checks that before any
+        // privilege, so the refusal is the same under every user.
+        for policy in [Policy::Fifo(0), Policy::RoundRobin(0), Policy::Fifo(100)] {
+            let error = apply(Some(policy), None).expect_err("a priority out of range");
+            assert_eq!(error.raw_os_error(), Some(libc::EINVAL), "{policy:?}");
+        }
+    }
+
+    #[test]
+    fn a_cpu_set_narrows_the_calling_thread_and_an_empty_one_is_refused() {
+        let original = affinity();
+        let capacity = usize::try_from(libc::CPU_SETSIZE).expect("a positive set size");
+        let first = (0..capacity)
+            // SAFETY: `cpu` is below the capacity of the set.
+            .find(|&cpu| unsafe { libc::CPU_ISSET(cpu, &original) })
+            .expect("a thread runs on at least one CPU");
+        // SAFETY: an all-zero `cpu_set_t` is the empty set.
+        let mut one: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `first` is below the capacity of the set.
+        unsafe { libc::CPU_SET(first, &mut one) };
+        apply(None, Some(&one)).expect("one allowed CPU");
+        assert_eq!(cpu_count(&affinity()), 1);
+        // SAFETY: an all-zero `cpu_set_t` is the empty set.
+        let empty: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        let error = apply(None, Some(&empty)).expect_err("no CPU");
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+        assert_eq!(cpu_count(&affinity()), 1, "a refused set changes nothing");
+        apply(None, Some(&original)).expect("restore");
+        assert_eq!(cpu_count(&affinity()), cpu_count(&original));
+    }
+}
+
+#[cfg(test)]
+mod lock_memory_tests {
+    use super::lock_memory;
+
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn locking_memory_is_refused_off_linux() {
+        let error = lock_memory().expect_err("no mlockall here");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    /// With no allowance to lock memory the call is refused, `ENOMEM` for a limit of zero
+    /// and `EPERM` for a kernel that checks the privilege first; a process with
+    /// `CAP_IPC_LOCK` is not bound by the limit and locks. The test process locks its own
+    /// memory and ends with it: nextest runs each test in a process of its own.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call setrlimit")]
+    #[cfg(target_os = "linux")]
+    fn locking_memory_without_an_allowance_is_refused_with_the_systems_error() {
+        let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `none` is a whole `rlimit` that lives through the call.
+        let lowered = unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &raw const none) };
+        assert_eq!(lowered, 0, "setrlimit lowers the limit of this process");
+        match lock_memory() {
+            Ok(()) => {}
+            Err(error) => {
+                let errno = error.raw_os_error();
+                assert!(
+                    errno == Some(libc::ENOMEM) || errno == Some(libc::EPERM),
+                    "a refusal is ENOMEM or EPERM: {error}"
+                );
+            }
+        }
     }
 }

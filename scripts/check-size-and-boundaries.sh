@@ -4,6 +4,8 @@
 # Architectural boundary checks and file-size ratchets.
 # - No Rust source under crates/*/src/ may spawn OS threads.
 # - Environment-variable reads under crates/*/src/ stay in their designated files.
+# - hypha_node and hypha_replay read host clocks only through the timeline seam.
+# - Each crate's lint table is its tier's (docs/rust-style.md, Lint tiers).
 # - File lengths stay under the cap for their category; existing files above the
 #   cap are pinned to a shrink-only ratchet so they cannot grow further.
 set -euo pipefail
@@ -21,13 +23,81 @@ if [[ -n "$thread_spawns" ]]; then
   failures=$((failures + 1))
 fi
 
+# 1b. Host clocks are read through `HyphaNode::host_clock()` (or a copy an endpoint took of it) alone,
+#     so one injected clock drives every time read of the node (#647). Only the seam's implementation reads them.
+#     The native WaitSet's clock reads and its subscriber creation stamp (hypha_shm) go through the session's
+#     `Pace` and steady source; the one allowed read of the run loop's wait is `Pace` in hypha_core's `dispatch.rs`.
+clock_reads="$(git grep -nE '(Instant|SystemTime)::now\(|(^|[^[:alnum:]_])(steady_now|wall_now|try_wall_now)\(|\.elapsed\(\)' \
+  -- crates/hypha_node/src crates/hypha_replay/src crates/hypha_shm/src/waitset.rs \
+  crates/hypha_shm/src/subscriber.rs crates/hypha_shm/src/subscriber/follow.rs \
+  ':!*/tests.rs' ':!*/tests/*' ':!crates/hypha_node/src/timeline.rs' || true)"
+if [[ -n "$clock_reads" ]]; then
+  echo "FAIL: host clock read outside hypha_node::timeline, or in the WaitSet or subscriber stamp of hypha_shm (use HyphaNode::host_clock(), Pace, or the session's steady source):" >&2
+  echo "$clock_reads" >&2
+  failures=$((failures + 1))
+fi
+
+# 1c. Lint tiers (#692). Tier A is `[workspace.lints]`; tier B turns off TIER_B_OFF. A
+#     crate takes `[lints] workspace = true` (tier A only) or a table equal to its tier's,
+#     except for the entries of EXCEPTIONS, and any crate may deny a lint its tier does
+#     not set.
+python3 -I - <<'PY' || failures=$((failures + 1))
+import subprocess, sys, tomllib
+
+TIER_B = {"apps/hypha_tools", "apps/hypha_ros_bridge", "crates/hypha_testkit",
+          "crates/hypha_testing_mcap"}
+TIER_B_OFF = {("rust", "missing_docs"), ("clippy", "indexing_slicing"),
+              ("clippy", "arithmetic_side_effects")}
+# crate -> lint -> the levels it may have in place of its tier's; None leaves it out.
+UNSAFE = {("rust", "unsafe_code"): (None, "deny")}
+EXCEPTIONS = {
+    "crates/hypha_ffi": UNSAFE,  # the C boundary
+    "crates/hypha_sys": UNSAFE,  # the operating-system calls
+    "crates/hypha_testkit": UNSAFE,  # src/env.rs: set_var and remove_var
+    "crates/hypha_testing_mcap": UNSAFE,  # src/ffi.rs, its C boundary
+    # The CRC-32C SIMD kernels: one block chains many intrinsics.
+    "crates/hypha_wire": {**UNSAFE, ("clippy", "multiple_unsafe_ops_per_block"): (None,)},
+}
+
+workspace = tomllib.load(open("Cargo.toml", "rb"))["workspace"]
+tier_a = {(group, name): level for group, table in workspace["lints"].items()
+          for name, level in table.items()}
+tier_b = {key: ("allow" if key in TIER_B_OFF else level) for key, level in tier_a.items()}
+manifests = subprocess.check_output(["git", "ls-files", "*/Cargo.toml"], text=True).split()
+errors = []
+for manifest in manifests:
+    crate = manifest.rsplit("/", 1)[0]
+    if crate not in workspace["members"]:
+        continue
+    lints = tomllib.load(open(manifest, "rb")).get("lints")
+    tier = tier_b if crate in TIER_B else tier_a
+    name = "B" if crate in TIER_B else "A"
+    if lints is None or lints.get("workspace") is True:
+        if name == "B":
+            errors.append(f"  {manifest}: tier B needs its own [lints] table")
+        continue
+    own = {(group, lint): level for group, table in lints.items() for lint, level in table.items()}
+    for key in sorted(set(tier) | set(own)):
+        want, have = tier.get(key), own.get(key)
+        if want == have:
+            continue
+        if have in EXCEPTIONS.get(crate, {}).get(key, ()):
+            continue
+        if want is None and have == "deny":
+            continue
+        errors.append(f"  {manifest}: {key[0]}.{key[1]} is {have!r}, tier {name} sets {want!r}")
+if errors:
+    print("FAIL: lint tables differ from their tier (docs/rust-style.md):", file=sys.stderr)
+    print("\n".join(errors), file=sys.stderr)
+    sys.exit(1)
+PY
+
 # 2. Environment-variable reads in crates/*/src/ stay in their single owning modules.
-env_allowlist='crates/hypha_core/src/parameters_load.rs
-crates/hypha_iceoryx2/src/domain.rs
-crates/hypha_node/src/node.rs
-crates/hypha_node/src/replay_restart.rs
-crates/hypha_cycle/src/clock_barrier.rs'
-env_reads="$(git grep -lE 'env::var(_os)?\b' -- 'crates/*/src/*' | grep -vxF -f <(printf '%s\n' "$env_allowlist") || true)"
+env_allowlist='crates/hypha_core/src/parameters.rs
+crates/hypha_core/src/parameters_load.rs
+crates/hypha_shm/src/domain.rs
+crates/hypha_replay/src/rules/clock_barrier.rs'
+env_reads="$(git grep -lE 'env::var(_os)?\(' -- 'crates/*/src/*' | grep -vxF -f <(printf '%s\n' "$env_allowlist") || true)"
 if [[ -n "$env_reads" ]]; then
   echo "FAIL: env::var read outside the allowed config modules in crates/*/src/:" >&2
   echo "$env_reads" >&2
@@ -53,31 +123,27 @@ CAPS = {
 
 # Production files above their cap: strict shrink-only ratchet (hard failure on growth).
 PROD_RATCHET = {
-    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1553,
-    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1345,
-    "apps/hypha_tools/src/load/coordinator.rs": 1057,
-    "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 859,
-    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 843,
-    "apps/hypha_tools/src/bin/hypha/top/state.rs": 837,
+    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1546,
+    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1053,
+    "apps/hypha_tools/src/load/coordinator.rs": 1050,
+    "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 858,
+    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 842,
 }
 
 # Grandfathered test and doc monoliths: warn on growth, fail if stale (dropped <= cap).
 # Prefer topic splits (<suite>/<topic>.rs, docs/<doc>/<topic>.md) when adding to these.
 SOFT_RATCHET = {
     # tests (>600)
-    "crates/hypha-cxx/test/test_step_harness.cpp": 1025,
-    "crates/hypha-cxx/test/test_cycle_node.cpp": 1135,
-    "crates/hypha-cxx/test/test_input_supervision.cpp": 680,
-    "crates/hypha_iceoryx2/tests/service_transport.rs": 898,
+    "crates/hypha-cxx/test/test_step_harness.cpp": 1041,
+    "crates/hypha-cxx/test/test_cycle_node.cpp": 1192,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
-    "apps/hypha_tools/tests/play_flow_control.rs": 757,
-    "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
-    "crates/hypha_msggen/tests/emit_cpp.rs": 715,
-    "crates/hypha_ffi/tests/argument_preamble.rs": 700,
-    "crates/hypha_msgdef/tests/resolve.rs": 670,
-    "crates/hypha_cycle/tests/trigger_capture.rs": 616,
-    "crates/hypha_cycle/src/trigger_schedule/tests.rs": 614,
-    "apps/hypha_tools/tests/record_sync.rs": 613,
+    "apps/hypha_tools/tests/play_flow_control.rs": 760,
+    "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
+    "crates/hypha_msggen/tests/emit_cpp.rs": 714,
+    "crates/hypha_ffi/tests/argument_preamble.rs": 761,
+    "crates/hypha_msgdef/tests/resolve.rs": 682,
+    "crates/hypha_cycle/tests/trigger_capture.rs": 669,
+    "crates/hypha_cycle/src/trigger_schedule/tests.rs": 634,
     # docs (>600)
 }
 
@@ -142,56 +208,26 @@ if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)
 
-# 4. Ice-cream-cone test pyramid ratchet: forbid top-layer tests (ffi/cxx/tools)
-#    from growing beyond their current share of total test LOC. Lower this ceiling
-#    as pure-core tests grow and top-layer integration monoliths shrink.
-MAX_TOP_TEST_SHARE_PCT = 51.3
+# The share of top-layer tests and the hypha_ffi test ratio are reported by
+# scripts/repo-health.sh, not gated here (#694).
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 154
+MAX_TEST_SLEEPS = 73
 SLEEP_ALLOWLIST = frozenset({
-    "crates/hypha-cxx/companions/test/test_worker_stop.cpp",
     "crates/hypha-cxx/base/test/test_clock.cpp",
     "crates/hypha_ffi/tests/slow_callback_budget.rs",  # the sleep is the overrun under test
     "crates/hypha_sdk/tests/subscriber_missing_sequences.rs",  # a creation race: stagger and pacing are its stimulus
-    "crates/hypha-cxx/companions/test/test_handover.cpp",  # the sleep lets a pop wait before the stop
 })
 # 6. #[allow(...)] ratchet in shipped Rust (use #[expect(lint, reason = "...")] per docs/rust-style.md).
 MAX_PROD_ALLOWS = 3
-# 7. Boundary-test ratchet (#527): the tests of the C wrappers stay below this many times
-#    their source. A behaviour test of the node runtime goes to
-#    `crates/hypha_node/tests/runtime/` over the safe functions, not to `hypha_ffi/tests`.
-MAX_FFI_TEST_RATIO = 2.3
+# 7. Silent defaults in the tier A crates (#652, #692): a broken invariant read as zero, false,
+#    "" or a default value. Shrink-only: fail stop instead (docs/rust-style.md, House rules).
+MAX_KERNEL_DEFAULTS = 125
+TIER_B_CRATES = ("crates/hypha_testkit/", "crates/hypha_testing_mcap/")
 
 import re
 sleep_re = re.compile(r"\b(sleep|sleep_for|usleep|sleep_ms)\s*\(")
-# A C++ test of header-only code that starts no node, touches no bus and calls no C function
-# is that code's lowest layer (#336): it says so with UNIT_MARKER and then counts at the pure
-# layer. The script holds it to that: a marked file that uses any of UNIT_FORBIDDEN fails.
-# Tier-2 robotics companions (opt-in headers, no C ABI): their tests are outside the core's
-# pyramid ratio, and they may not reach below the public SDK (checked below).
-COMPANION_DIR = "crates/hypha-cxx/companions/"
-UNIT_MARKER = "// test-layer: unit"
-UNIT_FORBIDDEN = re.compile(
-    r"\b(Node|runNode|CycleNode|ApplicationNode|StepHarness|ConfigContext|ConfigFile)\b"
-    r"|hypha::config\(|\bhypha_[a-z0-9_]+\("
-)
-
-
-def unit_cpp_test(path, text):
-    """True for a marked C++ unit test; a marked file that uses the bus is an error."""
-    if not path.endswith(".cpp") or UNIT_MARKER not in text:
-        return False
-    code = "\n".join(line.split("//", 1)[0] for line in text.splitlines())
-    found = UNIT_FORBIDDEN.search(code)
-    if found:
-        ratchet_errors.append(
-            f"  {path}: marked '{UNIT_MARKER}' but uses '{found.group(0)}'; a unit test "
-            "starts no node and calls no C function"
-        )
-        return False
-    return True
-
 allow_re = re.compile(r"#!?\[allow\(")
+default_re = re.compile(r'unwrap_or\((0|false|""|0\.0)\)|unwrap_or_default\(\)')
 # A backend header adds ownership or conversion (crates/hypha-cxx/AGENTS.md). A function
 # whose whole body passes its own parameters, in order, to one C function only renames
 # it: a public header calls that C function directly.
@@ -225,70 +261,42 @@ for path in files:
                     f"  {path}: {name}() only renames {c_function}(); call the C function "
                     "from the public header"
                 )
-for path in files:
-    if path.startswith(COMPANION_DIR):
-        text = open(path, "r", encoding="utf-8", errors="ignore").read()
-        found = re.search(r'#include\s*[<"](hypha/backend/[^>"]*|hypha/hypha_ffi\.h|hypha_ffi\.h)', text)
-        if found:
-            ratchet_errors.append(
-                f"  {path}: a companion includes {found.group(1)}; it is built on the public SDK only"
-            )
-total_test_lines = 0
-top_test_lines = 0
 test_sleeps = 0
 prod_allows = 0
-ffi_test_lines = 0
-ffi_src_lines = 0
+kernel_defaults = 0
 
 for path in files:
     cat = category(path)
     if cat == "tests":
-        raw = open(path, "rb").read()
-        n = raw.count(b"\n")
-        total_test_lines += n
-        text = raw.decode("utf-8", errors="ignore")
-        if path.startswith(COMPANION_DIR):
-            # Tier 2: a companion's tests are its own lowest layer, outside the core's ratio.
-            total_test_lines -= n
-        else:
-            top_layer = path.startswith(("crates/hypha_ffi/", "crates/hypha-cxx/", "apps/hypha_tools/"))
-            if top_layer and not unit_cpp_test(path, text):
-                top_test_lines += n
         if path not in SLEEP_ALLOWLIST:
-            test_sleeps += len(sleep_re.findall(raw.decode("utf-8", errors="ignore")))
-        if path.startswith("crates/hypha_ffi/tests/"):
-            ffi_test_lines += n
+            text = open(path, "r", encoding="utf-8", errors="ignore").read()
+            test_sleeps += len(sleep_re.findall(text))
     elif cat in ("rust_prod", "ffi_src"):
         text = open(path, "r", encoding="utf-8", errors="ignore").read()
         prod_allows += len(allow_re.findall(text))
-        if cat == "ffi_src":
-            ffi_src_lines += text.count("\n")
-
-if total_test_lines > 0:
-    top_share = 100.0 * top_test_lines / total_test_lines
-    if top_share > MAX_TOP_TEST_SHARE_PCT:
-        ratchet_errors.append(
-            f"  test ice-cream cone grew: top-layer tests are {top_share:.1f}% of test LOC "
-            f"(max {MAX_TOP_TEST_SHARE_PCT:.1f}%); test logic matrices in pure core crates"
-        )
-else:
-    top_share = 0.0
+        if path.startswith("crates/") and not path.startswith(TIER_B_CRATES):
+            kernel_defaults += len(default_re.findall(text))
 
 if test_sleeps > MAX_TEST_SLEEPS:
     ratchet_errors.append(
         f"  sleep calls in tests grew to {test_sleeps} (max {MAX_TEST_SLEEPS}); "
         f"use bounded condition polling instead of raw sleep"
     )
-ffi_ratio = ffi_test_lines / ffi_src_lines if ffi_src_lines else 0.0
-if ffi_ratio > MAX_FFI_TEST_RATIO:
-    ratchet_errors.append(
-        f"  hypha_ffi tests grew to {ffi_ratio:.2f} times its source (max {MAX_FFI_TEST_RATIO:.1f}); "
-        f"test node behaviour in crates/hypha_node/tests/runtime/ over the safe functions"
-    )
 if prod_allows > MAX_PROD_ALLOWS:
     ratchet_errors.append(
         f"  #[allow(...)] in prod Rust grew to {prod_allows} (max {MAX_PROD_ALLOWS}); "
         f'use #[expect(lint, reason = "...")] per docs/rust-style.md'
+    )
+
+if kernel_defaults > MAX_KERNEL_DEFAULTS:
+    ratchet_errors.append(
+        f"  silent defaults in the tier A crates grew to {kernel_defaults} "
+        f"(max {MAX_KERNEL_DEFAULTS}); fail stop on a broken invariant instead"
+    )
+elif kernel_defaults < MAX_KERNEL_DEFAULTS:
+    ratchet_errors.append(
+        f"  silent defaults in the tier A crates fell to {kernel_defaults}; lower "
+        f"MAX_KERNEL_DEFAULTS in scripts/check-size-and-boundaries.sh to it"
     )
 
 if ratchet_errors:
@@ -299,9 +307,9 @@ if ratchet_errors:
 print(
     f"OK: sizes, boundaries, and antipattern ratchets pass "
     f"({len(PROD_RATCHET)} prod ratcheted, {len(SOFT_RATCHET)} test/doc grandfathered, "
-    f"top-test {top_share:.1f}%<={MAX_TOP_TEST_SHARE_PCT:.1f}%, "
-    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, ffi-tests {ffi_ratio:.2f}x<={MAX_FFI_TEST_RATIO:.1f}x, "
-    f"prod-allows {prod_allows}<={MAX_PROD_ALLOWS})."
+    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, "
+    f"prod-allows {prod_allows}<={MAX_PROD_ALLOWS}, "
+    f"kernel-defaults {kernel_defaults}<={MAX_KERNEL_DEFAULTS})."
 )
 PY
 

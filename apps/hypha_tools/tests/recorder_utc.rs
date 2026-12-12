@@ -1,5 +1,5 @@
 //! A recording carries the framework send stamp of each frame as its MCAP times.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_sdk::{BusNode, SampleIdentity};
 use hypha_testkit::unique_name as unique;
@@ -36,7 +36,8 @@ fn recording_times_are_the_framework_send_stamp() {
     let bus = BusNode::new(&name).expect("recorder test node");
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), false);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
 
     // A frame stamped on another timeline than the host's: a vehicle recording replayed.
     let stamp = 1_600_000_000_123_456_789_u64;
@@ -56,13 +57,67 @@ fn a_frame_without_a_framework_stamp_is_dropped_not_given_another_time() {
     let bus = BusNode::new(&name).expect("recorder test node");
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
     session.on_sample(&sample(&topic, 0), &[1], None);
 
     let failure = session.failure().expect("a strict session fails on the drop").to_owned();
     assert!(failure.contains("the frame carries no framework send time"), "{failure}");
     drop(session.finish());
+    let found = recorded_times(&output);
+    assert!(found.is_empty(), "{found:?}");
+    std::fs::remove_file(output).expect("remove recording");
+}
+
+/// A node on simulated time sends a latched sample before it has seen the first `/clock`, so the
+/// frame has no framework send time (#813). The recorder holds it until a frame has one.
+#[test]
+fn a_frame_sent_before_the_first_clock_is_written_at_the_first_stamp() {
+    let name = unique("rec_before_clock");
+    let topic = format!("/{name}/value");
+    let output = std::env::temp_dir().join(format!("{name}.mcap"));
+    let bus = BusNode::new(&name).expect("recorder test node");
+    let _publisher =
+        bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
+
+    session.on_sample(&sample(&topic, 0), &[1], None);
+    assert!(session.recorder().counters().is_empty(), "held until a stamp is known");
+    session.on_sample(&sample(&topic, 700), &[0], None);
+    session.on_sample(&sample(&topic, 800), &[1], None);
+    drop(session.finish());
+
+    assert_eq!(recorded_times(&output), vec![(700, 700), (700, 700), (800, 800)]);
+    // A replay publishes the held frame first, at the replay's start, as it does the frame
+    // that gave the time.
+    let player = hypha_tools::player::Player::open(&output).expect("the recording opens");
+    let mut delivered = Vec::new();
+    player
+        .for_each_item(&[], hypha_tools::utc_time::UtcRange::default(), |item| {
+            delivered.push((item.bytes.to_vec(), item.delay_nanos));
+            true
+        })
+        .expect("the replay reads the recording");
+    assert_eq!(delivered, vec![(vec![1], 0), (vec![0], 0), (vec![1], 100)]);
+    std::fs::remove_file(output).expect("remove recording");
+}
+
+#[test]
+fn a_frame_that_never_gets_a_stamp_is_not_written() {
+    let name = unique("rec_never_stamped");
+    let topic = format!("/{name}/value");
+    let output = std::env::temp_dir().join(format!("{name}.mcap"));
+    let bus = BusNode::new(&name).expect("recorder test node");
+    let _publisher =
+        bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
+
+    session.on_sample(&sample(&topic, 0), &[1], None);
+    drop(session.finish());
+
     let found = recorded_times(&output);
     assert!(found.is_empty(), "{found:?}");
     std::fs::remove_file(output).expect("remove recording");
@@ -77,7 +132,8 @@ fn a_looping_replay_is_recorded_with_its_repeated_times() {
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
     // Strict, as a --sync recorder, which stays a participant through every pass.
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
     for stamp in [100_u64, 200, 100, 200] {
         session.on_sample(&sample(&topic, stamp), &[1], None);
@@ -120,7 +176,8 @@ fn two_streams_of_one_topic_are_two_channels_each_with_its_own_schema() {
         .publish_raw(&topic, "std_msgs/UInt8", uint8_md5, "uint8 data\n")
         .expect("UInt8 publisher");
     // Strict, as a --sync recorder: the second stream is no failure.
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
     session.on_sample(&sample(&topic, 100), &[1], None);
     let other = SampleIdentity {
@@ -190,7 +247,8 @@ fn a_recording_of_one_type_is_the_file_the_recorder_made_before_streams() {
     let bus = BusNode::new(&name).expect("recorder test node");
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), false);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
     let written: [(u64, &[u8]); 3] = [(100, &[1]), (200, &[0]), (300, &[1])];
     for (stamp, bytes) in written {
         session.on_sample(&sample(&topic, stamp), bytes, None);

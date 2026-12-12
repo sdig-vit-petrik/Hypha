@@ -2,15 +2,15 @@
 // Each test binary uses only some helpers.
 #![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
-pub(crate) mod attach;
 pub(crate) mod cycle;
+pub(crate) mod pull;
 pub(crate) mod receive;
 pub(crate) mod replay;
 pub(crate) mod supervision;
 
 use std::sync::atomic::AtomicU64;
 
-use hypha_ffi::{HyphaConfig, HyphaConfigValue, HyphaNode, HyphaParamResult, HyphaSubscriber};
+use hypha_ffi::{HyphaConfig, HyphaConfigValue, HyphaStatus};
 pub(crate) use hypha_testkit::unique_name as unique;
 
 static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
@@ -43,34 +43,35 @@ pub(crate) fn qos_for_topic(topic: &str) -> hypha_ffi::HyphaQos {
     if framework_topics.contains(&topic) { hypha_ffi::HyphaQos::default() } else { test_qos() }
 }
 
-/// Stage one message of a cycle step: reserve, copy and commit. A null reservation is a
-/// dropped message. Returns the first status that is not `Ok`.
+/// Stage one message of a cycle step: reserve, copy and commit. A reserve that answers
+/// `PoolExhausted` is a dropped message: nothing is written or committed, and the call returns
+/// `Ok`. Returns the first other status that is not `Ok`.
 /// # Safety
-/// `emission` must be valid for the current callback.
+/// `step` names an open step.
 pub(crate) unsafe fn emit_message(
-    emission: *mut hypha_ffi::HyphaCycleEmission,
+    step: hypha_ffi::HyphaStep,
     output: u32,
     bytes: &[u8],
 ) -> hypha_ffi::HyphaStatus {
     let mut payload = std::ptr::null_mut();
     let reserved = unsafe {
-        hypha_ffi::hypha_cycle_emission_reserve(emission, output, bytes.len(), &raw mut payload)
+        hypha_ffi::hypha_cycle_emission_reserve(step, output, bytes.len(), &raw mut payload)
     };
+    if reserved == hypha_ffi::HyphaStatus::PoolExhausted {
+        assert!(payload.is_null(), "a dropped message has no buffer");
+        return hypha_ffi::HyphaStatus::Ok;
+    }
     if reserved != hypha_ffi::HyphaStatus::Ok {
         return reserved;
     }
-    if payload.is_null() {
-        return hypha_ffi::HyphaStatus::Ok;
-    }
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), payload, bytes.len()) };
-    unsafe { hypha_ffi::hypha_cycle_emission_commit(emission) }
+    unsafe { hypha_ffi::hypha_cycle_emission_commit(step) }
 }
 
 pub(crate) fn create_node(name: &str) -> *mut hypha_ffi::HyphaNode {
     create_node_with_file(name, None)
 }
 
-#[allow(clippy::expect_used, reason = "an invalid test node name or path is a setup failure")]
 pub(crate) fn create_node_with_file(
     name: &str,
     parameters: Option<&std::path::Path>,
@@ -96,7 +97,6 @@ pub(crate) fn create_node_with_file(
     node
 }
 
-#[allow(clippy::expect_used, reason = "test setup text must be a valid C string")]
 pub(crate) fn c_text(text: &str) -> std::ffi::CString {
     std::ffi::CString::new(text).expect("valid C string")
 }
@@ -108,62 +108,6 @@ pub(crate) fn c_text_opt(text: &str) -> Option<std::ffi::CString> {
 pub(crate) fn create_unique_node(label: &str) -> *mut hypha_ffi::HyphaNode {
     let name = unique(label);
     create_node(&name)
-}
-
-/// Collects the metrics one call emits. `user_data` points to the list.
-/// Every metric of `node`, or of the process alone for a null `node`, in emission order,
-/// read through the safe function the Rust SDK uses.
-pub(crate) fn node_metrics(node: *const HyphaNode) -> Vec<(String, u64)> {
-    let mut list = Vec::new();
-    // SAFETY: a test passes null or a live handle from `hypha_node_create`, which points to
-    // the runtime's node.
-    let node = unsafe { node.as_ref() };
-    hypha_node::safe::node_metrics(node, &mut |metric, value| {
-        list.push((metric.to_owned(), value));
-    });
-    list
-}
-
-/// The value of the named metric of `node`, or `None` when the node does not emit that name.
-pub(crate) fn node_metric(node: *const HyphaNode, name: &str) -> Option<u64> {
-    lookup(&node_metrics(node), name)
-}
-
-/// The value of the named metric of `subscriber`, or `None` when it does not emit that name.
-/// # Safety
-/// `subscriber` must be a live handle from `hypha_subscribe_typed`.
-pub(crate) unsafe fn subscriber_metric(
-    subscriber: *const HyphaSubscriber,
-    name: &str,
-) -> Option<u64> {
-    // SAFETY: the caller passes a live handle, which points to the runtime's subscriber.
-    let endpoint = unsafe { subscriber.as_ref() }?;
-    let mut list = Vec::new();
-    hypha_node::safe::subscriber_metrics(endpoint, &mut |metric, value| {
-        list.push((metric.to_owned(), value));
-    });
-    lookup(&list, name)
-}
-
-fn lookup(list: &[(String, u64)], name: &str) -> Option<u64> {
-    list.iter().find(|(metric, _)| metric == name).map(|(_, value)| *value)
-}
-
-/// The `schema.*` metrics of one node.
-pub(crate) struct SchemaCounts {
-    pub(crate) invalid_records: u64,
-    pub(crate) unavailable_lookups: u64,
-    pub(crate) resource_limit_failures: u64,
-}
-
-#[allow(clippy::expect_used, reason = "a missing schema metric is a test setup failure")]
-pub(crate) fn schema_counts(node: *const HyphaNode) -> SchemaCounts {
-    let value = |name: &str| node_metric(node, name).expect("a schema metric");
-    SchemaCounts {
-        invalid_records: value("schema.invalid_records"),
-        unavailable_lookups: value("schema.unavailable_lookups"),
-        resource_limit_failures: value("schema.resource_limit_failures"),
-    }
 }
 
 pub(crate) fn empty_config_value() -> HyphaConfigValue {
@@ -180,7 +124,7 @@ pub(crate) fn empty_config_value() -> HyphaConfigValue {
 pub(crate) fn config_value(
     config: *const HyphaConfig,
     name: &str,
-) -> (HyphaParamResult, HyphaConfigValue) {
+) -> (HyphaStatus, HyphaConfigValue) {
     let mut value = empty_config_value();
     let result = unsafe {
         hypha_ffi::hypha_config_value(config, name.as_ptr().cast(), name.len(), &raw mut value)
@@ -193,7 +137,7 @@ pub(crate) fn config_list_value(
     name: &str,
     index: usize,
     field: &str,
-) -> (HyphaParamResult, HyphaConfigValue) {
+) -> (HyphaStatus, HyphaConfigValue) {
     let mut value = empty_config_value();
     let result = unsafe {
         hypha_ffi::hypha_config_list_value(

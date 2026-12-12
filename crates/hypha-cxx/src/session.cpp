@@ -1,7 +1,6 @@
 #include "hypha/backend/session.h"
 
 #include "hypha/backend/abi.h"
-#include "hypha/backend/callbacks.h"
 #include "hypha/backend/introspection.h"
 #include "hypha/backend/text_readers.h"
 #include "hypha/detail/report.h"
@@ -36,83 +35,121 @@ Session& session()
     return state;
 }
 
-void releaseSubscription(void* context) noexcept
+Handlers& handlers()
 {
-    delete static_cast<SubscriptionPtr*>(context);
+    static Handlers state;
+    return state;
 }
 
-HyphaCallbackResult deliver(const HyphaDelivery* delivery, void* userData) noexcept
+namespace {
+
+/// One sample of the attachment `work.attachment`, served by its subscription's callback.
+/// The status is what the item answers: `HYPHA_STATUS_OK` goes on, a throw fails the run.
+::HyphaStatus serveSample(const HyphaWork& work) noexcept
 {
-    SubscriptionPtr* retained = static_cast<SubscriptionPtr*>(userData);
-    const bool       released = retained == nullptr || !*retained;
-    if (released) {
-        return continueRun();
+    const SubscriptionPtr subscription =
+        handlers().find<SubscriptionPtr>(HYPHA_WORK_SAMPLE, work.attachment);
+    if (!subscription) {
+        return HYPHA_STATUS_OK;
     }
-    Subscription* subscription = retained->get();
-    const bool    isActive = subscription->active.load(std::memory_order_acquire);
-    const bool    cannotDeliver = !isActive || !subscription->callback;
+    const bool isActive = subscription->active.load(std::memory_order_acquire);
+    const bool cannotDeliver = !isActive || !subscription->callback;
     if (cannotDeliver) {
-        return continueRun();
+        return HYPHA_STATUS_OK;
     }
-    if (delivery == nullptr) {
-        return continueRun();
-    }
-    if (delivery->payload == nullptr) {
+    const HyphaDelivery& delivery = work.sample;
+    if (delivery.payload == nullptr) {
         subscription->notAFrame.note(
             "dropping a sample on '" + subscription->pattern + "': payload is not an hypha frame"
         );
-        return continueRun();
+        return HYPHA_STATUS_OK;
     }
     try {
         hypha::RawSample sample;
-        sample.topic = std::string_view(delivery->identity.topic, delivery->identity.topic_len);
-        sample.schemaHash = delivery->identity.schema_hash;
-        sample.bytes = std::span<const uint8_t>(delivery->payload, delivery->payload_len);
+        sample.topic = std::string_view(delivery.identity.topic, delivery.identity.topic_len);
+        sample.schemaHash = delivery.identity.schema_hash;
+        sample.bytes = std::span<const uint8_t>(delivery.payload, delivery.payload_len);
         sample.transportSent =
-            hypha::Time::fromNanos(static_cast<int64_t>(delivery->identity.transport_sent_nanos));
+            hypha::Time::fromNanos(static_cast<int64_t>(delivery.identity.transport_sent_nanos));
         sample.frameworkSent =
-            hypha::Time::fromNanos(static_cast<int64_t>(delivery->identity.framework_sent_nanos));
+            hypha::Time::fromNanos(static_cast<int64_t>(delivery.identity.framework_sent_nanos));
         sample.transportAge =
-            hypha::Duration::fromNanos(static_cast<int64_t>(delivery->transport_age_nanos));
+            hypha::Duration::fromNanos(static_cast<int64_t>(delivery.transport_age_nanos));
         subscription->callback(sample);
     } catch (...) {
         subscription->callbackFailures.note(
             "a subscription callback on '" + subscription->pattern + "' threw; the run failed"
         );
-        return failRun(HYPHA_STATUS_PANIC);
+        return HYPHA_STATUS_PANIC;
     }
-    return continueRun();
+    return HYPHA_STATUS_OK;
 }
 
-void releaseTimerAttachment(void* userData) noexcept
+/// One due period of the attachment `work.attachment`, served by its timer's callback.
+::HyphaStatus serveTimer(const HyphaWork& work) noexcept
 {
-    TimerState* timer = static_cast<TimerState*>(userData);
-    if (timer == nullptr) {
-        return;
+    const TimerPtr timer = handlers().find<TimerPtr>(HYPHA_WORK_TIMER, work.attachment);
+    if (!timer || !timer->active.load(std::memory_order_acquire)) {
+        return HYPHA_STATUS_OK;
     }
-    timer->attachmentRef.reset();
-}
-
-HyphaCallbackResult fireTimer(uint64_t missedPeriods, void* userData) noexcept
-{
-    TimerState* timer = static_cast<TimerState*>(userData);
-    if (timer == nullptr) {
-        return continueRun();
-    }
-    if (!timer->active.load(std::memory_order_acquire)) {
-        return continueRun();
-    }
-    timer->missed.fetch_add(missedPeriods, std::memory_order_relaxed);
+    timer->missed.fetch_add(work.missed_periods, std::memory_order_relaxed);
     if (!timer->callback) {
-        return continueRun();
+        return HYPHA_STATUS_OK;
     }
     try {
         timer->callback();
     } catch (...) {
         timer->callbackFailures.note("a timer callback threw; the run failed");
-        return failRun(HYPHA_STATUS_PANIC);
+        return HYPHA_STATUS_PANIC;
     }
-    return continueRun();
+    return HYPHA_STATUS_OK;
+}
+
+/// One step of the cycle `work.cycle`, served by its runner. A cycle with no runner fails.
+::HyphaStatus serveStep(const HyphaWork& work) noexcept
+{
+    const CycleStepRunner run = handlers().find<CycleStepRunner>(HYPHA_WORK_STEP, work.cycle);
+    if (!run) {
+        return HYPHA_STATUS_INVALID_STATE;
+    }
+    try {
+        return run(work.token, work.step_time);
+    } catch (...) {
+        return HYPHA_STATUS_PANIC;
+    }
+}
+
+}  // namespace
+
+hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos)
+{
+    for (;;) {
+        HyphaWork    work{};
+        const Status status = hypha_waitset_next(waitset, limitNanos, &work);
+        if (status != HYPHA_STATUS_OK) {
+            return hypha::RunResult::apiFailure(status);
+        }
+        ::HyphaStatus answer = HYPHA_STATUS_BACKEND;
+        switch (work.kind) {
+            case HYPHA_WORK_END:
+                return hypha::RunResult::fromReport(work.report);
+            case HYPHA_WORK_SAMPLE:
+                answer = serveSample(work);
+                break;
+            case HYPHA_WORK_TIMER:
+                answer = serveTimer(work);
+                break;
+            case HYPHA_WORK_STEP:
+                answer = serveStep(work);
+                break;
+            default:
+                break;
+        }
+        const Status done = hypha_waitset_done(waitset, work.token, answer);
+        if (done != HYPHA_STATUS_OK) {
+            return hypha::RunResult::apiFailure(done);
+        }
+    }
 }
 
 }  // namespace ffi
@@ -294,6 +331,13 @@ void shutdown()
         hypha_node_destroy(node);
     }
     {
+        // The ids of the destroyed WaitSet mean nothing to the next one.
+        ffi::Handlers&                    registry = ffi::handlers();
+        ffi::Handlers                     gone;
+        const std::lock_guard<std::mutex> lock(registry.mutex);
+        gone.byItem.swap(registry.byItem);
+    }
+    {
         const std::lock_guard<std::mutex> lock(state.mutex);
         state.name.clear();
         if (state.config == nullptr) {
@@ -327,11 +371,27 @@ uint64_t sessionGeneration()
     return state.generation;
 }
 
+void registerCycle(uint64_t id, CycleStepRunner run)
+{
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    registry.byItem[{HYPHA_WORK_STEP, id}] = std::move(run);
+}
+
+void unregisterCycle(uint64_t id)
+{
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    registry.byItem.erase({HYPHA_WORK_STEP, id});
+}
+
 bool ok()
 {
     ffi::Session&                     state = ffi::session();
     const std::lock_guard<std::mutex> lock(state.mutex);
-    return state.node != nullptr && hypha_node_ok(state.node) != 0;
+    uint8_t                           nodeOk = 0;
+    return state.node != nullptr && hypha_node_ok(state.node, &nodeOk) == HYPHA_STATUS_OK
+        && nodeOk != 0;
 }
 
 std::string nodeName()
@@ -377,12 +437,7 @@ RunResult run()
     if (waitset == nullptr) {
         return RunResult::apiFailure(HYPHA_STATUS_INVALID_STATE);
     }
-    HyphaWaitSetRunReport report{};
-    const Status          status = hypha_waitset_run(waitset, 0, &report);
-    if (status != HYPHA_STATUS_OK) {
-        return RunResult::apiFailure(status);
-    }
-    return RunResult::fromReport(report);
+    return ffi::pullRun(waitset, 0);
 }
 
 RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit)
@@ -393,12 +448,7 @@ RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit)
     if (limit.nanos() <= 0) {
         return RunResult::apiFailure(HYPHA_STATUS_INVALID_ARGUMENT);
     }
-    HyphaWaitSetRunReport report{};
-    const Status status = hypha_waitset_run(waitset, static_cast<uint64_t>(limit.nanos()), &report);
-    if (status != HYPHA_STATUS_OK) {
-        return RunResult::apiFailure(status);
-    }
-    return RunResult::fromReport(report);
+    return ffi::pullRun(waitset, static_cast<uint64_t>(limit.nanos()));
 }
 
 RunResult runFor(Duration limit)
@@ -426,20 +476,33 @@ void runFail()
 
 namespace {
 
-void onListedNode(const HyphaNodeInfo* info, void* userData)
+/// One listing of the bus, released when it goes out of scope.
+struct GraphSnapshot
 {
-    const bool missing = info == nullptr || userData == nullptr;
-    if (missing) {
-        return;
+    HyphaGraph* graph{nullptr};
+    size_t      nodes{0};
+    size_t      topics{0};
+    Status      status{Status::Ok};
+
+    /// Every node the registry knows, without streams.
+    GraphSnapshot() : status(::hypha_graph_snapshot_nodes(&graph, &nodes))
+    {
     }
-    auto*           list = static_cast<std::vector<hypha::NodeInfo>*>(userData);
-    hypha::NodeInfo node;
-    node.name = info->name != nullptr ? info->name : "";
-    node.executable = info->executable != nullptr ? info->executable : "";
-    node.pid = info->pid;
-    node.alive = (info->alive != 0);
-    list->push_back(std::move(node));
-}
+
+    /// Every node, and every stream seen from `node`.
+    explicit GraphSnapshot(const HyphaNode* node)
+        : status(::hypha_graph_snapshot(node, &graph, &nodes, &topics))
+    {
+    }
+
+    GraphSnapshot(const GraphSnapshot&) = delete;
+    GraphSnapshot& operator=(const GraphSnapshot&) = delete;
+
+    ~GraphSnapshot()
+    {
+        ::hypha_graph_destroy(graph);
+    }
+};
 
 template <typename Call>
 std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* node)
@@ -465,14 +528,52 @@ std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* no
 
 std::vector<hypha::NodeInfo> listNodes()
 {
+    const GraphSnapshot          snapshot;
     std::vector<hypha::NodeInfo> out;
-    ::hypha_list_nodes(onListedNode, &out);
+    if (snapshot.status != Status::Ok) {
+        return out;
+    }
+    out.reserve(snapshot.nodes);
+    for (size_t index = 0; index < snapshot.nodes; ++index) {
+        HyphaNodeInfo info{};
+        if (::hypha_graph_node(snapshot.graph, index, &info) != HYPHA_STATUS_OK) {
+            continue;
+        }
+        out.push_back(
+            hypha::NodeInfo{
+                .name = std::string(info.name, info.name_len),
+                .executable = std::string(info.executable, info.executable_len),
+                .pid = info.pid,
+                .alive = info.alive != 0,
+            }
+        );
+    }
     return out;
 }
 
-std::expected<std::vector<uint8_t>, Status> readIntrospection(HyphaNode* node)
+std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
 {
-    return readEncoded(&hypha_node_introspect, node);
+    const GraphSnapshot snapshot(node);
+    if (snapshot.status != Status::Ok) {
+        return std::unexpected(snapshot.status);
+    }
+    std::vector<hypha::TopicInfo> out;
+    out.reserve(snapshot.topics);
+    for (size_t index = 0; index < snapshot.topics; ++index) {
+        HyphaTopicInfo info{};
+        if (::hypha_graph_topic(snapshot.graph, index, &info) != HYPHA_STATUS_OK) {
+            continue;
+        }
+        out.push_back(
+            hypha::TopicInfo{
+                .name = std::string(info.name, info.name_len),
+                .schemaHash = info.schema_hash,
+                .publishers = info.publishers,
+                .subscribers = info.subscribers,
+            }
+        );
+    }
+    return out;
 }
 
 std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node)

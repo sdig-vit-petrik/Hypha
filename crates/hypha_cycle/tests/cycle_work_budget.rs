@@ -1,10 +1,5 @@
 //! Per-binding work limits and overflow behavior.
-
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
-)]
+#![cfg(test)]
 
 mod common;
 use common::RunIteration;
@@ -45,7 +40,6 @@ fn drop_oldest_keeps_newest_assigned_work_and_counts_only_policy_drops() {
                 assert_eq!(payloads, [3, 4]);
                 assert_eq!(captures[0].work_limit_drops, 2);
                 assert_eq!(captures[0].lost_since_capture, 0);
-                assert_eq!(captures[0].backlog_samples, 0);
                 Ok(Vec::new())
             },
             |_, _| Ok(()),

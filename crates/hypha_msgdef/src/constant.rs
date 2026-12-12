@@ -10,7 +10,7 @@
 //!   refused: ROS 1 keeps the quotes in the value, where a ROS 2 file means the text
 //!   between them, so the two would read the same line differently (#396).
 
-use crate::spec::{Constant, FieldType};
+use crate::spec::{Constant, FieldType, Kind};
 
 /// A constant's value, read from its text.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,18 +158,19 @@ fn integer_value(field_type: &FieldType, text: &str) -> Result<ConstantValue, Co
 }
 
 fn integer_range(field_type: &FieldType) -> Option<IntegerRange> {
-    let (min, max) = match field_type {
-        FieldType::Byte | FieldType::Int8 => (i128::from(i8::MIN), i128::from(i8::MAX)),
-        FieldType::Char | FieldType::UInt8 => (0, i128::from(u8::MAX)),
-        FieldType::Int16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
-        FieldType::UInt16 => (0, i128::from(u16::MAX)),
-        FieldType::Int32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
-        FieldType::UInt32 => (0, i128::from(u32::MAX)),
-        FieldType::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
-        FieldType::UInt64 => (0, i128::from(u64::MAX)),
-        _ => return None,
-    };
-    Some(IntegerRange { min, max })
+    let bits = u32::try_from(field_type.width()?.checked_mul(8)?).ok()?;
+    match field_type.kind() {
+        Kind::Signed => {
+            let half = 1_i128.checked_shl(bits.checked_sub(1)?)?;
+            Some(IntegerRange { min: half.checked_neg()?, max: half.checked_sub(1)? })
+        }
+        Kind::Unsigned => {
+            Some(IntegerRange { min: 0, max: 1_i128.checked_shl(bits)?.checked_sub(1)? })
+        }
+        // COVERAGE: `constant_value` hands this function only the ten integer types;
+        // any other type would be answered as `NotAConstantType`.
+        _ => None,
+    }
 }
 
 /// `[+-]?([0-9]+|0[xX][0-9a-fA-F]+)`

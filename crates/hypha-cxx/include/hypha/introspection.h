@@ -1,16 +1,15 @@
 #pragma once
 
 /// @file
-/// The introspection snapshot of this node and the node state judged from its inputs.
+/// The node state judged from its inputs, and the checks the application reports.
 ///
-///     const auto snapshot = hypha::introspect();
-///     for (const hypha_msgs::IntrospectedEndpoint& row : snapshot->subscribers) { ... }
+///     const auto state = hypha::nodeState();
+///     for (const hypha_msgs::RequiredInput& input : state->inputs) { ... }
 
 #include "hypha/backend/introspection.h"
 #include "hypha/backend/ros1_codec.h"
 #include "hypha/backend/session.h"
 #include "hypha/status.h"
-#include <hypha_msgs/NodeIntrospection.h>
 #include <hypha_msgs/NodeState.h>
 
 #include <cstdint>
@@ -45,18 +44,8 @@ std::expected<M, Status> readNodeRecord(Reader read, const char* call)
 
 }  // namespace detail
 
-/// @brief A snapshot of this node, taken now.
-/// @return The snapshot, or the status that refused it.
-/// @throws std::runtime_error before a Node exists.
-inline std::expected<hypha_msgs::NodeIntrospection, Status> introspect()
-{
-    return detail::readNodeRecord<hypha_msgs::NodeIntrospection>(
-        backend::readIntrospection, "introspect()"
-    );
-}
-
 /// @brief The state of this node, judged now from the inputs' ok bits and the checks of the
-///        application (`DiagnosticUpdater`): `WAITING` while a required input never arrived,
+///        application (reportChecks()): `WAITING` while a required input never arrived,
 ///        else `DEGRADED` while one is not ok (stale, stagnant) or a check is at ERROR or
 ///        STALE, else `INPUTS_USABLE`. `checks` lists the checks as last reported. Call it on
 ///        the thread that runs the node.
@@ -72,7 +61,7 @@ inline std::expected<hypha_msgs::NodeState, Status> nodeState()
 using HealthCheck = backend::CheckText;
 
 /// @brief Replace the checks that @p owner reported to this process's node with @p checks;
-///        none removes them. A driver reports its own; `DiagnosticUpdater` reports its tasks.
+///        none removes them. A driver reports its own checks.
 ///        Without a node nothing is reported.
 /// @return InvalidArgument for a name of 0 or over 128 bytes or a level over 3, TooLarge for
 ///         over 64 checks in all; a refusal changes nothing.

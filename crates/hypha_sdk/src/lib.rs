@@ -81,11 +81,7 @@
 
 #![forbid(unsafe_code)]
 
-/// The guard of `mutex`, taken as it is when a holder panicked.
-#[inline]
-pub(crate) fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use hypha_node::safe::locked;
 
 /// `hypha clean`: removing the shared memory of the bus domains nobody uses.
 pub mod clean {
@@ -95,16 +91,22 @@ pub mod clean {
     };
 }
 pub mod clock;
+/// How a node's lifecycle ends: the exit code of a failed start-up or run, the same as the C++
+/// `runNode` gives (#703).
+pub mod lifecycle {
+    pub use hypha_node::safe::{
+        Error as RunError, Exit, Failure, HyphaConfig, LifecyclePhase as Phase, Outcome,
+        config_check_unread, lifecycle_end as end,
+    };
+}
 /// The acknowledgement rules of a lockstep `/clock`, shared with the clock driver.
-pub use hypha_node::safe::clock_barrier;
+pub use hypha_replay::rules::clock_barrier;
 pub(crate) mod ffi;
 mod follow;
 mod loan;
-mod metrics;
 mod options;
 mod raw;
 pub mod schema;
-mod service;
 mod status;
 pub mod waitset;
 
@@ -115,13 +117,16 @@ pub use hypha_node::safe::pool_size;
 pub mod sys {
     #[cfg(target_os = "linux")]
     pub use hypha_node::safe::set_parent_death_signal;
-    pub use hypha_node::safe::{Policy, ReadOnlyMap, Scheduling, map_read_only, set_scheduling};
+    pub use hypha_node::safe::{Policy, Scheduling, set_scheduling};
 }
 
-pub use follow::{FollowError, Refusal, StreamFollower, StreamKey, StreamListings, StreamSelector};
+pub use follow::{
+    FollowError, Listing, ListingFeed, ListingWork, Refusal, StreamFollower, StreamKey,
+    StreamListings, StreamSelector,
+};
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
-    SubscriberCounters,
+    SubscriberState,
 };
 pub use options::{PayloadCapacity, PublisherOptions, QosPolicy, SubscriberOptions};
 pub use raw::{
@@ -129,9 +134,6 @@ pub use raw::{
     topic_matches_pattern,
 };
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
-pub use service::{
-    CallOutcome, CallResult, ListedService, ServiceClient, ServiceDefinitions, ServicePolicy,
-};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
 /// The queue depth of hypha's `default` policy, which a publisher that declares no policy

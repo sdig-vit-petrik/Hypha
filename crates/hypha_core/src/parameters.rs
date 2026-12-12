@@ -511,15 +511,19 @@ impl Parameters {
         for (list_name, elements) in &self.lists {
             let has_tables = elements.iter().any(|item| item.table().is_some());
             if has_tables {
-                for (index, item) in elements.iter().enumerate() {
-                    if let ListElement::Table(table) = item {
-                        let is_empty = table.values.is_empty() && table.lists.is_empty();
-                        if is_empty && !self.read_lists.contains(list_name) {
-                            unread.push(format!("{list_name}[{index}]"));
-                        } else {
-                            for sub_key in table.unread_keys_inner(true) {
-                                unread.push(format!("{list_name}[{index}].{sub_key}"));
-                            }
+                // The loader refuses a list that mixes scalars and tables, so every element
+                // of a list with a table is a table.
+                let tables = elements
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| item.table().map(|table| (index, table)));
+                for (index, table) in tables {
+                    let is_empty = table.values.is_empty() && table.lists.is_empty();
+                    if is_empty && !self.read_lists.contains(list_name) {
+                        unread.push(format!("{list_name}[{index}]"));
+                    } else {
+                        for sub_key in table.unread_keys_inner(true) {
+                            unread.push(format!("{list_name}[{index}].{sub_key}"));
                         }
                     }
                 }
@@ -537,5 +541,33 @@ impl Parameters {
         unread.sort();
         unread.dedup();
         unread
+    }
+}
+
+/// The value `text` of the on/off environment variable `variable`: `1` or `true` is on,
+/// `0` or `false` is off, in any letter case.
+///
+/// # Errors
+/// A message naming the variable for any other text: a wrong deployment setting must stop
+/// the process.
+pub fn parse_switch(variable: &str, text: &str) -> Result<bool, String> {
+    if text == "1" || text.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if text == "0" || text.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(format!("{variable} must be 1, true, 0 or false, not '{text}'"))
+    }
+}
+
+/// The on/off environment variable `variable`; unset is off.
+///
+/// # Errors
+/// The message of [`parse_switch`], or one for a value that is not text.
+pub fn switch_from_env(variable: &str) -> Result<bool, String> {
+    match std::env::var(variable) {
+        Ok(text) => parse_switch(variable, &text),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{variable} is not readable text")),
     }
 }

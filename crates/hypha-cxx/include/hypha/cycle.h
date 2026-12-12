@@ -28,16 +28,6 @@
 
 namespace hypha {
 
-/// @brief The cumulative health of one input binding: its counts and its supervision
-///        report. The faults are those supervision found, also while setIgnored(true)
-///        hides them from the port's stale() and stagnant(), as `~/state` reports them.
-struct BindingHealth : ::HyphaCycleBindingHealth
-{
-    bool stale = false;  ///< The input is silent for longer than `silence_ms`.
-    bool stagnant = false;  ///< The life sign has not changed for `stagnation_ms`.
-    bool ignored = false;  ///< setIgnored(true) overrides the fault.
-};
-
 /// @brief The cumulative health of one cycle.
 using CycleHealth = ::HyphaCycleHealth;
 
@@ -58,30 +48,6 @@ class Hz
   private:
     double value_;
 };
-
-/// @brief What a step may do with an input.
-enum class InputVerdict : uint32_t {
-    /// No sample has arrived, as of this step.
-    NeverArrived = 0,
-    /// The input is within its silence limit.
-    Usable = 1,
-    /// The newest sample is older than the silence limit of the port.
-    Stale = 2,
-};
-
-/// @brief The name of @p verdict, such as "Stale"; "Unknown" for any other value.
-constexpr std::string_view name(InputVerdict verdict)
-{
-    switch (verdict) {
-        case InputVerdict::NeverArrived:
-            return "NeverArrived";
-        case InputVerdict::Usable:
-            return "Usable";
-        case InputVerdict::Stale:
-            return "Stale";
-    }
-    return "Unknown";
-}
 
 /// @brief Thrown by `*port` and `port->` of a Latest input that is not usable in this
 ///        step: stale, or no sample yet.
@@ -121,12 +87,6 @@ struct CycleTime
 };
 
 namespace detail {
-
-template <typename T>
-void destroyCycleContext(void* context) noexcept
-{
-    delete static_cast<T*>(context);
-}
 
 template <typename M>
 ::HyphaStatus decodeView(const HyphaCycleSampleView& view, M& output)
@@ -197,6 +157,8 @@ std::vector<typename SampleOf<M>::type> samplesOf(std::vector<MessageOf<M>> mess
 template <typename M>
 const M& valueOf(const M& message)
 {
+    // Called on a message the caller holds, never on a temporary.
+    // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
     return message;
 }
 
@@ -245,11 +207,7 @@ inline SampleStamp stampOf(const HyphaCycleSampleView& view)
 /// view also when it does not decode (HYPHA_STATUS_INVALID_FRAME).
 template <typename M>
 ::HyphaStatus readSample(
-    const HyphaCycleImage* image,
-    uint32_t               binding,
-    size_t                 sampleIndex,
-    M&                     output,
-    HyphaCycleSampleView&  view
+    HyphaStep image, uint32_t binding, size_t sampleIndex, M& output, HyphaCycleSampleView& view
 )
 {
     const ::HyphaStatus status = hypha_cycle_image_sample(image, binding, sampleIndex, &view);
@@ -259,8 +217,22 @@ template <typename M>
     return decodeView(view, output);
 }
 
+/// A state the library fills: `size` is set, as the C calls require.
+inline HyphaInputState emptyInputState()
+{
+    HyphaInputState state{};
+    state.size = sizeof(state);
+    return state;
+}
+
+/// The capture of a step's own state of a binding, which is what the step's image reports.
+inline InputCapture captureOf(const HyphaInputState& state)
+{
+    return backend::toInputState(state).capture;
+}
+
 /// The verdict the library reports; an unknown value is refused.
-inline std::expected<InputVerdict, ::HyphaStatus> verdictFromRaw(int32_t verdict)
+inline std::expected<InputVerdict, ::HyphaStatus> verdictFromRaw(uint32_t verdict)
 {
     if (verdict == HYPHA_CYCLE_VERDICT_USABLE) {
         return InputVerdict::Usable;
@@ -309,24 +281,27 @@ inline Duration periodFromHz(Hz rate)
     return Duration::fromNanos(static_cast<int64_t>(periodNanos));
 }
 
-/// @brief Destroys a cycle that setup did not finish; a refusal is logged.
+/// @brief Destroys a cycle that setup did not finish, and forgets its runner.
 struct CycleSetupGuard
 {
-    HyphaCycle* cycle;
+    HyphaCycle* cycle{nullptr};
+    uint64_t    id{0};
     bool        armed{true};
+
+    CycleSetupGuard(HyphaCycle* created, uint64_t cycleId) : cycle(created), id(cycleId)
+    {
+    }
+
+    CycleSetupGuard(const CycleSetupGuard&) = delete;
+    CycleSetupGuard& operator=(const CycleSetupGuard&) = delete;
 
     ~CycleSetupGuard() noexcept
     {
         if (!this->armed) {
             return;
         }
-        const ::HyphaStatus status = hypha_cycle_destroy(this->cycle);
-        if (status != HYPHA_STATUS_OK) {
-            detail::warn(
-                "cycle setup rollback failed with status "
-                + std::to_string(static_cast<int>(status))
-            );
-        }
+        backend::unregisterCycle(this->id);
+        hypha_cycle_destroy(this->cycle);
     }
 
     void release() noexcept

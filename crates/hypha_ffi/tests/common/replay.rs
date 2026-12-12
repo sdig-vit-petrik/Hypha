@@ -1,12 +1,6 @@
 //! Publishers, subscribers and the frames they send and take, for the boundary tests. A case
 //! that changes process-wide state holds [`SERIAL`].
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "a module shared by several test binaries: each uses only some of it"
-)]
-
 use std::ptr;
 use std::sync::Mutex;
 
@@ -18,9 +12,7 @@ use crate::common::c_text;
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
 
 pub(crate) fn run_for(waitset: *mut HyphaWaitSet, nanos: u64) {
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-    assert_eq!(unsafe { hypha_waitset_run(waitset, nanos, &raw mut report) }, HyphaStatus::Ok);
+    let report = unsafe { crate::common::pull::run_idle(waitset, nanos) };
     assert_eq!(report.status, HyphaStatus::Ok as i32, "the run failed");
 }
 
@@ -117,7 +109,7 @@ pub(crate) unsafe fn open_publisher(
     unsafe { open_publisher_with(node, topic, data_type, md5, definition, policy) }
 }
 
-unsafe fn open_publisher_with(
+pub(crate) unsafe fn open_publisher_with(
     node: *mut HyphaNode,
     topic: &str,
     data_type: &str,

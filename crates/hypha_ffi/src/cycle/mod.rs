@@ -1,77 +1,72 @@
 //! The C ABI wrappers of `hypha_node::cycle`: handle access, clock driver, health and tick.
 
-use std::os::raw::{c_char, c_void};
-use std::ptr::NonNull;
-use std::sync::Arc;
+use std::mem::offset_of;
+use std::os::raw::c_char;
+use std::sync::{Arc, Weak};
 
-use crate::boundary::{borrow_str, read_in, try_guard, write_out};
+use crate::HyphaStatus;
+use crate::boundary::{borrow_str, read_in, require_size, try_guard, write_out};
+use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
+use crate::replay::{cycle_expect_participant, cycle_set_clock_driver};
 use crate::waitset::{ClaimedWaitSet, waitset_here};
+use hypha_node::HyphaStep;
+use hypha_node::last_error::refuse;
 use hypha_node::safe::{
-    CycleId, CycleSnapshots, HyphaWaitSet, cycle_binding, cycle_expect_participant, cycle_health,
-    cycle_set_clock_driver, cycle_tick,
+    CallbackAction, CycleId, CycleSnapshots, Error, HyphaWaitSet, StepStart, WaitSetShared,
+    cycle_release, cycle_state, cycle_step_close, cycle_step_open, mint_token,
 };
-use hypha_node::status::HyphaStatus;
-use hypha_node::waitset::HyphaCallbackResult;
-use hypha_node::{HyphaClockDriverOptions, HyphaCycleBindingView, HyphaCycleHealth};
 
 mod image;
 mod registration;
+mod types;
+
+pub(crate) use image::{
+    OpenStep, close_step, close_steps_of, close_steps_of_cycle, close_steps_of_harness, open_step,
+};
 
 pub use image::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
     hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
     hypha_cycle_image_alive, hypha_cycle_image_binding, hypha_cycle_image_held,
-    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_cycle_image_set_ignored,
+    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_step_cycle_begin,
+    hypha_step_cycle_end,
 };
 pub use registration::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_set_class_based,
     hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
 };
+pub(crate) use types::CYCLE_STATE_SIZE;
+pub use types::{
+    HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode,
+    HyphaCycleSampleView, HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult, HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload,
+    HyphaSupervisionLimits,
+};
 
 /// One cycle registration. Opaque to callers.
 ///
-/// The cycle owns its handle and frees it with itself, at `hypha_cycle_destroy` or the
-/// destruction of the `WaitSet`.
+/// The caller owns the handle and frees it with `hypha_cycle_destroy`, also after the
+/// destruction of the node: the cycle is gone with its `WaitSet` then, and the destroy only
+/// frees the handle.
 pub struct HyphaCycle {
-    /// The `WaitSet` that owns the cycle. It outlives the handle, which the cycle frees.
+    /// The `WaitSet` that holds the cycle. Read only while `alive` upgrades.
     waitset: *const HyphaWaitSet,
+    /// Upgrades while that `WaitSet` lives.
+    alive: Weak<WaitSetShared>,
     /// The cycle in that `WaitSet`.
     id: CycleId,
     /// What any thread may read of the cycle.
     snapshots: Arc<CycleSnapshots>,
 }
 
-/// The handle of one cycle, held by the owner of the cycle's step callback. Freed on drop.
-pub(crate) struct OwnedHandle(NonNull<HyphaCycle>);
-
-impl OwnedHandle {
-    /// A new handle of cycle `id` of `waitset`, sharing `snapshots`.
-    pub(crate) fn new(
-        waitset: *const HyphaWaitSet,
-        id: CycleId,
-        snapshots: &Arc<CycleSnapshots>,
-    ) -> Self {
-        let handle = Box::new(HyphaCycle { waitset, id, snapshots: Arc::clone(snapshots) });
-        Self(NonNull::from(Box::leak(handle)))
-    }
-
-    /// The address the C caller receives.
-    pub(crate) fn as_ptr(&self) -> *mut HyphaCycle {
-        self.0.as_ptr()
+impl HyphaCycle {
+    /// The handle of cycle `id` of `set`, which the caller owns from here.
+    pub(crate) fn new(set: &HyphaWaitSet, id: CycleId, snapshots: Arc<CycleSnapshots>) -> Self {
+        let alive = Arc::downgrade(&set.shared);
+        Self { waitset: std::ptr::from_ref(set), alive, id, snapshots }
     }
 }
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        // SAFETY: from `Box::leak` in `OwnedHandle::new`; only this drop takes it back, once.
-        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
-    }
-}
-
-// SAFETY: the owner dereferences the handle only to free it; its contents are written
-// once, when it is built.
-unsafe impl Send for OwnedHandle {}
 
 /// The snapshots of the cycle behind `cycle`, reached without a reference to the
 /// handle (not `Sync`). Any thread may call it while the `WaitSet` runs.
@@ -92,9 +87,9 @@ pub(crate) unsafe fn snapshots_of<'a>(
 }
 
 /// The `WaitSet` and the id that a cycle handle names, read from the handle.
-#[derive(Clone, Copy)]
 pub(crate) struct CycleTarget {
     waitset: *const HyphaWaitSet,
+    alive: Weak<WaitSetShared>,
     id: CycleId,
 }
 
@@ -110,18 +105,53 @@ impl CycleTarget {
         // SAFETY: non-null by the check and live by the caller; a place read of a field
         // written only when the handle is built.
         let waitset = unsafe { (*cycle).waitset };
-        // SAFETY: as above, for the other field.
+        // SAFETY: as above, for the other fields.
+        let alive = unsafe { (*cycle).alive.clone() };
+        // SAFETY: as above.
         let id = unsafe { (*cycle).id };
-        Ok(Self { waitset, id })
+        Ok(Self { waitset, alive, id })
     }
 
-    /// The `WaitSet` of the cycle, claimed for the call, and its id. `InvalidState` while
-    /// another thread is inside a call or a run on it.
+    /// Whether the `WaitSet` of the cycle still lives.
+    pub(crate) fn is_alive(&self) -> bool {
+        self.alive.strong_count() > 0
+    }
+
+    /// Give the cycle up: it leaves its `WaitSet` now, or, while another thread uses the
+    /// `WaitSet` or the caller works on a step of the cycle, at the next safe point of the
+    /// holder of the `WaitSet`. Nothing is left to do when the `WaitSet` is gone.
+    ///
+    /// # Safety
+    /// The handle this target was read from must still be live; the caller frees it after.
+    pub(crate) unsafe fn release(self) {
+        let Some(shared) = self.alive.upgrade() else {
+            return;
+        };
+        let Some(claim) = shared.try_claim() else {
+            shared.defer_cycle_destroy(self.id);
+            return;
+        };
+        // SAFETY: the `WaitSet` lives, as the upgrade just showed, and this thread holds its
+        // claim, as `waitset_here` does before it forms the reference.
+        let Ok(set) = (unsafe { crate::boundary::handle_ref(self.waitset) }) else {
+            return;
+        };
+        if cycle_release(set, self.id) {
+            close_steps_of_cycle(set.id(), self.id);
+        }
+        drop(claim);
+    }
+
+    /// The `WaitSet` of the cycle, claimed for the call, and its id. `InvalidState` when the
+    /// `WaitSet` is gone, or while another thread is inside a call or a run on it.
     ///
     /// # Safety
     /// The handle this target was read from must still be live for `'a`.
     pub(crate) unsafe fn waitset<'a>(self) -> Result<(ClaimedWaitSet<'a>, CycleId), HyphaStatus> {
-        // SAFETY: the `WaitSet` outlives its cycles' handles; the rest is the caller's.
+        if !self.is_alive() {
+            return Err(refuse(HyphaStatus::InvalidState, "the WaitSet of the cycle is gone"));
+        }
+        // SAFETY: the `WaitSet` lives, as `alive` just showed; the rest is the caller's.
         let set = unsafe { waitset_here(self.waitset) }?;
         Ok((set, self.id))
     }
@@ -134,7 +164,7 @@ impl CycleTarget {
 /// start below zero or of 2^32 seconds or more (`/clock` carries seconds in 32 bits; the
 /// reason is then `hypha_last_error`), a zero timeout, a factor that is negative or not finite, a cycle
 /// without a rate, or a triggered cycle.
-/// `InvalidState`: committed cycle, or its `WaitSet` runs.
+/// `InvalidState`: committed cycle.
 ///
 /// # Safety
 /// `cycle` is null or a live handle; `options` is null or readable.
@@ -143,9 +173,15 @@ pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
     cycle: *mut HyphaCycle,
     options: *const HyphaClockDriverOptions,
 ) -> HyphaStatus {
-    try_guard(|| {
-        let options = unsafe { read_in(options) }?;
-        let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
+    try_guard("hypha_cycle_set_clock_driver", || {
+        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
+        // function).
+        let options = unsafe { read_in(options) }?.into();
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
+        let target = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
+        let (set, cycle) = unsafe { target.waitset() }?;
         Ok(cycle_set_clock_driver(&set, cycle, options)?)
     })
 }
@@ -153,7 +189,7 @@ pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
 /// Add the node `name` to the participants that must acknowledge a driver cycle's start
 /// value before its first step. `name` points to `name_len` UTF-8 bytes, read for the call only.
 /// `InvalidArgument`: null cycle, empty or non-UTF-8 name, a cycle without
-/// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle, or its `WaitSet` runs.
+/// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle.
 ///
 /// # Safety
 /// `cycle` is null or a live handle; `name` is null or points to `name_len` bytes.
@@ -163,165 +199,145 @@ pub unsafe extern "C" fn hypha_cycle_expect_participant(
     name: *const c_char,
     name_len: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_expect_participant", || {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let name = unsafe { borrow_str(name, name_len) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
         Ok(cycle_expect_participant(&set, cycle, name)?)
     })
 }
 
-/// Read cumulative cycle health as of the last finished step. Counts wrap.
+/// Write the state of `cycle` as of its last finished step: its counters and the count of its
+/// inputs into `*head`, and one `HyphaInputState` per input, in binding order, into `inputs`.
+/// `inputs[i]` is the input the caller bound with index `i`; it carries no name (`~/state`
+/// does). Before the first step the counters are zero and an input has no capture. Any thread
+/// may call it, while the cycle runs too.
+///
+/// The caller owns `*head` and `inputs`; nothing is allocated and nothing is destroyed. The
+/// caller sets `head->size` to `sizeof(HyphaCycleState)` and the `size` of each of the first
+/// `head->input_count` entries of `inputs` to `sizeof(HyphaInputState)`, and nothing else.
+/// The library checks every size exactly: any other value is `InvalidArgument`, and nothing
+/// is written. A null `cycle` or `head`, or a null `inputs` with a `capacity` above zero, is
+/// `InvalidArgument` too. `inputs` may be null with a `capacity` of 0, to ask for the count.
+///
+/// `Ok` fills `*head` and the first `head->input_count` entries. When `capacity` is less than
+/// the count, `TooLarge` is returned, `head->input_count` holds the count, and nothing else is
+/// written: call again with room for that many. Entries past the count are not touched.
 ///
 /// # Safety
-/// `cycle` and `out` must be live pointers.
+/// `cycle` is null or a live cycle handle. `head` is null or one writable
+/// `HyphaCycleState` whose `size` is initialised. `inputs` is null or `capacity` writable
+/// `HyphaInputState`, each with an initialised `size`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_health(
+pub unsafe extern "C" fn hypha_cycle_state(
     cycle: *const HyphaCycle,
-    out: *mut HyphaCycleHealth,
+    head: *mut HyphaCycleState,
+    inputs: *mut HyphaInputState,
+    capacity: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_state", || {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let snapshots = unsafe { snapshots_of(cycle) }?;
-        unsafe { write_out(out, cycle_health(snapshots)) }
+        // SAFETY: `head` is null or readable for its `size` (`# Safety` of this function).
+        unsafe { require_size(head, CYCLE_STATE_SIZE) }?;
+        if inputs.is_null() && capacity != 0 {
+            return Err(refuse(HyphaStatus::InvalidArgument, "inputs is null: capacity is not 0"));
+        }
+        let state = cycle_state(snapshots);
+        let count = state.inputs.len();
+        let input_count = u32::try_from(count).map_err(|_| HyphaStatus::ResourceLimit)?;
+        if capacity < count {
+            let field = head.wrapping_byte_add(offset_of!(HyphaCycleState, input_count));
+            // SAFETY: `head` is non-null and writable (`# Safety` of this function), and
+            // `field` is its `input_count`.
+            unsafe { write_out(field.cast::<u32>(), input_count) }?;
+            return Err(refuse(
+                HyphaStatus::TooLarge,
+                &format!("capacity is {capacity}: the cycle has {count} inputs"),
+            ));
+        }
+        for index in 0..count {
+            // SAFETY: `index < count <= capacity` writable entries (`# Safety` of this function).
+            unsafe { require_size(inputs.wrapping_add(index), INPUT_STATE_SIZE) }?;
+        }
+        for (index, input) in state.inputs.into_iter().enumerate() {
+            // SAFETY: as in the loop above, and every entry's size passed the check.
+            unsafe { write_out(inputs.wrapping_add(index), input.into()) }?;
+        }
+        let head_value =
+            HyphaCycleState { size: CYCLE_STATE_SIZE, input_count, health: state.health.into() };
+        // SAFETY: `head` is non-null and writable (`# Safety` of this function).
+        unsafe { write_out(head, head_value) }
     })
 }
 
-/// Fill `out` with the health, held sample and supervision of binding `binding_index`
-/// as of the last finished step; zero before the first step. `InvalidArgument` for a
-/// null pointer or an unknown binding.
+/// Begin one host step of the committed cycle behind `cycle`, as its timer does, without a
+/// `WaitSet` run, and return the token that names it for the image and emission calls. Not
+/// part of the C ABI: for tests and `benches/cycle.rs`. End it with [`cycle_tick_close`].
 ///
-/// # Safety
-/// `cycle` and `out` must be live pointers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_binding(
-    cycle: *const HyphaCycle,
-    binding_index: u32,
-    out: *mut HyphaCycleBindingView,
-) -> HyphaStatus {
-    try_guard(|| {
-        let snapshots = unsafe { snapshots_of(cycle) }?;
-        let snapshot = cycle_binding(snapshots, binding_index)?;
-        unsafe { write_out(out, snapshot) }
-    })
-}
-
-/// Run one tick of the committed cycle behind `cycle`, as its timer does, without a
-/// `WaitSet` run. A null handle, or a `WaitSet` running on another thread, fails with
-/// `InvalidState`. Not part of the C ABI; for tests and `benches/cycle.rs`.
+/// # Errors
+/// `InvalidState` for a null handle, a `WaitSet` running on another thread or one that is gone;
+/// the status of a step that does not begin.
 ///
 /// # Safety
 /// `cycle` must be null or a live cycle handle.
 #[doc(hidden)]
-pub unsafe fn cycle_timer_tick(missed_periods: u64, cycle: *mut c_void) -> HyphaCallbackResult {
+pub unsafe fn cycle_tick_open(
+    cycle: *mut HyphaCycle,
+    missed_periods: u64,
+) -> Result<(HyphaStep, StepStart), HyphaStatus> {
     // SAFETY: null or a live handle by the caller, whose `WaitSet` is then live too.
-    let reached = unsafe { CycleTarget::of(cycle.cast_const().cast::<HyphaCycle>()) }
-        .and_then(|target| unsafe { target.waitset() });
-    match reached {
-        Ok((set, id)) => HyphaCallbackResult::from(cycle_tick(&set, id, missed_periods)),
-        Err(_) => HyphaCallbackResult::fail(HyphaStatus::InvalidState as i32),
+    let target = unsafe { CycleTarget::of(cycle.cast_const()) }?;
+    // SAFETY: the handle stays live for the call, as above.
+    let (set, id) = unsafe { target.waitset() }?;
+    let start = cycle_step_open(&set, id, missed_periods).map_err(|action| match action {
+        CallbackAction::Fail(error) => HyphaStatus::from(error),
+        _ => HyphaStatus::InvalidState,
+    })?;
+    let token = mint_token();
+    if start.time.is_some() {
+        let held = OpenStep::WaitSet {
+            set: std::ptr::from_ref::<HyphaWaitSet>(&set),
+            id: set.id(),
+            cycle: id,
+        };
+        open_step(token, held);
     }
+    Ok((token, start))
 }
 
-#[cfg(test)]
-mod tests {
-    //! The handle is freed with its cycle, and only then.
-    #![expect(clippy::expect_used, reason = "a failed test setup should stop the test")]
-
-    use std::os::raw::c_void;
-    use std::ptr;
-    use std::sync::{Arc, Weak};
-
-    use super::{CycleSnapshots, HyphaCycle};
-    use crate::waitset::HyphaCallbackResult;
-    use crate::{
-        HyphaCycleEmission, HyphaCycleImage, HyphaCycleTime, HyphaNode, HyphaStatus, HyphaWaitSet,
+/// End the step `token` of the cycle behind `cycle` with `result` (`Ok` sends what the step
+/// staged, a status returns its loans unsent) and return the status the step gives the run.
+/// Not part of the C ABI: see [`cycle_tick_open`].
+///
+/// # Safety
+/// `cycle` must be null or a live cycle handle.
+#[doc(hidden)]
+pub unsafe fn cycle_tick_close(
+    cycle: *mut HyphaCycle,
+    token: HyphaStep,
+    result: HyphaStatus,
+) -> HyphaStatus {
+    close_step(token);
+    // SAFETY: null or a live handle by the caller, whose `WaitSet` is then live too.
+    let Ok(target) = (unsafe { CycleTarget::of(cycle.cast_const()) }) else {
+        return HyphaStatus::InvalidArgument;
     };
-
-    extern "C" fn step(
-        _image: *const HyphaCycleImage,
-        _time: *const HyphaCycleTime,
-        _emission: *mut HyphaCycleEmission,
-        _context: *mut c_void,
-    ) -> HyphaCallbackResult {
-        HyphaCallbackResult::continue_run()
-    }
-
-    fn node_and_waitset(label: &str) -> (*mut HyphaNode, *mut HyphaWaitSet) {
-        let name = hypha_testkit::unique_name(label);
-        let mut node = ptr::null_mut();
-        // SAFETY: the name comes with its length; no parameter file; `node` is a local.
-        let created = unsafe {
-            crate::hypha_node_create(
-                name.as_ptr().cast(),
-                name.len(),
-                ptr::null(),
-                0,
-                ptr::null(),
-                &raw mut node,
-            )
-        };
-        assert_eq!(created, HyphaStatus::Ok);
-        let mut waitset = ptr::null_mut();
-        // SAFETY: `node` is live; `waitset` is a local.
-        let lent = unsafe { crate::hypha_node_default_waitset(node, &raw mut waitset) };
-        assert_eq!(lent, HyphaStatus::Ok);
-        (node, waitset)
-    }
-
-    /// A cycle `name` of `waitset` at `period_nanos`, with the snapshots its handle shares.
-    fn cycle(
-        waitset: *mut HyphaWaitSet,
-        name: &str,
-        period_nanos: u64,
-    ) -> (*mut HyphaCycle, Weak<CycleSnapshots>) {
-        let mut cycle = ptr::null_mut();
-        // SAFETY: `waitset` is live; the name comes with its length; `cycle` is a local.
-        let created = unsafe {
-            crate::hypha_cycle_create(
-                waitset,
-                name.as_ptr().cast(),
-                name.len(),
-                period_nanos,
-                Some(step),
-                ptr::null_mut(),
-                None,
-                &raw mut cycle,
-            )
-        };
-        assert_eq!(created, HyphaStatus::Ok);
-        // SAFETY: the handle was just created and is live.
-        let snapshots = unsafe { super::snapshots_of(cycle) }.expect("a live handle");
-        // SAFETY: as above; the field is the `Arc` the handle holds.
-        let shared: &Arc<CycleSnapshots> = unsafe { &(*cycle).snapshots };
-        assert!(ptr::eq(snapshots, Arc::as_ptr(shared)));
-        (cycle, Arc::downgrade(shared))
-    }
-
-    #[test]
-    fn a_destroyed_cycle_frees_its_handle() {
-        let (node, waitset) = node_and_waitset("handle_destroy");
-        let (handle, snapshots) = cycle(waitset, "destroyed", 1_000_000);
-        assert_eq!(snapshots.strong_count(), 2, "the cycle and its handle");
-        // SAFETY: the handle is live and not used afterwards.
-        assert_eq!(unsafe { crate::hypha_cycle_destroy(handle) }, HyphaStatus::Ok);
-        assert_eq!(snapshots.strong_count(), 0, "the cycle and its handle are gone");
-        // SAFETY: `node` is live and destroyed once.
-        unsafe { crate::hypha_node_destroy(node) };
-    }
-
-    #[test]
-    fn the_waitset_frees_the_handles_of_its_cycles() {
-        let (node, waitset) = node_and_waitset("handle_waitset");
-        let (accepted, committed) = cycle(waitset, "committed", 1_000_000);
-        let (refused, uncommitted) = cycle(waitset, "uncommitted", 0);
-        // SAFETY: the handle is live.
-        assert_eq!(unsafe { crate::hypha_cycle_commit(refused) }, HyphaStatus::InvalidArgument);
-        assert_eq!(uncommitted.strong_count(), 2);
-        // SAFETY: the handle is live.
-        assert_eq!(unsafe { crate::hypha_cycle_commit(accepted) }, HyphaStatus::Ok);
-        // SAFETY: `node` is live and destroyed once; it destroys its `WaitSet` first.
-        unsafe { crate::hypha_node_destroy(node) };
-        assert_eq!(committed.strong_count(), 0);
-        assert_eq!(uncommitted.strong_count(), 0);
+    // SAFETY: the handle stays live for the call, as above.
+    let Ok((set, id)) = (unsafe { target.waitset() }) else {
+        return HyphaStatus::InvalidState;
+    };
+    let answer = match result {
+        HyphaStatus::Ok => CallbackAction::Continue,
+        status => CallbackAction::Fail(Error::from(status)),
+    };
+    match cycle_step_close(&set, id, answer) {
+        CallbackAction::Fail(error) => HyphaStatus::from(error),
+        _ => HyphaStatus::Ok,
     }
 }

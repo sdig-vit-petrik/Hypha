@@ -72,18 +72,19 @@ RUN pip install --no-cache-dir --break-system-packages \
         "mypy==1.14.1" "ruff==0.17.6" \
     && clang-format --version | grep -q "version ${HYPHA_CLANG_FORMAT_MAJOR}\."
 
-# rust-nightly names the dated nightly of scripts/miri.sh and scripts/fuzz.sh, the
-# only users of a nightly toolchain; the scripts read the same file.
+# rust-nightly names the dated nightly of scripts/miri.sh, scripts/fuzz.sh and the branch
+# coverage of scripts/coverage.sh, the only users of a nightly toolchain; the scripts read
+# the same file.
 COPY rust-nightly /usr/local/share/hypha/rust-nightly
 RUN mkdir -p "$CARGO_HOME" "$RUSTUP_HOME" \
     && rustup toolchain install "${HYPHA_RUST_VERSION}" --profile minimal -c clippy -c rustfmt \
     && rustup default "${HYPHA_RUST_VERSION}" \
     && rustup component add llvm-tools-preview \
     && rustup toolchain install "$(cat /usr/local/share/hypha/rust-nightly)" --profile minimal \
-         -c miri -c rust-src \
+         -c miri -c rust-src -c llvm-tools-preview \
     && rustup toolchain install "${HYPHA_TOOLS_RUST_VERSION}" --profile minimal \
     && cargo "+${HYPHA_TOOLS_RUST_VERSION}" install --locked cbindgen@0.29.4 cargo-nextest@0.9.152 \
-         cargo-llvm-cov@0.9.1 cargo-deny@0.22.0 cargo-fuzz@0.13.2 \
+         cargo-llvm-cov@0.9.1 cargo-deny@0.22.0 cargo-fuzz@0.13.2 cargo-mutants@27.1.0 \
     && rustup toolchain uninstall "${HYPHA_TOOLS_RUST_VERSION}" \
     && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" \
     && chmod -R a+rwX "$CARGO_HOME" "$RUSTUP_HOME"
@@ -105,6 +106,17 @@ RUN set -eux; \
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgtest-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# Kani (scripts/kani.sh), and the CBMC bundle and nightly its setup fetches, under
+# KANI_HOME so every user of the image finds them.
+ARG HYPHA_KANI_VERSION=0.68.0
+ENV KANI_HOME=/usr/local/kani
+RUN rustup toolchain install "${HYPHA_TOOLS_RUST_VERSION}" --profile minimal \
+    && cargo "+${HYPHA_TOOLS_RUST_VERSION}" install --locked "kani-verifier@${HYPHA_KANI_VERSION}" \
+    && rustup toolchain uninstall "${HYPHA_TOOLS_RUST_VERSION}" \
+    && cargo kani setup \
+    && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" \
+    && chmod -R a+rwX "$CARGO_HOME" "$RUSTUP_HOME" "$KANI_HOME"
 
 WORKDIR /work
 CMD ["/bin/bash"]

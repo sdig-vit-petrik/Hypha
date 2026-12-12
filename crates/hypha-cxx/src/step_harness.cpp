@@ -49,13 +49,8 @@ StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
         cycle.name_ = std::move(nodeName);
     }
     HyphaStepCycle* created = nullptr;
-    const Status    status = hypha_step_cycle_create(
-        backend::configHandle(),
-        cycle.name_.data(),
-        cycle.name_.size(),
-        cycle.rateSet_ ? 0 : 1,
-        &created
-    );
+    const Status    status =
+        hypha_step_cycle_create(backend::configHandle(), cycle.rateSet_ ? 0 : 1, &created);
     if (status != Status::Ok) {
         if (this->namedCycle_) {
             cycle.name_.clear();
@@ -74,15 +69,14 @@ StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
         }
         throw;
     }
-    cycle.link_ = std::make_shared<detail::CycleLink>(
-        detail::CycleLink{cycle.name_, cycle.ports_, false, nullptr}
-    );
+    cycle.link_ =
+        std::make_shared<detail::CycleLink>(detail::CycleLink{cycle.name_, cycle.ports_, false, 0});
     cycle.harnessLive_ = true;
 }
 
 StepHarness::~StepHarness()
 {
-    this->clearSent();
+    this->clearDecodedCache();
     this->unbindAll();
     this->cycle_.link_.reset();
     this->cycle_.harnessLive_ = false;
@@ -111,32 +105,27 @@ void StepHarness::collectOutputs(Time stepTime)
 {
     this->lastSentRaw_.clear();
 
-    struct Collector
-    {
-        std::vector<std::vector<uint8_t>>* last;
-        std::vector<RawMessage>*           history;
-        Time                               step;
-
-        static void onMessage(const uint8_t* bytes, size_t len, void* context)
-        {
-            auto*                c = static_cast<Collector*>(context);
-            std::vector<uint8_t> copy(bytes, bytes + len);
-            c->last->push_back(copy);
-            c->history->push_back(RawMessage{c->step, std::move(copy)});
-        }
-    };
-
     for (uint32_t idx = 0;; ++idx) {
-        std::vector<std::vector<uint8_t>> last;
+        size_t              count = 0;
+        const ::HyphaStatus counted = hypha_step_cycle_sent_count(this->stepCycle(), idx, &count);
+        if (counted != HYPHA_STATUS_OK) {
+            break;
+        }
         if (this->historyRaw_.size() <= idx) {
             this->historyRaw_.resize(static_cast<size_t>(idx) + 1U);
         }
-        Collector           collector{&last, &this->historyRaw_[idx], stepTime};
-        const ::HyphaStatus status = hypha_step_cycle_sent_outputs(
-            this->stepCycle(), idx, &Collector::onMessage, &collector
-        );
-        if (status != HYPHA_STATUS_OK) {
-            break;
+        std::vector<std::vector<uint8_t>> last;
+        for (size_t at = 0; at < count; ++at) {
+            HyphaStepPayload    message{};
+            const ::HyphaStatus read =
+                hypha_step_cycle_sent_message(this->stepCycle(), idx, at, &message);
+            hypha::require(Status(read), "StepHarness sent message");
+            std::vector<uint8_t> copy;
+            if (message.len != 0) {
+                copy.assign(message.data, message.data + message.len);
+            }
+            last.push_back(copy);
+            this->historyRaw_[idx].push_back(RawMessage{stepTime, std::move(copy)});
         }
         this->lastSentRaw_.push_back(std::move(last));
     }
@@ -148,13 +137,6 @@ void StepHarness::clearDecodedCache() const noexcept
         entry.destroy(entry.decoded);
     }
     this->decodedCache_.clear();
-}
-
-void StepHarness::clearSent() noexcept
-{
-    this->clearDecodedCache();
-    this->lastSentRaw_.clear();
-    this->historyRaw_.clear();
 }
 
 std::optional<Time> StepHarness::deadline() const noexcept

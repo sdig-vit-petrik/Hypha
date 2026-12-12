@@ -10,7 +10,7 @@ use crate::port::error::PortError;
 pub const PUBLISHER_LOANED_SAMPLES: usize = 2;
 
 /// The longest topic name, in bytes without its leading `/`: a stream's service name is
-/// the name with `@` and 16 hex digits of the schema hash, in iceoryx2's 255 bytes.
+/// the name with `@` and 16 hex digits of the schema hash, within 255 bytes.
 pub const MAX_TOPIC_NAME_BYTES: usize = 238;
 
 /// The longest topic name, in bytes without its leading `/`, of an endpoint that names an
@@ -381,7 +381,7 @@ pub fn is_valid_topic_pattern(pattern: &str) -> bool {
 
 /// The topic namespaces under `/hypha/` that hypha's own tools publish in. Every other
 /// name under `/hypha/` is the framework's: the transport keeps its services there
-/// (`hypha/srv/...`, `hypha/hk/...`), and a topic's bus name drops only the leading `/`.
+/// (`hypha/hk/...`), and a topic's bus name drops only the leading `/`.
 pub const FRAMEWORK_TOPIC_NAMESPACES: [&str; 1] = ["/hypha/intercept/"];
 
 /// True when `name` is reserved for the framework: `/hypha` itself, and every name under
@@ -436,7 +436,26 @@ pub fn is_cli_node_name(name: &str) -> bool {
     is_identifier(tool, max_tool_length)
 }
 
-/// Resolves a topic or service name that the node `node` owns.
+/// What a node is, decided once from its name when it is created.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    /// An application node: `~/` names, cycles, and a replay that refuses a rewind.
+    Application,
+    /// A CLI tool node ([`CLI_NODE_PREFIX`]): every process of the tool holds its name, it
+    /// has no `~/` names and no cycles, follows a rewound clock, and any node creation
+    /// reclaims it once it is dead.
+    CliTool,
+}
+
+impl NodeKind {
+    /// The kind a node name states: [`NodeKind::CliTool`] for a CLI tool node name.
+    #[must_use]
+    pub fn of_name(name: &str) -> Self {
+        if is_cli_node_name(name) { Self::CliTool } else { Self::Application }
+    }
+}
+
+/// Resolves a topic name that the node `node` owns.
 ///
 /// `~/x` resolves to `/<node>/x`. Every other name is returned unchanged.
 ///

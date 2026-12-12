@@ -3,57 +3,46 @@
 //! and `hypha_cycle` (`trigger_schedule`); the node's refusals and wake-ups in
 //! `hypha_node/tests/runtime`.
 
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use super::*;
-use crate::common::cycle::{bind_input, commit, run_until, source, spare_registrations};
+use crate::common::cycle::{bind_input, commit, source, spare_registrations};
+use crate::common::pull::run_until_serving;
 use crate::common::supervision::{bind_trigger, node_with_triggers};
 
-static RELEASES: AtomicU32 = AtomicU32::new(0);
-
-extern "C" fn count_release(_context: *mut c_void) {
-    RELEASES.fetch_add(1, Ordering::SeqCst);
-}
-
-/// The cycle a step tries to destroy, and the status the destroy gave.
+/// What a step saw when it destroyed its own cycle: the registrations during the step, and the
+/// image of the step after the destroy.
 struct SelfDestroy {
     cycle: AtomicPtr<HyphaCycle>,
-    status: Mutex<Option<HyphaStatus>>,
+    seen: Mutex<Option<(usize, HyphaStatus)>>,
 }
 
-extern "C" fn destroy_own_cycle(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    _emission: *mut HyphaCycleEmission,
-    context: *mut c_void,
-) -> HyphaCallbackResult {
-    // SAFETY: the context is the test's `SelfDestroy`, alive until the cycle goes.
-    let attempt = unsafe { &*context.cast::<SelfDestroy>() };
-    // SAFETY: the handle is the live cycle of this step.
-    let status = unsafe { hypha_cycle_destroy(attempt.cycle.load(Ordering::SeqCst)) };
-    if let Ok(mut held) = attempt.status.lock() {
-        held.get_or_insert(status);
+/// The work of a step: destroy the cycle it belongs to, then read the step's image.
+fn destroy_own_cycle(waitset: *mut HyphaWaitSet, step: HyphaStep, attempt: &SelfDestroy) {
+    // SAFETY: the handle is the live cycle of the step, and the step is open.
+    unsafe { hypha_cycle_destroy(attempt.cycle.load(Ordering::SeqCst)) };
+    let mut sample = std::mem::MaybeUninit::<HyphaCycleSampleView>::uninit();
+    // SAFETY: the step is open and `sample` is writable.
+    let read = unsafe { hypha_cycle_image_sample(step, 0, 0, sample.as_mut_ptr()) };
+    // SAFETY: `waitset` is live; the claim of the run is this thread's.
+    let spare = unsafe { spare_registrations(waitset) };
+    if let Ok(mut held) = attempt.seen.lock() {
+        held.get_or_insert((spare, read));
     }
-    CONTINUE
 }
 
 /// A node with trigger tables of 1 s and 10 s, its `WaitSet`, and a period-less cycle with
-/// one trigger per table, each on a topic of its own, that `step` runs with `context` and
-/// `release` releases. Returns the publishers of the triggers.
+/// one trigger per table, each on a topic of its own. Returns the publishers of the triggers.
 ///
 /// # Safety
-/// `context` outlives the cycle as `step` and `release` expect.
+/// `node` and `waitset` are live.
 unsafe fn two_triggers(
     node: *mut HyphaNode,
     waitset: *mut HyphaWaitSet,
-    step: HyphaCycleStep,
-    context: *mut c_void,
-    release: HyphaContextRelease,
 ) -> (*mut HyphaCycle, Vec<*mut HyphaPublisher>) {
     // SAFETY: the handles are live, as the caller promises.
     unsafe {
-        let (status, cycle) =
-            super::common::cycle::try_create(waitset, "triggered", 0, step, context, release);
+        let (status, cycle) = super::common::cycle::try_create(waitset, "triggered", 0);
         assert_eq!(status, HyphaStatus::Ok);
         let publishers = [1_000, 10_000]
             .map(|silence_ms| {
@@ -76,16 +65,13 @@ unsafe fn two_triggers(
 fn a_triggered_cycle_registers_a_wake_and_one_listener_per_trigger_until_its_destroy() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let node = node_with_triggers("cyc_trig", &[1_000, 10_000]);
-    // SAFETY: `node` is live until destroyed below; the release counts, it reads no context.
+    // SAFETY: `node` is live until destroyed below.
     unsafe {
         let waitset = create_waitset(node);
         let spare = spare_registrations(waitset);
-        RELEASES.store(0, Ordering::SeqCst);
-        let (cycle, publishers) =
-            two_triggers(node, waitset, Some(empty_step), ptr::null_mut(), Some(count_release));
+        let (cycle, publishers) = two_triggers(node, waitset);
         assert_eq!(spare_registrations(waitset), spare - 3, "one wake and two listeners");
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
-        assert_eq!(RELEASES.load(Ordering::SeqCst), 1);
+        hypha_cycle_destroy(cycle);
         assert_eq!(spare_registrations(waitset), spare);
         for publisher in publishers {
             hypha_publisher_destroy(publisher);
@@ -95,25 +81,33 @@ fn a_triggered_cycle_registers_a_wake_and_one_listener_per_trigger_until_its_des
 }
 
 #[test]
-fn a_step_cannot_destroy_its_cycle_and_the_destroy_after_the_run_detaches_every_listener() {
+fn a_step_that_destroys_its_cycle_keeps_its_image_and_the_cycle_leaves_when_the_step_is_done() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let node = node_with_triggers("cyc_trig_self", &[1_000, 10_000]);
-    let attempt = SelfDestroy { cycle: AtomicPtr::new(ptr::null_mut()), status: Mutex::new(None) };
+    let attempt = SelfDestroy { cycle: AtomicPtr::new(ptr::null_mut()), seen: Mutex::new(None) };
     // SAFETY: `node` is live until destroyed below; `attempt` outlives the cycle.
     unsafe {
         let waitset = create_waitset(node);
         let spare = spare_registrations(waitset);
-        let context = (&raw const attempt).cast_mut().cast();
-        let (cycle, publishers) =
-            two_triggers(node, waitset, Some(destroy_own_cycle), context, None);
+        let (cycle, publishers) = two_triggers(node, waitset);
         attempt.cycle.store(cycle, Ordering::SeqCst);
         send_payload(*publishers.get(1).expect("the second trigger"), &[1]);
-        assert!(run_until(waitset, || attempt.status.lock().is_ok_and(|status| status.is_some())));
-        let status = *attempt.status.lock().expect("status");
-        assert_eq!(status, Some(HyphaStatus::InvalidState), "a running WaitSet keeps its cycle");
-        assert_eq!(spare_registrations(waitset), spare - 3, "every listener stays");
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
-        assert_eq!(spare_registrations(waitset), spare);
+        let attempted = || attempt.seen.lock().is_ok_and(|seen| seen.is_some());
+        let serve = |work: &HyphaWork| {
+            if work.kind == HYPHA_WORK_STEP {
+                destroy_own_cycle(waitset, work.token, &attempt);
+            }
+            HyphaStatus::Ok
+        };
+        assert!(run_until_serving(waitset, attempted, serve));
+        let (during, read) = attempt.seen.lock().expect("seen").expect("the step ran");
+        assert_eq!(during, spare - 3, "the cycle stays in its WaitSet while its step runs");
+        assert_ne!(read, HyphaStatus::InvalidState, "the step's image stays valid");
+        assert_eq!(
+            spare_registrations(waitset),
+            spare,
+            "every listener left at the next safe point"
+        );
         for publisher in publishers {
             hypha_publisher_destroy(publisher);
         }

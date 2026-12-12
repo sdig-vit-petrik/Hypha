@@ -48,7 +48,7 @@ fi
 mkdir -p "${work_dir}"
 
 config_dir="${example_dir}/config"
-input_topics=(/imu /lidar/points /tf /tf_static)
+input_topics=(/imu /lidar/points)
 output_topic="/cloud_processor/centroid"
 # The worker's arithmetic is the same on every run, so the outputs are equal; the
 # tolerance only absorbs a reordering of floating-point sums.
@@ -58,8 +58,8 @@ start_limit_s=30
 # A domain of its own under the test root, which `hypha clean --domain t_` clears.
 domain="t_$$_sp"
 export HYPHA_DOMAIN="${domain}"
-# The replay lockstep, set once for the player, the recorder and the node.
-export HYPHA_ENABLE_LOCKSTEP=1
+# The replay lockstep, the default, for the player, the recorder and the node.
+unset HYPHA_OPEN_LOOP
 
 started_pids=()
 
@@ -75,19 +75,20 @@ stop_started() {
     started_pids=()
 }
 
-# Removes the shared-memory files of this run's domain, unless a process still holds one.
+# Removes the shared-memory directory of this run's domain (/dev/shm/hypha-<domain>,
+# /tmp/hypha-<domain> on macOS), unless a process still holds a file of it.
 remove_domain_files() {
     local files=()
     local file
     while IFS= read -r file; do
         files+=("${file}")
-    done < <(find /dev/shm /tmp/iceoryx2 -maxdepth 2 -name "iox2-${domain}-*" 2>/dev/null || true)
+    done < <(find /dev/shm /tmp -maxdepth 1 -type d -name "hypha-${domain}" 2>/dev/null || true)
     if [ "${#files[@]}" -eq 0 ]; then
         return 0
     fi
     if command -v lsof >/dev/null 2>&1; then
         local holders
-        holders="$(lsof -t "${files[@]}" 2>/dev/null || true)"
+        holders="$(lsof -t +D "${files[@]}" 2>/dev/null || true)"
         if [ -n "${holders}" ]; then
             echo "replay_check: domain ${domain} is still in use by: ${holders}; left in place" >&2
             return 1
@@ -189,20 +190,17 @@ failures=0
 check_clean_run() {
     local run="$1"
     local out="${work_dir}/${run}.processor.out"
-    local received processed dropped published failed bad static_state
+    local received processed dropped published failed bad
     received="$(final_value "${out}" cloud received)"
     processed="$(final_value "${out}" node processed)"
     dropped="$(final_value "${out}" node handover_dropped)"
     published="$(final_value "${out}" node published)"
     failed="$(final_value "${out}" node publish_failed)"
     bad="$(final_value "${out}" node bad_cloud)"
-    static_state="$(final_value "${out}" tf static_base_link_lidar)"
     if [ "${received:-x}" != "$((processed + dropped))" ] || [ "${processed}" != "${published}" ] ||
-        [ "${failed}" != 0 ] || [ "${bad}" != 0 ] || [ "${received}" -eq 0 ] ||
-        [ "${static_state}" != found ]; then
+        [ "${failed}" != 0 ] || [ "${bad}" != 0 ] || [ "${received}" -eq 0 ]; then
         echo "replay_check: ${run}: received ${received}, processed ${processed}, dropped" \
-            "${dropped}, published ${published}, failed ${failed}, bad ${bad}, static" \
-            "${static_state}" >&2
+            "${dropped}, published ${published}, failed ${failed}, bad ${bad}" >&2
         failures=$((failures + 1))
     fi
 }

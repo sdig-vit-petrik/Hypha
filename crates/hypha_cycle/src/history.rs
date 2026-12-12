@@ -433,9 +433,9 @@ impl CycleHistory {
         if before.is_some_and(|before| stamp_of(before) > framework_sent_nanos) {
             self.timestamp_inversions = self.timestamp_inversions.saturating_add(1);
         }
-        if after.is_some_and(|after| framework_sent_nanos > stamp_of(after)) {
-            self.timestamp_inversions = self.timestamp_inversions.saturating_add(1);
-        }
+        // No arm for a new sample stamped after the one that follows it: `after` exists only
+        // when `merge_position` passed it for sorting after the new sample, so it is never
+        // stamped below it.
         self.samples.insert(position, sample);
         self.next_sequence = self.next_sequence.wrapping_add(1);
         self.stats.accepted = self.stats.accepted.wrapping_add(1);
@@ -563,3 +563,6 @@ fn write_sample(
         origin,
     })
 }
+
+#[cfg(test)]
+mod tests;

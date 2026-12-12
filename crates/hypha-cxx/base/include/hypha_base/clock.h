@@ -19,10 +19,10 @@ inline bool isSimTime()
 }
 
 /// @brief Real elapsed time (CLOCK_MONOTONIC), never simulated; it agrees with every
-///        other process on the same host.
-inline Time steadyNow()
+///        other process on the same host. Its type, SteadyTime, does not mix with Time.
+inline SteadyTime steadyNow()
 {
-    return Time::fromNanos(hypha_clock_steady_now_nanos());
+    return SteadyTime::fromNanos(hypha_clock_steady_now_nanos());
 }
 
 /// @brief Start simulated framework time reading @p initial. Simulated time

@@ -1,10 +1,10 @@
 //! The framework send stamp crosses the C++ and Rust SDKs in both directions.
 //! The C++ peer `framework_stamp_peer` is built by `CMake` into `build/`.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hypha_sdk::{BusNode, PublisherOptions, RawSample, RawSubscriber, SubscriberOptions};
 
@@ -19,17 +19,11 @@ const OVERRIDE_STAMP: u64 = 42_000_000_007;
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
 
 fn wait_for_topic(bus: &BusNode, topic: &str, limit: Duration) {
-    let started = Instant::now();
-    loop {
+    let open = hypha_testkit::wait_until(limit, || {
         let listed = bus.list_topics().expect("the topic list");
-        let open = listed.iter().any(|entry| entry.name == topic);
-        if open {
-            return;
-        }
-        let expired = started.elapsed() >= limit;
-        assert!(!expired, "timed out after {limit:?} waiting for topic '{topic}'");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        listed.iter().any(|entry| entry.name == topic)
+    });
+    assert!(open, "timed out after {limit:?} waiting for topic '{topic}'");
 }
 
 /// Kills the peer if the test panics before it has been waited for.
@@ -49,18 +43,16 @@ impl Peer {
 
     fn finish(mut self) -> ExitStatus {
         let mut child = self.0.take().expect("the peer is waited for once");
-        let deadline = Instant::now().checked_add(WAIT_LIMIT).expect("deadline");
-        loop {
-            if let Some(status) = child.try_wait().expect("poll the C++ peer") {
-                return status;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("the C++ peer did not finish within {WAIT_LIMIT:?}");
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let mut exit = None;
+        hypha_testkit::wait_until(WAIT_LIMIT, || {
+            exit = child.try_wait().expect("poll the C++ peer");
+            exit.is_some()
+        });
+        exit.unwrap_or_else(|| {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the C++ peer did not finish within {WAIT_LIMIT:?}");
+        })
     }
 }
 
@@ -81,15 +73,13 @@ fn unique_topic(label: &str) -> String {
 /// Collects the identities of the first two frames, or fails at the deadline.
 fn receive_two(subscriber: &mut RawSubscriber) -> [RawSample; 2] {
     let mut identities = Vec::new();
-    let deadline = Instant::now().checked_add(WAIT_LIMIT).expect("deadline");
-    while identities.len() < 2 {
-        if let Some(sample) = subscriber.try_receive().expect("receive") {
+    hypha_testkit::wait_until(WAIT_LIMIT, || {
+        while let Some(sample) = subscriber.try_receive().expect("receive") {
             identities.push(sample.to_raw_sample().expect("a frame from the peer has an identity"));
-            continue;
         }
-        assert!(Instant::now() < deadline, "received {} of 2 frames", identities.len());
-        std::thread::sleep(Duration::from_millis(1));
-    }
+        identities.len() >= 2
+    });
+    assert!(identities.len() >= 2, "received {} of 2 frames", identities.len());
     let [first, second]: [RawSample; 2] = identities.try_into().expect("two frames");
     [first, second]
 }
@@ -151,12 +141,9 @@ fn framework_stamp_round_trips_between_cxx_and_rust() {
             SIM_STAMP.to_string(),
             OVERRIDE_STAMP.to_string(),
         ]);
-        let started = Instant::now();
-        let mut reached = false;
-        while !reached && started.elapsed() < WAIT_LIMIT {
-            reached = publisher.min_subscriber_buffer().expect("subscriber buffers").is_some();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let reached = hypha_testkit::wait_until(WAIT_LIMIT, || {
+            publisher.min_subscriber_buffer().expect("subscriber buffers").is_some()
+        });
         assert!(reached, "the C++ subscriber connected in time");
         assert!(publisher.publish(&[7]), "the clock-stamped frame is sent");
         assert!(

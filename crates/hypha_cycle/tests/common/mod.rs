@@ -1,6 +1,22 @@
 //! Shared test driver for [`CycleRuntime`].
+#![allow(dead_code, reason = "each test binary uses a different part of the helpers")]
 
-use hypha_cycle::{BindingCapture, CycleRuntime, CycleTime, OutputError, StagedMessage};
+use hypha_cycle::{BindingCapture, CycleError, CycleRuntime, CycleTime, StagedMessage};
+
+/// The error of a test iteration: the runtime's own, or a send the test refused with a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TestError {
+    /// The runtime refused or failed the iteration.
+    Cycle(CycleError),
+    /// A step or a send of the test failed with this code.
+    Code(i32),
+}
+
+impl From<CycleError> for TestError {
+    fn from(error: CycleError) -> Self {
+        Self::Cycle(error)
+    }
+}
 
 /// Runs one iteration whose step returns its emissions as `(output, payload)` pairs.
 pub(crate) trait RunIteration {
@@ -11,11 +27,11 @@ pub(crate) trait RunIteration {
         message_stamp: Option<i64>,
         step: S,
         send: D,
-    ) -> Result<(), i32>
+    ) -> Result<(), TestError>
     where
         ReadClock: FnOnce() -> i64,
-        S: FnOnce(&[BindingCapture], CycleTime) -> Result<Vec<(u32, Vec<u8>)>, i32>,
-        D: FnMut(u32, &[u8]) -> Result<(), OutputError>;
+        S: FnOnce(&[BindingCapture], CycleTime) -> Result<Vec<(u32, Vec<u8>)>, TestError>,
+        D: FnMut(u32, &[u8]) -> Result<(), TestError>;
 }
 
 impl RunIteration for CycleRuntime {
@@ -26,11 +42,11 @@ impl RunIteration for CycleRuntime {
         message_stamp: Option<i64>,
         step: S,
         mut send: D,
-    ) -> Result<(), i32>
+    ) -> Result<(), TestError>
     where
         ReadClock: FnOnce() -> i64,
-        S: FnOnce(&[BindingCapture], CycleTime) -> Result<Vec<(u32, Vec<u8>)>, i32>,
-        D: FnMut(u32, &[u8]) -> Result<(), OutputError>,
+        S: FnOnce(&[BindingCapture], CycleTime) -> Result<Vec<(u32, Vec<u8>)>, TestError>,
+        D: FnMut(u32, &[u8]) -> Result<(), TestError>,
     {
         let mut emissions = Vec::new();
         self.run_iteration_with_emissions(
@@ -38,8 +54,10 @@ impl RunIteration for CycleRuntime {
             callback_start,
             message_stamp,
             &mut emissions,
-            |captures, time, output, budget| {
-                for (index, bytes) in step(captures, time)? {
+            |bindings, time, output, budget| {
+                let captures: Vec<BindingCapture> =
+                    bindings.iter().map(|binding| binding.capture().clone()).collect();
+                for (index, bytes) in step(&captures, time)? {
                     budget.admit(index, bytes.len())?;
                     output.push(StagedMessage { output: index, len: bytes.len(), value: bytes });
                 }

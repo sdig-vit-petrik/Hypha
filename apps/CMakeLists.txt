@@ -13,6 +13,7 @@ set(HYPHA_APP_BINARIES
 set(HYPHA_TOOLS
     clean
     convert
+    doctor
     foxglove
     intercept
     launch
@@ -21,7 +22,6 @@ set(HYPHA_TOOLS
     param
     play
     record
-    service
     top
     topic)
 set(HYPHA_TOOL_LINKS hy)
@@ -89,3 +89,6 @@ foreach(link IN LISTS HYPHA_TOOL_LINKS)
           COMPONENT apps)
 endforeach()
 install(FILES "${tools_file}" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hypha COMPONENT apps)
+
+# The fieldbus bridges, C++ over the SDK.
+add_subdirectory(hypha_gateway)

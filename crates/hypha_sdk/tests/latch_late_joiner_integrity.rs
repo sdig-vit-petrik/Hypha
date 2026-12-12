@@ -1,9 +1,8 @@
 //! A late subscriber of a latched topic receives the last latched frame once.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::Duration;
 
-use hypha_node::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_sdk::{BusNode, PublisherOptions, RawSubscriber, SubscriberOptions, WaitSet};
 use hypha_testkit::unique_name;
 
@@ -27,7 +26,7 @@ fn drain(subscriber: &mut RawSubscriber) -> Drain {
     loop {
         let received = subscriber.try_receive();
         let status = received.as_ref().err().map(|error| error.status());
-        if status == Some(HyphaStatus::SequenceGap as i32) {
+        if status == Some(Error::SequenceGap as i32) {
             result.refused = result.refused.saturating_add(1);
             continue;
         }
@@ -38,12 +37,6 @@ fn drain(subscriber: &mut RawSubscriber) -> Drain {
         }
         result.accepted = result.accepted.saturating_add(1);
     }
-}
-
-fn integrity(subscriber: &RawSubscriber, name: &str) -> u64 {
-    let list = subscriber.metrics().expect("metrics");
-    let found = list.into_iter().find(|(metric, _)| metric == name);
-    found.map(|(_, value)| value).expect("an integrity metric")
 }
 
 #[test]
@@ -79,13 +72,9 @@ fn a_late_subscriber_of_a_latched_topic_gets_the_last_latched_frame_once() {
 
     assert_eq!(total.refused, 0, "a repeated latched frame was refused");
     assert_eq!(total.accepted, 1, "the latch keeps one sample, and it arrives once");
-    assert_eq!(
-        integrity(&subscriber, "integrity.sequence_gap"),
-        0,
-        "a repeated latched frame is a rejection"
-    );
-    assert_eq!(integrity(&subscriber, "integrity.invalid_frame"), 0);
-    assert_eq!(integrity(&subscriber, "integrity.corrupt_payload"), 0);
-    assert_eq!(integrity(&subscriber, "integrity.schema_mismatch"), 0);
-    assert_eq!(integrity(&subscriber, "integrity.invalid_timestamp"), 0);
+    let counters = subscriber.state().read().transport;
+    assert_eq!(counters.not_newer, 0, "a repeated latched frame is a rejection");
+    assert_eq!(counters.invalid_frame, 0);
+    assert_eq!(counters.corrupt_payload, 0);
+    assert_eq!(counters.schema_mismatch, 0);
 }

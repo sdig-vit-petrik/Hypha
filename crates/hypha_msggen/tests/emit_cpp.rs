@@ -1,4 +1,5 @@
 //! Tests for C++ message source generation.
+#![cfg(test)]
 
 use hypha_msgdef::resolve::SpecSet;
 use hypha_msgdef::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, TypeName};
@@ -13,7 +14,7 @@ fn constant(constant_type: FieldType, name: &str, value: &str) -> Constant {
 }
 
 fn spec(type_name: TypeName, constants: Vec<Constant>, fields: Vec<Field>) -> MessageSpec {
-    MessageSpec { type_name, constants, fields }
+    MessageSpec { type_name, constants, fields, padding: Vec::new(), crc: None }
 }
 
 fn emit(spec: &MessageSpec, md5: &str) -> String {
@@ -21,7 +22,6 @@ fn emit(spec: &MessageSpec, md5: &str) -> String {
 }
 
 /// Emits `spec` with the nested types in `dependencies` defined in the set.
-#[allow(clippy::expect_used)]
 fn emit_with(spec: &MessageSpec, dependencies: Vec<MessageSpec>, md5: &str) -> String {
     let mut specs = SpecSet::new();
     specs.insert(spec.clone());
@@ -41,8 +41,10 @@ fn stub(package: &str, name: &str) -> MessageSpec {
 }
 
 #[test]
-// This test compares a complete generated header to its golden text.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "compares a complete generated header to its golden text"
+)]
 fn std_msgs_header_exact_output() {
     let type_name = TypeName::new("std_msgs", "Header");
     let fields = vec![
@@ -521,7 +523,6 @@ fn non_keyword_fields_unchanged() {
 
 #[test]
 // The generated include order is asserted by searching for each required line.
-#[allow(clippy::expect_used)]
 fn nested_includes_sorted() {
     let type_name = TypeName::new("test_msgs", "MultiNested");
     let fields = vec![
@@ -547,7 +548,6 @@ fn nested_includes_sorted() {
 
 #[test]
 // The generated declaration order is asserted by searching for each required line.
-#[allow(clippy::expect_used)]
 fn constants_before_fields() {
     let type_name = TypeName::new("test_msgs", "Message");
     let constants = vec![constant(FieldType::Int32, "CONST1", "10")];
@@ -665,7 +665,6 @@ fn no_field_is_loaned_beside_a_second_numeric_array_or_before_a_variable_tail() 
 
 /// The standard messages the SDK ships that have a loaned field: exactly these 15.
 #[test]
-#[allow(clippy::expect_used)]
 fn the_standard_messages_with_a_loaned_field_are_the_fifteen_intended() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hypha_msgs/msg");
     let mut specs = SpecSet::new();

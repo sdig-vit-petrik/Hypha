@@ -1,10 +1,10 @@
-//! The wire layer for hypha: a message to bytes and back. `no_std`, no OS call, no
-//! transport; `alloc` only in [`integrity`].
+//! The wire layer for hypha: a message to bytes and back. No transport; `alloc` only
+//! in [`integrity`].
 //!
 //! # The frame
 //!
-//! One sample on the bus is one [`frame::FrameHeader`], carried as the iceoryx2 user
-//! header, and the message payload.
+//! One sample on the bus is one [`frame::FrameHeader`], carried in front of the
+//! message payload.
 //!
 //! ```text
 //! field                  type    encoding
@@ -93,15 +93,19 @@
 //! ```
 //!
 
-#![no_std]
 extern crate alloc;
 
 pub mod codec;
+pub mod crc32;
+pub mod crc32c;
 pub mod frame;
 pub mod integrity;
 pub mod ros_time;
 pub mod schema_record;
 pub mod slice_writer;
+
+#[cfg(kani)]
+mod proofs;
 
 /// True when `md5` is a message identity: exactly 32 lower-case hexadecimal digits.
 ///

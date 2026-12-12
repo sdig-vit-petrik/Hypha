@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use hypha_sdk::message::{DecodeOwned as _, EncodeInto as _};
-use hypha_sdk::msgdef::spec::TypeName;
 use hypha_sdk::msgs::sensor_msgs::PointCloud2;
 
 use crate::cdr;
 use crate::msg_library::{MessageLibrary, Resolved, ros1_type_of};
+use crate::msg_reflect::MessageSchema;
 use crate::point_layout::xyzi_to_xyzirc;
 use crate::recorder::{McapCompression, RecordSample, Recorder};
 use crate::ros2_bag::{BagMessage, BagTopic, Ros2Bag};
@@ -75,7 +75,7 @@ pub struct ConvertReport {
 /// How one topic is converted.
 struct TopicPlan {
     topic: String,
-    root: TypeName,
+    schema: MessageSchema,
     resolved: Resolved,
     xyzirc: bool,
     messages: u64,
@@ -95,15 +95,13 @@ pub fn convert(options: &ConvertOptions) -> Result<ConvertReport, String> {
     let mut library = MessageLibrary::new(options.message_paths.clone());
     let mut report = ConvertReport::default();
     let mut plans = plan_topics(options, &topics, &mut library, &mut report)?;
-    let mut recorder = Recorder::with_compression(&options.output, options.compression);
-    if !recorder.is_open() {
-        return Err(format!("{}: {}", options.output.display(), recorder.open_error()));
-    }
+    let mut recorder = Recorder::with_compression(&options.output, options.compression)
+        .map_err(|error| format!("{}: {error}", options.output.display()))?;
     bag.for_each_message(|message| {
         let Some(plan) = plans.get_mut(&message.topic_id) else {
             return Ok(());
         };
-        record_one(&mut recorder, &library, plan, message)
+        record_one(&mut recorder, plan, message)
     })?;
     recorder.finish().map_err(|error| format!("{}: {error}", options.output.display()))?;
     report.converted = topics
@@ -184,7 +182,7 @@ fn plan_topic(
     }
     Ok(TopicPlan {
         topic: topic.name.clone(),
-        root,
+        schema: MessageSchema::from_definition(&resolved.type_name, &resolved.definition)?,
         resolved,
         xyzirc,
         messages: 0,
@@ -195,7 +193,6 @@ fn plan_topic(
 /// Transcode one message of `plan` and write it.
 fn record_one(
     recorder: &mut Recorder,
-    library: &MessageLibrary,
     plan: &mut TopicPlan,
     message: BagMessage<'_>,
 ) -> Result<(), String> {
@@ -205,8 +202,9 @@ fn record_one(
         .map_err(|_| at(format!("receive time {} ns before 1970", message.timestamp_nanos)))?;
     // A header's sequence number: the message's index on its topic.
     let sequence = u32::try_from(plan.messages).unwrap_or(u32::MAX);
-    let mut bytes = cdr::transcode(library.specs(), &plan.root, message.data, sequence)
-        .map_err(|error| at(error.to_string()))?;
+    let mut bytes =
+        cdr::transcode(&mut plan.schema, &plan.resolved.type_name, message.data, sequence)
+            .map_err(|error| at(error.to_string()))?;
     if plan.xyzirc {
         let (rewritten, highest) = rewrite_xyzirc(&bytes).map_err(at)?;
         bytes = rewritten;
@@ -223,9 +221,9 @@ fn record_one(
         publish_time_nanos: time,
         policy: None,
     };
-    if !recorder.record(&sample) {
-        return Err(at(String::from("the recording could not take it")));
-    }
+    recorder
+        .record(&sample)
+        .map_err(|error| at(format!("the recording could not take it: {error}")))?;
     plan.messages = plan.messages.saturating_add(1);
     Ok(())
 }

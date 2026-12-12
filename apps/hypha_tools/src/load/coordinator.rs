@@ -758,12 +758,7 @@ impl<'a> Session<'a> {
                 reason: SHARED_MEMORY_UNAVAILABLE.into(),
             });
         }
-        let domain_reason = self.domain_error.clone().or_else(|| {
-            (!cfg!(target_os = "linux")).then(|| {
-                "only Linux tells the written part of a shared-memory object (allocated blocks of /dev/shm)".to_owned()
-            })
-        });
-        if let Some(reason) = domain_reason {
+        if let Some(reason) = self.domain_error.clone() {
             missing.push(NotMeasured {
                 quantity: "domain_shared_memory, series.points[].domain_shm".into(),
                 reason,
@@ -931,9 +926,7 @@ fn wait_bounded(child: &mut Child, bound_nanos: i64) -> Option<ExitStatus> {
 fn count_recorded(path: &Path) -> Result<BTreeMap<String, u64>, String> {
     let cannot =
         |cause: &dyn std::fmt::Display| format!("cannot read '{}': {cause}", path.display());
-    let file = std::fs::File::open(path).map_err(|error| cannot(&error))?;
-    let map = hypha_sdk::sys::map_read_only(&file).map_err(|error| cannot(&error))?;
-    let summary = mcap::Summary::read(&map)
+    let summary = crate::player::read_summary(path)
         .map_err(|error| cannot(&error))?
         .ok_or_else(|| cannot(&"the recording has no summary"))?;
     let statistics = summary.stats.ok_or_else(|| cannot(&"the recording has no statistics"))?;
@@ -1015,7 +1008,7 @@ fn print_summary(report: &Report, path: &Path) {
         .fold(0, u64::saturating_add);
     println!("  frames lost: {loss}, publishes refused: {refused}");
     if let Some(peak) = report.processes.iter().filter_map(|process| process.rss_peak).max() {
-        println!("  largest resident memory: {}", proc_usage::format_memory(peak));
+        println!("  largest resident memory: {}", crate::figures::format_bytes(peak));
     }
     for limit in report.limits.iter().filter(|limit| !limit.pass) {
         let measured = limit.measured.map_or_else(|| "not measured".to_owned(), |v| v.to_string());

@@ -1,4 +1,5 @@
-//! Schema lookup validation, caching, health counters and the identity bound.
+//! Schema lookup validation, caching and the identity bound.
+#![cfg(test)]
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -39,7 +40,6 @@ impl SchemaTransport for FakeTransport {
     }
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn record_for(md5: &str) -> Vec<u8> {
     let mut bytes = vec![0; 128];
     let written = write_schema_record(&mut bytes, TYPE, md5, "float64 data").expect("valid record");
@@ -76,7 +76,7 @@ fn lookup_validates_and_caches_the_definition() {
 }
 
 #[test]
-fn lookup_counts_unavailable_resource_and_invalid_responses() {
+fn lookup_names_unavailable_resource_and_invalid_responses() {
     let invalid_record = vec![0, 1, 2];
     let transport =
         FakeTransport::new(vec![Ok(None), Err(PortError::ResourceLimit), Ok(Some(invalid_record))]);
@@ -90,14 +90,9 @@ fn lookup_counts_unavailable_resource_and_invalid_responses() {
         state.lookup(&transport, &spec(), Duration::ZERO),
         Err(SchemaFailure::InvalidSchema)
     );
-    let health = state.health();
-    assert_eq!(health.unavailable_lookups, 1);
-    assert_eq!(health.resource_limit_failures, 1);
-    assert_eq!(health.invalid_records, 1);
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn lookup_refuses_a_record_with_a_different_identity() {
     let mut bytes = vec![0; 128];
     let written = write_schema_record(&mut bytes, "std_msgs/String", MD5, "string data")
@@ -109,11 +104,9 @@ fn lookup_refuses_a_record_with_a_different_identity() {
         state.lookup(&transport, &spec(), Duration::ZERO),
         Err(SchemaFailure::InvalidSchema)
     );
-    assert_eq!(state.health().invalid_records, 1);
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn hash_resolution_caches_identity() {
     let transport = FakeTransport::new(vec![Ok(Some(record()))]);
     let state = SchemaState::default();
@@ -146,8 +139,7 @@ fn hash_cache_evicts_oldest_identity_after_its_fixed_bound() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
-fn hash_resolution_counts_unavailable_resource_and_invalid_responses() {
+fn hash_resolution_names_unavailable_resource_and_invalid_responses() {
     let invalid_record = vec![0, 1, 2];
     let transport =
         FakeTransport::new(vec![Ok(None), Err(PortError::ResourceLimit), Ok(Some(invalid_record))]);
@@ -162,14 +154,9 @@ fn hash_resolution_counts_unavailable_resource_and_invalid_responses() {
         state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
         Err(SchemaFailure::InvalidSchema)
     );
-    let health = state.health();
-    assert_eq!(health.unavailable_lookups, 1);
-    assert_eq!(health.resource_limit_failures, 1);
-    assert_eq!(health.invalid_records, 1);
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn definition_cache_evicts_oldest_definition_after_its_fixed_bound() {
     let md5s: Vec<String> = (0_u128..513).map(|n| format!("{n:032x}")).collect();
     let oldest = md5s.first().expect("513 digests").clone();
@@ -199,7 +186,6 @@ fn invalid_answer_is_not_cached_so_a_later_valid_answer_is_accepted() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn cache_hit_with_a_different_type_asks_the_transport_again() {
     let mut string_bytes = vec![0; 128];
     let written = write_schema_record(&mut string_bytes, "std_msgs/String", MD5, "string data")
@@ -211,4 +197,50 @@ fn cache_hit_with_a_different_type_asks_the_transport_again() {
     let string_spec = TopicSpec::new("/values").with_type("std_msgs/String").with_md5(MD5);
     assert_eq!(state.lookup(&transport, &string_spec, Duration::ZERO), Ok("string data".into()));
     assert_eq!(transport.requests(), 2);
+}
+
+/// The transport causes that mean a bounded resource ran out, and some that do not.
+const RESOURCE_LIMITS: [PortError; 4] = [
+    PortError::PoolExhausted,
+    PortError::LoanLimit,
+    PortError::BorrowLimit,
+    PortError::ResourceLimit,
+];
+const OTHER_CAUSES: [PortError; 3] =
+    [PortError::Disconnected, PortError::Timeout, PortError::Backend(5)];
+
+#[test]
+fn a_hash_lookup_passes_every_cause_on() {
+    let hash = 7;
+    for cause in RESOURCE_LIMITS.into_iter().chain(OTHER_CAUSES) {
+        let transport = FakeTransport::new(vec![Err(cause)]);
+        let state = SchemaState::default();
+        assert_eq!(
+            state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
+            Err(SchemaFailure::Transport(cause)),
+            "{cause:?}"
+        );
+    }
+}
+
+#[test]
+fn a_definition_lookup_names_a_resource_cause_and_any_other_a_backend_failure() {
+    for cause in RESOURCE_LIMITS {
+        let state = SchemaState::default();
+        let transport = FakeTransport::new(vec![Err(cause)]);
+        assert_eq!(
+            state.lookup(&transport, &spec(), Duration::ZERO),
+            Err(SchemaFailure::ResourceLimit),
+            "{cause:?}"
+        );
+    }
+    for cause in OTHER_CAUSES {
+        let state = SchemaState::default();
+        let transport = FakeTransport::new(vec![Err(cause)]);
+        assert_eq!(
+            state.lookup(&transport, &spec(), Duration::ZERO),
+            Err(SchemaFailure::Backend),
+            "{cause:?}"
+        );
+    }
 }

@@ -132,3 +132,20 @@ pub fn report(module_name: &str, level: Level, message: fmt::Arguments<'_>) {
     }
     write(module, level, message.to_string().as_bytes());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LogError;
+
+    #[test]
+    fn a_refusal_displays_its_message_and_the_limit_names_the_count() {
+        let rows = [
+            (LogError::InvalidArgument("bad value".to_owned()), "bad value"),
+            (LogError::InvalidState("locked".to_owned()), "locked"),
+            (LogError::ResourceLimit, "the engine has 256 modules"),
+        ];
+        for (error, text) in rows {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+}

@@ -1,16 +1,11 @@
 //! Production history/capture behavior shared by cycle bindings.
-
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
-)]
+#![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, TestError};
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, CycleRuntime,
-    CycleTime, InputVerdict, OutputError, QueueOverflowPolicy, SampleOrigin,
+    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleError, CycleHistory,
+    CycleRuntime, CycleTime, InputVerdict, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
 
@@ -54,14 +49,12 @@ fn queued_capture_keeps_backlog_and_consumes_only_examined_samples() {
 
     binding.capture(&history, queued(2), 10);
     assert_eq!(binding.samples.len(), 2);
-    assert_eq!(binding.backlog_samples, 3);
     assert_eq!(binding.verdict, InputVerdict::Usable);
     assert_eq!(binding.samples[0].payload.to_vec(), &[0]);
 
     binding.capture(&history, queued(2), 10);
     assert_eq!(binding.samples.len(), 2);
     assert_eq!(binding.samples[0].payload.to_vec(), &[2]);
-    assert_eq!(binding.backlog_samples, 1);
 }
 
 #[test]
@@ -167,7 +160,6 @@ fn queued_cursors_wrap_across_the_u64_boundary() {
     assert_eq!(binding.samples[0].sequence, u64::MAX - 1);
     assert_eq!(binding.samples[1].sequence, u64::MAX);
     assert_eq!(binding.samples[2].sequence, 0);
-    assert_eq!(binding.backlog_samples, 0);
 }
 
 #[test]
@@ -204,7 +196,7 @@ fn production_driver_injects_time_and_dispatches_outputs_in_send_order() {
             assert_eq!(time.scheduled_nanos, 90);
             assert_eq!(time.callback_start_nanos, 110);
             assert_eq!(time.capture_steady_nanos, 120);
-            assert!(!time.has_elapsed);
+            assert_eq!(time.elapsed_nanos, None);
             assert_eq!(bindings[0].samples[0].payload.to_vec(), &[42]);
             Ok(vec![(0, vec![1]), (1, vec![2])])
         },
@@ -234,14 +226,14 @@ fn production_driver_latches_ignored_emission_error_before_any_send() {
         Some(0),
         |_, _| {
             // The FFI emitter latches an error even when its callback ignores it.
-            Err(13)
+            Err(TestError::Code(13))
         },
         |_, _| {
             send_count += 1;
             Ok(())
         },
     );
-    assert_eq!(result, Err(13));
+    assert_eq!(result, Err(TestError::Code(13)));
     assert_eq!(send_count, 0);
     assert_eq!(runtime.health().output_attempts, 0);
     assert_eq!(runtime.health().callback_failures, 1);
@@ -267,12 +259,12 @@ fn publication_failure_preserves_prior_sends_without_counting_a_callback_failure
         |index, _| {
             sends.push(index);
             if index == 1 {
-                return Err(OutputError::Failure(6));
+                return Err(TestError::Code(6));
             }
             Ok(())
         },
     );
-    assert_eq!(result, Err(6));
+    assert_eq!(result, Err(TestError::Code(6)));
     assert_eq!(sends, [0, 1]);
     assert_eq!(runtime.health().iterations, 1);
     assert_eq!(runtime.health().output_attempts, 2);
@@ -282,7 +274,7 @@ fn publication_failure_preserves_prior_sends_without_counting_a_callback_failure
 }
 
 #[test]
-fn disabled_latest_bindings_count_unavailable_iterations_like_empty_live_sources() {
+fn disabled_latest_bindings_never_arrive_like_empty_live_sources() {
     let mut runtime = CycleRuntime::new();
     runtime
         .add_disabled_binding(BindingOptions {
@@ -315,10 +307,6 @@ fn disabled_latest_bindings_count_unavailable_iterations_like_empty_live_sources
             Ok(())
         );
     }
-    assert_eq!(
-        runtime.binding_capture(0).expect("capture").counters.latest_unavailable_iterations,
-        2
-    );
 }
 
 #[test]
@@ -359,7 +347,7 @@ fn negative_capture_time_and_any_oversized_output_fail_before_dispatch() {
                 Ok(())
             },
         ),
-        Err(1)
+        Err(TestError::Cycle(CycleError::InvalidArgument))
     );
     assert_eq!(runtime.binding_capture(0).map(|capture| capture.samples.len()), Some(0));
 
@@ -379,35 +367,14 @@ fn negative_capture_time_and_any_oversized_output_fail_before_dispatch() {
                 Ok(())
             },
         ),
-        Err(4)
+        Err(TestError::Cycle(CycleError::TooLarge))
     );
     assert_eq!(sends, 0);
     assert_eq!(runtime.health().output_attempts, 0);
 }
 
 #[test]
-fn capture_resets_backlog_samples_on_each_capture() {
-    let mut history = CycleHistory::new(8).expect("valid limits");
-    for sequence in 0..5 {
-        let _ = history.push(&[u8::try_from(sequence).expect("small")], sequence, sequence);
-    }
-    let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
-    binding.capture(&history, queued(2), 10);
-    assert_eq!(binding.backlog_samples, 3);
-
-    // Latest mode resets backlog_samples to 0.
-    let latest_opts = BindingOptions {
-        mode: CaptureMode::Latest,
-        silence_nanos: 0,
-        max_samples_per_iteration: 8,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    };
-    binding.capture(&history, latest_opts, 10);
-    assert_eq!(binding.backlog_samples, 0);
-}
-
-#[test]
-fn capture_latest_resets_previous_verdict_when_no_sample_selected() {
+fn a_latest_binding_judges_usable_then_never_arrived_then_stale() {
     let mut history = CycleHistory::new(8).expect("valid limits");
     let _ = history.push(&[1], 10, 10);
     let mut binding = BindingCapture::new(&history, CaptureMode::Latest, 8).expect("binding");
@@ -422,7 +389,6 @@ fn capture_latest_resets_previous_verdict_when_no_sample_selected() {
     // 1. Capture usable sample (age 0 <= 5)
     binding.capture(&history, latest_opts, 10);
     assert_eq!(binding.verdict, InputVerdict::Usable);
-    assert_eq!(binding.counters.usable_to_stale_transitions, 0);
 
     // 2. Capture against empty history so selected is None
     let empty_history = CycleHistory::new(8).expect("valid limits");
@@ -433,9 +399,6 @@ fn capture_latest_resets_previous_verdict_when_no_sample_selected() {
     let _ = history.push(&[2], 10, 10);
     binding.capture(&history, latest_opts, 20);
     assert_eq!(binding.verdict, InputVerdict::Stale);
-
-    // Transition from NeverArrived to Stale should NOT count as usable_to_stale
-    assert_eq!(binding.counters.usable_to_stale_transitions, 0);
 }
 
 #[test]
@@ -470,9 +433,8 @@ fn a_host_step_measures_elapsed_time_on_the_monotonic_clock_when_the_wall_clock_
         |_, _: &[u8]| Ok(()),
     );
     assert_eq!(result, Ok(()));
-    assert!(!seen[0].has_elapsed, "the first step has no gap");
-    assert!(seen[1].has_elapsed);
-    assert_eq!(seen[1].elapsed_nanos, 10);
+    assert_eq!(seen[0].elapsed_nanos, None, "the first step has no gap");
+    assert_eq!(seen[1].elapsed_nanos, Some(10));
 }
 
 #[test]

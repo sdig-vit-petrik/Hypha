@@ -1,5 +1,7 @@
 //! Managed input sources: bounded history fed by one `WaitSet` receiver.
 
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::registration::Cycle;
@@ -15,6 +17,10 @@ pub(crate) enum DrainClock {
     Host,
     /// A step or a turn under simulated time.
     Simulated,
+    /// A step of a caller that moves time itself (the step harness), at this framework
+    /// time: an in-memory queue releases the samples stamped up to it.
+    #[cfg(feature = "testing")]
+    Step(u64),
 }
 
 /// What one receive of a bounded drain did.
@@ -22,23 +28,18 @@ pub(crate) enum DrainClock {
 pub(crate) enum DrainStep {
     /// A frame was taken from the queue, accepted or refused.
     Taken,
-    /// The queue was empty.
+    /// The queue was empty, or its transport failed ([`HyphaSubscriber::receive_validated`]).
     Empty,
 }
 
 /// Call `receive` until it finds the queue empty, at most `limit` times. A frame left
 /// when the limit is reached stays queued for the next call.
-pub(crate) fn drain_at_most<F>(limit: usize, mut receive: F) -> Result<(), Error>
-where
-    F: FnMut() -> Result<DrainStep, Error>,
-{
+pub(crate) fn drain_at_most(limit: usize, mut receive: impl FnMut() -> DrainStep) {
     for _ in 0..limit {
-        let step = receive()?;
-        if step == DrainStep::Empty {
-            return Ok(());
+        if receive() == DrainStep::Empty {
+            return;
         }
     }
-    Ok(())
 }
 
 /// An owned managed input source. Opaque to callers.
@@ -51,10 +52,15 @@ pub(crate) struct CycleInputSource {
     /// The shared state of the `WaitSet` that created this source; it does not keep the
     /// `WaitSet` alive.
     pub(crate) waitset: Weak<WaitSetShared>,
-    /// The address of the `WaitSet`'s node, compared and never dereferenced.
-    pub(crate) node: usize,
+    /// The `WaitSet` that created this source.
+    pub(crate) created_on: crate::waitset::WaitSetId,
+    /// The host clocks of the node that owns the `WaitSet`.
+    pub(super) clock: &'static dyn crate::timeline::HostClock,
     /// The receiver this source drains, owned here. `None` for an unwired input.
     pub(crate) subscriber: Option<Arc<HyphaSubscriber>>,
+    /// The samples a caller feeds this source in process memory, instead of a subscriber.
+    #[cfg(feature = "testing")]
+    queue: Option<MemoryQueue>,
     pub(crate) history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
     pub(crate) topic: String,
     /// The replay losses of this input, reported under simulated time.
@@ -70,11 +76,8 @@ pub(crate) struct CycleInputSource {
     pub(super) open_loop: bool,
     /// Samples a port of this source could not decode, each counted once.
     pub(crate) undecodable: std::sync::atomic::AtomicU64,
-    /// When the undecodable line was last written: at most once per 10 s.
-    pub(crate) undecodable_logged: Mutex<Option<std::time::Instant>>,
-    /// The receives of one simulated-time drain: every publisher queue of the input, plus
-    /// one. Fixed at creation: a wildcard resolves its topics once.
-    pub(super) sim_drain_limit: usize,
+    /// The undecodable line: at most once per 10 s.
+    pub(crate) undecodable_logged: hypha_time::Throttle,
     /// The node's round bound (`HyphaNode::visible_before`): in the lockstep a drain puts
     /// into the history only the frames sent before it. Zero is no bound.
     pub(super) visible_before: Arc<std::sync::atomic::AtomicU64>,
@@ -87,16 +90,78 @@ pub(crate) struct CycleInputSource {
     pub(super) pins: Mutex<hypha_cycle::PinLedger>,
     /// Samples read in place whose bytes a drain copied out, to free a slot for the next.
     pub(crate) pins_copied: std::sync::atomic::AtomicU64,
-    /// When the copied line was last written, in host steady nanoseconds: at most once per 10 s.
-    pub(super) pins_copied_logged: Mutex<Option<i64>>,
+    /// The copied line: at most once per 10 s.
+    pub(super) pins_copied_logged: hypha_time::Throttle,
 }
+
+/// Samples a caller feeds an input in process memory (the step harness): each waits until
+/// the time of a step reaches its send stamp, then a drain puts it into the history.
+#[cfg(feature = "testing")]
+#[derive(Default)]
+pub(crate) struct MemoryQueue(Mutex<VecDeque<QueuedSample>>);
+
+#[cfg(feature = "testing")]
+struct QueuedSample {
+    payload: Vec<u8>,
+    sent_nanos: u64,
+}
+
+#[cfg(feature = "testing")]
+impl MemoryQueue {
+    /// Drop every sample no step has taken yet.
+    pub(crate) fn clear(&self) {
+        crate::locked(&self.0).clear();
+    }
+
+    /// Queue a copy of `payload`, sent at `sent_nanos`.
+    pub(crate) fn push(&self, payload: &[u8], sent_nanos: u64) {
+        crate::locked(&self.0).push_back(QueuedSample { payload: payload.to_vec(), sent_nanos });
+    }
+}
+
+/// What ties a source to its node. A source of the step harness has no node: no `WaitSet`
+/// owns it, and it reads the operating system's clocks.
+pub(super) struct SourceLinks {
+    waitset: Weak<WaitSetShared>,
+    created_on: crate::waitset::WaitSetId,
+    clock: &'static dyn crate::timeline::HostClock,
+    open_loop: bool,
+    visible_before: Arc<AtomicU64>,
+}
+
+impl SourceLinks {
+    fn of(set: &HyphaWaitSet) -> Self {
+        Self {
+            waitset: Arc::downgrade(&set.shared),
+            created_on: set.id(),
+            clock: set.node().host_clock(),
+            open_loop: set.node().open_loop(),
+            visible_before: Arc::clone(&set.node().visible_before),
+        }
+    }
+
+    /// The links of a source that has no node: a fresh identity.
+    #[cfg(feature = "testing")]
+    pub(super) fn detached() -> Self {
+        Self {
+            waitset: Weak::new(),
+            created_on: crate::waitset::WaitSetId::next(),
+            clock: &crate::timeline::SystemClock,
+            open_loop: false,
+            visible_before: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
+/// The least time between two lines of one input about its samples, in nanoseconds.
+pub(crate) const LOG_INTERVAL_NANOS: u64 = 10_000_000_000;
 
 /// The smallest message a drain reads in place rather than copies: below it a
 /// copy costs less than a slot of the subscriber's borrow budget.
 pub(crate) const PIN_MIN_BYTES: usize = 64 * 1024;
 
 /// The samples one subscriber may hold borrowed at once; a drain keeps one free to receive.
-const BORROWED_SAMPLES: usize = hypha_iceoryx2::MAX_BORROWED_SAMPLES;
+const BORROWED_SAMPLES: usize = crate::backend::MAX_BORROWED_SAMPLES;
 
 /// A received sample whose bytes the history reads where they arrived.
 struct InPlace(crate::subscriber::BackendSample);
@@ -136,10 +201,53 @@ fn origin_of(frame: &hypha_wire::frame::ParsedFrame<'_>) -> hypha_cycle::SampleO
 }
 
 impl CycleInputSource {
-    /// Whether this source was created on `set`. Compares addresses only; a destroyed
-    /// `WaitSet`'s shared state stays allocated while this source names it.
+    /// A source that reads `subscriber` into `history`.
+    pub(super) fn new(
+        links: SourceLinks,
+        subscriber: Option<Arc<HyphaSubscriber>>,
+        history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
+        topic: String,
+    ) -> Self {
+        Self {
+            waitset: links.waitset,
+            created_on: links.created_on,
+            clock: links.clock,
+            subscriber,
+            #[cfg(feature = "testing")]
+            queue: None,
+            history,
+            topic,
+            fidelity: Mutex::new(ReplayFidelity::default()),
+            queued_bindings: AtomicUsize::new(0),
+            replayed: AtomicBool::new(false),
+            open_loop: links.open_loop,
+            undecodable: AtomicU64::new(0),
+            undecodable_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
+            visible_before: links.visible_before,
+            held: Mutex::new(VecDeque::new()),
+            latest_bindings: AtomicUsize::new(0),
+            pins: Mutex::new(hypha_cycle::PinLedger::default()),
+            pins_copied: AtomicU64::new(0),
+            pins_copied_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
+        }
+    }
+
+    /// This source, read from `queue` in process memory.
+    #[cfg(feature = "testing")]
+    pub(super) fn with_queue(mut self, queue: MemoryQueue) -> Self {
+        self.queue = Some(queue);
+        self
+    }
+
+    /// The in-memory queue of this source, if a caller feeds it.
+    #[cfg(feature = "testing")]
+    pub(crate) fn queue(&self) -> Option<&MemoryQueue> {
+        self.queue.as_ref()
+    }
+
+    /// Whether this source was created on `set`.
     pub(crate) fn created_on(&self, set: &HyphaWaitSet) -> bool {
-        std::ptr::eq(self.waitset.as_ptr(), Arc::as_ptr(&set.shared))
+        self.created_on == set.id()
     }
 
     /// Keep room in the history for full subscriber queues plus `arrivals` samples
@@ -153,22 +261,25 @@ impl CycleInputSource {
 
     /// Drain this physical subscriber into its shared history, for `clock`.
     pub(crate) fn drain(&self, clock: DrainClock) -> Result<(), Error> {
+        #[cfg(feature = "testing")]
+        if let Some(queue) = self.queue.as_ref() {
+            return self.drain_queue(queue, clock);
+        }
         let Some(subscriber) = self.subscriber.as_deref() else {
             return if self.history.is_none() { Ok(()) } else { Err(Error::InvalidState) };
         };
-        // Zero: the receive reads the clock only once a frame arrives, so an idle input
-        // reads no clock. Its no-publisher check runs in the housekeeping of the turn.
-        let mut now = 0;
-
         let Some(history) = self.history.as_ref() else {
+            // COVERAGE: `check_input_source` builds the history together with the subscriber
+            // and no later code drops either, so a source with a subscriber has a history.
             return Err(Error::InvalidState);
         };
         let sim = clock == DrainClock::Simulated;
         // One call takes everything queued when it starts: on host time one history depth;
         // under simulated time the queue of every publisher, so the progress reported
-        // after a drain covers every sample sent before it (replay-flow-control.md §4.2).
+        // after a drain covers every sample sent before it (replay-flow-control.md §4.2). A
+        // wildcard gains streams, so the queues are counted at each drain.
         let limit = if sim {
-            self.sim_drain_limit
+            subscriber.port.queue_capacity().saturating_add(1)
         } else {
             subscriber.port.buffer_size().saturating_add(1)
         };
@@ -184,7 +295,8 @@ impl CycleInputSource {
         let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
         let in_place = if sim { self.open_loop && !latest } else { !replayed };
         if keep_newest {
-            return self.drain_newest(subscriber, history, limit, &mut now);
+            self.drain_newest(subscriber, history, limit);
+            return Ok(());
         }
         // A step reads what was sent before the `/clock` sample of its round: a frame sent
         // at or after it is held for the next round, whichever node ran first.
@@ -195,7 +307,7 @@ impl CycleInputSource {
             if in_place {
                 self.free_a_slot(history, false);
             }
-            let received = subscriber.receive_validated_with(&mut now, |frame| {
+            let received = subscriber.receive_validated_with(|frame| {
                 let stamps = FrameStamps::of(&frame);
                 let pin = in_place && frame.payload().len() >= PIN_MIN_BYTES;
                 if bound != 0 && stamps.transport_sent_nanos >= bound {
@@ -216,15 +328,42 @@ impl CycleInputSource {
             match received {
                 Ok(Some((sample, (stamps, true)))) => {
                     self.push_in_place(history, sample, stamps);
-                    Ok(DrainStep::Taken)
+                    DrainStep::Taken
                 }
-                Ok(Some(_)) | Err(crate::subscriber::ReceiveFailure::Refused(_)) => {
-                    Ok(DrainStep::Taken)
-                }
-                Ok(None) => Ok(DrainStep::Empty),
-                Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
+                Ok(Some(_)) | Err(_) => DrainStep::Taken,
+                Ok(None) => DrainStep::Empty,
             }
-        })
+        });
+        Ok(())
+    }
+
+    /// Put into the history the queued samples stamped up to the time of the step `clock`
+    /// names, oldest first, as a subscriber's frames are; a later one stays queued.
+    ///
+    /// # Errors
+    /// `InvalidState` for a clock that is no step of the caller that feeds the queue.
+    #[cfg(feature = "testing")]
+    fn drain_queue(&self, queue: &MemoryQueue, clock: DrainClock) -> Result<(), Error> {
+        let (DrainClock::Step(now), Some(history)) = (clock, self.history.as_ref()) else {
+            return Err(Error::InvalidState);
+        };
+        let mut queued = crate::locked(&queue.0);
+        let mut history = crate::locked(history);
+        let mut waiting = VecDeque::with_capacity(queued.len());
+        for sample in queued.drain(..) {
+            if sample.sent_nanos > now {
+                waiting.push_back(sample);
+                continue;
+            }
+            history.push_from(
+                &sample.payload,
+                sample.sent_nanos,
+                sample.sent_nanos,
+                hypha_cycle::SampleOrigin::default(),
+            );
+        }
+        *queued = waiting;
+        Ok(())
     }
 
     /// Put into `history` the held frames that were sent before `bound`, oldest first; with
@@ -298,11 +437,8 @@ impl CycleInputSource {
     /// Count a sample read in place that a drain copied out, and say so at most every 10 s.
     fn note_copied(&self) {
         let total = self.pins_copied.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut logged = crate::locked(&self.pins_copied_logged);
-        let now = hypha_time::steady_now().nanos();
-        let due = logged.is_none_or(|at| now.saturating_sub(at) >= 10_000_000_000);
-        if due {
-            *logged = Some(now);
+        let now = crate::subscriber::host_now_nanos(self.clock);
+        if self.pins_copied_logged.due(now).is_some() {
             log::warn!(target: "hypha/cycle", "hypha: input '{}': a sample read in place was copied, to free a slot of its subscriber for the next (copied {} so far); the step takes fewer samples than arrive", self.topic, total.saturating_add(1));
         }
     }
@@ -316,32 +452,30 @@ impl CycleInputSource {
         subscriber: &HyphaSubscriber,
         history: &Mutex<hypha_cycle::CycleHistory>,
         limit: usize,
-        now: &mut u64,
-    ) -> Result<(), Error> {
+    ) {
         let mut frames = 0_u64;
         let mut in_hand: Option<(crate::subscriber::BackendSample, FrameStamps)> = None;
         drain_at_most(limit, || {
             self.free_a_slot(history, in_hand.is_some());
-            let received = subscriber.receive_validated_with(now, |frame| FrameStamps::of(&frame));
+            let received = subscriber.receive_validated_with(|frame| FrameStamps::of(&frame));
             match received {
                 Ok(Some((sample, stamps))) => {
                     // The frame before it is replaced: its slot goes back.
                     in_hand = Some((sample, stamps));
                     frames = frames.saturating_add(1);
-                    Ok(DrainStep::Taken)
+                    DrainStep::Taken
                 }
-                Err(crate::subscriber::ReceiveFailure::Refused(_)) => Ok(DrainStep::Taken),
-                Ok(None) => Ok(DrainStep::Empty),
-                Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
+                Err(_) => DrainStep::Taken,
+                Ok(None) => DrainStep::Empty,
             }
-        })?;
+        });
         let Some((sample, stamps)) = in_hand else {
-            return Ok(());
+            return;
         };
         crate::locked(history).count_unstored(frames.saturating_sub(1));
         if sample.payload().len() >= PIN_MIN_BYTES {
             self.push_in_place(history, sample, stamps);
-            return Ok(());
+            return;
         }
         crate::locked(history).push_from(
             sample.payload(),
@@ -349,7 +483,6 @@ impl CycleInputSource {
             stamps.framework_sent_nanos,
             stamps.origin,
         );
-        Ok(())
     }
 
     /// Cumulative missing forward sequence values accepted by this source's
@@ -373,10 +506,10 @@ pub fn input_source_in_place(source: &HyphaInputSource) -> (usize, u64) {
 /// back with the error.
 ///
 /// # Errors
-/// `InvalidArgument` for a subscriber of another node or a queue too deep for a
+/// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
+/// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
 /// history; `InvalidOperation` for a subscriber that is already a source;
-/// `ResourceLimit` when the source list cannot grow; `InvalidState` while `set` runs;
-/// an error of the subscriber's claim.
+/// `ResourceLimit` when the source list cannot grow; an error of the subscriber's claim.
 pub fn input_source_create(
     set: &HyphaWaitSet,
     subscriber: Option<Arc<HyphaSubscriber>>,
@@ -397,13 +530,19 @@ fn check_input_source<'set>(
     set: &'set HyphaWaitSet,
     endpoint: Option<&HyphaSubscriber>,
 ) -> Result<CheckedSource<'set>, Error> {
+    if let Some(endpoint) = endpoint.filter(|endpoint| endpoint.topic.contains('*')) {
+        return Err(crate::last_error::refuse(
+            Error::InvalidTopic,
+            &format!("a cycle input reads named topics, not the pattern '{}'", endpoint.topic),
+        ));
+    }
     let history = match endpoint {
         None => None,
         Some(endpoint) => {
             // The queue plus one slot, so a drain of a full queue keeps the newest sample of
-            // the drain before it; a wildcard has one queue per topic. In replay every turn
-            // drains the queues, which then hold one chunk of each topic, and a `Latest`
-            // history keeps it and the newest sample before it
+            // the drain before it; a topic of several schemas has one queue per stream. In
+            // replay every turn drains the queues, which then hold one chunk of each, and a
+            // `Latest` history keeps it and the newest sample before it
             // (replay-flow-control.md §6.7). A queued binding adds its `perStep`
             // (`reserve_arrivals`).
             let depth = endpoint.port.topics_buffer_size().saturating_add(1);
@@ -414,9 +553,11 @@ fn check_input_source<'set>(
     let mut input_sources = set.input_sources_mut()?;
     input_sources.retain(|source| source.strong_count() > 0);
     if input_sources.try_reserve(1).is_err() {
+        // COVERAGE: growing the list by one fails only when the allocator is out of memory;
+        // the create is then refused with ResourceLimit.
         return Err(Error::ResourceLimit);
     }
-    let node = set.node_address();
+    let node = Some(set.node_id());
     if endpoint.is_some_and(|endpoint| endpoint.owner_node != node) {
         return Err(Error::InvalidArgument);
     }
@@ -440,43 +581,38 @@ fn add_input_source(
     checked: CheckedSource<'_>,
 ) -> HyphaInputSource {
     let CheckedSource { history, topic, mut input_sources } = checked;
-    let sim_drain_limit =
-        subscriber.as_deref().map_or(0, |s| s.port.queue_capacity().saturating_add(1));
-    let inner = Arc::new(CycleInputSource {
-        waitset: Arc::downgrade(&set.shared),
-        node: set.node_address(),
-        subscriber,
-        history,
-        topic,
-        fidelity: Mutex::new(ReplayFidelity::default()),
-        queued_bindings: std::sync::atomic::AtomicUsize::new(0),
-        replayed: std::sync::atomic::AtomicBool::new(false),
-        open_loop: set.node().open_loop(),
-        undecodable: std::sync::atomic::AtomicU64::new(0),
-        undecodable_logged: Mutex::new(None),
-        sim_drain_limit,
-        visible_before: Arc::clone(&set.node().visible_before),
-        held: Mutex::new(std::collections::VecDeque::new()),
-        latest_bindings: std::sync::atomic::AtomicUsize::new(0),
-        pins: Mutex::new(hypha_cycle::PinLedger::default()),
-        pins_copied: std::sync::atomic::AtomicU64::new(0),
-        pins_copied_logged: Mutex::new(None),
-    });
+    let inner = Arc::new(CycleInputSource::new(SourceLinks::of(set), subscriber, history, topic));
     input_sources.push(Arc::downgrade(&inner));
     HyphaInputSource { inner }
+}
+
+/// Gives up the caller's handle of an input source; a cycle that binds it keeps it. The
+/// last handle of a source whose `WaitSet` another thread uses is freed at the next safe
+/// point of the holder of that `WaitSet`. It never fails.
+pub fn input_source_release(source: Box<HyphaInputSource>) {
+    let last_owner = Arc::strong_count(&source.inner) == 1;
+    let Some(shared) = source.inner.waitset.upgrade().filter(|_| last_owner) else {
+        drop(source);
+        return;
+    };
+    if let Some(claim) = shared.try_claim() {
+        drop(source);
+        drop(claim);
+    } else {
+        shared.defer(crate::waitset::Deferred::Source(source));
+    }
 }
 
 /// Drops the caller's handle of an input source; a cycle that binds it keeps it.
 ///
 /// # Errors
-/// `InvalidState` while its `WaitSet` runs and no cycle binds the source; the handle
-/// comes back with the error.
+/// `InvalidState` while another thread uses its `WaitSet` and no cycle binds the source;
+/// the handle comes back with the error.
 pub fn input_source_destroy(
     source: Box<HyphaInputSource>,
 ) -> Result<(), (Error, Box<HyphaInputSource>)> {
-    // A handle that is the last owner frees the receiver and the history, which a run
-    // may be using. A bound cycle is another owner, and no cycle is destroyed during a
-    // run, so the handle of a bound source only gives up its share.
+    // A handle that is the last owner frees the receiver and the history. A bound cycle is
+    // another owner, so the handle of a bound source only gives up its share.
     let last_owner = Arc::strong_count(&source.inner) == 1;
     if !last_owner {
         drop(source);
@@ -486,12 +622,11 @@ pub fn input_source_destroy(
         drop(source);
         return Ok(());
     };
-    // Claimed, so no run starts while the receiver and the history are freed.
-    let claimed = shared.claim();
-    if claimed.is_err() || shared.is_running() {
-        drop(claimed);
+    // Claimed, so no other thread uses the `WaitSet` while the receiver and the history are
+    // freed.
+    let Ok(claimed) = shared.claim() else {
         return Err((Error::InvalidState, source));
-    }
+    };
     drop(source);
     drop(claimed);
     Ok(())
@@ -537,16 +672,14 @@ pub(super) fn drain_sources(
 #[cfg(test)]
 mod tests {
     use super::{DrainStep, drain_at_most};
-    use crate::status::Error;
 
     #[test]
     fn a_drain_takes_at_most_its_history_depth_per_call() {
         let mut calls = 0_usize;
-        let result = drain_at_most(5, || {
+        drain_at_most(5, || {
             calls += 1;
-            Ok(DrainStep::Taken)
+            DrainStep::Taken
         });
-        assert_eq!(result, Ok(()));
         assert_eq!(calls, 5, "a queue that never empties stops the call at the limit");
     }
 
@@ -556,20 +689,14 @@ mod tests {
         let take = || {
             let left = queued.get();
             if left == 0 {
-                return Ok(DrainStep::Empty);
+                return DrainStep::Empty;
             }
             queued.set(left - 1);
-            Ok(DrainStep::Taken)
+            DrainStep::Taken
         };
-        assert_eq!(drain_at_most(5, take), Ok(()));
+        drain_at_most(5, take);
         assert_eq!(queued.get(), 2, "two samples stay queued");
-        assert_eq!(drain_at_most(5, take), Ok(()));
+        drain_at_most(5, take);
         assert_eq!(queued.get(), 0, "the next call takes them");
-    }
-
-    #[test]
-    fn a_failed_receive_ends_the_drain_with_its_status() {
-        let result = drain_at_most(5, || Err(Error::Backend));
-        assert_eq!(result, Err(Error::Backend));
     }
 }

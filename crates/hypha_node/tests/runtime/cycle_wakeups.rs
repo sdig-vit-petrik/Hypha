@@ -1,5 +1,5 @@
 //! An idle cycle wakes its `WaitSet` on its own schedule, not by polling: the turns of a run
-//! (`node.sweeps`) are counted against the steps. The schedules themselves are tested in
+//! (`waitset_turns`) are counted against the steps. The schedules themselves are tested in
 //! `hypha_cycle` (`timer_schedule`, `trigger_schedule`).
 
 use hypha_node::cycle::HyphaCycleInputMode;
@@ -7,7 +7,7 @@ use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaWaitSet};
 
 use crate::common::{
     Bus, Cycle, HANG_LIMIT, MS, clock_publisher, cycle, cycle_answering, publish_clock, run,
-    run_until, send, set_clock, source, trigger_tables,
+    run_pulled, run_until, send, set_clock, source, trigger_tables,
 };
 
 use HyphaCycleInputMode::{Latest, Queued};
@@ -37,7 +37,7 @@ fn stop_at_last(step: u64) -> CallbackAction {
 
 /// Run `set` until a step stops it; only a hang reaches the limit.
 fn until_stopped(set: &HyphaWaitSet) {
-    let report = safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run");
+    let report = run_pulled(set, Some(HANG_LIMIT));
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "only a hang ends it otherwise");
 }
 
@@ -122,32 +122,6 @@ fn an_idle_trigger_wakes_its_waitset_for_its_silence_limit_alone() {
 }
 
 #[test]
-fn a_wildcard_among_triggers_polls_at_a_tenth_of_the_shortest_limit() {
-    let bus = Bus::with_parameters("trigger_wild", &trigger_tables(&[100, 10_000]));
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let cycle = cycle_answering(set, 0, stop_at_last);
-    let (_, _publisher, literal) = bus.topic(8);
-    let pattern = format!("/{}/**", hypha_testkit::unique_name("wild"));
-    let inputs =
-        [literal, bus.subscriber(&pattern, 8)].map(|subscriber| source(set, Some(subscriber)));
-    for (input, port) in inputs.iter().zip(["trigger_100", "trigger_10000"]) {
-        let index = cycle.bind(set, input, Queued, 1).expect("an input");
-        bus.supervise(set, &cycle, index, port, (true, false)).expect("a silence limit");
-        safe::cycle_set_trigger(set, cycle.id, index).expect("a trigger");
-    }
-    safe::cycle_commit(set, cycle.id).expect("a commit");
-    let before = bus.sweeps();
-    until_stopped(set);
-    let turns = bus.sweeps().saturating_sub(before);
-    // Each fallback of the 100 ms trigger is ten 10 ms polls, a tenth of that limit. A
-    // poll at a tenth of the wildcard's own limit, 1 s, gives one turn a fallback. The
-    // lower bound needs the host to wake a 10 ms wait three times in 100 ms.
-    assert_eq!(cycle.steps(), STEPS);
-    assert!((3 * STEPS..=40 * STEPS).contains(&turns), "{turns} turns for {STEPS} fallbacks");
-}
-
-#[test]
 fn each_trigger_wakes_the_waitset() {
     for port in 0..2_u32 {
         let bus = Bus::with_parameters("trigger_wake", &trigger_tables(&[10_000, 20_000]));
@@ -169,7 +143,8 @@ fn each_trigger_wakes_the_waitset() {
         });
         assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "port {port}: no step ran");
         assert_eq!(cycle.steps(), 1, "port {port}");
-        let held = [0, 1].map(|index| cycle.binding(index).health.capture.sample_count);
+        let held =
+            [0, 1].map(|index| cycle.binding(index).capture.unwrap_or_default().sample_count);
         let expected = if port == 0 { [1, 0] } else { [0, 1] };
         assert_eq!(held, expected, "port {port} fired");
     }
@@ -201,5 +176,5 @@ fn a_rewind_of_simulated_time_ends_the_run() {
     set_clock(500_000_000);
     let report = run(set, 150 * MS);
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
-    assert_eq!(report.status, hypha_node::HyphaStatus::ClockRewound as i32);
+    assert_eq!(report.status, hypha_node::status::Error::ClockRewound as i32);
 }

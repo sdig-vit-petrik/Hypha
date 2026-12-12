@@ -21,8 +21,8 @@ destroyed.
 ## 13. What will surprise you
 
 - Nothing runs until a `WaitSet` runs, including latched delivery to a late subscriber.
-- You cannot subscribe during a run; only a timer on host time or on the node's own simulated
-  clock may be created from a callback.
+- A subscription, timer or cycle created from a callback joins at the next work item, not in
+  the one that created it.
 - A wildcard subscription wakes about 1000 times a second (section 8).
 - A publisher or output writes `header.seq` and nothing else. hypha neither writes nor checks
   `header.stamp`; the convention is framework time on simulated time, Unix wall time otherwise
@@ -33,7 +33,7 @@ destroyed.
 - A loop of triggered cycles alone fails with `Timeout` on simulated time. Put a rate cycle in
   the loop (section 6.6).
 - A callback that throws does not reach `main`: the run counts `Panic` and goes on
-  (`callback_failures` of `hypha::nodeState()`).
+  (logged; a cycle's count is `Cycle::health()`).
 - `run()` returns a result; ignoring it is a compiler diagnostic.
 - `subscriberCount()` shows a connected subscriber, not a delivered sample.
 
@@ -42,8 +42,8 @@ destroyed.
 Check in order:
 
 1. Is a `WaitSet` running? Callbacks run only inside `run()` or `runFor()`.
-2. Did you attach before running? A subscription created during a run is refused with
-   `InvalidState`.
+2. Is the callback attached on the thread that runs the `WaitSet`? A call from another
+   thread during a run is refused with `InvalidState`.
 3. Is the subscriber alive? When the `Subscriber` goes out of scope, so does its
    registration.
 4. Do the topic names match? There is no master. A subscriber with no publisher logs one

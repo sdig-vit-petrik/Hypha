@@ -3,17 +3,12 @@
 //! wall time at its start; on simulated time it runs at the trigger sample's send time T and
 //! its outputs carry T. Which sample steps is decided in `hypha_cycle::trigger_schedule`,
 //! the count of the passed samples in `hypha_cycle`. Every bound below holds by construction.
-#![expect(
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "a test asserts on known values and fails loudly"
-)]
 
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypha_node::cycle::HYPHA_CYCLE_VERDICT_STALE;
 use hypha_node::cycle::HyphaCycleInputMode::{self, Newest, Queued};
+use hypha_node::cycle::InputVerdict;
 use hypha_node::safe::{self, CallbackAction, HyphaInputSource, HyphaPublisher, HyphaSubscriber};
 
 use crate::common::step::{push, sample, value_of};
@@ -83,7 +78,7 @@ impl Rig {
         let ask: Arc<Mutex<Option<Ask>>> = Arc::default();
         let (kept, asked) = (Arc::clone(&steps), Arc::clone(&ask));
         let cycle = stepping(set, 0, move |step| {
-            let report = step.binding(0).expect("the trigger").health.capture;
+            let report = step.binding(0).expect("the trigger").capture.unwrap_or_default();
             let time = step.time;
             push(
                 &kept,
@@ -92,8 +87,8 @@ impl Rig {
                     now: time.callback_start_nanos,
                     stamp: time.message_stamp_nanos,
                     samples: report.sample_count,
-                    at_deadline: time.at_deadline != 0,
-                    stale: report.verdict == HYPHA_CYCLE_VERDICT_STALE,
+                    at_deadline: time.at_deadline,
+                    stale: report.verdict == InputVerdict::Stale,
                 },
             );
             if let Some(ask) = asked.lock().expect("ask").take() {
@@ -390,17 +385,9 @@ fn newest_only(
     let mut backlog = Some(backlog);
     let cycle = stepping(set, period_nanos, move |step| {
         let view = step.binding(0).expect("the input");
-        let report = view.health.capture;
+        let report = view.capture.unwrap_or_default();
         let newest = step.samples(0).last().map(|newest| value_of(newest));
-        push(
-            &kept,
-            (
-                newest,
-                report.sample_count,
-                report.work_limit_drops,
-                view.health.work_limit_drops_total,
-            ),
-        );
+        push(&kept, (newest, report.sample_count, report.work_limit_drops, view.loss.work_limit));
         for value in backlog.take().unwrap_or_default() {
             send(&sender, &sample(value));
         }

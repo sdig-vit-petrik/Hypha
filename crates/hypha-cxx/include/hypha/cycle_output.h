@@ -14,6 +14,7 @@
 #include "hypha/options.h"
 
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <memory>
 #include <new>
@@ -46,8 +47,8 @@ class Output final : public Port
     ///         std::runtime_error and fails the step, also when the step catches it.
     void send(const M& message)
     {
-        HyphaCycleEmission* emission = this->liveEmission();
-        if (emission == nullptr) {
+        HyphaStep emission = this->liveEmission();
+        if (emission == 0) {
             throw std::logic_error(
                 "hypha: output '" + this->topic_.paramName + "': send() outside a step"
             );
@@ -83,8 +84,7 @@ class Output final : public Port
     ///        ResourceLimit, TooLarge) is no failure: @p fill writes memory of its own of the
     ///        same shape, and the same bytes go out through send(const M&), which handles
     ///        a refusal as it always does (counted, the frame lost). @p fill sees a Loan<M>
-    ///        either way: write data() or iterators over it (`PointCloud2Iterator<float>
-    ///        x(loan, "x")`), set the numbers of `loan.message()`, return the bytes used
+    ///        either way: write data(), set the numbers of `loan.message()`, return the bytes used
     ///        (at most capacity(), whole elements), or std::nullopt to send nothing (a
     ///        refused input). @p fill runs once and, on a disabled output, still runs. The
     ///        lengths of @p head's strings and arrays are fixed.
@@ -167,7 +167,7 @@ class Output final : public Port
 
     /// A loan of @p head with a slot of the step's emission; without an @p emission, in
     /// memory of its own.
-    std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
+    std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaStep emission)
         requires LoanableMessage<M>;
 
     void bindHeadless(HyphaStepCycle* cycle) override
@@ -232,6 +232,8 @@ class Output final : public Port
             return bound;
         }
         this->endpoint_ = endpoint;
+        this->boundTopic_ = *resolved;
+        this->payloadBound_ = options.qos.max_payload_dynamic;
         this->enabled_ = true;
         return HYPHA_STATUS_OK;
     }
@@ -246,7 +248,7 @@ class Output final : public Port
         return &this->topic_;
     }
 
-    ::HyphaStatus capture(const HyphaCycleImage*) override
+    ::HyphaStatus capture(HyphaStep) override
     {
         return HYPHA_STATUS_OK;
     }
@@ -259,7 +261,7 @@ class Output final : public Port
     /// The step's loans are over: one kept past it finds another generation.
     void leaveStep() override
     {
-        this->link_->emission = nullptr;
+        this->link_->emission = 0;
         this->link_->generation += 1;
     }
 
@@ -269,7 +271,7 @@ class Output final : public Port
     }
 
     /// @brief Serialize the message into the step's buffer, reserved at its exact length.
-    void stage(HyphaCycleEmission* emission, const M& message)
+    void stage(HyphaStep emission, const M& message)
     {
         try {
             const size_t        length = codec::encodedLength(message);
@@ -279,14 +281,25 @@ class Output final : public Port
             if (reserved == HYPHA_STATUS_RESOURCE_LIMIT) {
                 this->failPerStep(this->topic_.paramName, this->settings_.perStep);
             }
-            if (reserved != HYPHA_STATUS_OK) {
-                throw std::runtime_error(
-                    "hypha: output send failed: " + std::string(Status(reserved).name())
+            if (reserved == HYPHA_STATUS_TOO_LARGE) {
+                this->failStep(
+                    reserved,
+                    detail::tooLargeText(
+                        this->topic_.paramName, this->boundTopic_, length, this->payloadBound_
+                    )
                 );
             }
-            if (payload == nullptr) {
+            if (reserved == HYPHA_STATUS_POOL_EXHAUSTED) {
                 // No loan was free: the message is dropped and the run fails at dispatch.
                 return;
+            }
+            if (reserved != HYPHA_STATUS_OK) {
+                this->failStep(
+                    reserved,
+                    detail::currentFailureText(
+                        "output '" + this->topic_.paramName + "' send", Status(reserved)
+                    )
+                );
             }
             if (!codec::detail::encodeWithSeq(message, payload, length, this->seq_++)) {
                 this->failStep(
@@ -296,8 +309,11 @@ class Output final : public Port
             }
             const ::HyphaStatus committed = hypha_cycle_emission_commit(emission);
             if (committed != HYPHA_STATUS_OK) {
-                throw std::runtime_error(
-                    "hypha: output commit failed: " + std::string(Status(committed).name())
+                this->failStep(
+                    committed,
+                    detail::currentFailureText(
+                        "output '" + this->topic_.paramName + "' commit", Status(committed)
+                    )
                 );
             }
         } catch (const detail::StepFailure&) {
@@ -309,9 +325,12 @@ class Output final : public Port
         }
     }
 
-    detail::TopicSource               topic_;
-    detail::EndpointSettings          settings_;
-    uint32_t                          index_{0};
+    detail::TopicSource      topic_;
+    detail::EndpointSettings settings_;
+    uint32_t                 index_{0};
+    /// The topic and payload bound the output was bound with, named when a sample is too large.
+    std::string                       boundTopic_;
+    uint64_t                          payloadBound_{0};
     HyphaPublisher*                   endpoint_{nullptr};
     bool                              enabled_{false};
     bool                              tableRefused_{false};
@@ -322,4 +341,120 @@ class Output final : public Port
 
 }  // namespace hypha
 
-#include "hypha/detail/cycle_output_impl.h"
+namespace hypha {
+
+template <typename M>
+std::expected<Loan<M>, Status> Output<M>::loan(M head, size_t capacityBytes)
+    requires LoanableMessage<M>
+{
+    HyphaStep emission = this->liveEmission();
+    if (emission == 0) {
+        throw std::logic_error(
+            "hypha: output '" + this->topic_.paramName + "': loan() outside a step"
+        );
+    }
+    if (!this->enabled()) {
+        return std::unexpected(Status(HYPHA_STATUS_NOT_AVAILABLE));
+    }
+    return this->cut(std::move(head), capacityBytes, emission);
+}
+
+template <typename M>
+std::expected<Loan<M>, Status> Output<M>::cut(M head, size_t capacityBytes, HyphaStep emission)
+    requires LoanableMessage<M>
+{
+    using Element = typename Loan<M>::Element;
+    const auto& field = head.*message_traits::LoanedField<M>::member;
+    const bool  refused = !field.empty() || capacityBytes % sizeof(Element) != 0
+                       || capacityBytes / sizeof(Element) > UINT32_MAX;
+    if (refused) {
+        return std::unexpected(Status(HYPHA_STATUS_INVALID_ARGUMENT));
+    }
+    detail::GapStream<detail::LoanedFieldType<M>> measured(
+        nullptr, static_cast<size_t>(-1), &field, 0, capacityBytes
+    );
+    ros::serialization::serialize(measured, head);
+    if (!measured.complete()) {
+        return std::unexpected(Status(HYPHA_STATUS_INVALID_SCHEMA));
+    }
+    const size_t                      length = measured.length();
+    uint8_t*                          bytes = nullptr;
+    uint64_t                          token = 0;
+    std::shared_ptr<detail::LentLink> link;
+    if (emission != 0) {
+        const ::HyphaStatus lent =
+            hypha_cycle_emission_lend(emission, this->index_, length, &bytes, &token);
+        if (lent != HYPHA_STATUS_OK) {
+            return std::unexpected(Status(lent));
+        }
+        this->link_->emission = emission;
+        link = this->link_;
+    }
+    return Loan<M>(
+        std::move(head),
+        bytes,
+        length,
+        std::move(link),
+        token,
+        this,
+        measured.gapOffset(),
+        capacityBytes,
+        length - capacityBytes
+    );
+}
+
+template <typename M>
+template <typename Fill>
+    requires LoanableMessage<M> && std::is_invocable_r_v<std::optional<size_t>, Fill&, Loan<M>&>
+bool Output<M>::sendInPlace(const M& head, size_t capacityBytes, Fill&& fill)
+{
+    using Element = typename Loan<M>::Element;
+    std::expected<Loan<M>, Status> loaned = this->loan(head, capacityBytes);
+    if (loaned.has_value()) {
+        // A loan dropped unsent returns its slot.
+        if (const std::optional<size_t> used = fill(*loaned)) {
+            this->send(std::move(*loaned), *used);
+        }
+        return true;
+    }
+    const Status refusal = loaned.error();
+    const bool   resource = refusal == Status::PoolExhausted || refusal == Status::LoanLimit
+                         || refusal == Status::ResourceLimit || refusal == Status::TooLarge
+                         || refusal == Status::NotAvailable;
+    if (!resource) {
+        this->failStep(
+            static_cast<::HyphaStatus>(refusal),
+            "hypha: output '" + this->topic_.paramName + "': sendInPlace() of a head loan() refused"
+        );
+    }
+    // Memory of the loan's own, then the message send(const M&) takes.
+    std::expected<Loan<M>, Status> local = this->cut(head, capacityBytes, 0);
+    if (!local.has_value()) {
+        this->failStep(
+            static_cast<::HyphaStatus>(local.error()),
+            "hypha: output '" + this->topic_.paramName + "': sendInPlace() of a head it cannot cut"
+        );
+    }
+    const std::optional<size_t> filled = fill(*local);
+    if (!filled.has_value()) {
+        return false;
+    }
+    const size_t used = *filled;
+    if (used > local->capacity() || used % sizeof(Element) != 0) {
+        this->failStep(
+            HYPHA_STATUS_INVALID_ARGUMENT,
+            "hypha: output '" + this->topic_.paramName
+                + "': sendInPlace() filled a size past capacity() or of part of an element"
+        );
+    }
+    M     message = std::move(local->message());
+    auto& field = message.*message_traits::LoanedField<M>::member;
+    field.resize(used / sizeof(Element));
+    if (used != 0) {
+        std::memcpy(field.data(), local->data().data(), used);
+    }
+    this->send(message);
+    return false;
+}
+
+}  // namespace hypha

@@ -1,3 +1,8 @@
+#![cfg(test)]
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! A publisher and a subscriber accept the same MD5 text: 32 lower-case hex digits.
 
 mod common;

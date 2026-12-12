@@ -1,10 +1,11 @@
 //! A `hypha play --clock` is refused while another process publishes `/clock`.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
 
 use hypha_sdk::BusNode;
+use hypha_sdk::clock_barrier::CLOCK_DEFINITION;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
 use std::collections::BTreeMap;
@@ -12,13 +13,12 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const START: &str = "2026-10-08T12:00:00Z";
 const DATA_TOPIC: &str = "/owner_data";
 const CLOCK_TOPIC: &str = "/clock";
 const CLOCK_TYPE: &str = "rosgraph_msgs/Clock";
-const CLOCK_DEFINITION: &str = "time clock\n";
 /// The longest a refused or a short replay may take to exit.
 const EXIT_LIMIT: Duration = Duration::from_secs(10);
 
@@ -58,10 +58,11 @@ fn recording_path(test: &str) -> PathBuf {
     std::env::temp_dir().join(format!("play_clock_owner_{test}_{}.mcap", std::process::id()))
 }
 
-/// Starts `hypha play --clock` in the open loop, far above the recorded rate, with its
-/// stderr piped.
+/// Starts `hypha play --clock` in the open loop (`HYPHA_OPEN_LOOP=1`), far above the
+/// recorded rate, with its stderr piped.
 fn spawn_player(path: &Path, extra: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_OPEN_LOOP", "1")
         .arg("play")
         .arg("--input")
         .arg(path)
@@ -75,18 +76,16 @@ fn spawn_player(path: &Path, extra: &[&str]) -> Child {
 
 /// Waits for the child to exit, and kills it when it is still running after [`EXIT_LIMIT`].
 fn wait_for_exit(child: &mut Child) -> ExitStatus {
-    let began = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().expect("the child status") {
-            return status;
-        }
-        if began.elapsed() >= EXIT_LIMIT {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut exit = None;
+    hypha_testkit::wait_until(EXIT_LIMIT, || {
+        exit = child.try_wait().expect("the child status");
+        exit.is_some()
+    });
+    exit.unwrap_or_else(|| {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
+    })
 }
 
 fn read_stderr(child: &mut Child) -> String {
@@ -136,7 +135,6 @@ fn a_lockstep_player_with_no_participant_is_refused() {
     write_recording(&path);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -151,5 +149,5 @@ fn a_lockstep_player_with_no_participant_is_refused() {
 
     assert!(!status.success(), "a lockstep replay needs a participant: {stderr}");
     assert!(stderr.contains("no node takes part in the lockstep"), "{stderr}");
-    assert!(stderr.contains("HYPHA_ENABLE_LOCKSTEP"), "the refusal names the switch: {stderr}");
+    assert!(stderr.contains("HYPHA_OPEN_LOOP"), "the refusal names the switch: {stderr}");
 }

@@ -1,5 +1,5 @@
 //! `hypha topic pool` answers from the rule of the transport and needs no bus (issue 241).
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::process::Command;
 
@@ -18,8 +18,8 @@ fn it_gives_the_pool_of_a_5_mp_mono8_camera_by_the_documented_rule() {
     let (code, stdout, stderr) =
         run(&["--payload", "5000048", "--publishers", "1", "--subscribers", "2", "--depth", "2"]);
     assert_eq!(code, Some(0), "{stderr}");
-    assert!(stdout.contains("23 samples of 5000152 bytes"), "{stdout}");
-    assert!(stdout.contains("= 115003496 bytes (109.7 MiB)"), "{stdout}");
+    assert!(stdout.contains("23 samples of 5000104 bytes"), "{stdout}");
+    assert!(stdout.contains("= 115002392 bytes (109.67 MB)"), "{stdout}");
 }
 
 #[test]
@@ -27,7 +27,7 @@ fn a_limit_it_does_not_give_is_that_of_the_default_policy() {
     let (code, stdout, stderr) = run(&["--payload", "1800000"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.contains("649 samples"), "{stdout}");
-    assert!(stdout.contains("1.09 GiB"), "{stdout}");
+    assert!(stdout.contains("1.09 GB"), "{stdout}");
 }
 
 #[test]

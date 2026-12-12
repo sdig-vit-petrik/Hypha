@@ -5,7 +5,7 @@
 
 use std::os::raw::c_char;
 
-use hypha_node::status::HyphaStatus;
+use crate::HyphaStatus;
 
 /// `InvalidArgument` for a null `pointer`, for an argument checked before it is used.
 #[inline]
@@ -53,6 +53,25 @@ pub(crate) unsafe fn write_out<T>(out: *mut T, value: T) -> Result<(), HyphaStat
     Ok(())
 }
 
+/// The `size` of a struct the library fills: its first field, a `uint32_t` that the caller
+/// sets to `sizeof` of its own header's struct. `InvalidArgument` for null, and for a size
+/// other than `expected`, with a reason that gives both. Nothing is written.
+///
+/// # Safety
+/// `out` must be null or point to a readable struct whose first field is a `uint32_t`.
+pub(crate) unsafe fn require_size<T>(out: *const T, expected: u32) -> Result<(), HyphaStatus> {
+    require_non_null(out)?;
+    // SAFETY: non-null by the check; the first field is a readable `uint32_t` by the caller.
+    let size = unsafe { out.cast::<u32>().read() };
+    if size == expected {
+        return Ok(());
+    }
+    Err(hypha_node::last_error::refuse(
+        HyphaStatus::InvalidArgument,
+        &format!("size is {size}: this library's struct is {expected} bytes"),
+    ))
+}
+
 /// Take back a handle that `Box::into_raw` made. `None` for null.
 ///
 /// # Safety
@@ -93,6 +112,28 @@ pub(crate) unsafe fn borrow_bytes<'a>(
     Ok(unsafe { std::slice::from_raw_parts(bytes, len) })
 }
 
+/// `count` values of `T`. An empty slice for a `count` of zero, whatever `items` is.
+/// `InvalidArgument` for null, or for a `count` whose size in bytes no slice can have.
+///
+/// # Safety
+/// `items` must be null, or point to `count` readable, initialised, aligned `T` that nothing
+/// writes for `'a`.
+pub(crate) unsafe fn borrow_slice<'a, T>(
+    items: *const T,
+    count: usize,
+) -> Result<&'a [T], HyphaStatus> {
+    if count == 0 {
+        return Ok(&[]);
+    }
+    if items.is_null()
+        || count.checked_mul(size_of::<T>()).is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
+        return Err(HyphaStatus::InvalidArgument);
+    }
+    // SAFETY: non-null and a size no slice can exceed, by the checks; valid by the caller.
+    Ok(unsafe { std::slice::from_raw_parts(items, count) })
+}
+
 /// `len` writable bytes. `InvalidArgument` for null, or a length no slice can have.
 ///
 /// # Safety
@@ -106,6 +147,27 @@ pub(crate) unsafe fn borrow_bytes_mut<'a>(
     }
     // SAFETY: non-null and at most `isize::MAX` by the check; exclusive by the caller.
     Ok(unsafe { std::slice::from_raw_parts_mut(bytes, len) })
+}
+
+/// `InvalidArgument` when the `a_len` bytes at `a` and the `b_len` bytes at `b` share a byte.
+/// An empty range shares none. It compares addresses only and reads nothing.
+///
+/// A caller checks this before it borrows one range as `&[u8]` and the other as `&mut [u8]`:
+/// the two slices of overlapping ranges are undefined behaviour.
+pub(crate) fn require_disjoint(
+    a: *const u8,
+    a_len: usize,
+    b: *const u8,
+    b_len: usize,
+) -> Result<(), HyphaStatus> {
+    if a_len == 0 || b_len == 0 {
+        return Ok(());
+    }
+    let (a, b) = (a.addr(), b.addr());
+    if a < b.saturating_add(b_len) && b < a.saturating_add(a_len) {
+        return Err(HyphaStatus::InvalidArgument);
+    }
+    Ok(())
 }
 
 /// Copy `bytes` into the caller's buffer of `capacity` bytes. `TooLarge` when they do
@@ -126,6 +188,7 @@ pub(crate) unsafe fn write_bytes(
         return Ok(());
     }
     if out.is_null() {
+        // COVERAGE: the only caller, `write_text`, returns `TooLarge` for a null `out` with text before it calls this, so `out` is never null here.
         return Err(HyphaStatus::InvalidArgument);
     }
     // SAFETY: non-null, `capacity >= bytes.len()` by the checks; writable by the caller.
@@ -144,43 +207,63 @@ pub(crate) unsafe fn write_text(
     capacity: usize,
     out_len: *mut usize,
 ) -> Result<(), HyphaStatus> {
-    // SAFETY: both carry the contract of this function.
-    unsafe {
-        write_out(out_len, text.len())?;
-        if out.is_null() && !text.is_empty() {
-            return Err(HyphaStatus::TooLarge);
-        }
-        write_bytes(text.as_bytes(), out, capacity)
+    // SAFETY: `out_len` is null or a writable `usize` (`# Safety` of this function).
+    unsafe { write_out(out_len, text.len()) }?;
+    if out.is_null() && !text.is_empty() {
+        return Err(HyphaStatus::TooLarge);
     }
+    // SAFETY: `out` is null or `capacity` writable bytes (`# Safety` of this function).
+    unsafe { write_bytes(text.as_bytes(), out, capacity) }
 }
 
-/// The policy name of `qos`: empty when `qos.name_len` is zero, without a read.
-///
-/// # Safety
-/// `qos.name` must point to `qos.name_len` readable bytes when that is not zero.
-pub(crate) unsafe fn qos_name(qos: &hypha_node::qos::HyphaQos) -> Result<&str, HyphaStatus> {
-    if qos.name_len == 0 {
-        return Ok("");
+pub(crate) use crate::status::status_of;
+
+/// The entry of every exported call that returns a `HyphaStatus`. It clears the last reason
+/// of this thread, runs `body`, and for a status other than `Ok` leaves a reason in the
+/// record: the one `body` recorded, else a generic one that names `function` and the status.
+/// Only `hypha_last_error` and `hypha_abi_revision` do not go through it.
+pub(crate) fn guard<F: FnOnce() -> HyphaStatus>(function: &'static str, body: F) -> HyphaStatus {
+    hypha_node::last_error::clear();
+    let status = body();
+    if status != HyphaStatus::Ok {
+        hypha_node::last_error::record_if_empty(|| {
+            format!("{function} refused the call with {status:?}")
+        });
     }
-    // SAFETY: the caller guarantees `name_len` readable bytes at `name`.
-    unsafe { borrow_str(qos.name, qos.name_len) }
+    status
 }
 
-pub(crate) use hypha_node::status::status_of;
-
-/// Run `body`, and report its `Err` as the status of the call.
-pub(crate) fn try_guard<F: FnOnce() -> Result<(), HyphaStatus>>(body: F) -> HyphaStatus {
-    match body() {
+/// [`guard`] for a `body` that reports its `Err` as the status of the call.
+pub(crate) fn try_guard<F: FnOnce() -> Result<(), HyphaStatus>>(
+    function: &'static str,
+    body: F,
+) -> HyphaStatus {
+    guard(function, || match body() {
         Ok(()) => HyphaStatus::Ok,
         Err(status) => status,
+    })
+}
+
+/// A flag the caller passes: 0 is `false` and 1 is `true`. Any other value is
+/// `InvalidArgument`, with a reason that names `what`.
+pub(crate) fn flag(value: impl Into<i32>, what: &str) -> Result<bool, HyphaStatus> {
+    match value.into() {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => Err(hypha_node::last_error::refuse(
+            HyphaStatus::InvalidArgument,
+            &format!("{what} is {other}: a flag is 0 or 1"),
+        )),
     }
 }
 
 /// Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
-/// terminator; empty when none was recorded since the last `hypha_cycle_create` or
-/// `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-/// of a start value it refuses. `*out_len` receives the length; `TooLarge`, with
-/// `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
+/// terminator. Every other call clears the reason on entry and leaves one when it returns a
+/// status other than `Ok`: its own, or a generic one that names the call and the status. The
+/// text is empty after a call that succeeded, and after a call that returns no status and
+/// fails. This call neither clears nor records, so a `TooLarge` retry reads the same reason.
+/// `*out_len` receives the length; `TooLarge`, with `out` untouched, when `capacity` is too
+/// small. `InvalidArgument` for a null `out_len`.
 ///
 /// # Safety
 /// `out` is null or `capacity` writable bytes. `out_len` points to a writable `size_t`.
@@ -191,5 +274,62 @@ pub unsafe extern "C" fn hypha_last_error(
     out_len: *mut usize,
 ) -> HyphaStatus {
     let text = hypha_node::last_error::last_error();
-    try_guard(|| unsafe { write_text(&text, out, capacity, out_len) })
+    // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` is null or a writable
+    // `usize` (`# Safety` of this function).
+    // It does not go through `guard`: it must not clear the reason it reads.
+    match unsafe { write_text(&text, out, capacity, out_len) } {
+        Ok(()) => HyphaStatus::Ok,
+        Err(status) => status,
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "one unsafe block makes the calls on buffers the test sized itself"
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrow_slice_refuses_null_and_a_size_no_slice_can_have() {
+        let values = [1_u32, 2, 3];
+        // SAFETY: each call is refused before a read, or reads the live `values`.
+        unsafe {
+            assert_eq!(borrow_slice(values.as_ptr(), 3), Ok(&values[..]));
+            assert_eq!(borrow_slice(values.as_ptr(), 2), Ok(&values[..2]));
+            assert_eq!(borrow_slice(std::ptr::null::<u32>(), 0), Ok(&[][..]));
+            assert_eq!(borrow_slice(values.as_ptr(), 0), Ok(&[][..]));
+            assert_eq!(borrow_slice(std::ptr::null::<u32>(), 1), Err(HyphaStatus::InvalidArgument));
+            // The byte size overflows `usize`, and is above `isize::MAX` without overflow.
+            assert_eq!(
+                borrow_slice(values.as_ptr(), usize::MAX),
+                Err(HyphaStatus::InvalidArgument)
+            );
+            let above = isize::MAX as usize / size_of::<u32>() + 1;
+            assert_eq!(borrow_slice(values.as_ptr(), above), Err(HyphaStatus::InvalidArgument));
+        }
+    }
+
+    #[test]
+    fn require_disjoint_refuses_a_shared_byte_and_accepts_touching_and_empty_ranges() {
+        let buffer = [0_u8; 16];
+        let at = |offset: usize| buffer[offset..].as_ptr();
+        let rows = [
+            // (a offset, a len, b offset, b len, disjoint)
+            (0, 4, 4, 4, true),
+            (4, 4, 0, 4, true),
+            (0, 4, 3, 4, false),
+            (3, 4, 0, 4, false),
+            (0, 8, 2, 2, false),
+            (2, 2, 0, 8, false),
+            (0, 4, 0, 4, false),
+            (0, 0, 0, 4, true),
+            (2, 4, 2, 0, true),
+        ];
+        for (a, a_len, b, b_len, disjoint) in rows {
+            let expected = if disjoint { Ok(()) } else { Err(HyphaStatus::InvalidArgument) };
+            assert_eq!(require_disjoint(at(a), a_len, at(b), b_len), expected);
+        }
+    }
 }

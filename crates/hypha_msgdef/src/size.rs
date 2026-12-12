@@ -85,6 +85,8 @@ fn encoded_size(
     }
     let nests_too_deep = level > MAX_NESTING_DEPTH;
     if nests_too_deep {
+        // COVERAGE: `message_identity` has refused every path past the limit, and this walk
+        // follows a subset of those paths at the same levels; it would answer the same error.
         return Err(SizeError::NestingTooDeep { limit: MAX_NESTING_DEPTH });
     }
     let spec = specs.get(root).ok_or(SizeError::Unreadable)?;
@@ -109,19 +111,6 @@ fn fields_size(
             Multiplicity::Variable => return Ok(None),
         };
         let width = match &field.field_type {
-            FieldType::Bool
-            | FieldType::Byte
-            | FieldType::Char
-            | FieldType::Int8
-            | FieldType::UInt8 => 1,
-            FieldType::Int16 | FieldType::UInt16 => 2,
-            FieldType::Int32 | FieldType::UInt32 | FieldType::Float32 => 4,
-            FieldType::Int64
-            | FieldType::UInt64
-            | FieldType::Float64
-            | FieldType::Time
-            | FieldType::Duration => 8,
-            FieldType::Text => return Ok(None),
             FieldType::Message(nested) => {
                 let nested_level = level.saturating_add(1);
                 let Some(nested_width) = encoded_size(specs, nested, nested_level, known)? else {
@@ -129,6 +118,10 @@ fn fields_size(
                 };
                 nested_width
             }
+            builtin => match builtin.width() {
+                Some(width) => width,
+                None => return Ok(None),
+            },
         };
         let field_bytes = width.checked_mul(count).ok_or(SizeError::TooLarge)?;
         total = total.checked_add(field_bytes).ok_or(SizeError::TooLarge)?;

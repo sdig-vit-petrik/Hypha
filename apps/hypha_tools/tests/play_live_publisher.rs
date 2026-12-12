@@ -1,5 +1,5 @@
 //! A replayed topic another process already publishes is reported once; the replay still runs.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const START: &str = "2026-10-08T12:00:00Z";
 const TOPIC: &str = "/live_data";
@@ -64,17 +64,15 @@ fn run_player(path: &Path) -> (std::process::ExitStatus, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("hypha_play");
-    let began = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("the child status") {
-            break status;
-        }
-        if began.elapsed() >= EXIT_LIMIT {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    let mut exit = None;
+    hypha_testkit::wait_until(EXIT_LIMIT, || {
+        exit = child.try_wait().expect("the child status");
+        exit.is_some()
+    });
+    let Some(status) = exit else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
     };
     let mut stdout = String::new();
     child.stdout.take().expect("stdout").read_to_string(&mut stdout).expect("stdout text");

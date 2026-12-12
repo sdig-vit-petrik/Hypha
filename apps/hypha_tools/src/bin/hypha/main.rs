@@ -9,6 +9,7 @@
 mod clean;
 mod cli;
 mod convert;
+mod doctor;
 mod foxglove;
 mod intercept;
 mod launch;
@@ -17,7 +18,6 @@ mod node;
 mod param;
 mod play;
 mod record;
-mod service;
 mod top;
 mod topic;
 
@@ -50,9 +50,9 @@ const TOOLS: [Tool; 13] = [
     },
     Tool { subcommand: "node", main: node::main, summary: "list the nodes and show one" },
     Tool {
-        subcommand: "service",
-        main: service::main,
-        summary: "list the services, show one, and call one",
+        subcommand: "doctor",
+        main: doctor::main,
+        summary: "check the health of a domain once and list what is wrong",
     },
     Tool {
         subcommand: "record",

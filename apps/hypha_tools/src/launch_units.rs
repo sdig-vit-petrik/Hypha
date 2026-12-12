@@ -315,14 +315,14 @@ fn expand_value(value: &str, lookup: &impl Fn(&str) -> Option<String>) -> Result
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
     while let Some(at) = rest.find('$') {
-        out.push_str(rest.get(..at).unwrap_or(""));
-        let after = rest.get(at.saturating_add(1)..).unwrap_or("");
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
         if let Some(tail) = after.strip_prefix('$') {
             out.push('$');
             rest = tail;
         } else if let Some(inner) = after.strip_prefix('{') {
             let close = inner.find('}').ok_or("a '${' has no closing '}'")?;
-            let reference = inner.get(..close).unwrap_or("");
+            let reference = &inner[..close];
             let (variable, default) = match reference.split_once(":-") {
                 Some((variable, default)) => (variable, Some(default)),
                 None => (reference, None),
@@ -342,7 +342,7 @@ fn expand_value(value: &str, lookup: &impl Fn(&str) -> Option<String>) -> Result
                     ));
                 }
             }
-            rest = inner.get(close.saturating_add(1)..).unwrap_or("");
+            rest = &inner[close + 1..];
         } else {
             out.push('$');
             rest = after;

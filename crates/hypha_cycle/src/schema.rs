@@ -51,17 +51,6 @@ pub struct ResolvedIdentity {
     pub definition: String,
 }
 
-/// Safe counters for schema lookup policy.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct SchemaHealth {
-    /// Schema records rejected by parsing, validation, or identity checks.
-    pub invalid_records: u64,
-    /// Queries that found no currently retained schema.
-    pub unavailable_lookups: u64,
-    /// Operations refused due to a fixed resource bound.
-    pub resource_limit_failures: u64,
-}
-
 /// Topic, ROS message type and MD5.
 type SchemaKey = (String, String, String);
 type IdentityKey = (String, u64);
@@ -90,10 +79,9 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedCache<K, V> {
             return;
         }
         self.order.push_back(key);
-        while self.order.len() > MAX_RESOLVED_IDENTITIES {
-            let Some(oldest) = self.order.pop_front() else {
-                return;
-            };
+        while self.order.len() > MAX_RESOLVED_IDENTITIES
+            && let Some(oldest) = self.order.pop_front()
+        {
             self.entries.remove(&oldest);
         }
     }
@@ -111,12 +99,11 @@ fn is_resource_limit(cause: &PortError) -> bool {
     )
 }
 
-/// Synchronized schema cache and lookup health for one node session.
+/// Synchronized schema cache for one node session.
 #[derive(Default)]
 pub struct SchemaState {
     definitions: Mutex<BoundedCache<SchemaKey, String>>,
     identities: Mutex<BoundedCache<IdentityKey, ResolvedIdentity>>,
-    health: Mutex<SchemaHealth>,
 }
 
 impl SchemaState {
@@ -153,22 +140,14 @@ impl SchemaState {
             timeout,
         ) {
             Ok(Some(response)) => response,
-            Ok(None) => {
-                self.record(|health| &mut health.unavailable_lookups);
-                return Err(SchemaFailure::NotAvailable);
-            }
-            Err(cause) if is_resource_limit(&cause) => {
-                self.record(|health| &mut health.resource_limit_failures);
-                return Err(SchemaFailure::ResourceLimit);
-            }
+            Ok(None) => return Err(SchemaFailure::NotAvailable),
+            Err(cause) if is_resource_limit(&cause) => return Err(SchemaFailure::ResourceLimit),
             Err(_) => return Err(SchemaFailure::Backend),
         };
         let Ok(parsed) = parse_schema_record(&response) else {
-            self.record(|health| &mut health.invalid_records);
             return Err(SchemaFailure::InvalidSchema);
         };
         if parsed.md5() != spec.md5 || parsed.data_type() != spec.data_type {
-            self.record(|health| &mut health.invalid_records);
             return Err(SchemaFailure::InvalidSchema);
         }
         let definition = parsed.definition().to_owned();
@@ -194,19 +173,10 @@ impl SchemaState {
         let bytes = match transport.lookup_schema(topic, SchemaSelector::Hash(schema_hash), timeout)
         {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => {
-                self.record(|health| &mut health.unavailable_lookups);
-                return Ok(None);
-            }
-            Err(cause) => {
-                if is_resource_limit(&cause) {
-                    self.record(|health| &mut health.resource_limit_failures);
-                }
-                return Err(SchemaFailure::Transport(cause));
-            }
+            Ok(None) => return Ok(None),
+            Err(cause) => return Err(SchemaFailure::Transport(cause)),
         };
         let Ok(schema) = parse_schema_record(&bytes) else {
-            self.record(|health| &mut health.invalid_records);
             return Err(SchemaFailure::InvalidSchema);
         };
         let identity = ResolvedIdentity {
@@ -217,16 +187,32 @@ impl SchemaState {
         locked(&self.identities).insert((topic.to_owned(), schema_hash), identity.clone());
         Ok(Some(identity))
     }
+}
 
-    /// Copy schema resolution counters for the C ABI to combine with backend health.
-    pub fn health(&self) -> SchemaHealth {
-        *locked(&self.health)
+#[cfg(test)]
+mod tests {
+    use super::{BoundedCache, MAX_RESOLVED_IDENTITIES};
+
+    #[test]
+    fn a_key_inserted_again_takes_the_new_value_and_keeps_its_place_in_the_order() {
+        let mut cache = BoundedCache::<u32, &str>::default();
+        cache.insert(1, "first");
+        cache.insert(2, "other");
+        cache.insert(1, "second");
+        assert_eq!(cache.get(&1), Some("second"));
+        assert_eq!(cache.order, [1, 2]);
+        assert_eq!(cache.entries.len(), 2);
     }
 
-    /// Count one event in the health counter that `counter` selects.
-    fn record(&self, counter: fn(&mut SchemaHealth) -> &mut u64) {
-        let mut health = locked(&self.health);
-        let slot = counter(&mut health);
-        *slot = slot.wrapping_add(1);
+    #[test]
+    fn the_oldest_key_leaves_when_the_bound_is_passed() {
+        let mut cache = BoundedCache::<usize, usize>::default();
+        for key in 0..=MAX_RESOLVED_IDENTITIES {
+            cache.insert(key, key);
+        }
+        assert_eq!(cache.get(&0), None);
+        assert_eq!(cache.get(&1), Some(1));
+        assert_eq!(cache.order.len(), MAX_RESOLVED_IDENTITIES);
+        assert_eq!(cache.entries.len(), MAX_RESOLVED_IDENTITIES);
     }
 }

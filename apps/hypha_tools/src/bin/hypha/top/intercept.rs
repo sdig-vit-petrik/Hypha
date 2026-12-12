@@ -11,10 +11,10 @@ use hypha_tools::intercept_doc::{
     BackendState, InterceptConfig, InterceptionSpec, InterceptionState, OverrideSpec, load_config,
     parse_config, write_config_atomic,
 };
-use hypha_tools::msg_patch::{
+use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, is_byte_array, walk};
+use hypha_tools::msg_scalar::{
     Radix, ScalarValue, escape, format_value, integer_width, parse_value, read_scalar,
 };
-use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, is_byte_array, walk};
 
 use crate::top::state::Topics;
 
@@ -1017,12 +1017,6 @@ fn remove_char(text: &mut String, at: usize) {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 pub(crate) mod tests {
     use super::*;
     use crate::top::state::AppState;
@@ -1082,7 +1076,7 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
         };
         view.on_state(&state_doc(&path, 3), Instant::now());
         let mut app = AppState::new();
-        app.on_sample(INPUT, 1, &payload(3));
+        app.on_sample(INPUT, 1, 0, &payload(3));
         let mut schema = MessageSchema::from_definition(ROOT, DEFINITION).unwrap();
         view.rows = build_rows(&mut schema, ROOT, &payload(3), &view.toggled).unwrap();
         (view, app, path)
@@ -1311,9 +1305,9 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
     #[test]
     fn topic_hints_filter_pick_and_fill_the_other_fields() {
         let (mut view, mut app, path) = bench("hints");
-        app.on_sample("/lidar/points", 2, &[0]);
-        app.on_sample("/battery/raw/extra", 3, &[0]);
-        app.on_sample("/hypha/intercept/bench/state", 4, &[0]);
+        app.on_sample("/lidar/points", 2, 0, &[0]);
+        app.on_sample("/battery/raw/extra", 3, 0, &[0]);
+        app.on_sample("/hypha/intercept/bench/state", 4, 0, &[0]);
         press(&mut view, &app, KeyCode::Char('n'));
         for _ in 0.."/picked".len() {
             press(&mut view, &app, KeyCode::Backspace);
@@ -1433,7 +1427,6 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 mod guard_tests {
     use super::*;
 

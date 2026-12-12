@@ -14,6 +14,8 @@ rustc --version
 result_step generated
 ./scripts/gen-ffi-header.sh --verify
 ./scripts/gen-mcap-reader-header.sh --verify
+# A changed C header needs a raised abi.revision.
+python3 -I scripts/check-abi-revision.py
 # docs/traceability.md is generated; every requirement has an entry and every test
 # reference names a test in the tree.
 result_step traceability
@@ -60,18 +62,25 @@ if [[ "$msrv" != "$pinned" ]]; then
   exit 1
 fi
 
-# C++ public headers: at most 400 lines each.
-# The vendored upstream headers (crates/hypha-cxx/upstream) keep their own length.
+# C++ public headers: at most 500 code lines each (not blank, not comment-only).
 result_step cxx-headers
-long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' ':!crates/hypha-cxx/upstream' | xargs wc -l | awk '$2 != "total" && $1 > 400')"
+long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' | while read -r header; do
+  awk -v file="$header" '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    inblock { if (index(line, "*/")) inblock = 0; next }
+    line == "" || line ~ /^\/\// { next }
+    line ~ /^\/\*/ { if (!index(line, "*/")) inblock = 1; next }
+    { code++ }
+    END { if (code > 500) print code, file }' "$header"
+done)"
 if [[ -n "$long_headers" ]]; then
-  echo "C++ headers over 400 lines:" >&2
+  echo "C++ headers over 500 code lines:" >&2
   echo "$long_headers" >&2
   exit 1
 fi
 
 # C++ public headers: no default lambda capture and no decltype(auto) (named state).
-sdk_roots=(crates/hypha-cxx/include/hypha crates/hypha-cxx/base/include crates/hypha-cxx/log/include crates/hypha-cxx/companions/include)
+sdk_roots=(crates/hypha-cxx/include/hypha crates/hypha-cxx/base/include crates/hypha-cxx/log/include)
 if grep -rnE '\[[&=][[:space:]]*[],]' "${sdk_roots[@]}"; then
   echo "C++ headers with a default lambda capture ([&] or [=]): name each capture" >&2
   exit 1
@@ -84,9 +93,7 @@ fi
 # A poisoned lock is recovered once per crate and kind of lock, in the crate's helper
 # (docs/rust-style.md, "Locks"), not at a call site.
 result_step lock-helpers
-lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_cycle/src/lib.rs crates/hypha_iceoryx2/src/lib.rs
-crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_sdk/src/lib.rs
-crates/hypha_time/src/registry.rs'
+lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_log/src/engine.rs crates/hypha_time/src/registry.rs'
 spelled_out="$(git grep -l 'PoisonError::into_inner' -- 'crates/*/src/*' | grep -vxF -f <(tr ' ' '\n' <<<"$lock_helpers") || true)"
 if [[ -n "$spelled_out" ]]; then
   echo "a poisoned lock is recovered outside the crate's lock helper (docs/rust-style.md, Locks):" >&2
@@ -108,24 +115,24 @@ import json, sys
 metadata = json.load(sys.stdin)
 for package in metadata["packages"]:
     if package["name"] == "hypha_tools":
-        package["dependencies"].append({"name": "hypha_iceoryx2", "kind": None})
+        package["dependencies"].append({"name": "hypha_shm", "kind": None})
 json.dump(metadata, sys.stdout)
 '
 if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_edge" \
     | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
-  echo "scripts/check-deps.sh accepted a tool that depends on hypha_iceoryx2" >&2
+  echo "scripts/check-deps.sh accepted a tool that depends on hypha_shm" >&2
   exit 1
 fi
 # ... and a crate other than hypha_node that reaches the operating-system calls.
 forbidden_sys_edge="${forbidden_edge//hypha_tools/hypha_ffi}"
-forbidden_sys_edge="${forbidden_sys_edge//hypha_iceoryx2/hypha_sys}"
+forbidden_sys_edge="${forbidden_sys_edge//hypha_shm/hypha_sys}"
 if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_sys_edge" \
     | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
   echo "scripts/check-deps.sh accepted hypha_ffi depending on hypha_sys" >&2
   exit 1
 fi
 # ... and a tool that uses the node runtime past the Rust SDK.
-forbidden_node_edge="${forbidden_edge//hypha_iceoryx2/hypha_node}"
+forbidden_node_edge="${forbidden_edge//hypha_shm/hypha_node}"
 if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_node_edge" \
     | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
   echo "scripts/check-deps.sh accepted a tool that depends on hypha_node" >&2

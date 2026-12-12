@@ -1,6 +1,5 @@
 //! One freshness verdict per binding, and the `ok` bit derived from it.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, InputVerdict,
@@ -134,7 +133,7 @@ fn a_latest_input_reports_usable_only_with_a_held_sample() {
 }
 
 #[test]
-fn the_ok_bit_is_false_for_a_stagnant_counted_input_and_true_when_ignored_or_advisory() {
+fn the_ok_bit_is_false_for_a_stagnant_counted_input_and_true_when_advisory() {
     let mut history = CycleHistory::new(4).expect("history");
     let mut capture = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("capture");
     let latest = options(CaptureMode::Latest, 0);
@@ -151,8 +150,6 @@ fn the_ok_bit_is_false_for_a_stagnant_counted_input_and_true_when_ignored_or_adv
 
     assert!(!capture.ok(true, Some(&supervision)), "a stagnant counted input is not ok");
     assert!(capture.ok(false, Some(&supervision)), "an advisory or unwired input is ok");
-    supervision.set_ignored(true);
-    assert!(capture.ok(true, Some(&supervision)), "an ignored input is ok");
 
     let never =
         BindingCapture::new(&CycleHistory::new(1).expect("history"), CaptureMode::Latest, 1)
@@ -270,4 +267,22 @@ fn a_latest_replay_cursor_does_not_move_back_after_a_rejection() {
     history.push(&[4], 32, 32);
     capture.capture_on(&history, latest, replay(35));
     assert_eq!(capture.lost_since_capture, 0, "the rejected sample was passed, not lost");
+}
+
+/// The code, the severity and the round trip of each verdict, and the codes that name none.
+#[test]
+fn a_verdict_has_one_code_one_severity_and_round_trips() {
+    let table = [
+        (InputVerdict::Usable, 0u8, 0u8),
+        (InputVerdict::NeverArrived, 1, 2),
+        (InputVerdict::Stale, 2, 1),
+    ];
+    for (verdict, code, severity) in table {
+        assert_eq!(verdict.code(), code, "{verdict:?}");
+        assert_eq!(verdict.severity(), severity, "{verdict:?}");
+        assert_eq!(InputVerdict::from_code(u32::from(code)), Some(verdict), "{verdict:?}");
+    }
+    for unknown in [3, 99, u32::from(u8::MAX) + 1, u32::MAX] {
+        assert_eq!(InputVerdict::from_code(unknown), None, "{unknown}");
+    }
 }

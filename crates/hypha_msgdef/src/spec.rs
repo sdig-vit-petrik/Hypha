@@ -85,30 +85,126 @@ pub enum FieldType {
     Message(TypeName),
 }
 
+/// What a type is, apart from its width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// `bool`.
+    Bool,
+    /// A signed integer: `byte`, `int8` to `int64`.
+    Signed,
+    /// An unsigned integer: `char`, `uint8` to `uint64`.
+    Unsigned,
+    /// An IEEE-754 float: `float32`, `float64`.
+    Float,
+    /// A length-prefixed byte string.
+    Text,
+    /// A point in time.
+    Time,
+    /// A span of time.
+    Duration,
+    /// Another message.
+    Message,
+}
+
+impl Kind {
+    /// True for an integer or a float.
+    #[must_use]
+    pub const fn is_number(self) -> bool {
+        matches!(self, Self::Signed | Self::Unsigned | Self::Float)
+    }
+}
+
+/// One builtin type: the one place its name, width and kind are written.
+struct Builtin {
+    field_type: FieldType,
+    name: &'static str,
+    /// Another spelling the parser reads as this type (ROS 2's `builtin_interfaces`).
+    alias: Option<&'static str>,
+    /// Bytes on the wire when constant, `None` for a string.
+    width: Option<usize>,
+    kind: Kind,
+}
+
+const fn builtin(
+    field_type: FieldType,
+    name: &'static str,
+    width: Option<usize>,
+    kind: Kind,
+) -> Builtin {
+    Builtin { field_type, name, alias: None, width, kind }
+}
+
+const fn aliased(
+    field_type: FieldType,
+    name: &'static str,
+    alias: &'static str,
+    kind: Kind,
+) -> Builtin {
+    Builtin { field_type, name, alias: Some(alias), width: Some(8), kind }
+}
+
+static BUILTINS: [Builtin; 16] = [
+    builtin(FieldType::Bool, "bool", Some(1), Kind::Bool),
+    builtin(FieldType::Byte, "byte", Some(1), Kind::Signed),
+    builtin(FieldType::Char, "char", Some(1), Kind::Unsigned),
+    builtin(FieldType::Int8, "int8", Some(1), Kind::Signed),
+    builtin(FieldType::UInt8, "uint8", Some(1), Kind::Unsigned),
+    builtin(FieldType::Int16, "int16", Some(2), Kind::Signed),
+    builtin(FieldType::UInt16, "uint16", Some(2), Kind::Unsigned),
+    builtin(FieldType::Int32, "int32", Some(4), Kind::Signed),
+    builtin(FieldType::UInt32, "uint32", Some(4), Kind::Unsigned),
+    builtin(FieldType::Int64, "int64", Some(8), Kind::Signed),
+    builtin(FieldType::UInt64, "uint64", Some(8), Kind::Unsigned),
+    builtin(FieldType::Float32, "float32", Some(4), Kind::Float),
+    builtin(FieldType::Float64, "float64", Some(8), Kind::Float),
+    builtin(FieldType::Text, "string", None, Kind::Text),
+    aliased(FieldType::Time, "time", "builtin_interfaces/Time", Kind::Time),
+    aliased(FieldType::Duration, "duration", "builtin_interfaces/Duration", Kind::Duration),
+];
+
+/// The names of the builtin types as they appear in definition text.
+pub fn builtin_names() -> impl Iterator<Item = &'static str> {
+    BUILTINS.iter().map(|row| row.name)
+}
+
 impl FieldType {
+    fn builtin(&self) -> Option<&'static Builtin> {
+        BUILTINS.iter().find(|row| row.field_type == *self)
+    }
+
+    /// The builtin type a name stands for, in its own spelling or its alias.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let row = BUILTINS.iter().find(|row| row.name == name || row.alias == Some(name))?;
+        Some(row.field_type.clone())
+    }
+
+    /// The name of a builtin type, `None` for a message.
+    #[must_use]
+    pub fn builtin_name(&self) -> Option<&'static str> {
+        self.builtin().map(|row| row.name)
+    }
+
+    /// What kind of type this is.
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        self.builtin().map_or(Kind::Message, |row| row.kind)
+    }
+
+    /// Bytes one value occupies on the wire when that is constant: `None` for a
+    /// string and for a message.
+    #[must_use]
+    pub fn width(&self) -> Option<usize> {
+        self.builtin().and_then(|row| row.width)
+    }
+
     /// The type name as it appears in definition text.
     #[must_use]
     pub fn render(&self) -> String {
-        let builtin = match self {
-            Self::Bool => "bool",
-            Self::Byte => "byte",
-            Self::Char => "char",
-            Self::Int8 => "int8",
-            Self::UInt8 => "uint8",
-            Self::Int16 => "int16",
-            Self::UInt16 => "uint16",
-            Self::Int32 => "int32",
-            Self::UInt32 => "uint32",
-            Self::Int64 => "int64",
-            Self::UInt64 => "uint64",
-            Self::Float32 => "float32",
-            Self::Float64 => "float64",
-            Self::Text => "string",
-            Self::Time => "time",
-            Self::Duration => "duration",
-            Self::Message(name) => return name.full(),
-        };
-        String::from(builtin)
+        match self {
+            Self::Message(name) => name.full(),
+            builtin => builtin.builtin_name().unwrap_or_default().to_owned(),
+        }
     }
 
     /// True when the type is built in, so it carries no identity of its own.
@@ -161,6 +257,24 @@ impl Field {
     }
 }
 
+/// One private fixed-layout field carried by a message definition annotation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Padding {
+    /// The private field's type and name.
+    pub field: Field,
+    /// The number of ROS fields preceding this private field.
+    pub after_fields: usize,
+}
+
+/// A serializer directive that recalculates one message field as a checksum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crc {
+    /// The inline message checksum function, such as `fcs32`.
+    pub function: String,
+    /// The index of the checksum field in `MessageSpec::fields`.
+    pub field_index: usize,
+}
+
 /// One named constant of a message.
 ///
 /// A constant never crosses the wire. It takes part in the identity.
@@ -183,6 +297,10 @@ pub struct MessageSpec {
     pub constants: Vec<Constant>,
     /// The fields, in the order they were written. Wire order follows this.
     pub fields: Vec<Field>,
+    /// Private fields declared by `##@Padding`, kept separate from ROS fields and identity.
+    pub padding: Vec<Padding>,
+    /// The optional checksum directive, kept separate from ROS fields and identity.
+    pub crc: Option<Crc>,
 }
 
 impl MessageSpec {

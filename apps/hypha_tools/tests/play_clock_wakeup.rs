@@ -1,10 +1,10 @@
 //! `hypha play --clock --rate max` replays in lockstep with a participant that answers at
 //! once. That a report wakes the player's wait, rather than a poll, is tested where the
 //! wait lives: `hypha_sdk/waitset_attach` (a waking subscription ends the run early).
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test timestamps and counters are small known constants"
 )]
 
 mod common;
@@ -64,7 +64,6 @@ fn a_replay_against_a_participant_that_answers_at_once_completes_in_lockstep() {
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)

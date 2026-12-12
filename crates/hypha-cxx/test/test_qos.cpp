@@ -4,7 +4,7 @@
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
 #include "hypha/raw_api.h"
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -123,7 +123,7 @@ class QosFixture : public ::testing::Test
 TEST_F(QosFixture, DefaultQosEqualsTheDefaultPolicyOfTheLibrary)
 {
     const std::string topic = testTopic("/library_default");
-    auto              undeclared = hypha::testing::rawPublisher(
+    auto              undeclared = hypha::rawPublisher(
         topic,
         {.dataType = hypha::codec::dataType<Float64>(),
          .md5 = hypha::codec::md5Sum<Float64>(),
@@ -353,7 +353,9 @@ TEST_F(QosFixture, WithoutABoundAVariableSizeMessageIsGrowable)
         this->node->subscribe<std_msgs::String>(hypha::Topic{topic}, TextSizes{&sizes});
     auto publisher = this->node->advertise<std_msgs::String>(hypha::Topic{topic});
 
-    constexpr size_t LARGE = 4U * 1024U * 1024U;
+    // Far above the first slots. The grown pool is reserved whole, so the size leaves room
+    // for every slot of the default policy in /dev/shm.
+    constexpr size_t LARGE = 1024U * 1024U;
     std_msgs::String message{};
     message.data.assign(LARGE, 'x');
     ASSERT_TRUE(publisher.publish(message)) << publisher.lastPublishStatus().name();
@@ -444,7 +446,7 @@ TEST_F(QosFixture, TheReportAndTransformPoliciesBoundTheirMessages)
     report.node.assign(60000, 'n');
     EXPECT_TRUE(state.publish(report)) << state.lastPublishStatus().name();
     report.node.assign(70000, 'n');
-    EXPECT_FALSE(state.publishOrWarn(report));
+    EXPECT_FALSE(state.publish(report));
     EXPECT_EQ(state.lastPublishStatus(), hypha::Status::TooLarge);
     // A transform with empty frame names is 76 bytes: 200 fit, 250 do not.
     auto tf = this->node->advertise<tf2_msgs::TFMessage>(hypha::Topic{testTopic("/tfb")});
@@ -471,9 +473,9 @@ TEST_F(QosFixture, ARawEndpointAdoptsTheTopicUnlessItNamesAPolicy)
     EXPECT_EQ(early.error(), hypha::Status::NotAvailable);
 
     auto typed = this->node->advertise<std_msgs::ColorRGBA>(hypha::Topic{topic});
-    EXPECT_TRUE(hypha::testing::rawPublisher(topic, type).has_value());
-    EXPECT_TRUE(hypha::testing::rawPublisher(topic, type, qos_test::COLOUR).has_value());
-    const auto mismatched = hypha::testing::rawPublisher(topic, type, qos_test::OTHER);
+    EXPECT_TRUE(hypha::rawPublisher(topic, type).has_value());
+    EXPECT_TRUE(hypha::rawPublisher(topic, type, qos_test::COLOUR).has_value());
+    const auto mismatched = hypha::rawPublisher(topic, type, qos_test::OTHER);
     ASSERT_FALSE(mismatched.has_value());
     EXPECT_EQ(mismatched.error(), hypha::Status::QosMismatch);
 }

@@ -1,9 +1,6 @@
-//! Identifier allocation wraps, and never hands out zero, a live identifier or one of
-//! the dispatcher range.
+//! Identifier allocation wraps, and never hands out zero or a live identifier.
 
-use hypha_core::port::dispatch::{
-    FIRST_DISPATCHER_IDENTIFIER, LAST_NATIVE_IDENTIFIER, next_free_identifier,
-};
+use hypha_core::port::dispatch::{LAST_NATIVE_IDENTIFIER, next_free_identifier};
 
 fn nothing_in_use(_candidate: u64) -> bool {
     false
@@ -20,15 +17,6 @@ fn the_identifier_after_the_last_native_one_wraps_past_zero() {
     let before_last = LAST_NATIVE_IDENTIFIER - 1;
     assert_eq!(next_free_identifier(before_last, 0, nothing_in_use), Some(LAST_NATIVE_IDENTIFIER));
     assert_eq!(next_free_identifier(LAST_NATIVE_IDENTIFIER, 0, nothing_in_use), Some(1));
-}
-
-#[test]
-fn no_identifier_of_the_dispatcher_range_is_handed_out() {
-    assert_eq!(FIRST_DISPATCHER_IDENTIFIER, LAST_NATIVE_IDENTIFIER + 1);
-    for previous in [FIRST_DISPATCHER_IDENTIFIER - 1, FIRST_DISPATCHER_IDENTIFIER, u64::MAX] {
-        let next = next_free_identifier(previous, 0, nothing_in_use);
-        assert_eq!(next, Some(1), "after {previous:#x}");
-    }
 }
 
 #[test]

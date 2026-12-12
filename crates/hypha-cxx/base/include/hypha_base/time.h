@@ -104,7 +104,9 @@ constexpr double secondsFromNanos(int64_t nanos)
     if (nanos >= -kExactNanos && nanos <= kExactNanos) {
         return static_cast<double>(nanos) / 1e9;
     }
-    return static_cast<double>(nanos / 1000000000) + static_cast<double>(nanos % 1000000000) / 1e9;
+    const int64_t whole = nanos / 1000000000;
+    const int64_t rest = nanos % 1000000000;
+    return static_cast<double>(whole) + static_cast<double>(rest) / 1e9;
 }
 
 }  // namespace detail
@@ -219,8 +221,8 @@ class Duration
     int64_t nanoseconds{0};
 };
 
-/// @brief A point in time with nanosecond resolution. Values from different clock sources
-///        are not comparable.
+/// @brief A point in framework time (UTC or simulated) with nanosecond resolution. The
+///        host's monotonic clock has its own type, SteadyTime, so the two do not mix.
 ///
 /// Arithmetic saturates at the int64 limits, as hypha_time does in Rust.
 class Time
@@ -289,6 +291,57 @@ class Time
 
   private:
     explicit constexpr Time(int64_t nanos) : nanoseconds(nanos)
+    {
+    }
+
+    int64_t nanoseconds{0};
+};
+
+/// @brief A point on the host's monotonic clock (CLOCK_MONOTONIC), as steadyNow() returns
+///        it: real elapsed time, never simulated. It has no conversion to or from Time.
+///
+/// Arithmetic saturates at the int64 limits, as Time's does.
+class SteadyTime
+{
+  public:
+    constexpr SteadyTime() = default;
+
+    static constexpr SteadyTime fromNanos(int64_t nanos)
+    {
+        return SteadyTime(nanos);
+    }
+
+    constexpr int64_t nanos() const
+    {
+        return this->nanoseconds;
+    }
+
+    constexpr SteadyTime operator+(Duration d) const
+    {
+        return SteadyTime(detail::saturatingAdd(this->nanoseconds, d.nanos()));
+    }
+
+    constexpr SteadyTime operator-(Duration d) const
+    {
+        return SteadyTime(detail::saturatingSub(this->nanoseconds, d.nanos()));
+    }
+
+    constexpr Duration operator-(SteadyTime other) const
+    {
+        return Duration::fromNanos(detail::saturatingSub(this->nanoseconds, other.nanoseconds));
+    }
+
+    constexpr SteadyTime& operator+=(Duration d)
+    {
+        this->nanoseconds = detail::saturatingAdd(this->nanoseconds, d.nanos());
+        return *this;
+    }
+
+    constexpr bool operator==(const SteadyTime&) const = default;
+    constexpr auto operator<=>(const SteadyTime&) const = default;
+
+  private:
+    explicit constexpr SteadyTime(int64_t nanos) : nanoseconds(nanos)
     {
     }
 

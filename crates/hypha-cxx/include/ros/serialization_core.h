@@ -350,6 +350,7 @@ inline void LStream::next(const T& val)
     count_ += serializationLength(val);
 }
 
+// NOLINTBEGIN(bugprone-macro-parentheses): Type names a type, which takes no parentheses.
 #define HYPHA_ROS_PRIMITIVE_SERIALIZER(Type)                                                       \
     template <>                                                                                    \
     struct Serializer<Type>                                                                        \
@@ -369,6 +370,7 @@ inline void LStream::next(const T& val)
             return static_cast<uint32_t>(sizeof(Type));                                            \
         }                                                                                          \
     };
+// NOLINTEND(bugprone-macro-parentheses)
 
 HYPHA_ROS_PRIMITIVE_SERIALIZER(uint8_t)
 HYPHA_ROS_PRIMITIVE_SERIALIZER(int8_t)

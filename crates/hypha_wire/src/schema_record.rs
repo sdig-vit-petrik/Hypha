@@ -104,21 +104,6 @@ pub fn write_schema_record(
     write_record(buffer, data_type, md5, definition)
 }
 
-/// Writes the record of one half of a service into `buffer`: as [`write_schema_record`],
-/// except that the definition may be empty, for a half of no fields (the request of
-/// `std_srvs/Trigger`).
-///
-/// # Errors
-/// Returns [`SchemaRecordError`] when any field is invalid or the buffer is too small.
-pub fn write_half_record(
-    buffer: &mut [u8],
-    data_type: &str,
-    md5: &str,
-    definition: &str,
-) -> Result<usize, SchemaRecordError> {
-    write_record(buffer, data_type, md5, definition)
-}
-
 fn write_record(
     buffer: &mut [u8],
     data_type: &str,
@@ -157,6 +142,8 @@ fn write_record(
     record.get_mut(12..header_end).ok_or(SchemaRecordError::InvalidFrame)?.fill(0);
 
     let Some(payload_dest) = record.get_mut(header_end..footer_start) else {
+        // COVERAGE: `total_len` spans the header, payload and footer, so this range is always
+        // inside the record; the lints forbid indexing, so the impossible miss is InvalidFrame.
         return Err(SchemaRecordError::InvalidFrame);
     };
     let cursor = put_front(payload_dest, &data_type_len_u16.to_le_bytes())?;
@@ -165,7 +152,7 @@ fn write_record(
     put_front(cursor, definition.as_bytes())?;
 
     let checksum =
-        crc_fast::crc32_iscsi(record.get(..footer_start).ok_or(SchemaRecordError::InvalidFrame)?);
+        crate::crc32c::crc32c(record.get(..footer_start).ok_or(SchemaRecordError::InvalidFrame)?);
     record
         .get_mut(footer_start..)
         .ok_or(SchemaRecordError::InvalidFrame)?
@@ -192,15 +179,6 @@ pub fn parse_schema_record(bytes: &[u8]) -> Result<ParsedSchemaRecord<'_>, Schem
         return Err(SchemaRecordError::EmptyDefinition);
     }
     Ok(record)
-}
-
-/// Parses and verifies the record of one half of a service: as [`parse_schema_record`],
-/// except that the definition may be empty.
-///
-/// # Errors
-/// Returns [`SchemaRecordError`] when the frame is malformed or invalid.
-pub fn parse_half_record(bytes: &[u8]) -> Result<ParsedSchemaRecord<'_>, SchemaRecordError> {
-    parse_record(bytes)
 }
 
 fn parse_record(bytes: &[u8]) -> Result<ParsedSchemaRecord<'_>, SchemaRecordError> {
@@ -254,7 +232,7 @@ fn parse_record_payload(bytes: &[u8]) -> Result<&[u8], SchemaRecordError> {
     }
     let stored = bytes.get(footer_start..).ok_or(SchemaRecordError::InvalidFrame)?;
     let checksum =
-        crc_fast::crc32_iscsi(bytes.get(..footer_start).ok_or(SchemaRecordError::InvalidFrame)?);
+        crate::crc32c::crc32c(bytes.get(..footer_start).ok_or(SchemaRecordError::InvalidFrame)?);
     if stored != checksum.to_le_bytes() {
         return Err(SchemaRecordError::InvalidFrame);
     }

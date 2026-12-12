@@ -1,11 +1,10 @@
 //! `hypha play` replays a recording of two versions on one topic as two streams (#209): each
 //! typed subscriber gets exactly its version in order, and under `--clock` the chunk and queue
 //! rules count each stream on its own.
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
-    clippy::panic,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test timestamps and counters are small known constants"
 )]
 
 mod common;
@@ -39,8 +38,7 @@ fn unique_topic(label: &str) -> String {
 /// Records [`BURST`] messages of each version on `topic` with the recorder, interleaved:
 /// version 1 carries `value`, version 2 carries `100 + value` and one byte more.
 fn record_two_versions(path: &std::path::Path, topic: &str, start: u64) {
-    let mut recorder = Recorder::new(path);
-    assert!(recorder.is_open(), "{}", recorder.open_error());
+    let mut recorder = Recorder::create(path).expect("the recorder opens");
     let (md5_1, md5_2) = (md5_of(VERSION_1), md5_of(VERSION_2));
     for value in 0..BURST {
         let time = start + u64::from(value + 1) * MS;
@@ -48,16 +46,18 @@ fn record_two_versions(path: &std::path::Path, topic: &str, start: u64) {
             (&md5_1, VERSION_1, vec![value], time),
             (&md5_2, VERSION_2, vec![100 + value, 0], time + MS / 2),
         ] {
-            assert!(recorder.record(&RecordSample {
-                topic,
-                data_type: DATA_TYPE,
-                md5,
-                definition,
-                bytes: &bytes,
-                log_time_nanos: time,
-                publish_time_nanos: time,
-                policy: None,
-            }));
+            recorder
+                .record(&RecordSample {
+                    topic,
+                    data_type: DATA_TYPE,
+                    md5,
+                    definition,
+                    bytes: &bytes,
+                    log_time_nanos: time,
+                    publish_time_nanos: time,
+                    policy: None,
+                })
+                .expect("the sample is recorded");
         }
     }
     recorder.finish().expect("finish");
@@ -100,7 +100,6 @@ fn a_recording_of_two_versions_on_one_name_is_replayed_on_two_streams() {
     let (mut first, mut second) = subscribers(&bus, &topic, 16);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -156,7 +155,6 @@ fn a_lockstep_replay_counts_the_queue_of_each_stream_on_its_own() {
     let (mut first, mut second) = subscribers(&bus, &topic, 4);
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)

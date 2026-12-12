@@ -1,20 +1,16 @@
 //! `WaitSet` construction and the C ABI call that hands out a node's `WaitSet`.
 
 use super::{
-    Arc, DispatchLimits, Error, HyphaNode, HyphaWaitSet, Registration, RunAttaches, Target,
-    Trigger, WaitSetShared,
+    Arc, DispatchLimits, Error, HyphaNode, HyphaWaitSet, Registration, Target, Trigger,
+    WaitSetShared,
 };
 use std::cell::RefCell;
-
-/// The shortest interval between two warnings for one attachment, 1 s.
-const WARNING_INTERVAL_NANOS: u64 = 1_000_000_000;
 
 /// A new `WaitSet` on `node`, which co-owns the node.
 fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
     let session: &HyphaNode = &node;
-    let native = session.transport.waitset(&control_service_name()).map_err(Error::from)?;
+    let native = session.transport.waitset(&control_service_name(session)).map_err(Error::from)?;
     let shared = Arc::new(WaitSetShared::new(native.stop_handle()));
-    let health = Arc::clone(&session.health);
     Ok(Box::new(HyphaWaitSet {
         node,
         native: RefCell::new(native),
@@ -23,12 +19,9 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
         cycles: RefCell::new(Vec::new()),
         next_cycle: std::cell::Cell::new(1),
         limits: DispatchLimits::default(),
-        warn_interval_nanos: WARNING_INTERVAL_NANOS,
-        pending_detach: RefCell::new(Vec::new()),
-        run_attaches: RefCell::new(RunAttaches::new()),
-        live: RefCell::new(Vec::new()),
+        open_run: RefCell::new(None),
         input_sources: RefCell::new(Vec::new()),
-        health,
+        id: super::WaitSetId::next(),
     }))
 }
 
@@ -45,14 +38,6 @@ pub(crate) enum WaitSetSlot {
 }
 
 impl WaitSetSlot {
-    /// The `WaitSet` held here, if one is.
-    pub(crate) fn held(&self) -> Option<&HyphaWaitSet> {
-        match self {
-            Self::Held(set) => Some(set),
-            Self::Absent | Self::Lent | Self::Closed => None,
-        }
-    }
-
     /// Close the slot for a node that is destroyed, and hand out what it held.
     pub(crate) fn close(&mut self) -> Option<Box<HyphaWaitSet>> {
         match std::mem::replace(self, Self::Closed) {
@@ -72,8 +57,10 @@ impl WaitSetSlot {
         }
         match self {
             Self::Held(set) => Ok(set),
-            Self::Absent => Err(Error::Backend),
             Self::Lent | Self::Closed => Err(Error::InvalidState),
+            // COVERAGE: the slot was built just above when it was Absent, so it holds its
+            // WaitSet here; an absent slot would be refused with Backend.
+            Self::Absent => Err(Error::Backend),
         }
     }
 }
@@ -112,6 +99,8 @@ impl WaitSetLease<'_> {
 impl Drop for WaitSetLease<'_> {
     fn drop(&mut self) {
         let Some(set) = self.set.take() else {
+            // COVERAGE: the lease drops once and nothing else takes its WaitSet; a lease with
+            // none would release nothing.
             return;
         };
         let mut slot = crate::locked(&self.node.default_waitset);
@@ -125,6 +114,35 @@ impl Drop for WaitSetLease<'_> {
     }
 }
 
+/// How many turns the `WaitSets` of `node` have run to their tick. A test counts wake-ups with
+/// it: a turn is one wake of a run, whatever woke it.
+#[must_use]
+pub fn waitset_turns(node: &HyphaNode) -> u64 {
+    node.turns.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How many native waits the `WaitSets` of `node` entered. A `WaitSet` of a node whose host
+/// clock does not sleep ([`crate::timeline::HostClock::sleeps`]) enters none.
+#[must_use]
+pub fn waitset_native_waits(node: &HyphaNode) -> u64 {
+    node.transport.native_waits()
+}
+
+/// The earliest time, in nanoseconds of the clock the timers of `set` read, at which a
+/// registration of `set` next steps with no sample: the next deadline of a timer, a timer
+/// cycle or a fallback of a triggered cycle. `None` when none has one. A caller that
+/// advances a virtual clock moves it to this time.
+///
+/// # Errors
+/// `InvalidState` inside a call of the run of `set`.
+pub fn waitset_next_wake(set: &HyphaWaitSet) -> Result<Option<i64>, Error> {
+    let registrations = set.registrations.try_borrow().map_err(|_| Error::InvalidState)?;
+    Ok(registrations
+        .iter()
+        .filter_map(|registration| registration.target.wake()?.next_wake())
+        .min())
+}
+
 /// Lend the default `WaitSet` of `node`, created on first use, to the caller until the
 /// lease drops. One lease at a time.
 ///
@@ -135,6 +153,8 @@ pub fn node_default_waitset(node: &Arc<HyphaNode>) -> Result<WaitSetLease<'_>, E
     slot.held_or_built(node)?;
     match std::mem::replace(&mut *slot, WaitSetSlot::Lent) {
         WaitSetSlot::Held(set) => Ok(WaitSetLease { node, set: Some(set) }),
+        // COVERAGE: `held_or_built` returns Ok only for a slot that holds its WaitSet, so the
+        // replaced slot is always Held; any other would be put back and refused.
         other => {
             *slot = other;
             Err(Error::InvalidState)
@@ -153,35 +173,29 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     attach_framework(waitset, vec![graph], Trigger::Event, Target::LatchReplay)?;
     transport.replay_latched();
 
-    attach_sim_clock(waitset)?;
-    Ok(())
+    waitset.node().timeline.attach(waitset)
 }
 
-fn attach_sim_clock(waitset: &HyphaWaitSet) -> Result<(), Error> {
-    let Some(sim) = waitset.node().sim.as_ref() else {
-        return Ok(());
-    };
-    // A `/clock` sample wakes this WaitSet, which then drains it.
-    attach_input_listener(waitset, &sim.clock)
-}
-
-/// Attach the listener of one framework input, so that its samples wake this `WaitSet`.
-fn attach_input_listener(
+/// Attach the listener of one framework input of the node's timeline, so that its samples
+/// wake this `WaitSet`.
+pub(crate) fn attach_framework_input(
     waitset: &HyphaWaitSet,
     subscriber_mutex: &std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
 ) -> Result<(), Error> {
     let subscriber = crate::locked(subscriber_mutex);
     let listeners = subscriber.port.open_listeners().map_err(Error::from)?;
     if listeners.is_empty() {
+        // COVERAGE: a framework input subscribes to a literal topic, which has a listener per
+        // stream; only a wildcard has none, and the input is then refused with InvalidState.
         return Err(Error::InvalidState);
     }
-    attach_framework(waitset, listeners, Trigger::Event, Target::SimClock)
+    attach_framework(waitset, listeners, Trigger::Event, Target::WakeOnly)
 }
 
 /// Attach one framework registration with no caller context.
 fn attach_framework(
     waitset: &HyphaWaitSet,
-    listeners: Vec<hypha_iceoryx2::Iox2Listener>,
+    listeners: Vec<crate::backend::Listener>,
     trigger: Trigger,
     target: Target,
 ) -> Result<(), Error> {
@@ -193,12 +207,10 @@ fn attach_framework(
 }
 
 /// A process-local control service name that no two `WaitSet`s share.
-fn control_service_name() -> String {
+fn control_service_name(node: &HyphaNode) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let ordinal = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
+    let nanos = node.host_clock().try_wall().map_or(0, hypha_time::Time::nanos);
     format!("hypha/hk/waitset_ctl/{}_{nanos}_{ordinal}", std::process::id())
 }

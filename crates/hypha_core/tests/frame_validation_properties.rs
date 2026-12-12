@@ -11,7 +11,6 @@ use proptest::test_runner::FileFailurePersistence;
 const REGRESSIONS: &str = "proptest-regressions/frame_validation_properties.txt";
 
 const EXPECTED_HASH: u64 = 7;
-const NOW: u64 = 1_000;
 
 /// One frame of the stream and what is done to it after sealing.
 #[derive(Debug, Clone)]
@@ -29,7 +28,7 @@ fn arrival() -> impl Strategy<Value = Arrival> {
     (
         0..3_u64,
         prop_oneof![0..6_u64, Just(u64::MAX), Just(1 << 63)],
-        prop_oneof![4 => 0..=NOW, 1 => Just(NOW.saturating_add(1)), 1 => Just(u64::MAX)],
+        prop_oneof![4 => 0..=1_000_u64, 1 => Just(u64::MAX)],
         prop::bool::weighted(0.1),
         prop::bool::weighted(0.1),
         prop::bool::weighted(0.1),
@@ -98,14 +97,12 @@ proptest! {
                 Err(FrameRejection::CorruptPayload)
             } else if arrival.other_schema {
                 Err(FrameRejection::SchemaMismatch)
-            } else if arrival.sent > NOW {
-                Err(FrameRejection::Future)
             } else if !newer {
                 Err(FrameRejection::Sequence)
             } else {
                 Ok(arrival.sent)
             };
-            let result = validator.validate(topic(), &header, &payload, NOW);
+            let result = validator.validate(topic(), &header, &payload);
             prop_assert_eq!(result, expected, "{:?}", arrival);
             if result.is_ok() {
                 *slot = Some(arrival.sequence);
@@ -114,7 +111,7 @@ proptest! {
             }
         }
         let stats = validator.stats();
-        let counted = [stats.invalid_frame, stats.corrupt_payload, stats.schema_mismatch, stats.sequence_gap, stats.invalid_timestamp]
+        let counted = [stats.invalid_frame, stats.corrupt_payload, stats.schema_mismatch, stats.not_newer]
             .into_iter()
             .fold(0_u64, u64::saturating_add);
         prop_assert_eq!(counted, refused);

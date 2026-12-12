@@ -1,9 +1,8 @@
 //! The transport queue of a replayed topic.
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
-    clippy::panic,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test counts and durations are small known constants"
 )]
 
 mod common;
@@ -149,7 +148,6 @@ fn a_chunk_is_split_so_a_small_subscriber_queue_keeps_every_sample() {
         .expect("a subscriber of queue 4");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)

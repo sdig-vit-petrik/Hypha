@@ -1,15 +1,18 @@
+#![cfg(test)]
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! C ABI contracts of input sources and cycles: the arguments a call refuses, who owns a
 //! handle after a refusal, the image and emission calls of a step, and what a destroy
 //! detaches. The node's registration and step rules are tested in `hypha_node/tests/runtime`,
 //! the capture and trigger rules in `hypha_cycle` and `hypha_cycle`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
-use crate::common::cycle::{CONTINUE, empty_step};
 use crate::common::replay::{SERIAL, create_pubsub, create_waitset, send_payload};
 use crate::common::{create_node, unique};
 
-use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

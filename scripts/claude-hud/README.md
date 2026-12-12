@@ -5,17 +5,16 @@ It is opt-in. It changes no build, test or agent hook.
 
 ## Install
 
-The repository root holds a marketplace file, `.claude-plugin/marketplace.json`.
+This folder is its own marketplace: `.claude-plugin/marketplace.json` lists the plugin in the same folder.
 From a checkout, at a Claude Code prompt:
 
 ```
-/plugin marketplace add /path/to/Hypha
+/plugin marketplace add /path/to/Hypha/scripts/claude-hud
 /plugin install hypha-hud@hypha
 ```
 
 A folder marketplace is read from the checkout itself.
 After a `git pull`, run `/reload-plugins` to load the new version.
-Without a checkout: `/plugin install hypha-hud --marketplace sdig-vit-petrik/Hypha`.
 
 ## What it shows
 

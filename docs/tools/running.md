@@ -42,7 +42,7 @@ restartDelaySeconds = 1.0   # finite, 0 or more: the first delay, doubled up to 
 after = ["lidar"]           # window and start order only; no readiness check
 
 [units.env]
-HYPHA_LOG_LEVEL = "info"
+HYPHA_MLOCK = "1"
 ```
 
 Scheduling keys (#369) let a unit run before or after the other load of the machine, with no change
@@ -67,7 +67,16 @@ cpus = [2, 3]          # Linux: the CPUs it may run on; sched_setaffinity
   class, and it is not restarted:
   `[hypha launch] 'controller' cannot run with its nice, scheduler or cpus: Permission denied ...`.
   With scheduling keys set, an `exec` the system refuses to run (`EACCES`) is reported the same way.
-- Page-locking a node's memory (`mlockall`) runs in the node's own process and is not a unit key.
+- Page-locking a node's memory (`mlockall`) runs in the node's own process and is not a unit key: set
+  `HYPHA_MLOCK=1` in `[units.env]`. Node creation then locks the memory now and in the future. A refusal
+  (`EPERM` without `CAP_IPC_LOCK`, `ENOMEM` past `RLIMIT_MEMLOCK`) logs the system's error and fails node
+  creation: `runNode` exits 70, like any refused creation, and the supervisor restarts the unit. A page is locked when it is first touched, so a pool stays sparse. The
+  limit is counted on the whole mapping, so it must hold the process's baseline and the pool of every
+  publisher port it owns or reads (`hypha topic pool`). A subscriber that cannot map a pool fails its
+  receive with `ResourceLimit`. An owning receive returns it. A drain of a callback subscription, a cycle
+  input or a framework input ends as on an empty queue and logs the failure once at ERROR, again after
+  a receive that did not fail.
+  `HYPHA_BOUNDED_MEMORY=1` reserves the pools up front.
 
 A unit may not be named `hypha_launch_setup`: `up` uses that window while it builds the session. Every
 unit starts with the environment of the `up` command (also when a tmux server already runs) plus its own
@@ -77,7 +86,7 @@ A `[units.env]` value may name a variable of that environment (#407):
 
 ```toml
 [units.env]
-HYPHA_ENABLE_LOCKSTEP = "${AUTOWARE_EKF_LOCKSTEP:-0}"
+HYPHA_OPEN_LOOP = "${AUTOWARE_EKF_OPEN_LOOP:-0}"
 ```
 
 - `${VAR}` is the variable's value. `${VAR:-default}` is the default when the variable is unset or
@@ -113,7 +122,13 @@ The node's exit code decides before the restart policy does:
 | 70, other, signal | runtime failure | restarted under `on-failure` and `always`, counted |
 
 A systemd unit that runs a node directly gets the same rules with `RestartPreventExitStatus=78`.
-A backward `/clock` ends no process: `runNode` builds the node again in place.
+A backward `/clock` ends no process: `runNode` builds the node again in place. The library picks the
+code for a C++ and a Rust node alike (`hypha_lifecycle_end`, [calls.md](../interface-specification/calls.md)).
+The gateway (`bus_udp_bridge` and `hypha::gateway`, [gateway.md](../gateway.md)) builds itself again
+in place and exits with the same codes, 2 for wrong arguments. `hypha_ros_bridge` gives 2 for a
+malformed command line, 78 for an empty master URI or node name and 70 for any failure of a run.
+It cannot rebuild its ROS node and threads in place, so a backward `/clock` ends it with 70 and the
+supervisor starts it again.
 
 Signals: each node runs in its own process group, so `Ctrl-c` in a window reaches only the
 supervisor, which stops that unit without a restart. SIGTERM, SIGINT and SIGHUP to the supervisor send one
@@ -184,19 +199,18 @@ hypha clean --domain <prefix>   every domain whose name starts with <prefix>
 hypha clean                     the domain of HYPHA_DOMAIN, the domain "none" when unset
 ```
 
-A process that ends without cleanup (a crash, a kill) leaves its domain's iceoryx2 resources behind, and
+A process that ends without cleanup (a crash, a kill) leaves its domain's resources behind, and
 a segment made by another hypha build or with other limits fails the next open
-(`docs/engineering-traps.md`). `hypha clean` removes every resource of a domain nobody uses: the
-shared-memory segments (`/dev/shm` on Linux, the objects `/tmp/iox2*.shm_state` names on macOS) and the
-services, node files, sockets and schema files under `/tmp/iceoryx2`. It matches names inside the
-per-node directories `nodes/<id>/`, which several domains share, and removes such a directory only once it
-is empty. It kills nothing.
+(`docs/engineering-traps.md`). `hypha clean` removes every resource of a domain nobody uses. A domain
+is one directory, `/dev/shm/hypha` for the domain "none" and `/dev/shm/hypha-<domain>` for
+another (under `/tmp` on macOS), and `hypha clean` removes it whole. `./clean-shm.sh` removes
+the domains of the whole host. It kills nothing.
 
-- What keeps a domain. A live node, as iceoryx2's node monitor reports it: the lock a live process
-  holds on its node's monitor file, which the kernel releases when the process ends. A node of another
-  user, or one with inconsistent files, also keeps its domain. Under `--domain`, a domain is also kept
-  while its run lives: the process whose id follows the prefix in the name, so a test domain `t_<pid>_<n>`
-  stays between the tests of a running suite.
+- What keeps a domain. A live node: the lock a live process holds on its node file, which the kernel
+  releases when the process ends. A node of another user, or one with inconsistent files, also keeps
+  its domain. Under `--domain`, a domain is also kept while its run lives: the process whose id
+  follows the prefix in the name, so a test domain `t_<pid>_<n>` stays between the tests of a running
+  suite.
 - Blind spots: a process that holds a resource without a node of the domain is not seen. A node in the
   middle of its start is not yet listed, so cleaning a starting domain can remove what that node just
   made.

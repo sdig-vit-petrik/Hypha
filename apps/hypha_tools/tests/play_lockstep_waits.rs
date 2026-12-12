@@ -1,7 +1,7 @@
 //! A lockstep wait of `hypha play` never ends in silence (#148): a wait names the nodes it
 //! waits for, and one that cannot end stops the player with their names, against real
 //! processes. Every assertion is on the player's lines and exit code, never on its speed.
-#![expect(clippy::expect_used, reason = "a refused setup step is a failed test")]
+#![cfg(test)]
 
 use hypha_sdk::BusNode;
 use hypha_tools::utc_time::parse_utc_nanos;
@@ -52,7 +52,6 @@ fn write_recording(path: &Path) {
 
 fn spawn_player(recording: &Path, extra: &[&str]) -> Killed {
     let player = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(recording)
@@ -103,7 +102,6 @@ fn spawn_peer(parameters: &Path) -> Killed {
     let peer = Command::new(PEER)
         .arg(parameters)
         .env("HYPHA_USE_SIM_TIME", "1")
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

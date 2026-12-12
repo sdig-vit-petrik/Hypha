@@ -61,6 +61,9 @@ impl PinLedger {
         }
         self.pins.retain(|pin| {
             let Some(pin) = pin.upgrade() else {
+                // COVERAGE: the retain above kept only live pins; the last holder of a
+                // sample must drop it on another thread between the two calls, and then
+                // the ledger forgets the pin.
                 return false;
             };
             let is_newest = newest.is_some_and(|newest| Arc::ptr_eq(newest, &pin));

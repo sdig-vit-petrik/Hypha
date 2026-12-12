@@ -1,9 +1,5 @@
 //! Subscription attachments of the Rust `WaitSet` facade.
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -127,6 +123,57 @@ fn a_waking_subscription_delivers_every_queued_sample_and_ends_the_run_early() {
     let idle = waitset.run_for(Duration::from_millis(20));
     assert!(idle.ok());
     assert_eq!(idle.reason, StopReason::Deadline, "the stop of the last run carried over");
+}
+
+#[test]
+fn a_wake_ends_the_run_on_a_sample_and_leaves_it_to_the_reader() {
+    let (node, topic, mut publisher) = setup("attach_wake");
+    let options = SubscriberOptions::default().keeping(8);
+    let mut subscriber = node.subscribe_raw_with_options(&topic, options).expect("subscriber");
+    let mut waitset = WaitSet::new(&node).expect("waitset");
+    waitset.attach_wake(&[&subscriber]).expect("attach");
+    // Nothing was sent: the run lasts to its limit.
+    let idle = waitset.run_for(Duration::from_millis(20));
+    assert!(idle.ok());
+    assert_eq!(idle.reason, StopReason::Deadline);
+    // The limit only guards against a hang: the sample ends the run, as a requested stop.
+    assert!(publisher.publish(&[7, 0, 0, 0]));
+    let woken = waitset.run_for(Duration::from_secs(60));
+    assert!(woken.ok());
+    assert_eq!(woken.reason, StopReason::Requested, "a sample queued before the run ends it");
+    let received = subscriber.try_receive().expect("receive").expect("the wake left the sample");
+    assert_eq!(received.bytes(), Some(&[7_u8, 0, 0, 0][..]));
+    drop(received);
+    // The wake took its notification: with the sample read, the next run lasts to its limit.
+    let after = waitset.run_for(Duration::from_millis(20));
+    assert_eq!(after.reason, StopReason::Deadline, "a read sample ended the run again");
+
+    // A sample that comes during a run ends it too: a thread sends until the run is over.
+    let over = std::sync::atomic::AtomicBool::new(false);
+    let during = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(std::sync::atomic::Ordering::Acquire) {
+                assert!(publisher.publish(&[8, 0, 0, 0]));
+                std::thread::yield_now();
+            }
+        });
+        let during = waitset.run_for(Duration::from_secs(60));
+        over.store(true, std::sync::atomic::Ordering::Release);
+        during
+    });
+    assert_eq!(during.reason, StopReason::Requested, "a sample during the run ends it");
+}
+
+#[test]
+fn a_wake_does_not_claim_the_subscriber_and_detaches() {
+    let (node, topic, mut publisher) = setup("attach_wake_detach");
+    let mut subscriber = node.subscribe_raw(&topic, 8).expect("subscriber");
+    let mut waitset = WaitSet::new(&node).expect("waitset");
+    let id = waitset.attach_wake(&[&subscriber]).expect("attach");
+    assert!(publisher.publish(&[1, 0, 0, 0]));
+    assert!(subscriber.try_receive().expect("a reader may read beside the wake").is_some());
+    waitset.detach(id).expect("detach");
+    assert!(waitset.detach(id).is_err(), "a second detach names an unknown attachment");
 }
 
 #[test]

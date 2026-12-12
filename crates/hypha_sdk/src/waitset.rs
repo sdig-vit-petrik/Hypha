@@ -15,7 +15,8 @@
 //! # Ok::<(), String>(())
 //! ```
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::Duration;
 
 use crate::ffi;
@@ -123,8 +124,8 @@ impl RunResult {
 /// node and cannot outlive it. One handle per node at a time.
 pub struct WaitSet<'node> {
     lease: ffi::WaitSetLease<'node>,
-    /// The newest callback `Err` message, shared with every attachment context.
-    failure: Arc<Mutex<Option<String>>>,
+    /// The callback of each subscription attachment, by its id.
+    handlers: HashMap<u64, Handler>,
 }
 
 /// One sample a subscription attachment delivers. It borrows the delivery and is
@@ -152,38 +153,11 @@ impl AttachmentId {
 
 type SubscriptionCallback = Box<dyn FnMut(&Delivery<'_>) -> Result<(), String> + Send>;
 
-/// What a subscription registration owns: the callback, and the slot that carries a
-/// callback error back to the run.
-struct SubscriptionContext {
+/// What a subscription attachment owns: its callback.
+struct Handler {
     callback: SubscriptionCallback,
-    failure: Arc<Mutex<Option<String>>>,
     /// Whether each sample the callback took ends the run of its `WaitSet` (a wake).
     ends_run: bool,
-}
-
-impl ffi::SubscriptionHandler for SubscriptionContext {
-    fn deliver(
-        &mut self,
-        delivery: &ffi::SampleDelivery<'_>,
-        waitset: &ffi::HyphaWaitSet,
-    ) -> ffi::CallbackAction {
-        let view = Delivery { payload: Some(delivery.payload), identity: delivery.identity };
-        let message = match (self.callback)(&view) {
-            Ok(()) => {
-                // The batch goes on, so every queued sample is delivered in this turn; the
-                // run then ends as a requested stop.
-                if self.ends_run {
-                    let _requested = ffi::waitset_request_stop(waitset);
-                }
-                return ffi::CallbackAction::Continue;
-            }
-            Err(message) => message,
-        };
-        let mut slot = crate::locked(&self.failure);
-        *slot = Some(message);
-        drop(slot);
-        ffi::CallbackAction::Fail(ffi::Error::Backend)
-    }
 }
 
 impl<'node> WaitSet<'node> {
@@ -194,7 +168,7 @@ impl<'node> WaitSet<'node> {
     /// on the same node while this one lives.
     pub fn new(node: &'node BusNode) -> Result<Self, String> {
         ffi::node_default_waitset(&node.node)
-            .map(|lease| Self { lease, failure: Arc::default() })
+            .map(|lease| Self { lease, handlers: HashMap::new() })
             .map_err(|error| named_error("cannot create the WaitSet", error))
     }
 
@@ -207,7 +181,7 @@ impl<'node> WaitSet<'node> {
     ///
     /// The attachment owns the subscriber and the callback until
     /// [`WaitSet::detach`] or the end of the node. An `Err` from the callback stops
-    /// the run as a failure. Refused while the `WaitSet` runs.
+    /// the run as a failure.
     ///
     /// # Errors
     /// Returns a message when the library refuses the attachment.
@@ -238,26 +212,46 @@ impl<'node> WaitSet<'node> {
         callback: SubscriptionCallback,
         ends_run: bool,
     ) -> Result<AttachmentId, String> {
-        let context =
-            SubscriptionContext { callback, failure: Arc::clone(&self.failure), ends_run };
         let attached = self.set().and_then(|set| {
-            ffi::waitset_attach_subscription(set, subscriber.subscriber, Box::new(context))
-                .map_err(ffi::status_code)
+            ffi::waitset_attach_subscription(set, subscriber.subscriber).map_err(ffi::status_code)
         });
-        attached
-            .map(AttachmentId)
-            .map_err(|status| status_error("cannot attach the subscription", status))
+        let id =
+            attached.map_err(|status| status_error("cannot attach the subscription", status))?;
+        self.handlers.insert(id, Handler { callback, ends_run });
+        Ok(AttachmentId(id))
     }
 
-    /// Remove an attachment and release what it owns. Refused while the `WaitSet`
-    /// runs, and for an id it does not hold.
+    /// End each run of this `WaitSet` when a sample reaches any of `subscribers`, and leave the
+    /// sample in the subscriber's queue: the caller reads it with
+    /// [`RawSubscriber::try_receive`]. This is how a reader that owns its subscribers (a
+    /// [`crate::StreamFollower`]) blocks in [`WaitSet::run_for`] in place of a sleep. One
+    /// attachment covers all of `subscribers`. A sample that came since the notification was
+    /// last taken ends the next run at once, and one that comes during a run ends it. A wake
+    /// may be spurious (a sample the reader already took): read until the subscribers are
+    /// empty, then run again.
+    ///
+    /// # Errors
+    /// Returns a message when the library refuses the attachment, as for a subscriber of a
+    /// wildcard pattern, which has no event to wait on.
+    pub fn attach_wake(&mut self, subscribers: &[&RawSubscriber]) -> Result<AttachmentId, String> {
+        let shared: Vec<&ffi::HyphaSubscriber> =
+            subscribers.iter().map(|one| &*one.subscriber).collect();
+        let attached = self
+            .set()
+            .and_then(|set| ffi::waitset_attach_data_wake(set, &shared).map_err(ffi::status_code));
+        attached.map(AttachmentId).map_err(|status| status_error("cannot attach the wake", status))
+    }
+
+    /// Remove an attachment and release what it owns. Refused for an id it does not hold.
     ///
     /// # Errors
     /// Returns a message when the library refuses the detach.
     pub fn detach(&mut self, id: AttachmentId) -> Result<(), String> {
         self.set()
             .and_then(|set| ffi::waitset_detach(set, id.0).map_err(ffi::status_code))
-            .map_err(|status| status_error("cannot detach", status))
+            .map_err(|status| status_error("cannot detach", status))?;
+        self.handlers.remove(&id.0);
+        Ok(())
     }
 
     /// Run on the calling thread until a stop or a failure.
@@ -277,25 +271,57 @@ impl<'node> WaitSet<'node> {
     }
 
     fn run_bounded(&mut self, limit: Option<Duration>) -> RunResult {
-        let ran = self.set().and_then(|set| ffi::waitset_run(set, limit).map_err(ffi::status_code));
-        let report = match ran {
-            Ok(report) => report,
-            Err(status) => return RunResult::api_failure(status),
+        let Self { lease, handlers } = self;
+        let set = match lease.waitset() {
+            Ok(set) => set,
+            Err(error) => return RunResult::api_failure(ffi::status_code(error)),
         };
-        let mut result = RunResult::from_report(&report);
-        let mut slot = crate::locked(&self.failure);
-        result.callback_error = slot.take().filter(|_| !result.ok());
-        result
-    }
-}
-
-impl BusNode {
-    /// Every metric of this node, in the order the runtime emits them.
-    ///
-    /// # Errors
-    /// Never fails: a node always has its metrics.
-    pub fn metrics(&self) -> Result<Vec<(String, u64)>, String> {
-        let node: &ffi::HyphaNode = &self.node;
-        Ok(crate::metrics::collect(|emit| ffi::node_metrics(Some(node), emit)))
+        // The newest callback `Err` message, and the panic of a callback, which the run
+        // ends on before it is raised again.
+        let mut callback_error = None;
+        let mut panicked = None;
+        loop {
+            let work = match ffi::waitset_next(set, limit) {
+                Ok(ffi::Next::Work(work)) => work,
+                Ok(ffi::Next::End(report)) => {
+                    if let Some(payload) = panicked {
+                        resume_unwind(payload);
+                    }
+                    let mut result = RunResult::from_report(&report);
+                    result.callback_error = callback_error.filter(|_| !result.ok());
+                    return result;
+                }
+                Err(error) => return RunResult::api_failure(ffi::status_code(error)),
+            };
+            let answer = match (handlers.get_mut(&work.attachment()), work.kind()) {
+                (Some(handler), ffi::WorkKind::Sample(sample)) => {
+                    let view =
+                        Delivery { payload: Some(sample.payload), identity: sample.identity };
+                    let called = catch_unwind(AssertUnwindSafe(|| (handler.callback)(&view)));
+                    match called {
+                        Ok(Ok(())) => {
+                            // The batch goes on, so every queued sample is delivered in this
+                            // turn; the run then ends as a requested stop.
+                            if handler.ends_run {
+                                let _requested = ffi::waitset_request_stop(set);
+                            }
+                            Ok(())
+                        }
+                        Ok(Err(message)) => {
+                            callback_error = Some(message);
+                            Err(ffi::Error::Backend)
+                        }
+                        Err(payload) => {
+                            panicked = Some(payload);
+                            Err(ffi::Error::Panic)
+                        }
+                    }
+                }
+                _ => Ok(()),
+            };
+            if let Err(error) = ffi::waitset_done(set, work, answer) {
+                return RunResult::api_failure(ffi::status_code(error));
+            }
+        }
     }
 }

@@ -6,23 +6,31 @@
 
 #include "hypha/backend/handles.h"
 #include "hypha/hypha_ffi.h"
+#include "hypha/raw.h"
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hypha::backend {
 
-/// @brief Create a cycle on @p waitset, which owns it.
-std::expected<HyphaCycle*, ::HyphaStatus> createCycle(
-    HyphaWaitSet*       waitset,
-    std::string_view    name,
-    uint64_t            periodNanos,
-    HyphaCycleStep      step,
-    void*               context,
-    HyphaContextRelease release
-);
+/// @brief Create a cycle on @p waitset. The caller owns the handle and frees it with
+///        hypha_cycle_destroy. @p id receives the id of the cycle, which its step items carry.
+std::expected<HyphaCycle*, ::HyphaStatus>
+createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, uint64_t& id);
+
+/// @brief The runner of a cycle: it serves one step item, named by the step token, at the time
+///        of the step. The status is what the item is given back with.
+using CycleStepRunner = std::function<::HyphaStatus(HyphaStep, const HyphaCycleTime&)>;
+
+/// @brief Hand the step items of cycle @p id to @p run, until unregisterCycle().
+void registerCycle(uint64_t id, CycleStepRunner run);
+
+/// @brief Stop serving cycle @p id.
+void unregisterCycle(uint64_t id);
 
 /// @brief A managed source over @p subscriber, which the source takes; a refused
 ///        create destroys it. A null @p subscriber makes a disabled source.
@@ -33,6 +41,20 @@ createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber);
 ::HyphaStatus cycleBindOutput(
     HyphaCycle* cycle, HyphaPublisher* endpoint, uint32_t maxMessagesPerStep, uint32_t* outIndex
 );
+
+/// @brief One input's state as the C ABI reports it, in the SDK's types. An input that has not
+///        captured yet has the default capture.
+hypha::InputState toInputState(const HyphaInputState& raw);
+
+/// @brief The state of a cycle as of its last finished step.
+struct CycleStateRead
+{
+    HyphaCycleHealth               health{};
+    std::vector<hypha::InputState> inputs;  ///< One per binding, in binding order.
+};
+
+/// @brief Read the state of @p cycle: the count of its inputs first, then the inputs.
+std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cycle);
 
 /// @brief The arguments of one input's supervision binding, as the C ABI takes them.
 struct InputSupervisionRequest

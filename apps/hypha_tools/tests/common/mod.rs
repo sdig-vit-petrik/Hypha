@@ -1,10 +1,4 @@
 //! Helpers of the replay tests: a `/clock` participant and the ROS clock decoder.
-#![allow(
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unwrap_used,
-    reason = "a module shared by several test binaries: each uses only some of it"
-)]
 
 use hypha_sdk::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};

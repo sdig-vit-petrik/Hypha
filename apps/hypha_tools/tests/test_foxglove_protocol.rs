@@ -1,8 +1,5 @@
 //! Tests for Foxglove WebSocket v1 protocol and binary encoding.
 
-#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
-
 use hypha_tools::foxglove::protocol::{
     BINARY_HEADER_SIZE, BinaryOpcode, Channel, create_binary_message, parse_client_message,
     serialize_advertise, serialize_server_info,

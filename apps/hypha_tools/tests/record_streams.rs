@@ -1,6 +1,6 @@
 //! `hypha record` follows streams, not names (#209): a second version that joins a followed
 //! topic after the recording began is a channel of its own, with its own schema.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;

@@ -1,3 +1,8 @@
+#![cfg(test)]
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! SIGINT and SIGTERM ask every node of the process to stop. Each test runs in its own process.
 
 use std::sync::{Mutex, PoisonError};
@@ -5,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 mod common;
 use crate::common::{create_node, unique};
 
-use hypha_ffi::{HyphaNode, hypha_node_destroy, hypha_node_ok};
+use hypha_ffi::{HyphaNode, HyphaStatus, hypha_node_destroy, hypha_node_ok};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -21,7 +26,9 @@ impl Node {
     }
 
     fn ok(&self) -> bool {
-        unsafe { hypha_node_ok(self.0) != 0 }
+        let mut ok = 9_u8;
+        assert_eq!(unsafe { hypha_node_ok(self.0, &raw mut ok) }, HyphaStatus::Ok);
+        ok == 1
     }
 }
 
@@ -62,14 +69,7 @@ fn a_node_created_after_a_stop_signal_stops_at_once() {
     let mut waitset = std::ptr::null_mut();
     let status = unsafe { hypha_ffi::hypha_node_default_waitset(next.0, &raw mut waitset) };
     assert_eq!(status, hypha_ffi::HyphaStatus::Ok);
-    let mut report = hypha_ffi::waitset::HyphaWaitSetRunReport {
-        reason: 99,
-        status: 0,
-        attachment: 0,
-        slow_callbacks: 0,
-    };
     // A 60 s limit: a run that ends as stopped, not at its deadline, stopped at once.
-    let run = unsafe { hypha_ffi::hypha_waitset_run(waitset, 60_000_000_000, &raw mut report) };
-    assert_eq!(run, hypha_ffi::HyphaStatus::Ok);
+    let report = unsafe { common::pull::run_idle(waitset, 60_000_000_000) };
     assert_eq!(report.reason, hypha_ffi::waitset::HYPHA_RUN_REASON_STOPPED);
 }

@@ -1,4 +1,4 @@
-# C ABI specification: calls, nodes and services
+# C ABI specification: calls and nodes
 
 Part of [C ABI specification](../interface-specification.md).
 
@@ -14,7 +14,7 @@ Every call that can fail returns `HyphaStatus`:
 | 3 | `PoolExhausted` | No buffer was free. A send or `hypha_publisher_loan_frame` drops this message, and subscribers count it lost; `hypha_publisher_reserve_frame` takes no sequence, and its caller may ask again. |
 | 4 | `TooLarge` | The requested buffer is larger than the transport carries. |
 | 5 | `Disconnected` | The endpoint is closed. |
-| 6 | `Backend` | The transport failed for a reason of its own: a send that fails inside the transport, or an internal loan failure. Each cause has its own backend code in `crates/hypha_iceoryx2/src/lib.rs`. |
+| 6 | `Backend` | The transport failed for a reason of its own: a send that fails inside the transport, or an internal loan failure. Each cause has its own backend code in the table of `crates/hypha_shm/src/lib.rs`. |
 | 7 | `Panic` | A foreign callback threw, or returned this status. What the callback did before it threw stays done. A Rust fault inside the library never returns this status: it aborts the process. |
 | 8 | `BorrowLimit` | The subscriber already holds its effective maximum. No sample was consumed. |
 | 9 | `InvalidFrame` | The received bytes are not an hypha frame. Accessor outputs are unchanged. |
@@ -25,7 +25,7 @@ Every call that can fail returns `HyphaStatus`:
 | 14 | — | Retired. No function returns it. |
 | 15 | `CorruptPayload` | The frame CRC-32C does not match the sample's header fields, payload and topic. |
 | 16 | `SequenceGap` | The frame sequence was not newer than the last one from its publisher. |
-| 17 | `QosMismatch` | iceoryx2 refused to open the service for this endpoint: its payload or header type or its overflow behaviour does not fit the existing service, its declared `HyphaQos` policy (name, `max_publishers`, `max_subscribers` or `max_depth`) differs from the service's stamp, or its `hypha.qos` attribute is missing or names no policy of this build (another hypha build or a stale segment made it). An endpoint that declares no policy adopts the service's policy and is never refused for it. |
+| 17 | `QosMismatch` | The transport refused to open the stream for this endpoint: its declared `HyphaQos` policy (name, `max_publishers`, `max_subscribers` or `max_depth`) differs from the stream's stamp. An endpoint that declares no policy adopts the service's policy and is never refused for it. A control segment that another hypha build or a stale domain made is `Backend`, not this status. |
 | 18 | `Timeout` | A wait did not finish within its caller-supplied timeout. |
 | 19 | — | Retired (`ServerUnavailable`, unused since application RPC was removed). No function returns it. |
 | 20 | `InvalidState` | The call is not valid in the current state: a configuration call during a run, a nested run, a cycle call after its commit, an emission reservation left open. |
@@ -45,7 +45,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 |---|---|
 | `InvalidArgument` | A malformed pointer, option or index. |
 | `InvalidOperation` | A competing receive style on a managed source. |
-| `InvalidState` | An attachment conflict, a topology change during a run, a destroy during a run. An emission reservation left open or committed with none open. |
+| `InvalidState` | An attachment conflict, a topology change during a run. An emission reservation left open or committed with none open. |
 | `ResourceLimit` | A fixed resource limit, an allocation failure for an emission, or a publisher whose loan count is below an output's messages per step at bind. |
 | `TooLarge` | An emission above the maximum payload of its publisher. |
 | `Panic` | A foreign callback threw. |
@@ -55,6 +55,14 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - Pointers may be null. Each function checks and returns
   `InvalidArgument`, or does nothing when it returns no status; it does not
   dereference blindly. Only `Ok` means an output parameter was filled.
+- An input verdict is one code in every call and message: `HYPHA_CYCLE_VERDICT_USABLE` (0),
+  `HYPHA_CYCLE_VERDICT_NEVER_ARRIVED` (1) and `HYPHA_CYCLE_VERDICT_STALE` (2), the values of
+  `hypha_msgs/RequiredInput`. Stagnation is not a verdict: it is the `stagnant` flag of `HyphaInputCapture`, beside the
+  `late` flag (no sample within the silence limit, an input that never arrived and has passed
+  its limit included). `hypha_fieldbus_plan_health(plan, verdict, stagnant, late)` reports a
+  route's bus input the same way, with `late` set exactly for a stale verdict; a null output
+  is `InvalidArgument` and nothing is written.
+  The C++ SDK refuses a code it does not know with `InvalidState`.
 - Strings are pointer plus length, UTF-8, not NUL-terminated, and borrowed for
   the duration of the call only. A null pointer or text that is not UTF-8 is
   `InvalidArgument`. The header names the few calls that take NUL-terminated text,
@@ -79,6 +87,18 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - A delivery lives for its call. In a subscription callback `delivery->payload` is valid
   until the callback returns; the sample is then released. A callback that needs the bytes
   later copies them.
+- A cycle step is a work item: `hypha_waitset_next` hands it out as `HYPHA_WORK_STEP` with
+  its `cycle` id, its `step_time` and a `token`. The image and emission calls take the token
+  as `step`, until the step is done; a token that is done, or held by another thread, is
+  `InvalidState`, and one never handed out is `InvalidArgument`. `hypha_waitset_done` ends
+  the step: `HYPHA_STATUS_OK` sends what it staged, and any other status returns the loans
+  unsent and fails the run with it. The caller owns the `HyphaCycle` handle that
+  `hypha_cycle_create` writes, with the cycle's id, and frees it with `hypha_cycle_destroy`,
+  also after the node's destruction. A destroy returns `void`, accepts null and never fails:
+  it frees the handle, and the cycle leaves its `WaitSet` at once, or, while another thread
+  uses the `WaitSet` or the caller works on a step of the cycle, at the next safe point of the
+  thread that holds the `WaitSet`. `hypha_input_source_destroy` and
+  `hypha_step_cycle_destroy` follow the same shape.
 - A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and
@@ -86,7 +106,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   reserve; the end of the step returns those it still holds. It counts against the
   output's per-step count from the lend, and a refused lend (`PoolExhausted`, `LoanLimit`)
   counts nothing and latches nothing.
-- `hypha_cycle_emission_set_deadline(emission, at_nanos, armed)` asks, from inside the step of a
+- `hypha_cycle_emission_set_deadline(step, at_nanos, armed)` asks, from inside the step of a
   triggered cycle, for a step with no sample at framework time `at_nanos`; `armed` zero drops
   the request. `HyphaCycleTime.at_deadline` is nonzero in that step. A rate cycle's step gets
   `InvalidState`; nothing is latched.
@@ -99,7 +119,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - A callback context moves only on success. A successful attach or cycle
   creation takes the `context` and its `release`, and calls `release` exactly once,
   after no callback can run again. A refused call leaves the context to the caller.
-- Counters wrap: every counter the ABI reports, in the metrics, a run report, a
+- Counters wrap: every counter the ABI reports, in a subscriber's counters, a run report, a
   cycle's health and a timer's missed count, is 64 bits wide and wraps to zero after
   its maximum value. It never stops at the maximum and never makes a call fail. A
   reader computes the difference of two readings modulo 2^64. Every `_nanos` field is
@@ -125,18 +145,22 @@ process, not to one node:
   on simulated time; the parameter file has no switch for it. `1` or `true` is
   simulated time; `0`, `false` or unset is host time, in any letter case, and any other
   value fails node creation.
-  `HYPHA_ENABLE_LOCKSTEP` takes the same values and is off when unset. Off, for the whole
-  launch, is the open loop: a node on simulated time reports no progress on `/clock_progress`, so no
+  `HYPHA_OPEN_LOOP` takes the same values and is off when unset. Off is the replay
+  lockstep. On, for the whole launch, is the open loop: a node on simulated time reports no progress on `/clock_progress`, so no
   player or node waits for it, it waits for no other node's report, and its plain
   callbacks run as their samples arrive while its timers follow `/clock`; `hypha play`
-  waits for no node (replay-flow-control.md §4.6). `1` or `true` select the
-  lockstep, and any other value fails node creation, also on host time. A set
-  `HYPHA_REPLAY_LOCKSTEP`, the variable it replaced, fails node creation too. The first node of a
+  waits for no node (replay-flow-control.md §4.6). Any other value fails node
+  creation, also on host time. The first node of a
   process that starts on simulated time writes one `WARN` line, target `hypha`, after
   its `[log]` table is applied:
   `simulated time is on (HYPHA_USE_SIM_TIME): this node follows /clock`. The first
   sim node starts the clock (at a placeholder zero until `/clock` arrives), a later sim
   node keeps its reading, and destroying a node never turns simulated time off.
+  A library built without `hypha_ffi`'s default-on `replay` feature (the vehicle build,
+  `--no-default-features`) has no simulated time. There, `HYPHA_USE_SIM_TIME=1` fails
+  node creation with `NotAvailable` before the node opens the bus. Each of
+  `hypha_clock_{enable,set,advance}_sim_time`, `hypha_cycle_set_clock_driver` and
+  `hypha_cycle_expect_participant` returns `NotAvailable`. `hypha_last_error` says why.
 - Stop signals. SIGINT and SIGTERM ask every node of the process to stop
   (`hypha_node_ok`). The first `hypha_node_create` of a process installs the handler
   for both signals (`crates/hypha_sys/src/signal.rs`), so every SDK and tool on
@@ -157,9 +181,8 @@ process, not to one node:
   `/hypha/` belong to the framework and are refused with `InvalidTopic`
   (`hypha_topic_validate_public_name` too), except `/hypha/intercept/`, where `hypha
   intercept` publishes its state. The transport keeps its own services under that
-  prefix (`hypha/srv/` for request-response services, `hypha/hk/` for housekeeping), and
-  a topic's bus name only drops the leading `/`: a topic `/hypha/srv/x` would otherwise
-  be the server lock of service `/x`.
+  prefix (`hypha/hk/` for housekeeping), and a topic's bus name only drops the leading
+  `/`: a topic `/hypha/hk/x` would otherwise collide with them.
 - Restart when time goes back. A timer or cycle of a `WaitSet` that sees simulated
   time go back, and a `WaitSet` of a node on simulated time (lockstep or follow, not a CLI
   tool) that reads a `/clock` lower than the node's last one, end the run with `ClockRewound`. The process then builds its node again; C++ `runNode`
@@ -169,119 +192,55 @@ process, not to one node:
   the process is asked to stop first.
   [replay-flow-control.md](../replay-flow-control.md) section 4.4 gives the protocol.
 
+- Exit classes. `hypha_lifecycle_end(phase, failure, status, what, what_len, out_exit,
+  out_restart)` says how a process ends after `failure` (a `HyphaLifecycleFailure`) ended
+  `phase` (a `HyphaLifecyclePhase`). `*out_exit` is one of `HYPHA_EXIT_CLEAN` (0),
+  `HYPHA_EXIT_USAGE` (2), `HYPHA_EXIT_RUNTIME` (70) and `HYPHA_EXIT_CONFIGURATION` (78), and
+  `*out_restart` is 1 when simulated time went back (`status` is `ClockRewound` and the failure
+  is `RUN_ENDED`): the caller builds the node again, and `*out_exit` is then 70, for a caller
+  that cannot. A configuration error ends with 78 in every phase but the run, and any other
+  error with 78 only while the configuration loads or is checked. `what` is the text of an
+  error that escaped a phase (`CONFIG_ERROR`, `EXCEPTION`): the call logs it as
+  `node failed in <phase>: <what>` at level error, module `hypha`. An unknown phase, failure
+  or status, or a null output, is `InvalidArgument`. C++ `runNode` and the Rust
+  `hypha_sdk::lifecycle` use it, so one failure gives one exit code in both.
+
+- Unread-key check. `hypha_config_check_unread(config)` is `Ok` when every key of `config` was
+  read or ignored (`hypha_config_ignore`, a top-level `unused` list; `node.name` is never
+  unread). Otherwise it is `InvalidArgument`, and `hypha_last_error` holds
+  `unread parameter(s): a, b`, the unread keys sorted. The call records that reason and logs
+  nothing; the caller ends start-up with it, as `runNode` does in the `CONFIGURATION_CHECK`
+  phase (exit 78). A null `config` is `InvalidArgument`. Nothing is marked as read.
+
 ## Transforms
 
-The C ABI has no TF symbol (#332). TF is a tier-2 C++ companion built on the public SDK:
+The C ABI has no TF symbol (#332). TF is application code on the public SDK (#550):
 ordinary subscribers, queued cycle inputs and publishers of `tf2_msgs/TFMessage`
 ([cpp-api/tf.md](../cpp-api/tf.md), [execution-model.md](../execution-model.md) section 6.7).
 
-## Services
+## Headless step cycle
 
-A service is a request and its answer between nodes, typed by a `.srv`
-([design/native-services.md](../design/native-services.md)). The C ABI is coarse on
-purpose: sixteen functions, ten for plain nodes and six for the ports of a cycle, and
-every rule of a call decided below them, once.
+The `hypha_step_cycle_*` functions drive a cycle that was not started
+(`testing::StepHarness`). `hypha_ffi`'s default-on `testing` feature holds them. A
+library built without it (`--no-default-features`) leaves the harness out, still exports each, so an application
+that uses ports links, and each returns `NotAvailable` before it reads an argument. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
+outputs, with no node and no bus. `hypha_step_cycle_begin` opens a step and returns its token, which the
+same image and emission calls take as a live cycle's, until `hypha_step_cycle_end`.
 
 | Function | What it does |
 |---|---|
-| `hypha_service_server_create(node, desc, serve, context, release, out)` | Creates the server of `desc` and attaches it to the node's default `WaitSet`; the run calls `serve` for each request |
-| `hypha_service_server_destroy(server)` | Ends every request the server holds (their clients read `ServerLost`) and detaches it |
-| `hypha_request_answer(request, kind, bytes, len)` | Replies (`HYPHA_ANSWER_REPLY`, the encoded response) or refuses (`HYPHA_ANSWER_REFUSE`, the reason) |
-| `hypha_request_defer(request, out)` | Takes the handler's request over, to answer later from any thread |
-| `hypha_request_destroy(request)` | Releases a deferred request; one still unanswered is refused |
-| `hypha_service_client_create(node, desc, out)` | Creates a client attached to the default `WaitSet` |
-| `hypha_service_client_destroy(client)` | Detaches it; the outcomes of its calls in flight are dropped uncalled |
-| `hypha_client_call(client, request, len, done, context, release, status)` | Calls; `done` gets the one outcome, later on the run's thread |
-| `hypha_client_status(client, out)` | Whether a live server exists now |
-| `hypha_cycle_bind_server(cycle, desc, out_index)` | Gives an uncommitted cycle a server, a `Requests` port; the cycle owns it |
-| `hypha_cycle_bind_client(cycle, desc, out_index)` | Gives an uncommitted cycle a client, a `Calls` port; the cycle owns it |
-| `hypha_cycle_requests(emission, server, each, context)` | In a step: calls `each` with each request the step reads |
-| `hypha_cycle_next_result(emission, client, done, context, found)` | In a step: calls `done` with the next outcome the step holds |
-| `hypha_cycle_call(emission, client, request, len, status)` | In a step: stages a call, sent after the step |
-| `hypha_cycle_unread_results(emission, client, out)` | In a step: the outcomes successful steps did not read and dropped |
-| `hypha_step_cycle_create(config, cycle_name, len, triggered, out)` | Creates a headless cycle for `testing::StepHarness` (gated behind `hypha_ffi`'s default-on `testing` feature): no node, no bus; `config` (null for none) holds the ports' tables |
-| `hypha_step_cycle_destroy(cycle)` | Releases the headless cycle and all fed inputs, outputs and services; null does nothing |
+| `hypha_step_cycle_create(config, triggered, out)` | Creates a headless cycle; `config` (null for none) holds the ports' tables |
+| `hypha_step_cycle_destroy(cycle)` | Releases the headless cycle and all fed inputs and outputs; null does nothing; returns `void` |
 | `hypha_step_cycle_bind_input(cycle, spec, out_index, out_enabled)` | Binds a fed input port; resolves `optionalTopic` from `config` by the start's rule |
 | `hypha_step_cycle_bind_output(cycle, spec, out_index, out_enabled)` | Binds an in-memory output port with `perStep` bound; resolves `optionalTopic` from `config` |
 | `hypha_step_cycle_input_silence(cycle, binding, out_silence_nanos)` | Resolves `silence_ms` from `config` in nanoseconds (0 for untimed) |
 | `hypha_step_cycle_deliver_input(cycle, binding, payloads, count, sent_nanos, out_silence_nanos)` | Pushes encoded payloads sent at `sent_nanos`, judged on the next step by `silence_ms` |
-| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_view)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and returns the binding view |
-| `hypha_step_cycle_bind_service(cycle, desc, client, out_index)` | Binds a fed server (`client` 0) or client (1), as `hypha_cycle_bind_server`/`_client` do |
-| `hypha_step_cycle_deliver_request(cycle, server, request, len, client_node, len, sent_nanos, stamped, out_id)` | Delivers a test's request, sent at `sent_nanos` or (`stamped` 0) just before the next step |
-| `hypha_step_cycle_feed_call(cycle, client, outcome, bytes, len, sent_nanos, stamped)` | Ends the oldest call in flight with an outcome (`bytes`: the response, else the reason) |
-| `hypha_step_cycle_step(cycle, now_nanos, step, context)` | Runs one headless step at `now_nanos`: `step` receives the real `HyphaCycleImage`, `HyphaCycleEmission` and `at_deadline` flag |
-| `hypha_step_cycle_sent_outputs(cycle, output, on_message, context)` | Calls `on_message` with each encoded payload sent on `output` in the last step |
+| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_state)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and writes the binding's `HyphaInputState` (when `out_state` is not null; its `size` is checked first) |
+| `hypha_step_cycle_begin(cycle, now_nanos, out_step, out_at_deadline)` | Opens one headless step at `now_nanos` and writes its token and the `at_deadline` flag; one step is open at a time |
+| `hypha_step_cycle_end(cycle, step, status)` | Ends the step. `Ok` keeps what the step sent on the enabled outputs; any other `status` sends nothing. Returns a latched emission error, else a `status` that is not `Ok`, and `InvalidArgument` for a `status` that is no status value (which also sends nothing) |
+| `hypha_step_cycle_sent_count(cycle, output, out)` | Writes how many payloads `output` sent in the last step |
+| `hypha_step_cycle_sent_message(cycle, output, index, out)` | Writes payload `index` of `output`, in send order, as a `HyphaStepPayload` that stays valid until the next `begin` or the destroy |
 | `hypha_step_cycle_deadline(cycle, out_armed, out_nanos)` | Reads the armed triggered-cycle deadline set via `hypha_cycle_emission_set_deadline` |
-| `hypha_step_cycle_request_state(cycle, server, id, done, context)` | What became of a delivered request: `HYPHA_STEP_REQUEST_QUEUED`, `_DEFERRED`, `_REPLIED`, `_REFUSED`, `_FAILED`, with its bytes and stamp |
-| `hypha_step_cycle_sent_calls(cycle, client, each, context)` | The calls the client sent after the last step, in call order |
 
-- Declaration: `HyphaServiceDesc` names a port (`literal` 0: the `service` key of
-  `[ports.servers.<port>]` or `[ports.clients.<port>]`) or the service (`literal` 1:
-  absolute, relative or `~/`), the `.srv` type and MD5, a `HyphaServicePolicy`
-  (`name_len` 0 and every field 0 for `defaultService`; a client's timeout is the policy's
-  unless the table's `timeout_ms` sets one), and, for a server, the definitions of the `.srv`'s two halves
-  (`request_definition`, `response_definition` with their lengths; null with length 0
-  for none; a half of no fields is an empty text, and two empty texts register only under the MD5 of the empty service, `d41d8cd98f00b204e9800998ecf8427e`). A server registers those definitions in the schema store while it stands,
-  so a tool encodes a request of a type it was not built with; a server without them
-  serves. A client's definitions are unused. Its texts are borrowed for the call. A port without a table is
-  `InvalidArgument`, and `hypha_last_error` gives the stanza to add; an invalid name is
-  `InvalidTopic`; a name a live node serves is `ResourceLimit` and the reason names the
-  holder and its type; another policy on the stream is `QosMismatch`; a create during a
-  run is `InvalidState`. A create writes null to `out` first.
-- Contexts: `context` and `release` pass to the library at the call, and `release`
-  runs exactly once: when the server is destroyed, after `done` ran, or at once when the
-  call is refused or no outcome follows (`Busy`, `TooLarge`, a destroyed client).
-- Requests: `serve` receives a `HyphaRequestView`, borrowed for the call: the
-  request handle, the payload and the client's node name. The handler answers the
-  request, defers it, or leaves it: a request left open when `serve` returns is refused
-  (`the server's handler did not answer the request`), counted and logged once per
-  server. A failing `HyphaCallbackResult` answers an open request as failed (the client
-  reads `ServerLost`) and fails the run as any callback's failure does. A request is
-  answered once; a second answer, or a defer of an answered one, is `InvalidState`. A
-  deferred request may be answered and destroyed on any thread; once its server or its
-  client is gone, its answer is `Disconnected`. A response above the bound is `TooLarge`,
-  and the client reads `Refused` with the sizes.
-- Calls: `hypha_client_call` writes `HYPHA_CALL_SENT`, `HYPHA_CALL_BUSY` (the
-  client's limit of calls in flight, calls the server still holds after they timed out
-  included) or `HYPHA_CALL_TOO_LARGE` to `status`. After `SENT`, `done` runs exactly once
-  with a `HyphaCallResult`, borrowed for the call: the outcome (`HYPHA_CALL_ANSWERED`,
-  `_REFUSED`, `_NO_SERVER`, `_NOT_SENT`, `_SERVER_LOST`, `_TIMEOUT`), the response of an
-  answered call, a description of one line, and the
-  framework times of the call and of its outcome. A call made while the stream has no
-  server is held in one of the client's slots and sent when a server appears (the graph
-  event wakes the run); it ends `NO_SERVER` at its deadline. A call still connected at its
-  deadline probes the server's node, at most once a second per service: a dead node ends
-  it `SERVER_LOST`, a live one `TIMEOUT`. Deadlines are on the scheduling clock: simulated
-  time when the process is on it, else the host monotonic clock.
-- Ports of a cycle. A cycle's server and clients are created at bind, with the
-  declaration rules above, and attached to nothing: the cycle's steps
-  drive them. A server's table may set `per_step` (default 8, at most its slots); a
-  client's `outstanding` defaults to 1. In a step, `hypha_cycle_requests` gives the step
-  its requests on its first call (on simulated time those stamped before the step's time,
-  ordered by stamp, client node name, client port name and sequence; at most `per_step`)
-  and the same ones on a later call; a step that never calls it reads none, and they stay
-  queued. Each `view->request` is valid for the step and answered or deferred as a
-  handler's; the answer leaves after the step, stamped with its time, and so does the
-  answer to a deferred request given during a cycle step on the run's thread. After the
-  step a request it read and left open is refused (`the server's step read the request
-  and did not answer it`). A step that sends nothing (it failed, stopped, or continued
-  with a status) answers every request it read, and every deferred request it answered,
-  as failed (`server step failed`: the client reads `ServerLost`). `hypha_cycle_call`
-  writes `SENT`, `BUSY` (the calls in flight with those staged in this step at the limit)
-  or `TOO_LARGE`; a staged call leaves after the step, stamped with its time, and a step
-  that sends nothing ends it `NOT_SENT`, held for the next step. `hypha_cycle_next_result`
-  gives the outcomes a step holds, in call order, writing `found` 0 after the last: those
-  that came before the step (on simulated time, stamped before its time) and the calls
-  whose deadline is at or before the step's time; an outcome a successful step does not
-  take is dropped after it and counted (`hypha_cycle_unread_results`), and one a step that
-  sends nothing did not take goes to the next step. The cut binds the requests and answers
-  of peers that report progress only; those of a tool or a plain node are read at the first
-  step after they came. Deadlines are counted from the step that staged the call, on its
-  scheduling clock. The three take the step's emission handle; a null one is
-  `InvalidArgument`.
-- A headless step cycle (`testing` feature). `hypha_step_cycle_*` drive a cycle that
-  was not started (`testing::StepHarness`), running `hypha_cycle::CycleRuntime` and
-  `CycleServices` on fed inputs, in-memory outputs and fed services with no node and no
-  bus. `hypha_step_cycle_step` hands the step callback the same `HyphaCycleImage` and
-  `HyphaCycleEmission` handles as a live cycle. Building `hypha_ffi` with
-  `--no-default-features` omits all `hypha_step_cycle_*` symbols from deployed binaries.
+hypha has no request/response call. An application sends the two halves of a `.srv`
+(`Srv::Request`, `Srv::Response`) on a request topic and a reply topic (#552).

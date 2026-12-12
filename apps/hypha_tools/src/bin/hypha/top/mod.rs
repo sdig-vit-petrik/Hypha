@@ -151,6 +151,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     state.intercept.intercept_dir = Some(intercept_dir);
     // The first listing was applied when the following started.
     state.set_live_publishers(follower.publisher_counts());
+    state.set_listing(follower.listing());
     let mut schema_cache = SchemaCache::new("hypha_top");
 
     let loop_result = run_tui_loop(
@@ -195,7 +196,10 @@ fn run_tui_loop(
     while bus.ok() && !stop_signal.load(Ordering::Relaxed) {
         // Told on the header line: the screen is the terminal's, not standard error's.
         match follower.pass(bus) {
-            Ok(true) => state.set_live_publishers(follower.publisher_counts()),
+            Ok(true) => {
+                state.set_live_publishers(follower.publisher_counts());
+                state.set_listing(follower.listing());
+            }
             Ok(false) => {}
             Err(error) => state.notice = Some(follow_error_text(bus, &error)),
         }
@@ -206,17 +210,21 @@ fn run_tui_loop(
             let (Some(identity), Some(bytes)) = (received.identity(), received.bytes()) else {
                 continue;
             };
-            state.on_sample(identity.topic, identity.schema_hash, bytes);
+            state.on_sample(
+                identity.topic,
+                identity.schema_hash,
+                identity.transport_sent_nanos,
+                bytes,
+            );
         }
 
         resolve_one_schema(bus, state, &mut retry_schemas);
 
         if last_rate_calc.elapsed() >= RATE_TICK {
-            let dt_sec = last_rate_calc.elapsed().as_secs_f64();
-            if !state.paused {
-                state.calculate_rates(dt_sec);
-            }
             last_rate_calc = Instant::now();
+            if !state.paused {
+                state.calculate_rates(last_rate_calc);
+            }
         }
 
         if last_usage.elapsed() >= USAGE_PERIOD {
@@ -414,7 +422,6 @@ mod exit_tests {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod intercept_dir_tests {
     use super::*;
 
@@ -453,7 +460,6 @@ mod schema_resolution_tests {
     const BOOL_MD5: &str = "8b94c1b53db61fb6aed406028ad6332a";
 
     #[test]
-    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn schema_is_resolved_on_the_monitors_node_without_a_worker_thread() {
         let name = unique("top_schema_resolved");
         let topic = format!("/{name}/flag");
@@ -463,7 +469,7 @@ mod schema_resolution_tests {
             .expect("a publisher that writes its schema record");
         let schema_hash = hypha_sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
         let mut state = AppState::new();
-        state.on_sample(&topic, schema_hash, &[1]);
+        state.on_sample(&topic, schema_hash, 0, &[1]);
         let mut retry = BTreeMap::new();
 
         resolve_one_schema(&bus, &mut state, &mut retry);
@@ -475,14 +481,13 @@ mod schema_resolution_tests {
     }
 
     #[test]
-    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn an_unknown_schema_stays_unresolved_and_is_asked_again_later() {
         let name = unique("top_schema_unknown");
         let topic = format!("/{name}/nobody");
         let bus = BusNode::new(&name).expect("the monitor's bus");
         let schema_hash = hypha_sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
         let mut state = AppState::new();
-        state.on_sample(&topic, schema_hash, &[1]);
+        state.on_sample(&topic, schema_hash, 0, &[1]);
         let mut retry = BTreeMap::new();
 
         let started = Instant::now();

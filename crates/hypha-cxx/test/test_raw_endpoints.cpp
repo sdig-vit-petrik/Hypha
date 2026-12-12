@@ -1,6 +1,6 @@
 // Raw endpoints on the Rust core: bytes, identity, transport age and schema lookup.
 
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -60,9 +60,9 @@ const hypha::RawType BYTES{
     .dataType = "t/Bytes", .md5 = "00000000000000000000000000000000", .definition = ""
 };
 
-hypha::testing::RawPublisher bytesPublisher(const std::string& topic)
+hypha::RawPublisher bytesPublisher(const std::string& topic)
 {
-    return hypha::testing::rawPublisher(topic, BYTES).value();
+    return hypha::rawPublisher(topic, BYTES).value();
 }
 
 class RawEndpoints : public ::testing::Test

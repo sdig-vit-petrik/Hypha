@@ -1,6 +1,6 @@
-//! A message as TOML against a runtime schema, as `hypha service call` takes a request,
-//! prints its template and prints the response.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+//! A message as TOML against a runtime schema, as `hypha topic pub` takes one and prints
+//! its template, and the decoding back to TOML.
+#![cfg(test)]
 
 use hypha_tools::msg_reflect::MessageSchema;
 use hypha_tools::msg_toml::{decode_message, encode_message, parse_request, template};
@@ -35,7 +35,7 @@ ids = [3, 4]\nstamp = { secs = 7, nsecs = 500000000 }\narmed = true\nblob = [104
 [[path]]\nx = 1.0\ny = 2.0\n[[path]]\nx = 3.0\ny = 4.0\n";
     assert_eq!(shown(dotted).expect("dotted"), FULL);
     assert_eq!(shown(&format!("gain = 0.1\n{inline}")).expect("inline"), FULL);
-    // What is printed is a request again.
+    // What is printed is a message again.
     assert_eq!(shown(FULL).expect("printed"), FULL);
 }
 

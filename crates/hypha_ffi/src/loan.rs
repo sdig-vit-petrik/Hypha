@@ -1,12 +1,12 @@
 //! The C ABI wrappers of `hypha_node::loan`.
 
+use crate::HyphaStatus;
 use crate::boundary::try_guard;
 use crate::boundary::{handle_mut, handle_ref, take_box, write_out};
 use hypha_node::safe::{
     HyphaLoan, HyphaPublisher, loan_send, loan_shrink, publisher_loan_frame,
     publisher_reserve_frame,
 };
-use hypha_node::status::HyphaStatus;
 
 /// Borrow a payload buffer of `payload_size` bytes for one sample.
 ///
@@ -27,18 +27,22 @@ pub unsafe extern "C" fn hypha_publisher_loan_frame(
     out: *mut *mut HyphaLoan,
     out_payload: *mut *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_publisher_loan_frame", || {
+        // SAFETY: `publisher` is null or a live handle that nothing writes during the call (`#
+        // Safety` of this function).
         let endpoint = unsafe { handle_ref(publisher) }?;
-        unsafe {
-            write_out(out, std::ptr::null_mut())?;
-            write_out(out_payload, std::ptr::null_mut())?;
-        }
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        // SAFETY: `out_payload` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_payload, std::ptr::null_mut()) }?;
         let mut held = publisher_loan_frame(endpoint, payload_size)?;
         let payload = held.payload_mut().ok_or(HyphaStatus::InvalidState)?.as_mut_ptr();
-        unsafe {
-            write_out(out, Box::into_raw(Box::new(held)))?;
-            write_out(out_payload, payload)
-        }
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, Box::into_raw(Box::new(held))) }?;
+        // SAFETY: `out_payload` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_payload, payload) }
     })
 }
 
@@ -59,18 +63,22 @@ pub unsafe extern "C" fn hypha_publisher_reserve_frame(
     out: *mut *mut HyphaLoan,
     out_payload: *mut *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_publisher_reserve_frame", || {
+        // SAFETY: `publisher` is null or a live handle that nothing writes during the call
+        // (`# Safety` of this function).
         let endpoint = unsafe { handle_ref(publisher) }?;
-        unsafe {
-            write_out(out, std::ptr::null_mut())?;
-            write_out(out_payload, std::ptr::null_mut())?;
-        }
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        // SAFETY: `out_payload` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_payload, std::ptr::null_mut()) }?;
         let mut held = publisher_reserve_frame(endpoint, payload_size)?;
         let payload = held.payload_mut().ok_or(HyphaStatus::InvalidState)?.as_mut_ptr();
-        unsafe {
-            write_out(out, Box::into_raw(Box::new(held)))?;
-            write_out(out_payload, payload)
-        }
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, Box::into_raw(Box::new(held))) }?;
+        // SAFETY: `out_payload` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_payload, payload) }
     })
 }
 
@@ -90,7 +98,9 @@ pub unsafe extern "C" fn hypha_loan_shrink(
     loan: *mut HyphaLoan,
     payload_size: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_loan_shrink", || {
+        // SAFETY: `loan` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let held = unsafe { handle_mut(loan) }?;
         loan_shrink(held, payload_size)?;
         Ok(())
@@ -111,7 +121,9 @@ pub unsafe extern "C" fn hypha_loan_send(
     loan: *mut HyphaLoan,
     framework_sent_nanos: i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_loan_send", || {
+        // SAFETY: `loan` is null or a handle this library made with `Box::into_raw`, and the caller
+        // gives it up here (`# Safety` of this function).
         let held = unsafe { take_box(loan) }.ok_or(HyphaStatus::InvalidArgument)?;
         loan_send(*held, framework_sent_nanos)?;
         Ok(())
@@ -124,5 +136,7 @@ pub unsafe extern "C" fn hypha_loan_send(
 /// `loan` must come from `hypha_publisher_loan_frame` and must not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_loan_drop(loan: *mut HyphaLoan) {
+    // SAFETY: `loan` is null or a handle this library made with `Box::into_raw`, and the caller
+    // gives it up here (`# Safety` of this function).
     drop(unsafe { take_box(loan) });
 }

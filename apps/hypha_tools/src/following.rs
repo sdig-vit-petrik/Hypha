@@ -7,19 +7,15 @@
 
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamListings, TopicInfo};
+use hypha_sdk::{BusNode, FollowError, ListingFeed, StreamFollower, StreamListings, TopicInfo};
 
-/// How long the helper thread waits for the graph before it looks at its stop flag.
-const STOP_CHECK: Duration = Duration::from_millis(200);
-
-/// How long the helper thread waits after a failed read of the graph, so a broken event is
-/// reported at a pace and not spun on.
-const AFTER_FAILURE: Duration = Duration::from_secs(1);
+/// How long a tool blocks in [`StreamFollower::wait`] when it has nothing else due: the longest
+/// a new stream, a report that is due or a stop request goes unseen while the bus is quiet.
+/// Five wake-ups a second.
+pub const IDLE_WAIT: Duration = Duration::from_millis(200);
 
 /// Where the listings come from.
 enum Source {
@@ -27,19 +23,20 @@ enum Source {
     /// follow every stream before it answers, and that a listing may block.
     Inline(Box<StreamListings>),
     /// Listed by a helper thread of this tool.
-    Thread {
-        listings: Receiver<Result<Vec<TopicInfo>, String>>,
-        stop: Arc<AtomicBool>,
-        handle: Option<JoinHandle<()>>,
-    },
+    Thread { feed: ListingFeed, handle: Option<JoinHandle<()>> },
 }
 
-/// A follower and the listings that feed it.
+/// A follower and the listings that feed it. A tool reads it, and blocks in
+/// [`StreamFollower::wait`] (through `Deref`) while the streams are quiet.
 pub struct Following {
+    /// The bus the follower's wake-ups are attached to, released at the drop.
+    bus: Arc<BusNode>,
     follower: StreamFollower,
     source: Source,
     /// What the first listing's streams refused, told by the first pass.
     refused: Option<FollowError>,
+    /// The last listing that came, every stream of the domain.
+    listing: Vec<TopicInfo>,
 }
 
 impl Following {
@@ -72,9 +69,10 @@ impl Following {
         let mut listings = StreamListings::new(bus).map_err(FollowError::Listing)?;
         let first = listings.list(bus).map_err(FollowError::Listing)?;
         let refused = follower.apply(bus, &first).err();
+        follower.arm(bus).map_err(FollowError::Listing)?;
         let source =
             if threaded { spawn(bus, listings) } else { Source::Inline(Box::new(listings)) };
-        Ok(Self { follower, source, refused })
+        Ok(Self { bus: Arc::clone(bus), follower, source, refused, listing: first })
     }
 
     /// Follows what the listings found since the last call, and tells whether one came.
@@ -85,6 +83,7 @@ impl Following {
         let mut applied = false;
         let mut refusals = Vec::new();
         let mut failure = None;
+        let mut latest = None;
         if let Some(FollowError::Refused(mut refused)) = self.refused.take() {
             refusals.append(&mut refused);
         }
@@ -95,6 +94,7 @@ impl Following {
                     if let Err(FollowError::Refused(mut refused)) = follower.apply(bus, &listing) {
                         refusals.append(&mut refused);
                     }
+                    latest = Some(listing);
                 }
                 Err(message) => failure = Some(FollowError::Listing(message)),
             }
@@ -105,17 +105,36 @@ impl Following {
                     take(listing, &mut self.follower);
                 }
             }
-            Source::Thread { listings, .. } => {
-                while let Ok(outcome) = listings.try_recv() {
+            Source::Thread { feed, .. } => {
+                for outcome in feed.take() {
                     take(outcome, &mut self.follower);
                 }
             }
+        }
+        if let Some(listing) = latest {
+            self.listing = listing;
+        }
+        // A stream that joined is listened to from now, not from the next wait: a sample it
+        // sent in between would not end that wait.
+        if applied
+            && failure.is_none()
+            && let Err(error) = self.follower.arm(bus)
+        {
+            failure = Some(FollowError::Listing(format!("cannot wait for the streams: {error}")));
         }
         match (failure, refusals.is_empty()) {
             (Some(error), _) => Err(error),
             (None, false) => Err(FollowError::Refused(refusals)),
             (None, true) => Ok(applied),
         }
+    }
+}
+
+impl Following {
+    /// The last listing that came: every stream of the domain, with the nodes on its ends.
+    #[must_use]
+    pub fn listing(&self) -> &[TopicInfo] {
+        &self.listing
     }
 }
 
@@ -134,8 +153,12 @@ impl DerefMut for Following {
 
 impl Drop for Following {
     fn drop(&mut self) {
-        if let Source::Thread { stop, handle, .. } = &mut self.source {
-            stop.store(true, Ordering::Relaxed);
+        // The wake-ups stay on the node's `WaitSet` until the node ends otherwise.
+        if let Err(error) = self.follower.release_wakes(&self.bus) {
+            eprintln!("hypha: cannot release the wake-ups of the followed streams: {error}");
+        }
+        if let Source::Thread { feed, handle } = &mut self.source {
+            feed.stop();
             if let Some(handle) = handle.take() {
                 let _ = handle.join();
             }
@@ -144,24 +167,7 @@ impl Drop for Following {
 }
 
 /// Starts the helper thread that lists the streams when the graph changes.
-fn spawn(bus: &Arc<BusNode>, mut listings: StreamListings) -> Source {
-    let (sender, receiver) = channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let handle = {
-        let (bus, stop) = (Arc::clone(bus), Arc::clone(&stop));
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                let outcome = listings.wait_for_listing(&bus, STOP_CHECK);
-                let failed = outcome.is_err();
-                let Some(outcome) = outcome.transpose() else { continue };
-                if sender.send(outcome).is_err() {
-                    return;
-                }
-                if failed {
-                    std::thread::sleep(AFTER_FAILURE);
-                }
-            }
-        })
-    };
-    Source::Thread { listings: receiver, stop, handle: Some(handle) }
+fn spawn(bus: &Arc<BusNode>, listings: StreamListings) -> Source {
+    let (feed, work) = ListingFeed::new(bus, listings);
+    Source::Thread { feed, handle: Some(std::thread::spawn(move || work.run())) }
 }

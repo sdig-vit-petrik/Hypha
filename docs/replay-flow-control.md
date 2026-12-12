@@ -25,8 +25,8 @@ One rule: **`/clock` never runs ahead of what every participant has finished.**
   between the publishers of one replay input (6.7).
 - The player publishes every message of the recording; it never skips ahead of a slow node.
 - Nodes need no change. Live operation (no player) is unchanged.
-- Two modes, one switch. The open loop, a playback like `ros2 bag play`, is the default (4.6).
-  The lockstep is deterministic and is `HYPHA_ENABLE_LOCKSTEP=1`, set once for the whole launch.
+- Two modes, one switch. The lockstep is deterministic and is the default. The open loop, a
+  playback like `ros2 bag play`, is `HYPHA_OPEN_LOOP=1`, set once for the whole launch (4.6).
   Nothing in between: no node of a launch can enter or leave the lockstep alone. The old compensations for open-loop
   replay are removed.
 
@@ -77,9 +77,12 @@ long forward jump did not reach every due deadline (4.2). The scheduler then sen
 `/clock_progress` has the fixed framework limits (32 publishers, 32 subscribers, depth 32); a policy
 an endpoint declares is ignored, so the first process to start decides nothing. A node
 only publishes there. The progress input of the player, of a clock driver and of a `--sync`
-recorder asks for depth 8: iceoryx2 gives each publisher its own queue, so 8 is the unread reports
+recorder asks for depth 8: `hypha_shm` gives each publisher its own ring, so 8 is the unread reports
 of one node. `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, a recorder or a
 node starts in any order.
+
+The 32 publishers are live nodes. A killed node's port, of any name, is freed when the next port
+joins the stream (`architecture/shm-transport.md` §5.3, #678), so killed nodes do not fill it.
 
 ### 4.2 Node side (hypha runtime, no application code)
 
@@ -93,21 +96,21 @@ replay (4.3, 4.5). On each `/clock` sample a `WaitSet` that holds a replay cycle
   frame sent at or after it is taken from the queue and kept beside the history; the drain of a
   later sample puts it in. So what a step reads does not depend on which node ran first: every
   sample of an earlier round was sent before this round's `/clock` sample, and every sample of
-  this round after it. The rule is the same for every edge: between nodes, between `WaitSet`s of
-  one node, between cycles of one `WaitSet`, and for a cycle that reads its own output.
+  this round after it. The rule is the same for every edge: between nodes, between cycles of the
+  node's one `WaitSet`, and for a cycle that reads its own output.
 - It runs each event at or before the sample's value: a rate deadline, a trigger sample, a
   fallback. A step cuts its inputs by stamp, as before: strictly before a rate deadline, through
   the time of a triggered step.
-- It publishes the outputs of a step before it reports. On one host, iceoryx2 places a sample in
-  each subscriber's queue during `send`, so the next round finds them. `hypha_node/tests/runtime/lockstep_progress.rs`
+- It publishes the outputs of a step before it reports. On one host, `hypha_shm` places a sample in
+  each subscriber's ring during `send`, so the next round finds them. `hypha_node/tests/runtime/lockstep_progress.rs`
   checks the order, including from another thread.
 - It reports once per sample, identified by the sample's host send time. A report is never
   skipped because the clock value equals an earlier one: a round or a later pass reuses values.
   The report carries the sample's value, the node's next event and the samples it sent (4.1). A
   turn that did not reach every due deadline, in a long forward jump, reports the time before the
   first one left, and the scheduler sends the value again.
-- Only a replay `WaitSet` reports: one that holds a cycle on simulated time. A node reports for
-  all its `WaitSet`s: the lowest clock they offer, once each has answered the same sample. A
+- Only a replay `WaitSet` reports: one that holds a cycle on simulated time. A node has one
+  `WaitSet` (`execution-model.md`), so its report is that `WaitSet`'s. A
   `WaitSet` stops counting when its run ends for any reason but a `run_for` deadline, when it
   runs again without such a cycle, or when it is destroyed. A run that stops or fails reports
   nothing.
@@ -125,7 +128,8 @@ The player advances in **chunks** of `--chunk` data time (default 100 ms). Every
 1. Start barrier (section 5). Each pass (the start, each `--loop`, each restart) begins with
    `/clock` at its first log time, and the player waits for every participant to acknowledge it
    before any data of that pass. The pass starts at `--start-utc` when it is given, else at its first
-   log time.
+   log time. A pass that starts after the recording does sends first the last `/tf_static` before
+   its start, stamped at the start.
 2. Publish one chunk: every message with log time at or before `T + chunk`, in order. With
    `--rate`, each message waits for its wall deadline first.
 3. Close the chunk: at the boundary `T + chunk` the player first waits for the wall schedule to
@@ -144,8 +148,21 @@ settles the last value again, so that every participant reports its next event (
 that data. Then each value is the earliest `next_nanos` of the participants, at most the chunk's
 value, and is settled before the next. A cycle therefore runs one event time per value: a chunk of
 many deadlines no longer reaches the next node as one burst. The rules are
-`round_state` and `next_value` of `hypha_cycle::clock_barrier`; the design and its measurements
-are in [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md).
+`round_state` and `next_value` of `hypha_replay::rules::clock_barrier`.
+
+One scheduler orders the replay (#443) for two reasons. First, when each node held its own deadlines
+for its upstream nodes, each kind of edge had its own rule, and some edges had none: a topic from a plain callback, a loop of triggered cycles and a cycle triggered
+by its own output. The same rules also existed in the node, in the player, in the recorder and in the
+test harness. Second, a cycle that ran every deadline of a chunk in one turn overflowed the queue of the
+next node. In a chain of a 100 Hz rate cycle and a triggered cycle with a chunk of 100 ms, the reader
+lost one sample and the replay failed with `replay not faithful`. A flow control added on top of the
+node-side holds fixed that and made the replay 15 to 30 times slower, so it was dropped.
+
+The scheduler fixed both. Measured in a 4-core container with a release player, `--rate max` and three C++
+nodes in a chain (a 100 Hz rate cycle and two triggered cycles), the chain runs at 8.9x real time with a
+chunk of 1 ms, 44.7x with 10 ms and 48.4x with 100 ms. The node-side holds ran it at 9.4x and 22.8x for
+1 ms and 10 ms, and failed at 100 ms. The cost follows the number of event times and the depth of the
+chain, not the chunk. A trigger topic at 1 kHz and chains of more than three nodes were not measured.
 
 Data in flight is bounded by one chunk. The rule: **a chunk closed at `T` holds every message
 stamped at or before `T`**, on every topic. `/clock = T` is published only after all of them are
@@ -198,8 +215,9 @@ in this order:
    publishers, so no latched sample of the old pass remains, and opens them again.
 4. The player runs the start barrier again, with the participants of the first pass as named nodes,
    and sends the first `/clock` value again.
-5. The new node waits in its creation, before any port of its own, for a `/clock`
-   sample sent after the one that rewound the process. Older `/clock` samples are dropped,
+5. The new node of the same name waits in its creation, before any port of its own, for a
+   `/clock` sample sent after the one that rewound the node. Its thread sleeps until a
+   `/clock` sample arrives; it does not poll. A node of another name does not wait. Older `/clock` samples are dropped,
    and a progress report that answers an older sample does not count (6.4). A participant that does
    not come back within 30 s fails the replay under its name.
 
@@ -225,9 +243,9 @@ at the first deadline it has not run, so the player keeps waiting for it instead
 ### 4.5 A simulator drives the clock
 
 A simulator that publishes `/clock` itself is the scheduler, as the player is. This section is the
-lockstep (`HYPHA_ENABLE_LOCKSTEP=1`); without it the driver runs open loop (4.6). Its step is a rate
+lockstep (no `HYPHA_OPEN_LOOP`); with `HYPHA_OPEN_LOOP=1` the driver runs open loop (4.6). Its step is a rate
 cycle marked as clock driver (`Cycle::setClockDriver`, C ABI `hypha_cycle_set_clock_driver`); the
-cycle's period is the driver's step. The rules live once, in `hypha_cycle::clock_barrier`;
+cycle's period is the driver's step. The rules live once, in `hypha_replay::rules::clock_barrier`;
 `hypha play` reaches them through `hypha::clock_barrier`.
 
 - Rounds: the driver settles each value as the player does (4.3, step 4). Required participants
@@ -269,14 +287,12 @@ cycle's period is the driver's step. The rules live once, in `hypha_cycle::clock
   `D + period`.
 
 
-### 4.6 Open-loop playback (the default)
+### 4.6 Open-loop playback
 
-Without `HYPHA_ENABLE_LOCKSTEP` (or with `0` or `false`) a replay is a playback like `ros2 bag play`:
-`/clock` and the data on the `--rate` schedule, with no feedback from the nodes (#102). `1` or
-`true`, in any letter case, select the lockstep; any other value refuses the player and fails node
-creation. The player and every node read it, so set it once for the whole launch. A set
-`HYPHA_REPLAY_LOCKSTEP`, the variable it replaced, is refused the same way: its default was the
-opposite.
+With `HYPHA_OPEN_LOOP=1` (or `true`, in any letter case) a replay is a playback like `ros2 bag play`:
+`/clock` and the data on the `--rate` schedule, with no feedback from the nodes (#102). Unset, `0`
+or `false` is the lockstep, the default (#549); any other value refuses the player and fails node
+creation. The player and every node read it, so set it once for the whole launch.
 
 - Mismatch: the mode is set per launch, in the environment of every process. An open-loop player
   that finds publishers on `/clock_progress` at its start warns once, `hypha play: N process(es)
@@ -350,7 +366,7 @@ player waits for it stops the replay, whether it went quiet or keeps answering t
 with a clock it never raises. The error names every node the player still waits for, each as
 `never reported`, `stopped reporting: its last clock was <c> ns` or `reports <c> ns but does not
 advance to <v> ns`, and ends with the advice that only cycle nodes take part in the lockstep and
-that a system the lockstep cannot run plays in the open loop, without `HYPHA_ENABLE_LOCKSTEP`. A value
+that a system the lockstep cannot run plays in the open loop, with `HYPHA_OPEN_LOOP=1`. A value
 that does not settle is a different error. When 1000 rounds in a row at one value raise no
 participant's clock, the player stops with `/clock <v> ns does not settle: after 1000 rounds '<a>',
 '<b>' still send or hold steps at it ...`: a loop with no delay (6.4, 6.7). It does not wait for
@@ -432,10 +448,8 @@ What follows from them:
 - Feedback loops: a loop with a rate cycle or a clock driver in it has a delay and settles. A loop
   of triggered cycles alone, or a cycle triggered by its own output, sends in every round and
   never settles: the scheduler stops at the round bound and names the nodes (6.1).
-- Services: a request and a response are cut strictly before a step's time, and they were sent at
-  an earlier value, which is settled. The cut binds the requests and answers of the peers that
-  take part in the replay: the nodes that publish on `/clock_progress`. A peer outside is served
-  and read as its message comes, with one warning.
+- Request and reply: hypha has no service call (#552). A request topic and a reply topic between
+  cycles are topics, so the rules above order them and a replay of them needs no rule of its own.
 - The player publishes inputs and a recorder follows outputs; neither runs a step. A publisher
   that is no cycle of a participant, a plain callback or a host-time node, follows the same send
   time rule, but when it sends is the host's choice: it stays outside the determinism claim (§5).
@@ -480,9 +494,10 @@ wait out.
   player does not wait for it: a plain callback node, or the ROS bridge. Naming one with `--nodes`
   fails the start after 30 s. Its replay is not deterministic; build the node from cycles, or play
   the launch in the open loop (4.6).
-- A loop of triggered cycles has no delay element. Its value never settles, and the player stops
-  at the round bound and names its nodes (6.1); a rate cycle or a clock driver in the loop is the
-  delay element.
+- A loop of triggered cycles has no delay element, and neither has a triggered cycle that triggers
+  on its own output. Its value never settles, and the player, or a clock driver, stops at the round
+  bound and names its nodes (6.1); a rate cycle or a clock driver in the loop is the delay element.
+  Neither is refused at setup (#443).
 - Inputs are drained on every turn. A node's queues hold only what was sent since the `/clock`
   sample it last answered (4.2): one chunk of the player, split to fit the smallest subscriber queue
   (4.3), the outputs of one event time of a cycle node, or the outputs of one step of a clock
@@ -507,8 +522,8 @@ wait out.
     drops one sample a step, and one from 90 ms (s = 10) fails at 200 ms. Only a `perStep` of at
     least p x r holds on every phase.
 
-  A wildcard input has a queue per topic, and its history holds the sum of their depths plus one.
-  A topic with several publishers gives each one its queue, and a drain empties all of them, so the
+  A topic of several schemas has a queue per stream, and its history holds the sum of their depths
+  plus one. A topic with several publishers gives each one its queue, and a drain empties all of them, so the
   player's queue still holds one chunk. A cycle node of the
   replay sends one event time per round, which the queue of its reader must hold. A publisher that
   is no cycle of a participant is not bounded: size the queue and the history for what it sends
@@ -547,11 +562,17 @@ wait out.
 - The first chunk without `--nodes` may be acknowledged before a node that has not reported is
   heard, so the drain rule of 4.2 does not guard that node's queues for it: a chunk past a queue
   pushes its first frames out, counted only when the node subscribed before the player started
-  (`communication-integrity.md` §3). Name every node that must take part.
+  (`communication-integrity.md` §3). The same holds for a node that connects after `--settle`: it
+  takes part from its first report, and its queues are not guarded before it. Name every node that
+  must take part.
+- A node with `HYPHA_OPEN_LOOP=1` under a lockstep player sends no report, so without `--nodes`
+  the player cannot tell it from a node that takes no part and does not wait for it. Named in
+  `--nodes`, it fails the start with a cause that names `HYPHA_OPEN_LOOP`. Set the switch once for
+  the whole launch (4.6).
 - The order is tested with two nodes, including a feedback loop, and with a chain of three nodes
   over two topics at chunks of 50 and 200 ms (`a_topic_chain_across_three_nodes_repeats_exactly`).
-  Longer chains, a topic between two `WaitSet`s of one node, and a cycle triggered by its own
-  output are not tested.
+  Longer chains and a cycle triggered by its own output are not tested; a loop of two triggered
+  cycles is (`play_lockstep_waits.rs`).
 - A forward jump that no scheduler steps, a second replay against nodes still running or a clock
   from a third party, runs each cycle's periods in one turn. The nodes then send in bursts and read
   each other's samples of the jump one round late: a jump is not ordered.

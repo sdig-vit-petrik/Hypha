@@ -7,15 +7,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypha_node::cycle::{HyphaCycleHeldReport, HyphaCycleTime};
+use hypha_node::cycle::{HyphaCycleTime, InputCapture};
 use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
 use crate::common::step::{push, sample, value_of};
 use crate::common::{
-    Bus, Log, MS, Step, log, receive, run, run_until, send, set_clock, source, stepping,
+    Bus, Log, MS, Step, cycle, log, receive, run, run_until, send, set_clock, source, stepping,
+    tick, trigger_tables,
 };
 
-use hypha_node::cycle::HyphaCycleInputMode::Latest;
+use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
 
 /// What a step does with its emission and what it answers.
 type Plan = fn(&mut Step<'_, '_, '_, '_>) -> CallbackAction;
@@ -25,7 +26,7 @@ fn a_step_answer_and_its_emission_errors_reach_the_run_report() {
     use Error::{InvalidArgument, InvalidState};
     use safe::{HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED as FAILED};
     // (case, what the step does, the run's reason and status)
-    let cases: [(&str, Plan, u32, i32); 6] = [
+    let cases: [(&str, Plan, u32, i32); 4] = [
         (
             "an unknown output, then output 0: the first error latches",
             |step| {
@@ -64,24 +65,6 @@ fn a_step_answer_and_its_emission_errors_reach_the_run_report() {
             FAILED,
             InvalidState as i32,
         ),
-        (
-            "a staged message and STOP",
-            |step| {
-                step.emit(0, &[7]).expect("a message");
-                CallbackAction::Stop
-            },
-            safe::HYPHA_RUN_REASON_STOPPED,
-            0,
-        ),
-        (
-            "a staged message and CONTINUE with a status",
-            |step| {
-                step.emit(0, &[7]).expect("a message");
-                CallbackAction::ContinueAfter(Error::Timeout)
-            },
-            HYPHA_RUN_REASON_DEADLINE,
-            0,
-        ),
     ];
     for (case, plan, reason, status) in cases {
         let bus = Bus::new("plan");
@@ -91,8 +74,8 @@ fn a_step_answer_and_its_emission_errors_reach_the_run_report() {
         let cycle = stepping(set, MS, plan);
         cycle.output(set, publisher, 2);
         cycle.commit(set);
-        // A failing or stopping step ends the run at once; the bound only stops a run whose
-        // step never came. A step that goes on runs until the first one ran.
+        // A failing step ends the run at once; the bound only stops a run whose step never
+        // came. A step that goes on runs until the first one ran.
         let report = if reason == HYPHA_RUN_REASON_DEADLINE {
             assert!(run_until(set, || cycle.steps() > 0), "{case}");
             run(set, MS)
@@ -105,7 +88,7 @@ fn a_step_answer_and_its_emission_errors_reach_the_run_report() {
 }
 
 /// What one step read of its held sample: its value and origin, or the refusal.
-type Held = (Result<(u8, u64, u64), Error>, Option<HyphaCycleHeldReport>);
+type Held = (Result<(u8, u64, u64), Error>, Option<InputCapture>);
 
 #[test]
 fn the_held_sample_and_report_follow_the_newest_usable_sample() {
@@ -118,7 +101,7 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
     let cycle = stepping(set, 10 * MS, move |step| {
         let held = safe::image_held(step.image, 0)
             .map(|held| (value_of(&held), held.origin.publisher_id, held.origin.sequence));
-        push(&kept, (held, step.binding(0).ok().map(|view| view.held)));
+        push(&kept, (held, step.binding(0).ok().and_then(|view| view.capture)));
         CallbackAction::Continue
     });
     let input = source(set, Some(subscriber));
@@ -134,11 +117,13 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
     let ticks = log(&ticks);
     let first = ticks.first().expect("the first step");
     assert_eq!(first.0, Err(Error::NotAvailable));
-    assert_eq!(first.1.map(|report| (report.has_held, report.received_total)), Some((0, 0)));
+    assert_eq!(
+        first.1.map(|report| (report.held_sequence, report.received_total)),
+        Some((None, 0))
+    );
     let last = ticks.last().expect("the last step");
-    let report =
-        last.1.map(|report| (report.has_held, report.held_sequence, report.received_total));
-    assert_eq!(report, Some((1, 1, 2)));
+    let report = last.1.map(|report| (report.held_sequence, report.received_total));
+    assert_eq!(report, Some((Some(1), 2)));
     // The view names the frame's publisher and its send sequence: the second sample of one
     // publisher follows the first by one.
     let earlier = ticks.iter().find_map(|tick| tick.0.ok().filter(|held| held.0 == 10));
@@ -158,7 +143,7 @@ fn stamps(set: &HyphaWaitSet, prepare: impl FnOnce()) -> Vec<(i64, bool)> {
     let seen: Log<(i64, bool)> = Log::default();
     let kept = Arc::clone(&seen);
     let cycle = stepping(set, 10 * MS, move |step| {
-        push(&kept, (step.time.message_stamp_nanos, step.time.message_stamp_valid != 0));
+        push(&kept, (step.time.message_stamp_nanos, step.time.message_stamp_valid));
         CallbackAction::Continue
     });
     cycle.commit(set);
@@ -213,13 +198,13 @@ fn a_failed_step_sends_nothing_and_gives_its_loans_back() {
     });
     cycle.output(set, publisher, 2);
     cycle.commit(set);
-    assert_eq!(safe::cycle_tick(set, cycle.id, 0), CallbackAction::Fail(Error::Timeout));
+    assert_eq!(tick(set, cycle.id), CallbackAction::Fail(Error::Timeout));
     let health = cycle.health();
     assert_eq!((health.iterations, health.output_attempts), (0, 0));
     assert!(receive(&subscriber).is_none(), "a failed step sends nothing");
     // Both loans came back: a step that goes on stages two messages on a pool of two.
     fail.store(false, Ordering::SeqCst);
-    assert_eq!(safe::cycle_tick(set, cycle.id, 0), CallbackAction::Continue);
+    assert_eq!(tick(set, cycle.id), CallbackAction::Continue);
     assert_eq!(cycle.health().output_successes, 2);
 }
 
@@ -244,7 +229,7 @@ fn staged_bytes_leave_unchanged_in_staging_order_stamped_with_the_step_time() {
     });
     cycle.output(set, publisher, 3);
     cycle.commit(set);
-    assert_eq!(safe::cycle_tick(set, cycle.id, 0), CallbackAction::Continue);
+    assert_eq!(tick(set, cycle.id), CallbackAction::Continue);
     let frames: Vec<(Vec<u8>, u64, u64)> = std::iter::from_fn(|| receive(&subscriber)).collect();
     let payloads: Vec<Vec<u8>> = frames.iter().map(|frame| frame.0.clone()).collect();
     assert_eq!(payloads, staged, "each message unchanged, in staging order");
@@ -346,14 +331,129 @@ fn rate_cycle_deadlines_follow_the_timer_from_the_commit() {
     let second = *observe(2_110_000_000).last().expect("the second step");
     assert_eq!(
         (second.scheduled_nanos, second.has_elapsed, second.missed_periods),
-        (2_100_000_000, 1, 0)
+        (2_100_000_000, true, 0)
     );
     // 2.15, 2.20 and 2.25 have expired at 2.27: three steps, none of them missed.
     let steps = observe(2_270_000_000);
-    let last: Vec<(i64, u8, u64)> = steps
+    let last: Vec<(i64, bool, u64)> = steps
         .iter()
         .skip(2)
         .map(|time| (time.scheduled_nanos, time.has_elapsed, time.missed_periods))
         .collect();
-    assert_eq!(last, [(2_150_000_000, 1, 0), (2_200_000_000, 1, 0), (2_250_000_000, 1, 0)]);
+    assert_eq!(
+        last,
+        [(2_150_000_000, true, 0), (2_200_000_000, true, 0), (2_250_000_000, true, 0)]
+    );
+}
+
+/// What a step does after its node left.
+#[derive(Debug, Clone, Copy)]
+enum AfterLeaving {
+    /// Reserve a message.
+    Reserve,
+    /// Lend two messages of an output that takes one.
+    Lend,
+    /// Nothing: the message it staged before the node left is sent.
+    Send,
+}
+
+#[test]
+fn a_node_that_left_refuses_every_loan_and_send_with_invalid_state() {
+    use AfterLeaving::{Lend, Reserve, Send};
+    use Error::InvalidState;
+    // (what the step does, what its calls answered, the tick's answer, the sends attempted)
+    let cases = [
+        (Reserve, vec![Err(InvalidState)], CallbackAction::Fail(InvalidState), 0),
+        // The refusal gives the count back: the second lend finds no loan, not a spent count.
+        (Lend, vec![Err(InvalidState); 2], CallbackAction::Continue, 0),
+        (Send, vec![], CallbackAction::Fail(InvalidState), 1),
+    ];
+    for (after, answers, closed, attempts) in cases {
+        let bus = Bus::new("node_left");
+        let lease = bus.lease();
+        let set = lease.waitset().expect("the WaitSet");
+        let (_, publisher, subscriber) = bus.topic(4);
+        let node = Arc::clone(&bus.node);
+        let answered: Log<Result<(), Error>> = Log::default();
+        let kept = Arc::clone(&answered);
+        let cycle = stepping(set, MS, move |step| {
+            if matches!(after, Send) {
+                step.emit(0, &[1]).expect("a message staged while the node is there");
+            }
+            safe::node_destroy(&node);
+            match after {
+                Reserve => push(&kept, safe::emission_reserve(step.emission, 0, 1).map(drop)),
+                Lend => {
+                    push(&kept, safe::emission_lend(step.emission, 0, 1).map(drop));
+                    push(&kept, safe::emission_lend(step.emission, 0, 1).map(drop));
+                }
+                Send => {}
+            }
+            CallbackAction::Continue
+        });
+        cycle.output(set, publisher, 1);
+        cycle.commit(set);
+        assert_eq!(tick(set, cycle.id), closed, "{after:?}");
+        assert_eq!(log(&answered), answers, "{after:?}");
+        let health = cycle.health();
+        assert_eq!(health.output_attempts, attempts, "{after:?}");
+        assert_eq!(health.output_successes, 0, "{after:?}");
+        assert!(receive(&subscriber).is_none(), "{after:?}: nothing reached the topic");
+    }
+}
+
+#[test]
+fn a_tick_of_a_cycle_the_set_no_longer_holds_fails_with_invalid_state() {
+    let bus = Bus::new("tick_gone");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let gone = cycle(set, MS);
+    assert_eq!(tick(set, gone.id), CallbackAction::Continue);
+    safe::cycle_destroy(set, gone.id).expect("a destroy");
+    assert_eq!(tick(set, gone.id), CallbackAction::Fail(Error::InvalidState));
+}
+
+#[test]
+fn a_host_tick_of_a_triggered_cycle_fails_before_its_step_runs() {
+    // A trigger's step is one of its sample or its fallback: a tick as a rate step names
+    // neither, so the capture is refused.
+    let bus = Bus::with_parameters("host_trigger", &trigger_tables(&[100]));
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, _, subscriber) = bus.topic(4);
+    let input = source(set, Some(subscriber));
+    let triggered = cycle(set, 0);
+    let index = triggered.bind(set, &input, Queued, 1).expect("an input");
+    bus.trigger(set, &triggered, index, "trigger_100");
+    triggered.commit(set);
+    assert_eq!(tick(set, triggered.id), CallbackAction::Fail(Error::InvalidArgument));
+    assert_eq!(triggered.steps(), 0, "the step did not run");
+    assert_eq!(triggered.health().iterations, 0);
+}
+
+#[test]
+fn every_rejected_sample_counts_as_undecodable_for_its_input() {
+    let bus = Bus::new("undecodable");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, publisher, subscriber) = bus.topic(4);
+    let input = source(set, Some(subscriber));
+    let rejecting = stepping(set, MS, |step| {
+        let held = safe::image_held(step.image, 0).expect("a held sample");
+        safe::image_reject_sample(step.image, 0, held.sequence).expect("a rejection");
+        CallbackAction::Continue
+    });
+    rejecting.bind(set, &input, Latest, 1).expect("an input");
+    rejecting.commit(set);
+    // The first rejection writes the log line; the second, so soon after, only counts.
+    for value in [1, 2] {
+        send(&publisher, &[value]);
+        assert_eq!(tick(set, rejecting.id), CallbackAction::Continue);
+    }
+    assert_eq!(rejecting.steps(), 2);
+    // The node reports its inputs.
+    drop(lease);
+    let undecodable: Vec<u64> =
+        safe::node_state(&bus.node).inputs.iter().map(|input| input.undecodable).collect();
+    assert_eq!(undecodable, [2]);
 }

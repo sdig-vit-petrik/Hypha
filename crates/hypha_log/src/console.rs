@@ -8,7 +8,12 @@
 #[cfg(target_os = "linux")]
 use std::fs::File;
 use std::io::{self, Write};
+use std::os::fd::AsFd as _;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::sync::Mutex;
+
+use hypha_sys::FileKind;
 
 use crate::engine::lock;
 use crate::level::Level;
@@ -38,7 +43,7 @@ enum Target {
 }
 
 /// The file that fd 2 names: its device and inode.
-type Identity = (rustix::fs::Dev, u64);
+type Identity = hypha_sys::FileIdentity;
 
 /// The state behind the console mutex.
 #[derive(Debug)]
@@ -92,7 +97,7 @@ impl Console {
 
 /// The target for the file fd 2 names now; decided again when that file changed.
 fn current_target(slot: &mut Option<(Identity, Target)>) -> &Target {
-    let identity = rustix::fs::fstat(io::stderr()).map(|status| (status.st_dev, status.st_ino));
+    let identity = hypha_sys::file_status(io::stderr().as_fd()).map(|status| status.identity);
     let unchanged = matches!((&*slot, &identity), (Some((held, _)), Ok(now)) if held == now);
     if !unchanged {
         let target = open_target();
@@ -101,6 +106,8 @@ fn current_target(slot: &mut Option<(Identity, Target)>) -> &Target {
     }
     match slot {
         Some((_, target)) => target,
+        // COVERAGE: the slot was set above or matched as unchanged, so it is never `None`;
+        // the lints forbid a panic, so the impossible case reads as an unavailable console.
         None => &Target::Unavailable,
     }
 }
@@ -113,7 +120,7 @@ fn write_whole(target: &Target, bytes: &[u8]) -> bool {
             let mut writer: &File = file;
             writer.write(bytes)
         }
-        Target::Socket => send_without_waiting(bytes),
+        Target::Socket => hypha_sys::send_without_waiting(io::stderr().as_fd(), bytes),
         Target::Plain => io::stderr().lock().write(bytes),
         Target::Unavailable => return false,
     };
@@ -122,44 +129,27 @@ fn write_whole(target: &Target, bytes: &[u8]) -> bool {
 
 /// Decide how fd 2, as it is now, is written.
 fn open_target() -> Target {
-    let Ok(status) = rustix::fs::fstat(io::stderr()) else {
+    let Ok(status) = hypha_sys::file_status(io::stderr().as_fd()) else {
+        // COVERAGE: `fstat` of fd 2 fails only when fd 2 is closed, and a test cannot close
+        // it without `unsafe`; Rust's stderr then ignores EBADF, so lines count as written.
         return Target::Plain;
     };
-    let kind = rustix::fs::FileType::from_raw_mode(status.st_mode);
-    match kind {
-        rustix::fs::FileType::Socket => Target::Socket,
-        rustix::fs::FileType::Fifo | rustix::fs::FileType::CharacterDevice => reopen(),
-        _ => Target::Plain,
+    match status.kind {
+        FileKind::Socket => Target::Socket,
+        FileKind::Fifo | FileKind::CharacterDevice => reopen(),
+        FileKind::Other => Target::Plain,
     }
 }
 
 /// A non-blocking file description of the pipe or terminal behind fd 2.
 #[cfg(target_os = "linux")]
 fn reopen() -> Target {
-    let flags = rustix::fs::OFlags::WRONLY
-        | rustix::fs::OFlags::APPEND
-        | rustix::fs::OFlags::NONBLOCK
-        | rustix::fs::OFlags::CLOEXEC;
-    match rustix::fs::open("/proc/self/fd/2", flags, rustix::fs::Mode::empty()) {
-        Ok(owned) => Target::Reopened(File::from(owned)),
-        Err(_) => Target::Unavailable,
-    }
+    hypha_sys::open_append_without_waiting(Path::new("/proc/self/fd/2"))
+        .map_or(Target::Unavailable, Target::Reopened)
 }
 
 /// Off Linux, `/dev/fd/2` would share the descriptor's flags: written as it is.
 #[cfg(not(target_os = "linux"))]
 fn reopen() -> Target {
     Target::Plain
-}
-
-#[cfg(target_os = "linux")]
-fn send_without_waiting(bytes: &[u8]) -> io::Result<usize> {
-    let flags = rustix::net::SendFlags::DONTWAIT | rustix::net::SendFlags::NOSIGNAL;
-    rustix::net::send(io::stderr(), bytes, flags).map_err(io::Error::from)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn send_without_waiting(bytes: &[u8]) -> io::Result<usize> {
-    rustix::net::send(io::stderr(), bytes, rustix::net::SendFlags::DONTWAIT)
-        .map_err(io::Error::from)
 }
