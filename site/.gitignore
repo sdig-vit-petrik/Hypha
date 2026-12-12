@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# The root .gitignore drops *.html; the page entry is source here.
+!index.html
