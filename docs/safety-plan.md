@@ -13,7 +13,7 @@ Readers: an assessor, and anyone who changes how hypha is built, checked or rele
 |---|---|
 | Item | `libhypha_ffi` on Linux, its C interface and the C++ SDK, as [safety-manual.md](safety-manual.md) §2 defines them |
 | Build | The vehicle build (`--no-default-features`), which `scripts/check-vehicle.sh` keeps free of the tools and the replay crate |
-| Safety subset of the C interface | [safety-manual.md](safety-manual.md) §4, kept complete by `scripts/check-features.sh`; its review is #531 |
+| Safety subset of the C interface | [safety-manual.md](safety-manual.md) §4, kept complete by `scripts/check-features.sh`; its review is #855 |
 | Claim today | SIL 0. No assessment exists ([safety-manual.md](safety-manual.md) §1) |
 
 ## 2. Lifecycle
@@ -88,7 +88,6 @@ is an open item (§7).
 
 | Item | Issue |
 |---|---|
-| Name an independent verifier, and review the failure analysis and the safety manual | #598 |
-| Name an independent functional safety assessor | #598 |
-| The impact check names no requirement a change affects | #598 |
-| Review of the safety subset of the C interface | #531 |
+| Name an independent verifier, and review the safety subset, the failure analysis and the safety manual | #855 |
+| Name an independent functional safety assessor | #855 |
+| The impact check names no requirement a change affects | #855 |
