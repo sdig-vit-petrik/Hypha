@@ -34,9 +34,9 @@ A node runs in two phases:
 
 | Part | Crates | Phase | Role |
 |---|---|---|---|
-| hypha | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, `hypha_ffi`; `hypha_replay` outside the vehicle build | Both | The item ([safety-manual.md](safety-manual.md) §2) |
+| hypha | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, `hypha_ffi`, `hypha_fieldbus` (linked through `hypha_node` until #847 removes it); `hypha_replay` outside the vehicle build | Both | The item ([safety-manual.md](safety-manual.md) §2) |
 | Operating-system calls | `libc` 0.2.189, called by `hypha_sys` alone | Both | The kernel services of [failure-analysis.md](failure-analysis.md) §3.7 |
-| Parameter file | `toml` 0.9.12 with `toml_parser` 1.1.3, `toml_datetime` 0.7.5, `toml_writer` 1.1.2, `serde_spanned` 1.1.1, `serde_core` 1.0.229, `winnow` 0.7.15 and 1.0.4 | Start-up | Parse a node's parameter file and its `[log]` table, in `hypha_core` and `hypha_log` |
+| Parameter file | `toml` 0.9.12 with `toml_parser` 1.1.3, `toml_datetime` 0.7.5, `toml_writer` 1.1.2, `serde_spanned` 1.1.1, `serde_core` 1.0.230, `winnow` 0.7.15 and 1.0.4 | Start-up | Parse a node's parameter file and its `[log]` table, in `hypha_core` and `hypha_log` |
 | Log facade | `log` 0.4.34 | Both, on a fault | The log records of the hypha crates |
 | Rust runtime | `core`, `alloc`, `std` of the Rust version pinned in `rust-toolchain.toml` | Both | The language runtime |
 | C++ runtime | The standard library of the builder image's GCC | In the application | The SDK headers use it |

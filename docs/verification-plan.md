@@ -17,6 +17,7 @@ at one commit. The version is the commit and the C ABI revision; the report name
 | Technique | IEC 61508-3 | How | Pass criterion |
 |---|---|---|---|
 | Functional testing of each requirement | Table A.5, functional and black-box testing (B.3) | The Rust tests (`cargo nextest`) and the C++ tests (`ctest`) that [traceability.toml](traceability.toml) names for it | Every test named ran and passed. Every safety requirement (class SR) is verified, or open with a recorded gap |
+| Vehicle build | 7.1, Annex D, the item and its build ([isa-checklist.md](isa-checklist.md) ISA-01) | `scripts/check-vehicle.sh`, the `vehicle` run of `scripts/qualify.sh`: the library built with `--no-default-features` has no replay crate and no step harness, exports every C function of the default build, and refuses simulated time and the step harness with `NotAvailable`. The other rows run on the default build, which holds the replay and the step harness | The check passes. It shows what the vehicle build leaves out; it does not repeat the functional tests on it |
 | Boundary values and equivalence classes | Table B.2, boundary value analysis; Table B.3, equivalence classes | The boundary tests of the C interface (`hypha_ffi/abi_boundary_values`, `parameter_boundary`, `status_and_schema_boundary` and the others), and `proptest` over the parsers and decoders (NFR-08) | As above |
 | Interface testing | Table A.5, interface testing | `hypha_ffi/argument_preamble`: a row for every function of the C header, with its null and invalid arguments | As above; a function without a row fails |
 | Structural coverage | Table B.2, structural test coverage | `scripts/coverage.sh`: line coverage of the Rust tests and of the C++ tests, which load an instrumented `libhypha_ffi`; branch coverage of the Rust tests, on the nightly | The core crates cover at least 80 % of their lines (NFR-10). Each line of the item that no test runs carries a `// COVERAGE:` mark that gives the reason (`scripts/traceability.py uncovered`); no mark covers only lines a test runs. Branch coverage is reported, not gated |
@@ -47,7 +48,9 @@ The tools and the evidence that each is fit for use are in
 - each requirement, with its class, failure modes, method, status and the tests run;
 - the safety requirements that are not verified.
 
-Its exit status is in the header of `scripts/qualify.sh`. A release needs status 0
+Its exit status is in the header of `scripts/qualify.sh`: 0 when every requirement is
+verified, 3 when the only ones that are not have no test yet and a recorded gap. CI accepts
+both. A release attaches the report and names the requirements it did not verify
 ([release-policy.md](release-policy.md) §4).
 
 ## 4. Open items

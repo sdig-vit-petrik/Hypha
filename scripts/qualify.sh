@@ -4,7 +4,8 @@
 # Runs the qualification of this tree and writes target/qualification/report.md: the
 # result of every requirement of docs/requirements-specification.md from the tests
 # docs/traceability.toml names for it. The runs, each with its log beside the report:
-# check.sh, the build, the Rust tests, the C++ tests, clang-tidy over the C++ SDK
+# check.sh, the build, the Rust tests, the C++ tests, the vehicle build
+# (scripts/check-vehicle.sh), clang-tidy over the C++ SDK
 # (scripts/clang-tidy.sh), the coverage gate, Miri, the loom models, the Kani proofs, the
 # fuzz targets (default 60 s each), AddressSanitizer with UndefinedBehaviorSanitizer,
 # ThreadSanitizer, and, after the C++ tests, the measurements of hypha load: the rated
@@ -13,8 +14,8 @@
 # next one; the report states it. A measurement verifies no requirement yet: its limits
 # failing changes no exit status, the run failing does.
 #
-# Exit status: 0 every requirement is verified (a release needs it), 3 every one is
-# verified but those with no test yet and a recorded gap (CI accepts it), 1 a test or a
+# Exit status: 0 every requirement is verified, 3 every one is verified but those with no
+# test yet and a recorded gap (CI accepts 0 and 3), 1 a test or a
 # run failed or did not run, or an open requirement has no gap, 2 the build failed or a
 # test run left no result file.
 set -uo pipefail
@@ -83,6 +84,10 @@ overload_status=$?
 run_step overload_latency scripts/overload.sh isolation-latency "$out/isolation-latency.json"
 overload_latency_status=$?
 
+# The vehicle build is the verified item (docs/verification-plan.md §1); it has its own target directory.
+run_step vehicle scripts/check-vehicle.sh
+vehicle_status=$?
+
 # A coverage file of an earlier run would count as the coverage of this one.
 rm -f coverage/cobertura.xml coverage/cobertura-branch.xml
 run_step clang_tidy scripts/clang-tidy.sh
@@ -112,6 +117,7 @@ tsan_status=$?
 python3 -I scripts/traceability.py report --output "$out/report.md" \
   --nextest-junit "$out/nextest-junit.xml" --gtest-xml build/gtest-xml \
   --run "check=$(outcome_of "$check_status")" \
+  --run "vehicle=$(outcome_of "$vehicle_status")" \
   --run "clang_tidy=$(outcome_of "$clang_tidy_status")" \
   --run "coverage=$(outcome_of "$coverage_status")" \
   --run "miri=$(outcome_of "$miri_status")" \
