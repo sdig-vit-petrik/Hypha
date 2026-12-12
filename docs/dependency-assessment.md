@@ -12,8 +12,8 @@ Readers: an integrator who judges the item's parts, and the engineer who updates
 - None of the dependencies has been assessed against a safety standard by this
   project, and hypha claims nothing for them.
 - The list is the output of `cargo tree --locked -p hypha_ffi -e normal` for the
-  targets `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, at C ABI
-  revision 31. Both targets give the same list. `Cargo.lock` pins every version;
+  targets `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, at the commit
+  the evidence report names. Both targets give the same list. `Cargo.lock` pins every version;
   `cargo deny` checks advisories and licences on every change.
 - `cargo tree -e build` adds nothing: the item has no build script and no procedural
   macro outside hypha.
@@ -65,9 +65,9 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 | TR-06 | establishes the same connections whatever the start order | `hypha_shm/start_order_matrix` | |
 | TR-07 | keeps two domains apart | `hypha_shm/domain_isolation` | |
 | TR-08 | creates no thread | `hypha_shm/housekeeping_creates_no_thread` | |
-| TR-09 | wakes a waiting reader on every send | `hypha_shm/waitset_wake_cadence`; a failed wake-up is counted and retried by the next send (FM-100, FM-101) | No test makes a wake-up fail |
-| TR-10 | maps a publisher's payload read-only in its readers | Inspection: a subscriber maps payloads with `hypha_sys::shm::ReadMapping` (SHM-D2) | No test |
-| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | `hypha_shm` forbids `unsafe`; `hypha_sys` hands out only checked atomic and byte views ([safety-manual.md](safety-manual.md) §2); loom and Miri as above | No fault injection; no second person has reviewed the `unsafe` code of `hypha_sys` |
+| TR-09 | wakes a waiting reader on every send | `hypha_shm/waitset_wake_cadence`; a wake-up to a bell that is gone is counted as failed (`wake.rs`, `a_wake_that_finds_no_bell_is_counted_as_failed`; the `subscriber waker` row of the `hypha_shm` fault test `any_value_in_any_shared_word_gives_a_documented_result`). A failed wake-up is retried by the next send (FM-100, FM-101) | No test makes the `FUTEX_WAKE` call itself fail, so the retry after a failed call is not tested |
+| TR-10 | maps a publisher's payload read-only in its readers | A subscriber maps payloads with `hypha_sys::shm::ReadMapping` (SHM-D2). The `hypha_shm` fault test `a_subscriber_maps_only_its_own_control_page_writable_and_slots_read_only` reads `/proc/self/maps` and checks that the payload slots are `r--s` | The test runs on Linux only. It checks the mapping permissions, not a write into a payload |
+| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | `hypha_shm` forbids `unsafe`; `hypha_sys` hands out only checked atomic and byte views ([safety-manual.md](safety-manual.md) §2); loom and Miri as above. The fault tests of `hypha_shm` (`crates/hypha_shm/src/fault_tests`) write chosen and seeded values into every shared word and kill a peer at each step of a loan, a send, a receive and a release | The values come from one process and a fixed seed, not from a stray write in a real peer. No second person has reviewed the `unsafe` code of `hypha_sys` |
 | TR-12 | returns from every call in bounded time | Inspection: no lock on the data path; each loop on it is bounded by the ring depth or the pool size; the registry lock waits at most 2 s, off the data path ([failure-analysis.md](failure-analysis.md) FM-98, [architecture/shm-transport.md](architecture/shm-transport.md) §6.3) | No worst-case analysis; the kernel calls are not bounded by hypha. The argument rests on AoU-01 |
 
 ## 4. The other parts

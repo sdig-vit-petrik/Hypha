@@ -20,6 +20,7 @@ application.
 |---|---|
 | Item | The library `libhypha_ffi`, its C interface (`hypha/hypha_ffi.h`) and the C++ SDK headers (`hypha/`, `ros/` and the directories of the standard message packages, such as `std_msgs/` and `hypha_msgs/`) |
 | Version | The release tag; the C ABI revision of `abi.revision` is part of the library file name |
+| Build | The vehicle build of the library (`--no-default-features`), as [safety-plan.md](safety-plan.md) §1 defines it: no simulated time, replay or step harness |
 | Platform | Linux on amd64 or arm64, one host ([release-policy.md](release-policy.md) §3), with a kernel set up as AoU-23 to AoU-27 state |
 | Function | Publish-subscribe communication between processes of one host over shared memory, with a checked frame around each message; periodic and triggered cycles with supervised inputs; timers; node parameters |
 | Not in the item | The tools (`hypha topic`, `record`, `play`, `launch` and the others), the ROS 1 bridge, the Foxglove adapter, simulated time and replay, the Rust SDK of the tools, the examples |
@@ -57,8 +58,11 @@ injection (`crates/hypha_shm/src/fault_tests`, [failure-analysis.md](failure-ana
   each step of a loan, a send, a receive and a release.
 - A wrong frame that this delivers is refused by the frame checks (FM-96). A lost one
   shows as a gap, a `Stale` input or silence.
-- Not covered: the `unsafe` code of `hypha_sys` and `hypha_ffi` itself, which no second
-  person has reviewed; and TR-12, a bounded time for every call, for which the argument
+- Not covered: the `unsafe` code of the item, which no second person has reviewed. It is
+  in `hypha_sys`, in `hypha_ffi`, and in the hardware CRC-32C kernels of `hypha_wire`
+  (`crc32c/aarch64.rs`, `crc32c/x86_64.rs`), which run CPU intrinsics chosen at run time
+  by feature detection ([rust-style.md](rust-style.md) lists these places). Also not
+  covered: TR-12, a bounded time for every call, for which the argument
   rests on AoU-01 alone.
 
 The limit: the checks run in the same process and address space as the transport, the
@@ -192,7 +196,7 @@ failure modes that each one covers are in the Covered by column of
 | AoU-16 | A supervisor outside the item restarts or stops failed processes and limits restarts. |
 | AoU-17 | Simulated time is not enabled in operation. |
 | AoU-18 | All processes of a domain run on one host and one kernel. |
-| AoU-19 | One domain runs one hypha version. A version change stops every process and resets the shared memory. |
+| AoU-19 | One domain runs one hypha version. A version change stops every process and resets the shared memory of the domain. The reset is `hypha clean` run with the domain stopped ([tools/running.md](tools/running.md)); that tool is outside the item, so the integrator qualifies it or resets the memory by other means. |
 | AoU-20 | A thread of a safety function does not log to a sink that can block, or its log level keeps the hot path silent. |
 | AoU-21 | A callback subscription whose data a safety function needs has a check of its own that the data keeps arriving (a cycle input with `silence_ms`, or a watchdog): hypha does not detect a sample left unread by a lost notification. |
 | AoU-22 | A `WaitSet` is used by one thread at a time: between runs by any thread, during a run by the thread that runs it and, from other threads, only by the calls the C header allows during a run. A call or a run that breaks this is refused with `InvalidState` and changes nothing (FM-37, #83); the application treats that status from a `WaitSet` call as a fault of its own threading. |
