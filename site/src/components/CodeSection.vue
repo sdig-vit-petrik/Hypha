@@ -44,17 +44,17 @@ const notes = [
 </script>
 
 <template>
-  <section id="code" class="page grid-12 scroll-mt-10 gap-y-12 py-[clamp(7rem,18vh,13rem)]">
-    <div class="col-span-12">
+  <section id="code" class="snap-section page grid-12 content-center gap-y-12 py-[clamp(7rem,18vh,13rem)]">
+    <div v-reveal class="col-span-12">
       <SectionMark number="03" title="What a node looks like" />
     </div>
 
-    <h2 class="col-span-12 text-[clamp(2rem,4vw,3.4rem)] leading-[1.05] tracking-[-0.02em] lg:col-span-7">
+    <h2 v-reveal="80" class="col-span-12 text-[clamp(2rem,4vw,3.4rem)] leading-[1.05] tracking-[-0.02em] lg:col-span-7">
       A step, its inputs and a file.
       <VibeSticker class="ml-2 align-middle text-base" :tilt="2" tone="sky">main character: step()</VibeSticker>
     </h2>
 
-    <div class="col-span-12 space-y-6 lg:col-span-8">
+    <div v-reveal="180" class="col-span-12 space-y-6 lg:col-span-8">
       <figure>
         <figcaption class="label mb-3">hello_cycle.h</figcaption>
         <pre class="code-block overflow-x-auto border-l border-moss/40 bg-surface/60 py-6 pr-6 pl-6 text-[0.84rem] leading-[1.75]"><code v-html="cpp" /></pre>
@@ -65,7 +65,7 @@ const notes = [
       </figure>
     </div>
 
-    <dl class="col-span-12 space-y-8 self-end lg:col-span-3 lg:col-start-10">
+    <dl v-reveal="360" class="col-span-12 space-y-8 self-end lg:col-span-3 lg:col-start-10">
       <div v-for="[term, text] in notes" :key="term">
         <dt class="code text-moss">{{ term }}</dt>
         <dd class="mt-2 text-[0.98rem] leading-[1.6] text-ink-soft">{{ text }}</dd>

@@ -4,7 +4,7 @@ import VibeSticker from './VibeSticker.vue'
 </script>
 
 <template>
-  <section class="relative flex min-h-[min(92svh,64rem)] flex-col overflow-hidden" aria-labelledby="hero-title">
+  <section id="top" class="snap-section relative flex flex-col overflow-hidden pt-16" aria-labelledby="hero-title">
     <div class="pointer-events-none absolute inset-x-0 top-[18%] h-[46%] opacity-90 md:left-[22%]">
       <MyceliumThread />
     </div>

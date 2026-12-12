@@ -41,18 +41,18 @@ const stickers = {
 </script>
 
 <template>
-  <section id="evidence" class="scroll-mt-10 bg-surface/40 py-[clamp(7rem,18vh,13rem)]">
+  <section id="evidence" class="snap-section bg-surface/40 py-[clamp(7rem,18vh,13rem)]">
     <div class="page grid-12 gap-y-12">
-      <div class="col-span-12">
+      <div v-reveal class="col-span-12">
         <SectionMark number="02" title="Evidence" />
       </div>
 
-      <h2 class="col-span-12 text-[clamp(2.2rem,4.8vw,4.2rem)] leading-[1.02] tracking-[-0.02em] lg:col-span-8">
+      <h2 v-reveal="80" class="col-span-12 text-[clamp(2.2rem,4.8vw,4.2rem)] leading-[1.02] tracking-[-0.02em] lg:col-span-8">
         Autoware, measured twice.
         <VibeSticker class="ml-2 align-middle text-base" :tilt="-3" tone="amber">receipts 🧾</VibeSticker>
       </h2>
 
-      <div class="prose-calm col-span-12 md:col-span-7 md:col-start-6 lg:col-span-6 lg:col-start-7">
+      <div v-reveal="200" class="prose-calm col-span-12 md:col-span-7 md:col-start-6 lg:col-span-6 lg:col-start-7">
         <p>
           Twelve Autoware nodes, perception to tracks and GNSS to a fused pose, run on Hypha and
           on {{ series.ros2 }}. Both sides build the same upstream commits
@@ -66,7 +66,7 @@ const stickers = {
       </div>
 
       <!-- The chart -->
-      <div ref="chart" class="col-span-12 mt-10">
+      <div ref="chart" v-reveal class="col-span-12 mt-10">
         <ul class="mb-6 flex flex-wrap gap-x-9 gap-y-2" role="list" aria-label="Legend">
           <li v-for="layout in layouts" :key="layout.key" class="flex items-center gap-3">
             <span class="h-1 w-6" :class="swatch[layout.key]" aria-hidden="true" />
@@ -83,7 +83,7 @@ const stickers = {
       </div>
 
       <!-- The pull figure: repeatability -->
-      <figure class="col-span-12 mt-[clamp(5rem,14vh,10rem)] grid-12 gap-y-8">
+      <figure v-reveal class="col-span-12 mt-[clamp(5rem,14vh,10rem)] grid-12 gap-y-8">
         <p class="col-span-12 md:col-span-6">
           <span class="display tabular block text-[clamp(4.5rem,13vw,10.5rem)] leading-[0.9] font-[380] tracking-[-0.035em] text-moss">
             {{ repeatability.hypha.medianMm }}<span class="ml-2 text-[0.32em] tracking-normal text-ink-quiet">mm</span>
@@ -103,7 +103,7 @@ const stickers = {
       </figure>
 
       <!-- Method -->
-      <aside class="col-span-12 mt-[clamp(4rem,10vh,7rem)] grid-12 gap-y-6 border-t border-line pt-10" aria-labelledby="method">
+      <aside v-reveal class="col-span-12 mt-[clamp(4rem,10vh,7rem)] grid-12 gap-y-6 border-t border-line pt-10" aria-labelledby="method">
         <h3 id="method" class="label col-span-12 md:col-span-3">How it was measured</h3>
         <ol class="col-span-12 list-decimal space-y-3 pl-5 text-[0.95rem] leading-relaxed text-ink-quiet marker:font-mono marker:text-muted md:col-span-7 md:col-start-5">
           <li>{{ series.host }}; {{ series.stackCpus }}. The page cache is dropped before every run.</li>

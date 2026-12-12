@@ -3,9 +3,9 @@ import VibeSticker from './VibeSticker.vue'
 </script>
 
 <template>
-  <footer class="bg-surface/40">
+  <footer class="bg-surface/40" style="scroll-snap-align: end">
     <div class="page grid-12 gap-y-12 py-[clamp(6rem,14vh,10rem)]">
-      <div class="col-span-12 md:col-span-6">
+      <div v-reveal class="col-span-12 md:col-span-6">
         <p class="label">Start</p>
         <pre class="mt-5 overflow-x-auto font-mono text-[0.86rem] leading-[1.9] text-ink-soft"><span class="text-muted">$</span> git clone https://github.com/sdig-vit-petrik/Hypha.git
 <span class="text-muted">$</span> cd Hypha &amp;&amp; ./install.sh</pre>

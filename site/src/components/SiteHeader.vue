@@ -9,7 +9,8 @@ const links = [
 </script>
 
 <template>
-  <header class="page grid-12 items-baseline pt-8 md:pt-10">
+  <header class="fixed inset-x-0 top-0 z-40 bg-night/75 backdrop-blur-md">
+    <div class="page grid-12 items-baseline py-5 md:py-6">
     <a href="#top" class="display col-span-4 text-[1.4rem] font-[640] tracking-[-0.03em] no-underline">hypha</a>
     <nav class="col-span-8 flex justify-end gap-5 sm:gap-9" aria-label="Sections">
       <a
@@ -34,5 +35,6 @@ const links = [
         />
       </button>
     </nav>
+    </div>
   </header>
 </template>

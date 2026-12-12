@@ -30,12 +30,12 @@ const groups = [
 </script>
 
 <template>
-  <section class="page grid-12 gap-y-12 border-t border-line py-[clamp(7rem,18vh,13rem)]">
-    <div class="col-span-12">
+  <section id="ports" class="snap-section page grid-12 content-center gap-y-12 border-t border-line py-[clamp(7rem,18vh,13rem)]">
+    <div v-reveal class="col-span-12">
       <SectionMark number="04" title="Ported, not rewritten" />
     </div>
 
-    <div class="col-span-12 md:col-span-4">
+    <div v-reveal="100" class="col-span-12 md:col-span-4">
       <p class="display text-[clamp(1.6rem,2.6vw,2.2rem)] leading-[1.18] tracking-[-0.02em]">
         Thirty-three upstream packages, their logic kept, their tests carried.
       </p>
@@ -48,10 +48,12 @@ const groups = [
     </div>
 
     <div class="col-span-12 grid gap-x-10 gap-y-10 sm:grid-cols-2 md:col-span-7 md:col-start-6 lg:grid-cols-3">
-      <div v-for="group in groups" :key="group.name">
+      <div v-for="(group, i) in groups" :key="group.name" v-reveal="200 + i * 110">
         <h3 class="label text-moss">{{ group.name }}</h3>
         <ul class="mt-4 space-y-1.5 font-mono text-[0.8rem] text-ink-quiet" role="list">
-          <li v-for="port in group.ports" :key="port" class="break-all">{{ port }}</li>
+          <li v-for="port in group.ports" :key="port">
+            <template v-for="(part, i) in port.split('_')" :key="i"><template v-if="i">_<wbr /></template>{{ part }}</template>
+          </li>
         </ul>
       </div>
     </div>

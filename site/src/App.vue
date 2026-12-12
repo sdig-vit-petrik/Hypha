@@ -8,6 +8,7 @@ import CodeSection from './components/CodeSection.vue'
 import PortsSection from './components/PortsSection.vue'
 import ScopeSection from './components/ScopeSection.vue'
 import SiteColophon from './components/SiteColophon.vue'
+import SectionRail from './components/SectionRail.vue'
 
 // The easter egg: the keys 6 then 7 set .six-seven on <html> for the length of the wobble.
 let last = ''
@@ -32,8 +33,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="top">
+  <div>
     <SiteHeader />
+    <SectionRail />
     <main>
       <HeroSection />
       <ReadingsSection />

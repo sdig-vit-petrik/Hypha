@@ -31,13 +31,14 @@ const readings = [
 </script>
 
 <template>
-  <section id="readings" class="page grid-12 scroll-mt-10 gap-y-14 py-[clamp(7rem,18vh,13rem)]">
-    <div class="col-span-12">
+  <section id="readings" class="snap-section page grid-12 content-center gap-y-14 py-[clamp(7rem,18vh,13rem)]">
+    <div v-reveal class="col-span-12">
       <SectionMark number="01" title="Two readings" />
     </div>
 
     <article
       v-for="(reading, index) in readings"
+      v-reveal="120 + index * 180"
       :key="reading.id"
       class="col-span-12 md:col-span-6"
       :class="index === 0 ? 'lg:col-span-5' : 'md:border-l md:border-line md:pl-[clamp(1.5rem,4vw,4rem)] lg:col-span-6 lg:col-start-7'"
