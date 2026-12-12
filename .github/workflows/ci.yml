@@ -1,9 +1,9 @@
 # The gate of hypha, in the builder image of docker/Dockerfile: the style and
 # generated-file checks, then the Rust and C++ suites with the installed SDK flow. With
 # it, on every push and pull request: a macOS build with clippy. A draft pull request
-# runs neither; a change of docs/ and *.md files alone runs check.sh only. Nightly on
-# develop and on demand: the C++ suite on arm64 and the qualification run, its report
-# an artifact.
+# runs neither; a change of docs/, site/ (the project page) and *.md files alone runs
+# check.sh only. Nightly on develop and on demand: the C++ suite on arm64 and the
+# qualification run, its report an artifact.
 # main takes pull requests from this repository's develop only (docs/release-policy.md).
 name: ci
 
@@ -125,9 +125,9 @@ jobs:
               sys.exit(1)
           PY
 
-  # Whether the change touches a file outside docs/ and *.md. A push whose earlier commit
-  # is not in the history counts as one that does. Skipped on a draft, and with it the
-  # jobs that need it.
+  # Whether the change touches a file outside docs/, site/, *.md and the Pages workflow.
+  # A push whose earlier commit is not in the history counts as one that does. Skipped on
+  # a draft, and with it the jobs that need it.
   changes:
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
@@ -144,7 +144,7 @@ jobs:
           code=true
           if git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             files="$(git diff --name-only "$BASE...HEAD")"
-            if ! grep -qvE '^docs/|\.md$' <<<"$files"; then
+            if ! grep -qvE '^docs/|^site/|\.md$|^\.github/workflows/pages\.yml$' <<<"$files"; then
               code=false
             fi
           fi
