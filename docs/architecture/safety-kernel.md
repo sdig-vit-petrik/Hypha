@@ -2,7 +2,7 @@
 
 Status: draft, awaiting the owner's approval (#646).
 
-This document draws the line between the kernel, which carries the SIL 1 claim (milestone 18), and the code around it. It gives a verdict for every crate and every C function. It replaces the milestone-16 census ([usage-evidence.md](../usage-evidence.md)). Later issues cite it instead of arguing scope again: #531 and #647 to #656.
+This document draws the line between the kernel, which carries the SIL 1 claim (milestone 18), and the code around it. It gives a verdict for every crate and every C function. It replaces the milestone-16 census ([usage-evidence.md](../usage-evidence.md)). Later issues cite it instead of arguing scope again: #647 to #656.
 
 The counts are snapshots of 2026-12-07 and approximate. A line is a production line of Rust under `src/`: not blank, not a comment, and not in a test module. Count again before you rely on a figure.
 
@@ -64,7 +64,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_cycle_emission_*` | 6 | kernel | keep | #662 may merge `reserve` and `commit` with `lend`, `send` and `return`; undecided |
 | `hypha_cycle_state` | 1 | kernel | keep | #659 step 2b-1: it replaced the health and binding reads |
 | `hypha_input_source_*` | 2 | kernel | keep | |
-| `hypha_fieldbus_*` | 12 | tool | keep | gateway; they leave `libhypha_ffi` only if #531 step 2 splits it; #659 step 2b-2: `_plan_health` reports verdict, `stagnant`, `late` |
+| `hypha_fieldbus_*` | 12 | tool | keep | gateway; they stay in `libhypha_ffi`, which is not split into a kernel and an extension library (owner, 2026-12-12); #659 step 2b-2: `_plan_health` reports verdict, `stagnant`, `late` |
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
 | `hypha_log_*` | 3 | SDK | keep | |
 | `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish_with_qos`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 may change the QoS options; needs the owner's approval |
