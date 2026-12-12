@@ -28,6 +28,10 @@ The rules (AGENTS.md, Verification):
   build.sh, test.sh, the builder image): the whole ./test.sh, in place of the cargo
   and C++ steps it covers.
 - ./check.sh last, whenever a file it checks changed (nearly always).
+
+--run reports a step of a tool the host lacks by design (OPTIONAL_TOOLS: the Claude
+Code CLI, absent from the builder image) as not run, and fails on any other missing
+program.
 """
 
 from __future__ import annotations
@@ -36,11 +40,14 @@ import argparse
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+# Programs a host may lack by design; a step that needs one is reported as not run.
+OPTIONAL_TOOLS = {"claude"}
 CXX = "crates/hypha-cxx"
 TEST_HYPHA = "build/crates/hypha-cxx/test_hypha"
 # The C++ that scripts/clang-tidy.sh judges, and its configuration and runner.
@@ -339,13 +346,23 @@ def main() -> int:
         for command, why in steps:
             print(f"{command}  # {why}")
         return 0
+    not_run = []
     for number, (command, why) in enumerate(steps, start=1):
         print(f"--- [{number}/{len(steps)}] {command}  # {why}", flush=True)
-        status = subprocess.run(shlex.split(command), cwd=REPO, check=False).returncode
+        words = shlex.split(command)
+        if shutil.which(words[0]) is None:
+            if words[0] in OPTIONAL_TOOLS:
+                print(f"not run: {words[0]} is not installed here")
+                not_run.append(command)
+                continue
+            print(f"RESULT affected.py: FAIL in {command} ({words[0]} is not installed)")
+            return 127
+        status = subprocess.run(words, cwd=REPO, check=False).returncode
         if status != 0:
             print(f"RESULT affected.py: FAIL in {command} (exit {status})")
             return status
-    print(f"RESULT affected.py: PASS · {len(steps)} checks")
+    skipped = f", not run: {'; '.join(not_run)}" if not_run else ""
+    print(f"RESULT affected.py: PASS · {len(steps) - len(not_run)} checks{skipped}")
     return 0
 
 
