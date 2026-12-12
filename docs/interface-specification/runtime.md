@@ -108,12 +108,15 @@ one of the 64 subscriber slots each. A subscriber may open a topic before its pu
 | `MAX_BORROWED_SAMPLES` | 2 | hypha copies a sample and releases it at once |
 | `MAX_SUBSCRIBERS` / `MAX_PUBLISHERS` | 64 / 64 | The endpoints of every stream, framework topics included |
 | `HISTORY_SIZE` | 1 | The ROS 1 latch: the last sample of each publisher |
+| `MAX_QUEUE_BYTES` | 64 MiB | The samples one queue holds in one publisher port: a queue of `n` is held to `max(1, 64 MiB / sample)`, with one warning per subscriber and port |
+| `MAX_LOANED_SAMPLES` | 64 | The loans one publisher may hold; more is `ResourceLimit` |
 | Overflow | oldest dropped | A full ring drops its oldest sample; a publisher never blocks |
 | Payload allocation | bounded or growable | A bounded publisher has its payload limit; a growable one moves to a port of twice the slot size when a loan does not fit |
 
 A framework topic (`/clock`, `/clock_progress`) has the same shape: every node that subscribes
 `/clock` or reports on `/clock_progress` counts against its 64. After an upgrade run `hypha clean`
-with the domain stopped: a segment of another build is refused (code 22). A process of
+with the domain stopped: an endpoint that meets a segment of another build is refused with
+`Backend` (status 6), and the log names the segment and `hypha clean`. A process of
 abi.revision 44 and one of 45 cannot share a domain.
 
 A wildcard subscriber attaches only to streams that already exist: of each topic its

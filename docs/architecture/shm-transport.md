@@ -28,7 +28,7 @@ transport. It does not change the wire frame, the stream shape or the topic name
 | Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its wait and wake calls) (section 8). |
 | Shared rules | The backend-neutral rules (the stream shape, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
-| Growing pools | A port holds the slots its subscribers need. A publisher replaces its port with one of twice the slot size when a loan does not fit, or of more slots when its subscribers need them (section 6.5). |
+| Growing pools | A port holds the slots its subscribers need. A publisher replaces its port with one of twice the slot size when a loan does not fit, and with one sized to its subscribers when they need more or a quarter of it (section 6.5). |
 | Verification | loom models of the ring, masks and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests (`crates/hypha_shm/src/fault_tests`: `kill`, `corruption`, `churn`, `storm`, `crash`, `exhaust`; [failure-analysis.md](../failure-analysis.md)). |
 | Threads | None. Every call runs on the caller's thread (FSR-14). |
 
@@ -90,14 +90,16 @@ A stream's control segment holds:
 - the header: table sizes, the deepest queue (256), schema hash, and a text of the full service
   name and the creator node (control magic `HYCTL003`);
 - a publisher table of 128 entries, the 64 publishers a stream admits and 64 for retired ports
-  that drain (§6.5): state, node id, port id, logical publisher id;
+  that drain (§6.5): state, node id, port id, logical publisher id. A publisher keeps one
+  retired port at most, so the table never refuses a growth or one of the 64 publishers;
 - a subscriber table of 64 entries: state, generation, node id, port id, depth, wake handle,
   pending flag;
 - two epochs, bumped on every change of each table.
 
 Every stream has the one shape of `hypha_core::port::qos`, so any endpoint opens what another
 created, a publisher or a subscriber alike. An opener refuses a header whose magic, tables or
-deepest queue differ from its own build's (code 22), and a subscriber refuses a publisher segment
+deepest queue differ from its own build's (`Backend`, status 6, with a line that names the
+segment), and a subscriber refuses a publisher segment
 whose ring capacity differs from it. A process of abi.revision 44 (`HYCTL002`) and one of 45 cannot
 share a domain: run `./clean-shm.sh` or `hypha clean` after an upgrade. Table entries are added and removed under the registry
 lock only, so creation order is total: a publisher registered after a subscriber reads the subscriber
@@ -150,10 +152,16 @@ write can raise SIGBUS (`SHM-D1`).
   subscriber, so a subscriber cannot corrupt a payload (`SHM-D2`).
 - A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned to 8.
 
-A port holds the slots its subscribers need: each one's `depth + 2`, plus 1 for the latch and the
+A port holds the slots its subscribers need: each one's queue plus 2, plus 1 for the latch and the
 loans (`qos::pool_samples_for`). It holds one subscriber region for each subscriber slot up to
 the highest in use. A publisher's first port, with no subscriber yet, holds what one subscriber of
-the default queue (32) needs. The worst case, `64 x (256 + 2) + 1 + loans` slots and 64 regions
+the default queue (32) needs. A queue holds at most 64 MiB of samples in one port
+(`qos::MAX_QUEUE_BYTES`): a subscriber's queue in a port is `min(depth, max(1, 64 MiB / slot
+size))` (`qos::effective_queue`). The publisher sizes the port and pushes to the ring by that
+queue; a full queue drops its oldest frame and counts it (`SHM-R4`), as any full queue. The
+publisher logs one warning per subscriber slot and port that names the depth asked, the queue
+held to and the message size. A publisher holds 1 to 64 loans (`qos::MAX_LOANED_SAMPLES`); more
+are refused with `ResourceLimit`. The worst case, `64 x (256 + 2) + 1 + loans` slots and 64 regions
 (`qos::worst_case_pool_samples`), is the most a port grows to (§6.5). Nothing is allocated on
 the heap after the port is open (`SHM-D3`); `/dev/shm` pages are, a slot at a time (`SHM-D1`).
 
@@ -219,33 +227,66 @@ subscriber's history filter stay as they are.
 
 ### 6.5 Growing ports
 
-A port grows in two ways, by the one replacement below. A loan first takes the changes of the
-subscriber table. When the subscribers need more slots than the port has, the publisher replaces the
-port with one of twice its slots, at least what they need and at most the worst case. When a
-subscriber takes a slot past the port's regions, the publisher replaces the port with one of twice
-its regions, at least one past that slot and at most 64. Until then that subscriber gets no frame
-from the port: it receives from the grown port, from the next send. A
-loan that finds no free slot, because a subscriber joined since the port was sized, grows the port
-and tries once more. So a publisher never refuses a send for a slow reader (`PoolExhausted` stays
-for loans held past the pool). Each growth costs one segment and a few milliseconds (#650).
+A publisher replaces its port at a loan, by the one replacement below (`publisher/growth.rs`). A
+loan first takes the changes of the subscriber table. The port is replaced when a loan does not fit
+its slots, when its subscribers need more slots or more regions than it has, or when it holds four
+times the slots or the regions they need (`SHRINK_FACTOR`). The replacement takes the slots they
+need, at least those of a first port, and the regions up to the highest slot in use rounded up to
+4, at most 64: slots and regions in one step. A port between the need and four times it stays, so
+subscribers that come and go do not replace it each time.
 
-A growable publisher starts with slots of its initial payload. A loan that does not fit prepares
-a new port with slots of the next power of two that fits, registers it under the same logical
-publisher id, transfers any latched sample to the new port without duplicating it to existing
-subscribers, and retires the old port. Once every active subscriber ring of a retired port is
-empty, its table entry is freed and its segment is unlinked even while borrowed `Sample`s keep
-their own mappings alive (`SHM-D1`). A subscriber drains a retired port's ring before the new
-port's, and looks at it again before it reads the new one, so one publisher's frames keep order.
-Each look of a receive starts at the first port (`take_in_order` in `ring.rs`), grouped by logical
-publisher id so independent publishers on one node do not hold each other back. A port with frames
-the receive cannot take now holds back the later ports of its logical publisher until the receive
-ends: its reader holds the most samples it may (`BorrowLimit`), its queue's depth of pops gave
-nothing to take, or its segment is not open yet. A listing of the publisher table counts only when
-the epoch is the same after it as before; otherwise it is made again. A retired port takes no
-frame: a loan that was out at the growth moves to a slot of the current port when it is sent. The
-growth allocates; a bounded publisher's slots never grow in size. A port is prepared before the registry lock:
-`p<pid>-<n>.new` is sized and reserved. The lock covers the id, the rename to `p<id>` and the
-entry. A loan takes it for that, or to remove a drained port, never with the `ports` mutex held.
+A port serves a subscriber slot when the slot has a region and the pool still covers its queue: its
+slots are the port's, less the latch, the loans and the queues of the slots it serves already. A
+slot served once stays served for its subscriber's generation. So the pool never runs out for the
+slots a port serves, and a subscriber that joins never takes slots from one already served.
+
+What the publisher guarantees:
+
+- A subscriber served by the current port gets every frame sent, or a counted drop of its own
+  full queue (`SHM-R4`).
+- A subscriber that the current port does not serve gets no frame from it: one past its regions, or
+  one whose queue its pool cannot cover. It gets frames from the next port, from the next loan on.
+  A subscriber that joins between a loan and that loan's send is not in the regions the loan's port
+  was checked for: it may miss that one frame, and no counter counts it.
+- A replacement that fails never stops a send that fits the current port: the current port keeps
+  serving, and the subscriber it cannot hold waits. A failure is a refused `/dev/shm` reservation, a
+  mapping refused with `ENOMEM` or `EAGAIN` (`ResourceLimit`), or a table with no free entry. The
+  publisher warns at most once a second, naming the topic, the current and the wanted size and the
+  cause. It tries again after 1, 2, 4 … up to 1024 loans that want a replacement, never at each.
+  Only a loan larger than the current slots fails when its growth fails, with the growth's error.
+- `PoolExhausted` stays for loans held past the pool, and `LoanLimit` for loans past the
+  publisher's own limit.
+
+A growable publisher starts with slots of its initial payload. A loan that does not fit prepares a
+new port with slots of the next power of two that fits; a bounded publisher's slots never grow in
+size. A replacement checks the free space of `/dev/shm` as a first port does, and warns. It
+registers the new port under the same logical publisher id (#761), transfers any latched sample to
+the new port without duplicating it to existing subscribers, and retires the old port. A retired
+port takes no frame: a loan that was out at the replacement moves to a slot of the current port
+when it is sent.
+
+A publisher keeps one retired port at most. Once every active subscriber ring of a retired port is
+empty, its table entry is freed and its segment is unlinked. A replacement that finds a retired port
+left removes it first, drained or not, under the same registry lock that places the new port: it
+frees the entry and unlinks the segment. A subscriber that has the removed port mapped keeps its
+mapping and its held samples (`SHM-D1`) and reads what the port queued for it. A subscriber that
+never mapped it loses those frames: the logical publisher id stays the same across ports, so its
+next frame shows the loss as a sequence gap, counted in the subscriber's missing sequences. The
+publisher logs a warning with the frames the removed port still queued. A subscriber's reader of a
+port no longer listed goes once its ring is empty, without an error. So a publisher holds two table
+entries at most, and the 128 entries hold 64 publishers and their retired ports.
+
+A subscriber drains a retired port's ring before the new port's, and looks at it again before it
+reads the new one, so one publisher's frames keep order. Each look of a receive starts at the first
+port (`take_in_order` in `ring.rs`), grouped by logical publisher id so independent publishers on
+one node do not hold each other back. A port with frames the receive cannot take now holds back the
+later ports of its logical publisher until the receive ends: its reader holds the most samples it
+may (`BorrowLimit`), its queue's depth of pops gave nothing to take, or its segment is not open yet.
+A listing of the publisher table counts only when the epoch is the same after it as before;
+otherwise it is made again. A port is prepared before the registry lock: `p<pid>-<n>.new` is sized
+and reserved. The lock covers the removal of the retired port, the id, the rename to `p<id>` and the
+entry. A loan takes it for that, or to remove a drained port, never with the `ports` mutex held. A
+replacement creates and maps a segment and costs what that costs on the host; it allocates.
 
 ### 6.6 Ordering evidence
 

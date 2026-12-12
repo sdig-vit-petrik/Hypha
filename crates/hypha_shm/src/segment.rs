@@ -42,6 +42,69 @@ fn mapping_failed(what: &str, cause: &std::io::Error) -> PortError {
     }
 }
 
+/// Why a publisher segment could not be prepared: the error, and the reason its caller
+/// logs. `?` logs the reason as an error.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    pub(crate) error: PortError,
+    pub(crate) reason: String,
+}
+
+impl Refused {
+    fn backend(what: &str, cause: &std::io::Error) -> Self {
+        Self {
+            error: PortError::Backend(crate::registry::BACKEND_REGISTRY),
+            reason: format!("{what}: {cause}"),
+        }
+    }
+
+    /// A mapping the system refused: a resource limit when it is out of memory or address
+    /// space, or refuses to lock more, as for a subscriber ([`mapping_failed`]).
+    fn mapping(what: &str, cause: &std::io::Error) -> Self {
+        use std::io::ErrorKind::{OutOfMemory, WouldBlock};
+        if matches!(cause.kind(), OutOfMemory | WouldBlock) {
+            Self { error: PortError::ResourceLimit, reason: format!("{what}: {cause}") }
+        } else {
+            Self::backend(what, cause)
+        }
+    }
+}
+
+impl From<Refused> for PortError {
+    fn from(refused: Refused) -> Self {
+        log::error!(target: "hypha/transport", "hypha_shm: {}", refused.reason);
+        refused.error
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Preparations of this thread still to refuse ([`inject_refusals`]).
+    static INJECTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Refuse the next `count` segment preparations of this thread with a resource limit, as
+/// a full `/dev/shm` would; 0 ends the refusals.
+#[cfg(test)]
+pub(crate) fn inject_refusals(count: u32) {
+    INJECTED.set(count);
+}
+
+/// The injected refusals of this thread still to come.
+#[cfg(test)]
+pub(crate) fn injected_left() -> u32 {
+    INJECTED.get()
+}
+
+#[cfg(test)]
+fn refuse_injected() -> Option<Refused> {
+    let left = INJECTED.get();
+    (left > 0).then(|| {
+        INJECTED.set(left.saturating_sub(1));
+        Refused { error: PortError::ResourceLimit, reason: "an injected refusal".to_owned() }
+    })
+}
+
 impl Prepared {
     /// Give the segment port `port`'s name in the stream directory `stream`. `None` when the
     /// stream was removed since [`Segment::prepare`]: its files went with it.
@@ -128,14 +191,20 @@ impl Segment {
     /// node, which removes the `.new` files of a stream. `None` when `stream` is gone.
     ///
     /// # Errors
-    /// [`PortError::ResourceLimit`] when `/dev/shm` has no room for it, [`PortError::Backend`]
-    /// when it cannot be written or mapped.
+    /// [`PortError::ResourceLimit`] when `/dev/shm` has no room for it or the system no
+    /// memory or address space to map it (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`),
+    /// [`PortError::Backend`] when it cannot be written or mapped. The refusal carries its
+    /// reason, unlogged: a growth names it in its own throttled warning (§6.5).
     pub(crate) fn prepare(
         stream: &Path,
         shape: SegmentShape,
         max_payload: usize,
-    ) -> Result<Option<Prepared>, PortError> {
+    ) -> Result<Option<Prepared>, Refused> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        #[cfg(test)]
+        if let Some(refused) = refuse_injected() {
+            return Err(refused);
+        }
         let name = format!("p{}-{}.new", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = stream.join(name);
         let file = match create_private(&path) {
@@ -151,7 +220,9 @@ impl Segment {
             {
                 return Ok(None);
             }
-            Err(cause) => return Err(failed("cannot create a publisher segment", cause)),
+            Err(cause) => {
+                return Err(Refused::backend("cannot create a publisher segment", &cause));
+            }
         };
         let temporary = Temporary { path, placed: false };
         #[cfg(test)]
@@ -161,11 +232,15 @@ impl Segment {
         let sized =
             file.set_len(total).and_then(|()| hypha_sys::shm::preallocate(&file, 0, reserve_bytes));
         if let Err(cause) = sized {
-            log::error!(target: "hypha/transport",
-                "hypha_shm: cannot reserve {reserve_bytes} bytes of shared memory for a \
-                 publisher of {}: {cause}; free {}",
-                stream.display(), crate::domain::SHARED_MEMORY_ROOT);
-            return Err(PortError::ResourceLimit);
+            return Err(Refused {
+                error: PortError::ResourceLimit,
+                reason: format!(
+                    "cannot reserve {reserve_bytes} bytes of shared memory for a publisher of {}: \
+                     {cause}; free {}",
+                    stream.display(),
+                    crate::domain::SHARED_MEMORY_ROOT
+                ),
+            });
         }
         let header = [
             (segment::MAGIC, usize::MAX),
@@ -186,13 +261,13 @@ impl Segment {
             .to_le_bytes();
             let at = u64::try_from(index.saturating_mul(WORD)).unwrap_or(0);
             file.write_all_at(&value, at)
-                .map_err(|cause| failed("cannot write a publisher segment", cause))?;
+                .map_err(|cause| Refused::backend("cannot write a publisher segment", &cause))?;
         }
         let control = AtomicMapping::map(&file, 0, shape.payload_offset())
-            .map_err(|cause| failed("cannot map a publisher segment", cause))?;
+            .map_err(|cause| Refused::mapping("cannot map a publisher segment", &cause))?;
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
         let pool = SlotPool::map(&file, offset, shape.payload_bytes(), shape.slot_size)
-            .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
+            .map_err(|cause| Refused::mapping("cannot map the slots of a publisher", &cause))?;
         let segment = Self { control, shape, max_payload, subscriber_slot: None, file: Some(file) };
         Ok(Some(Prepared { segment, pool, temporary }))
     }
@@ -522,6 +597,11 @@ mod tests {
         assert_eq!(Segment::open(&directory, 6, 2, 2, 0).err(), Some(PortError::ResourceLimit));
         let line = "cannot map the slots of a publisher";
         assert!(logged(log::Level::Debug, line), "no line holds '{line}'");
+        // A publisher that prepares such a pool gets the same resource limit, with its reason.
+        let huge = SegmentShape { slots: 4, slot_size: 1 << 46, ..shape() };
+        let refused = Segment::prepare(&directory, huge, 64).expect_err("a refusal");
+        assert_eq!(refused.error, PortError::ResourceLimit, "{}", refused.reason);
+        assert!(refused.reason.contains(line), "{}", refused.reason);
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

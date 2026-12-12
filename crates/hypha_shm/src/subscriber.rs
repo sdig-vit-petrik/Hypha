@@ -56,6 +56,9 @@ struct Ports {
     unmapped_logged: bool,
     /// The listed ports whose segment could not be opened, to open again.
     unread: Vec<Unread>,
+    /// Every port opened, with its logical publisher: a test's ledger of what was mapped.
+    #[cfg(test)]
+    opened: Vec<(u64, u64)>,
 }
 
 /// The most receives between two tries to open a port that could not be opened.
@@ -165,6 +168,8 @@ impl StreamReader {
                 readers: Vec::new(),
                 unmapped_logged: false,
                 unread: Vec::new(),
+                #[cfg(test)]
+                opened: Vec::new(),
             }),
         }
     }
@@ -262,6 +267,8 @@ impl StreamReader {
                 let reader =
                     PortReader { id, publisher, segment, payload, borrowed: AtomicUsize::new(0) };
                 ports.readers.push((Arc::new(reader), true));
+                #[cfg(test)]
+                ports.opened.push((id, publisher));
                 if let Some(at) = unread {
                     ports.unread.swap_remove(at);
                     log::info!(target: "hypha/transport",
@@ -679,6 +686,19 @@ impl Subscriber {
         locked(&self.streams).readers.first().is_some_and(|stream| {
             locked(&stream.ports).readers.iter().any(|(reader, _)| reader.id == id)
         })
+    }
+
+    /// True once the first stream has mapped publisher port `id` at any time.
+    pub(crate) fn mapped_ever(&self, id: u64) -> bool {
+        self.opened().iter().any(|(port, _)| *port == id)
+    }
+
+    /// Every port of the first stream mapped at any time, with its logical publisher.
+    pub(crate) fn opened(&self) -> Vec<(u64, u64)> {
+        locked(&self.streams)
+            .readers
+            .first()
+            .map_or_else(Vec::new, |stream| locked(&stream.ports).opened.clone())
     }
 }
 

@@ -3,8 +3,8 @@
 //! A pool is sparse: each payload slot is reserved the first time it is used, so a pool
 //! that could not fit whole still works while it uses fewer slots, and a loan that finds no
 //! room fails then (`PortError::ResourceLimit`), without SIGBUS. The check warns at creation
-//! when the full pool cannot fit what is free, or takes more than half of the whole
-//! `/dev/shm`, which the topics of a domain share.
+//! of a bounded publisher and at each growth of a port when the full pool cannot fit what is
+//! free, or takes more than half of the whole `/dev/shm`, which the topics of a domain share.
 
 use std::path::Path;
 

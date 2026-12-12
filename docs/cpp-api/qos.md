@@ -18,6 +18,11 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   `depth` argument on `hypha::subscribeRawOfType`. A `Latest` port has the default queue. A queue
   above 256 is `InvalidArgument`: `subscribe` throws, a cycle fails `start()`. A full queue drops its
   oldest sample, and a publisher never waits.
+- A queue holds at most 64 MiB of samples in one publisher's port: a queue of `n` is held to
+  `max(1, 64 MiB / sample)` samples, where a sample is the message bound plus 56 bytes, rounded up to
+  8. A full held queue drops its oldest sample and counts it in `loss.sequence`, as any full queue.
+  The publisher logs once per subscriber and port that the queue of `n` is held to `m` for messages
+  of its size.
 - `hypha::latched` keeps a publisher's last message for a late subscriber. The latched sample
   reaches only the subscriber that joined, so a join adds no `notNewer` rejection at a connected
   subscriber.
@@ -49,15 +54,20 @@ slots = sum over subscribers of (queue + 2) + 1 + loans
 bytes = slots x (message + 56, rounded up to a multiple of 8)
 ```
 
-The 2 are the samples a subscriber holds at once (a callback, or a kept sample). The 1 is the latch.
-The loans are 2 by default. `slots` is `qos::pool_samples_for` in Rust. The port also holds one
+The queue is the one held to 64 MiB (section 7). The 2 are the samples a subscriber holds at once (a
+callback, or a kept sample). The 1 is the latch. The loans are 2 by default, at most 64. `slots` is `qos::pool_samples_for` in Rust. The port also holds one
 page-aligned region for each subscriber slot in use. A first port with no subscriber holds what one
 default queue needs: 37 slots.
 
-When more subscribers join, the publisher replaces its port with a larger one: twice the slots or
-regions, at most the worst case of 64 queues of 256 (16,515 slots with 2 loans). It retires the old
-port until its readers drain it. A growth costs a few milliseconds, once. A subscriber that joins
-past the port's regions gets frames from the grown port, from the next send. A slot is reserved in
+When more subscribers join, the publisher replaces its port at the next loan with one sized to what
+they need: the slots above, and the regions in use rounded up to 4. When they need a quarter of what
+it holds, it replaces the port with a smaller one. It retires the old port until its readers drain
+it, and keeps one retired port at most: a second replacement removes the first retired port, and a
+reader that never mapped it loses what it queued, counted in `loss.sequence`. A replacement maps a new
+segment and allocates. A subscriber that the port cannot hold yet gets frames from the next port,
+from the next loan on. A replacement can fail, for a full `/dev/shm` or a refused mapping: the
+current port then keeps serving the subscribers it holds, the new one waits, the publisher warns
+once a second at most and tries again after 1, 2, 4 … up to 1024 loans. A slot is reserved in
 `/dev/shm` when it is first used, so a pool costs the slots it held at once. Each running publisher
 of a topic has its own pool. The design is in `docs/architecture/shm-transport.md` §6.5.
 
@@ -82,11 +92,12 @@ A large message needs a payload bound and short queues:
 | 5 MP rgb8 camera, 3 bytes a pixel | `serializedSize(head, 15'116'544)` = 15,116,591 | 2 of 2: 11 slots of 15,116,648 | 166,283,128 bytes (158.6 MiB) |
 | 64,000-point lidar, 26 bytes a point | `serializedSize(head, 64'000 * 26)` = 1,664,156 | 2 of 3: 13 slots of 1,664,216 | 21,634,808 bytes (20.6 MiB) |
 
-The same camera read by one `Latest` port, with the default queue of 32, takes 37 slots: 177.8 MiB.
+The same camera read by one `Latest` port, with the default queue of 32, has that queue held to 13
+samples (64 MiB): 18 slots, 86.5 MiB.
 
 A growable publisher reserves its first port at a slot size of 4096 bytes. A loan that does not fit
-replaces the port with one of twice the slot size, and its later ports are not checked against
-`/dev/shm`. Name the bound.
+replaces the port with one of the next power of two that fits. Each such port is checked against
+`/dev/shm` as a first port is, and a growth `/dev/shm` refuses fails that loan. Name the bound.
 
 Every publisher whose first pool is a megabyte or more logs it at start: `topic '/image' publisher
 pool: <n> samples of <b> bytes, <t> bytes of shared memory for its subscribers now, reserved as slots

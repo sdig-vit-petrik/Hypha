@@ -3,8 +3,8 @@
 
 use clap::Args;
 use hypha_sdk::{
-    DEFAULT_LOANED_SAMPLES, DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS, PoolSize,
-    pool_size,
+    DEFAULT_LOANED_SAMPLES, DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES,
+    MAX_SUBSCRIBERS, PoolSize, effective_queue, pool_size,
 };
 use std::process::ExitCode;
 
@@ -25,17 +25,27 @@ pub(crate) struct PoolArgs {
     /// The queue of each subscriber, 1 to 256.
     #[arg(long, value_name = "n", default_value_t = DEFAULT_QUEUE)]
     depth: usize,
-    /// Loans the publisher holds.
+    /// Loans the publisher holds, 1 to 64.
     #[arg(long, value_name = "n", default_value_t = DEFAULT_LOANED_SAMPLES)]
     loans: usize,
 }
 
-/// The text of the answer: the formula's terms, then the pool of one publisher and of the
-/// topic when every publisher runs.
+/// The text of the answer: the formula's terms, the queue a large message is held to, then
+/// the pool of one publisher and of the topic when every publisher runs.
 fn report(args: &PoolArgs, pool: &PoolSize) -> String {
     let total = pool.bytes.saturating_mul(u64::try_from(args.publishers).unwrap_or(u64::MAX));
+    let queue = effective_queue(args.depth, pool.sample_bytes);
+    let held = if queue < args.depth {
+        format!(
+            "each queue of {} is held to {queue} samples: a queue holds at most {MAX_QUEUE_BYTES} \
+             bytes of samples\n",
+            args.depth
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "topic: publishers {}, subscribers {}, depth {}; loans {}; messages of {} bytes\n\
+        "topic: publishers {}, subscribers {}, depth {}; loans {}; messages of {} bytes\n{held}\
          pool of one publisher: {} samples of {} bytes (the message, headers and alignment {}) = {}\n\
          the topic when all {} publishers run: {}\n",
         args.publishers,
@@ -109,6 +119,17 @@ mod tests {
         let text = report(&camera, &pool);
         assert!(text.contains("11 samples of 5000104 bytes"), "{text}");
         assert!(text.contains("55001144 bytes (52.45 MB)"), "{text}");
+        assert!(!text.contains("is held to"), "{text}");
+    }
+
+    /// A deep queue of large messages is held to 64 MiB, and the report says so.
+    #[test]
+    fn the_report_names_a_queue_held_to_64_mib() {
+        let deep = args(1, 1, 256, 1 << 20);
+        let pool = pool_of(&deep).expect("a pool");
+        let text = report(&deep, &pool);
+        assert!(text.contains("each queue of 256 is held to 63 samples"), "{text}");
+        assert!(text.contains("pool of one publisher: 68 samples"), "{text}");
     }
 
     #[test]
@@ -119,6 +140,9 @@ mod tests {
             (args(1, 65, 2, 100), "65 subscribers exceed the 64"),
             (args(1, 2, 0, 100), "a depth of 0 is outside 1 to 256"),
             (args(1, 2, 257, 100), "a depth of 257 is outside 1 to 256"),
+            (PoolArgs { loans: 0, ..args(1, 2, 2, 100) }, "0 loans are outside 1 to 64"),
+            (PoolArgs { loans: 65, ..args(1, 2, 2, 100) }, "65 loans are outside 1 to 64"),
+            (args(1, 2, 2, usize::MAX), "is above the 4294967295 bytes a frame carries"),
         ] {
             let error = pool_of(&refused).expect_err("refused");
             assert!(error.contains(message), "{error}");

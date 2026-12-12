@@ -112,6 +112,49 @@ fn refuse_a_foreign_report_type(
     Ok(())
 }
 
+/// The loans of a publisher of `settings` on `name`, once its limits are checked: zero is
+/// the default, more than [`MAX_LOANED_SAMPLES`] is a resource limit, a payload bound above
+/// what a frame carries ([`MAX_PAYLOAD_LEN`]) or a first slot size above the bound is an
+/// invalid argument. Each refusal records its reason.
+///
+/// [`MAX_LOANED_SAMPLES`]: hypha_core::port::qos::MAX_LOANED_SAMPLES
+fn endpoint_limits(name: &str, settings: &PublisherSettings) -> Result<usize, Error> {
+    use crate::last_error::refuse;
+    use hypha_core::port::qos::MAX_LOANED_SAMPLES;
+
+    let loaned_samples = match usize::try_from(settings.loaned_samples) {
+        Ok(0) => hypha_core::port::PUBLISHER_LOANED_SAMPLES,
+        Ok(count) if count <= MAX_LOANED_SAMPLES => count,
+        _ => {
+            let reason = format!(
+                "topic '{name}': {} loans are refused; a publisher holds 1 to {MAX_LOANED_SAMPLES} loans",
+                settings.loaned_samples
+            );
+            return Err(refuse(Error::ResourceLimit, &reason));
+        }
+    };
+    let limit = match settings.payload {
+        PayloadCapacity::Bounded(limit) if limit > MAX_PAYLOAD_LEN => {
+            let reason = format!(
+                "topic '{name}': a payload bound of {limit} bytes is refused; a frame carries at \
+                 most {MAX_PAYLOAD_LEN} bytes"
+            );
+            return Err(refuse(Error::InvalidArgument, &reason));
+        }
+        PayloadCapacity::Bounded(limit) => limit,
+        PayloadCapacity::Growable => MAX_PAYLOAD_LEN,
+    };
+    if settings.initial_payload > limit {
+        let reason = format!(
+            "topic '{name}': a first slot of {} bytes is refused; it is above the payload bound \
+             of {limit} bytes",
+            settings.initial_payload
+        );
+        return Err(refuse(Error::InvalidArgument, &reason));
+    }
+    Ok(loaned_samples)
+}
+
 /// Open a publisher of `node` on `topic`, which may name the node (`~/x`).
 ///
 /// The publisher has no `owner_node`: a framework publisher belongs to no application.
@@ -126,10 +169,7 @@ pub(crate) fn open_publisher(
     let resolved = node.resolve_name(topic)?;
     let name = resolved.as_str();
     refuse_a_foreign_report_type(node, name, data_type, md5)?;
-    let loaned_samples = match settings.loaned_samples {
-        0 => hypha_core::port::PUBLISHER_LOANED_SAMPLES,
-        count => usize::try_from(count).map_err(|_| Error::InvalidArgument)?,
-    };
+    let loaned_samples = endpoint_limits(name, &settings)?;
     let mut spec = TopicSpec::new(name)
         .with_type(data_type)
         .with_md5(md5)

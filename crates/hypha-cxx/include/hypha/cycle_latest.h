@@ -217,8 +217,9 @@ class Latest final : public Input<M>
             return status;
         }
         ::HyphaStatus held = this->captureHeld(image, view.capture);
-        // Reject undecodable held samples; each removes one, so the queue depth bounds the loop.
-        const uint32_t rejectionsMax = this->depth_ + 1;
+        // Reject undecodable held samples; each removes one, so the queue the subscriber
+        // holds bounds the loop.
+        const uint32_t rejectionsMax = this->heldQueueDepth() + 1;
         for (uint32_t rejection = 0; rejection < rejectionsMax; ++rejection) {
             const bool undecodable = held == HYPHA_STATUS_INVALID_FRAME;
             if (!undecodable) {

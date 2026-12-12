@@ -212,17 +212,16 @@ impl Survivors {
         survivors
     }
 
-    /// The files of the domain but the segments of the survivor's publisher: it replaces its
-    /// port when a peer's subscriber takes a slot past its regions (#650).
+    /// The files of the domain but the segment of the survivor's current port: it replaces
+    /// its port when the peers' subscribers come and go (#650). A retired port is not left
+    /// out: one that drained is removed at the next loan, so a file it leaves is a leak.
     fn files(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
         let stream = self
             .subscriber
             .with_entry(|control, _| control.directory().to_path_buf())
             .expect("the survivor's stream");
         let mut files = paths_under(self.directory);
-        self.publisher.for_each_port(|port, _| {
-            files.remove(&crate::segment::segment_path(&stream, port));
-        });
+        files.remove(&crate::segment::segment_path(&stream, self.publisher.port_id()));
         files
     }
 
@@ -249,8 +248,10 @@ impl Survivors {
         assert!(dead.is_empty(), "{round}: dead nodes stay listed: {dead:?}");
         while !self.order.receive(&self.subscriber, 64).is_empty() {}
         let (free, slots) = self.publisher.pool();
-        assert_eq!(free, slots, "{round}: a slot is held for a dead peer");
-        self.work(1);
+        assert_eq!(free, slots, "{round}: a slot is held for a dead peer, in any port");
+        // The first loan may replace the port for the subscribers left; the second removes
+        // the drained port it retired.
+        self.work(2);
         assert_eq!(self.order.0.get(&1), Some(&self.sequence), "{round}: the survivors talk");
         drop(reclaimers);
         let now = self.files();

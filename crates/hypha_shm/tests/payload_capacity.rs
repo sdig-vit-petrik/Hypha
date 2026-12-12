@@ -161,9 +161,10 @@ fn a_preexisting_publisher_that_grows_is_not_reported_as_came_after() {
     assert!(subscriber.publisher_came_after(&third), "publisher added after subscribe");
 }
 
-/// Under `max_publishers = 1`, a growable publisher can grow multiple times even while a
-/// subscriber still holds a borrowed sample from an earlier retired port, or while multiple
-/// retired rings wait to drain (#762).
+/// A growable publisher grows several times while a subscriber holds a borrowed sample of
+/// its first port and reads nothing (#762). It keeps one retired port: each growth removes
+/// the one before, and the frames those ports queued for the subscriber, which never
+/// mapped them, are lost; the borrowed sample stays valid (SHM-D1, §6.5).
 #[test]
 fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
     let transport = Transport::with_name(&unique_name("cap_multi_grow")).expect("transport");
@@ -182,8 +183,8 @@ fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
     let held_sample = subscriber.try_receive().expect("recv 1").expect("sample 1");
     assert_eq!(held_sample.payload(), [11_u8; 32]);
 
-    // Grow across 4 generations while `held_sample` stays borrowed AND without draining
-    // intermediate rings immediately.
+    // Grow across 4 generations while `held_sample` stays borrowed and the subscriber reads
+    // nothing.
     for (size, tag) in [(256, 22_u8), (1024, 33), (4096, 44), (16384, 55)] {
         let mut loan = publisher.loan(size).expect("multi-step growth succeeds (#762)");
         loan.as_mut_bytes().fill(tag);
@@ -195,6 +196,6 @@ fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
     let got: Vec<(usize, u8)> = std::iter::from_fn(|| subscriber.try_receive().expect("recv"))
         .map(|s| (s.payload().len(), s.payload()[0]))
         .collect();
-    assert_eq!(got, [(256, 22), (1024, 33), (4096, 44), (16384, 55)]);
+    assert_eq!(got, [(4096, 44), (16384, 55)], "the ports of 22 and 33 were removed unread");
     drop(held_sample);
 }

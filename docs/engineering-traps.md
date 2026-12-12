@@ -21,7 +21,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   not matter. A publisher's allocation strategy and payload capacity are its own. A
   subscriber sets only `buffer_size` (unset: 32), and one above 256 is refused with
   `InvalidArgument`. The 65th publisher or subscriber is refused with `ResourceLimit`. A
-  stale segment of another build fails the open (code 22); run `hypha clean` with the domain
+  stale segment of another build fails the open (`Backend`, with a line that names the segment); run `hypha clean` with the domain
   stopped (`./clean-shm.sh` for every domain of the host) after upgrading hypha.
 - **A growable publisher reserves its pool at its first slot size.** It creates one segment
   at its initial slot size and replaces it on growth. A port holds the slots its subscribers
@@ -29,13 +29,21 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   (`qos::worst_case_pool_samples`: 16,515 samples with 2 loans). A first port with no
   subscriber holds what one subscriber of the default queue needs (37). The initial slot size
   is 4096 B unless a C ABI publisher names `initial_payload`, so a topic of 200 B messages
-  reserves 20 times what it uses. A past-the-limit growth fails the loan (`OutOfMemory`). A
+  reserves 20 times what it uses. A growth that fails fails only a loan larger than the
+  current slots (`ResourceLimit`); a loan that fits keeps the current port (shm-transport §6.5). A
   variable-size endpoint is growable unless it names a byte limit (C ABI `max_payload`, C++
   `maxPayloadDynamic`, or `PayloadCapacity::Bounded` in Rust); a bounded one reserves
   address space of samples × limit, sparse: a slot is reserved at its first loan. A fixed-size type is bounded to its exact size from its
   definition whatever is asked. Measure before naming a limit on a publisher that does not need
   one, and before making a large-payload publisher growable.
-  A growable publisher's growth is not checked against the free space of the shared-memory directory.
+  A growth is checked against the free space of the shared-memory directory as a first port is.
+- **A publisher keeps one retired port.** A replacement removes the retired port left from the
+  one before, drained or not. A subscriber that never mapped it loses what it queued, counted as
+  a sequence gap. A subscriber that reads slowly while subscribers come and go loses frames this
+  way; read every subscriber, or start all of them before the publisher sends.
+- **A queue of large messages is held to 64 MiB.** A subscriber's queue in a port is
+  `min(depth, max(1, 64 MiB / sample))` (`qos::effective_queue`); a deeper queue is not reserved
+  and a full one drops, counted. The publisher warns once per subscriber and port.
 - **A subscriber that names no MD5 never creates a stream.** A publisher, or a subscriber of a
   literal topic with an MD5, creates the stream when none exists. A subscriber that names no
   MD5, or a wildcard, is refused with `NotAvailable` until a stream exists, so a tool that
@@ -118,11 +126,11 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   queue full. A bounded publisher whose full pool exceeds the free space at creation
   logs `needs <n> bytes of shared memory`: slots × (56 B of frame header + payload,
   aligned to 8), with slots = the sum over its subscribers of (depth + 2 borrowed) + history
-  + loans (`qos::pool_samples_for`). A port grows as subscribers join, so the check at
-  creation sees the subscribers of that moment.
+  + loans (`qos::pool_samples_for`), each depth held to 64 MiB of samples. A port grows as
+  subscribers join, and each growth is checked again.
   Budget for the whole pool: with subscribers that drain at different rates every slot was
   written, so a large-message topic needs the whole pool resident. Give a variable-size
-  topic of known size a byte limit on its endpoints. Growable publishers are not checked.
+  topic of known size a byte limit on its endpoints.
   Every framework-owned variable-size publisher names a bound (`~/state` 64 KiB).
   A bounded publisher whose full pool takes more than half of the whole `/dev/shm` logs a
   warning too, though it fits what is free: the topics of a domain share it. A bounded

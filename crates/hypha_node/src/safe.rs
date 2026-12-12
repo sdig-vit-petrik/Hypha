@@ -67,7 +67,8 @@ pub use crate::waitset::{
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
 pub use crate::backend::qos::{
-    DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS, PoolSize,
+    DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
+    PoolSize, effective_queue,
 };
 pub use hypha_core::port::{
     PUBLISHER_LOANED_SAMPLES, PayloadCapacity, is_cli_node_name, topic_matches_pattern,
@@ -90,7 +91,9 @@ pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 ///
 /// # Errors
 /// A message that names the first count outside what a topic admits: more than
-/// [`MAX_SUBSCRIBERS`] subscribers, or a queue of 0 or more than [`MAX_QUEUE`].
+/// [`MAX_SUBSCRIBERS`] subscribers, a queue of 0 or more than [`MAX_QUEUE`], loans of 0 or
+/// more than [`MAX_LOANED_SAMPLES`], or a payload above what a frame carries
+/// (`hypha_wire::frame::MAX_PAYLOAD_LEN`).
 pub fn pool_size(
     depths: &[usize],
     loaned_samples: usize,
@@ -104,6 +107,15 @@ pub fn pool_size(
     }
     if let Some(depth) = depths.iter().find(|depth| !(1..=MAX_QUEUE).contains(*depth)) {
         return Err(format!("a queue of {depth} is outside 1 to {MAX_QUEUE}"));
+    }
+    if !(1..=MAX_LOANED_SAMPLES).contains(&loaned_samples) {
+        return Err(format!("{loaned_samples} loans are outside 1 to {MAX_LOANED_SAMPLES}"));
+    }
+    let max_payload = hypha_wire::frame::MAX_PAYLOAD_LEN;
+    if payload > max_payload {
+        return Err(format!(
+            "a payload of {payload} bytes is above the {max_payload} bytes a frame carries"
+        ));
     }
     Ok(crate::backend::qos::pool_size(depths.iter().copied(), loaned_samples, payload))
 }
@@ -128,5 +140,18 @@ mod tests {
             let error = pool_size(&depths, 2, 100).expect_err("refused");
             assert!(error.contains(message), "{error}");
         }
+        let limits = [
+            (0, 100, "0 loans are outside 1 to 64"),
+            (65, 100, "65 loans are outside 1 to 64"),
+            (usize::MAX, 100, "loans are outside 1 to 64"),
+            (2, usize::MAX, "bytes is above the 4294967295 bytes a frame carries"),
+        ];
+        for (loans, payload, message) in limits {
+            let error = pool_size(&[2], loans, payload).expect_err("refused");
+            assert!(error.contains(message), "{error}");
+        }
+        // A queue holds at most 64 MiB of samples: 256 of 1 MiB are held to 63.
+        let held = pool_size(&[256], 2, 1 << 20).expect("a pool");
+        assert_eq!(held.samples, 63 + 2 + 1 + 2, "{held:?}");
     }
 }

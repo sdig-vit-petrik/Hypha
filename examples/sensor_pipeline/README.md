@@ -140,8 +140,9 @@ The IMU queue holds 200 samples, 0.5 s at 400 Hz, so a stall of 1.5 s loses samp
 ## Payload bounds and start order
 
 `sensor_pipeline_bounds.h` bounds an `imu` sample to 512 bytes, a cloud to 270000 bytes and
-a `/tf` message to 16384 bytes; the processor bounds `centroid` to 256 bytes. A topic has no
-service policy, so the source, the processor and a player may start in any order. The
+a `/tf` message to 16384 bytes; the processor bounds `centroid` to 256 bytes. A subscriber
+may open a topic before its publisher, so the source, the processor and a player may start
+in any order. The
 processor's `imu` subscriber asks for a queue of 200 samples (`hypha::queueSize(200)`), the
 `queue_size` of the ROS node; its `cloud` subscriber has the default 32. `replay_check.sh` starts the processor first, so its
 subscribers are ready before the player sends.

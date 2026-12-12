@@ -129,6 +129,77 @@ fn an_options_struct_of_another_size_or_an_unknown_value_opens_no_endpoint() {
     unsafe { hypha_node_destroy(node) };
 }
 
+/// Loans above 64 are a resource limit; a payload bound above what a frame carries, or a
+/// first slot above the bound, is refused; each names its reason. 64 loans are admitted.
+#[test]
+fn a_publisher_s_loans_and_payload_limits_are_checked_with_their_reason() {
+    let node = create_unique_node("publisher_limits");
+    // Loans above 64 are a resource limit; a payload bound above what a frame carries, or a
+    // first slot above the bound, is refused; each names its reason. 64 loans are admitted.
+    let max_frame = u64::from(u32::MAX);
+    let rows = [
+        (HyphaPublisherOptions { loaned_samples: 64, ..Default::default() }, HyphaStatus::Ok, ""),
+        (
+            HyphaPublisherOptions { loaned_samples: 65, ..Default::default() },
+            HyphaStatus::ResourceLimit,
+            "65 loans are refused; a publisher holds 1 to 64 loans",
+        ),
+        (
+            HyphaPublisherOptions { loaned_samples: u32::MAX, ..Default::default() },
+            HyphaStatus::ResourceLimit,
+            "4294967295 loans are refused",
+        ),
+        (
+            HyphaPublisherOptions { max_payload: max_frame, ..Default::default() },
+            HyphaStatus::Ok,
+            "",
+        ),
+        (
+            HyphaPublisherOptions { max_payload: u64::MAX, ..Default::default() },
+            INVALID,
+            "a payload bound of 18446744073709551615 bytes is refused; a frame carries at most",
+        ),
+        (
+            HyphaPublisherOptions { max_payload: 100, initial_payload: 101, ..Default::default() },
+            INVALID,
+            "a first slot of 101 bytes is refused; it is above the payload bound of 100 bytes",
+        ),
+        (
+            HyphaPublisherOptions { initial_payload: max_frame + 1, ..Default::default() },
+            INVALID,
+            "a first slot of 4294967296 bytes is refused",
+        ),
+    ];
+    for (options, expected, reason) in rows {
+        let topic = format!("/{}", unique("publish_limits"));
+        let mut out = null_mut();
+        let status = unsafe {
+            hypha_publish(
+                node,
+                topic.as_ptr().cast(),
+                topic.len(),
+                c"test/Bytes".as_ptr(),
+                10,
+                c"d9d213e8c146065ec958333c617eb1a6".as_ptr(),
+                32,
+                c"".as_ptr(),
+                0,
+                &raw const options,
+                &raw mut out,
+            )
+        };
+        let last = common::last_error();
+        assert_eq!(
+            (status, out.is_null()),
+            (expected, expected != HyphaStatus::Ok),
+            "{options:?}: {last}"
+        );
+        assert!(last.contains(reason), "{options:?}: {last}");
+        unsafe { hypha_publisher_destroy(out) };
+    }
+    unsafe { hypha_node_destroy(node) };
+}
+
 /// The node the rows of the options test open their endpoints on.
 struct Live {
     node: *mut HyphaNode,

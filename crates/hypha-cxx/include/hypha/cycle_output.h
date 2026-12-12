@@ -222,7 +222,11 @@ class Output final : public Port
         const HyphaPublisherOptions options =
             backend::typedPublisherOptions(this->settings_, this->settings_.perStep);
         backend::PublisherHandle<M> publisher(*resolved, options);
-        HyphaPublisher*             endpoint = publisher.transfer();
+        const Status                created = publisher.creationStatus();
+        if (created != Status::Ok) {
+            return static_cast<::HyphaStatus>(created);
+        }
+        HyphaPublisher* endpoint = publisher.transfer();
         if (endpoint == nullptr) {
             return HYPHA_STATUS_INVALID_STATE;
         }

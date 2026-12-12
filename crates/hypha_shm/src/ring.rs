@@ -67,6 +67,11 @@ impl<'a> Ring<'a> {
         self.drops.load(Ordering::Relaxed)
     }
 
+    /// The entries a pop can take: 0 for a ring that is empty or corrupt (SHM-R5).
+    pub(crate) fn held(&self) -> u64 {
+        self.counters(|| {}).map_or(0, |(_, count)| count)
+    }
+
     /// True while the ring holds no entry a pop can take: it is empty, or corrupt (SHM-R5).
     pub(crate) fn is_empty(&self) -> bool {
         self.counters(|| {}).is_none()

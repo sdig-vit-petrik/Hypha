@@ -7,7 +7,9 @@ use hypha_testkit::unique_name;
 
 use std::sync::Arc;
 
-use super::{Port, PortState, Publisher, remove_ports};
+use super::growth::remove_ports;
+use super::{Port, Publisher};
+use crate::layout::PortState;
 use crate::locked;
 use crate::registry::{Access, Registry, count};
 use crate::segment::Segment;
@@ -17,13 +19,43 @@ use crate::transport::Transport;
 
 /// The views of a publisher that the tests of this crate read.
 impl Publisher {
-    /// The free slots and all slots of the current port, once the port has caught up with
-    /// the subscriber table (SHM-P4).
+    /// The free slots and all slots of every port, the current one and the retired ones,
+    /// once each has caught up with the subscriber table (SHM-P4): a slot held in a retired
+    /// port is held all the same.
     pub(crate) fn pool(&self) -> (usize, usize) {
-        let port = Arc::clone(&locked(&self.shared.ports).current);
-        let mut sync = locked(&port.sync);
-        port.sync_subscribers(&self.shared, &mut sync);
-        port.segment.masks().map_or((0, 0), |masks| (masks.free_slots(), masks.slots()))
+        let ports = {
+            let ports = locked(&self.shared.ports);
+            let mut all = ports.retired.clone();
+            all.push(Arc::clone(&ports.current));
+            all
+        };
+        ports.iter().fold((0, 0), |(free, slots), port| {
+            let mut sync = locked(&port.sync);
+            port.sync_subscribers(&self.shared, &mut sync);
+            port.segment.masks().map_or((free, slots), |masks| {
+                (free.saturating_add(masks.free_slots()), slots.saturating_add(masks.slots()))
+            })
+        })
+    }
+
+    /// The retired ports this publisher still holds.
+    pub(crate) fn retired(&self) -> usize {
+        locked(&self.shared.ports).retired.len()
+    }
+
+    /// The stable id of this publisher: the id of its first port (#761).
+    pub(crate) fn publisher_id(&self) -> u64 {
+        self.shared.publisher_id
+    }
+
+    /// The entries removed ports still queued for subscriber slot `index` of `generation`,
+    /// with the id of each port.
+    pub(crate) fn stranded(&self, index: usize, generation: u64) -> Vec<(u64, u64)> {
+        locked(&self.shared.stranded)
+            .iter()
+            .filter(|(_, at, of, _)| (*at, *of) == (index, generation))
+            .map(|(port, _, _, held)| (*port, *held))
+            .collect()
     }
 
     /// The id of the current port.
@@ -284,7 +316,8 @@ fn a_port_grows_with_its_subscribers_and_no_send_is_refused() {
 
 /// A first port holds one subscriber region, not one for each of the stream's 64 slots.
 /// A subscriber that takes a slot past the port's regions gets nothing from that port; the
-/// next loan grows the port to twice the regions, and the send reaches every subscriber.
+/// next loan grows the port to the regions in use rounded up to four, and the send reaches
+/// every subscriber.
 /// A subscriber past the regions of a latched publisher's port gets the latched frame from
 /// a port grown at the replay, with no new send (#650).
 #[test]
@@ -301,7 +334,7 @@ fn a_port_grows_its_subscriber_regions_when_a_subscriber_joins_past_them() {
         (0..3).map(|_| transport.subscribe(&spec)).collect::<Result<_, _>>().expect("subscribers");
     assert_eq!(regions(&publisher), 1, "a subscriber that joins grows nothing by itself");
     crate::fault_tests::send(&publisher, 1, 1).expect("a send");
-    assert_eq!(regions(&publisher), 4, "the loan doubled the regions, then reached three");
+    assert_eq!(regions(&publisher), 4, "the loan grew the regions to three, rounded to four");
     for subscriber in &subscribers {
         let sample = subscriber.try_receive().expect("a receive").expect("the frame");
         assert_eq!(sample.header().metadata.sequence, 1);
@@ -315,7 +348,7 @@ fn a_port_grows_its_subscriber_regions_when_a_subscriber_joins_past_them() {
     crate::fault_tests::send(&latched, 1, 1).expect("a send");
     let late = transport.subscribe(&latched_spec).expect("a subscriber past the regions");
     transport.replay_latched();
-    assert_eq!(regions(&latched), 2, "the replay grew the port for the late subscriber");
+    assert_eq!(regions(&latched), 4, "the replay grew the port for the late subscriber");
     let replayed = late.try_receive().expect("a receive").expect("the latched frame");
     assert_eq!(replayed.header().metadata.sequence, 1);
     assert!(first.try_receive().expect("a receive").is_some(), "the first got the send");

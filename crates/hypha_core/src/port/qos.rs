@@ -27,6 +27,23 @@ pub const HISTORY_SIZE: usize = 1;
 /// The samples one subscriber may hold received and not yet released.
 pub const MAX_BORROWED_SAMPLES: usize = 2;
 
+/// The most bytes of samples one subscriber's queue holds in one publisher's port: 64 MiB.
+/// A queue of large messages is held to fewer samples than it asked for
+/// ([`effective_queue`]); a full queue drops its oldest sample, counted, as any full queue.
+pub const MAX_QUEUE_BYTES: usize = 64 << 20;
+
+/// The most samples one publisher may hold on loan at once. A publisher that asks for more
+/// is refused (`ResourceLimit`): each loan costs a slot of every port it has.
+pub const MAX_LOANED_SAMPLES: usize = 64;
+
+/// The queue a subscriber that asked for `depth` samples has in a port whose samples take
+/// `sample_bytes` each: `depth`, held to [`MAX_QUEUE_BYTES`] and to one sample at least.
+#[must_use]
+pub fn effective_queue(depth: usize, sample_bytes: usize) -> usize {
+    let most = MAX_QUEUE_BYTES.checked_div(sample_bytes).unwrap_or(MAX_QUEUE_BYTES).max(1);
+    depth.min(most)
+}
+
 /// The queue of a subscriber that asked for `depth`: [`DEFAULT_QUEUE`] for 0.
 ///
 /// # Errors
@@ -105,8 +122,8 @@ pub fn resolve_payload(
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_QUEUE, MAX_QUEUE, pool_samples_for, pool_size, queue_depth, resolve_payload,
-        worst_case_pool_samples,
+        DEFAULT_QUEUE, MAX_QUEUE, MAX_QUEUE_BYTES, effective_queue, pool_samples_for, pool_size,
+        queue_depth, resolve_payload, worst_case_pool_samples,
     };
     use crate::port::{PayloadCapacity, PortError};
 
@@ -121,6 +138,23 @@ mod tests {
         ];
         for (depth, expected) in rows {
             assert_eq!(queue_depth(depth), expected, "{depth}");
+        }
+    }
+
+    /// A queue holds at most 64 MiB of samples in one port, and one sample at least.
+    #[test]
+    fn a_queue_of_large_samples_is_held_to_64_mib() {
+        let rows = [
+            (MAX_QUEUE, 4096, MAX_QUEUE),
+            (MAX_QUEUE, MAX_QUEUE_BYTES / 100, 100),
+            (32, 4 << 20, 16),
+            (32, 2 << 20, 32),
+            (5, MAX_QUEUE_BYTES + 1, 1),
+            (5, usize::MAX, 1),
+            (7, 0, 7),
+        ];
+        for (depth, sample_bytes, held) in rows {
+            assert_eq!(effective_queue(depth, sample_bytes), held, "{depth} of {sample_bytes}");
         }
     }
 

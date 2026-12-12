@@ -298,12 +298,12 @@ fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
     assert!(subscriber.try_receive().expect("empty").is_none());
 }
 
-/// Growable publishers whose retired ports fill every free entry of the publisher table with
-/// unread rings leave no entry for another growth: the loan is refused, keeps nothing of the
-/// loan limit, and succeeds once the grower's retired port drains (#762). The table holds
-/// the 64 publishers of a topic and as many retired ports.
+/// Growable publishers whose retired ports, with unread rings, and current ports fill the
+/// whole publisher table: a growth first removes the grower's own retired port, so it is
+/// never refused (§6.5). The subscriber that never mapped that port loses its frame, and
+/// reads every other one.
 #[test]
-fn growth_past_undrained_retired_headroom_is_refused_and_recovers() {
+fn growth_with_a_full_table_removes_its_own_retired_port_and_is_not_refused() {
     let transport = Transport::with_name(&unique_name("growth_full")).expect("transport");
     let topic = format!("/{}", unique_name("growth_full"));
     let spec =
@@ -319,12 +319,9 @@ fn growth_past_undrained_retired_headroom_is_refused_and_recovers() {
         send(publisher, &[2_u8; 64]);
     }
     let grower = publishers.first_mut().expect("a publisher");
-    let refused = grower.loan(128).err();
-    assert!(matches!(refused, Some(PortError::ResourceLimit)), "{refused:?}");
-    assert!(grower.loan(8).is_ok(), "the refused loan kept none of the loan limit");
+    assert!(grower.loan(128).is_ok(), "the growth removes the grower's retired port first");
 
-    // Draining the rings frees the retired entries even while the samples stay held.
     let held: Vec<_> = std::iter::from_fn(|| subscriber.try_receive().expect("receive")).collect();
-    assert_eq!(held.len(), 2 * hypha_shm::qos::MAX_PUBLISHERS, "every frame is read");
-    assert!(grower.loan(128).is_ok(), "the drained retired port makes room");
+    let lost = 1;
+    assert_eq!(held.len(), 2 * hypha_shm::qos::MAX_PUBLISHERS - lost, "one frame was removed");
 }

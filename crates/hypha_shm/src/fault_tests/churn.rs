@@ -9,7 +9,6 @@
 //! interleaving: order, whole frames, and no slot held at the end.
 
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 use hypha_core::port::PortError;
 
@@ -77,36 +76,35 @@ impl Ledger {
                 (index, table.subscriber(index).map(|entry| entry.generation))
             })
             .expect("an entry");
-        // Every port of the publisher counts: a port grows when subscribers join, and the
-        // old one drains while it is retired (§6.5).
-        let mut dropped =
-            generation.map_or(0, |generation| sender.publisher.removed_drops(index, generation));
-        let (mut unmapped, mut mapped, mut ports) = (0_u64, false, 0_usize);
-        let grew = sender.publisher.grew();
+        // Every port of the publisher counts: a port is replaced when subscribers join or
+        // leave, the old one drains while it is retired, and a later replacement removes it
+        // drained or not (§6.5). What a removed port still queued is lost to a receiver
+        // that never mapped it.
+        let Some(generation) = generation else { return };
+        let mut dropped = sender.publisher.removed_drops(index, generation);
+        let mut unmapped: u64 = sender
+            .publisher
+            .stranded(index, generation)
+            .iter()
+            .filter(|(port, _)| !receiver.subscriber.mapped_ever(*port))
+            .map(|(_, held)| *held)
+            .sum();
         sender.publisher.for_each_port(|id, segment| {
-            ports = ports.saturating_add(1);
-            let Some(ring) =
-                segment.ring(index).filter(|ring| Some(ring.generation()) == generation)
+            let Some(ring) = segment.ring(index).filter(|ring| ring.generation() == generation)
             else {
                 return;
             };
-            let shape = segment.shape();
-            let at = shape.sub_ring_word(index).expect("ring offset");
-            let words = segment.control_words();
-            let word = |field: usize| words[at.saturating_add(field)].load(Ordering::Acquire);
             dropped = dropped.saturating_add(ring.drops());
-            if receiver.subscriber.maps_port(id) {
-                mapped = true;
-            } else {
-                unmapped = unmapped.saturating_add(word(2).wrapping_sub(word(1)));
+            if !receiver.subscriber.mapped_ever(id) {
+                unmapped = unmapped.saturating_add(ring.held());
             }
         });
         let pair = self.pair(sender.instance, receiver.instance);
         pair.dropped = dropped;
         if sender_leaves {
-            // A port that drained and was removed is no longer listed, so a subscriber that
-            // read only such a port maps none of the ports left: the check needs one port.
-            if !mapped && ports == 1 && !grew {
+            let publisher = sender.publisher.publisher_id();
+            let mapped = receiver.subscriber.opened().iter().any(|(_, of)| *of == publisher);
+            if !mapped {
                 assert_eq!(pair.received, 0, "a subscriber reads only a port it mapped");
             }
             pair.unmapped = unmapped;

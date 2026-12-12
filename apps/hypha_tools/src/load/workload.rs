@@ -3,8 +3,8 @@
 //!
 //! Every key of `[run]`, of a `[[process]]` and the keys `name`, `bytes`, `rate_hz`,
 //! `publisher` and `subscribers` of a `[[topic]]` are required. The optional keys and
-//! what their absence means: a subscriber's `depth` (0, the deepest queue the topic's
-//! service admits), `work_us` (0, no work per sample) and `limits` (the run's
+//! what their absence means: a subscriber's `depth` (0, the default queue of 32; a queue
+//! of large messages is held to 64 MiB of samples), `work_us` (0, no work per sample) and `limits` (the run's
 //! `[limits]`); a topic's `burst` (none); the `[recorder]` (off) and its `compression`
 //! (`lz4`); every key of `[limits]` (not checked). An unknown key is refused.
 
@@ -139,7 +139,7 @@ pub struct TopicSection {
 pub struct SubscriberSection {
     /// The process it runs in.
     pub process: String,
-    /// Its queue depth; 0 is the deepest the topic's service admits.
+    /// Its queue depth, 1 to 256; 0 is the default queue of 32.
     #[serde(default)]
     pub depth: usize,
     /// Microseconds of busy work per sample, which makes a slow reader.

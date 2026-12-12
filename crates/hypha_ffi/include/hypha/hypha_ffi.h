@@ -848,17 +848,19 @@ typedef struct HyphaPublisherOptions {
   // 1: a late subscriber still receives the most recent sample; 0: it does not. Any other
   // value is `HYPHA_STATUS_INVALID_ARGUMENT`.
   uint8_t latch;
-  // Samples this publisher may hold on loan at once. Zero selects the framework
-  // default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is
+  // Samples this publisher may hold on loan at once, 1 to 64. Zero selects the framework
+  // default, `PUBLISHER_LOANED_SAMPLES` (2). A value above 64 is
   // `HYPHA_STATUS_RESOURCE_LIMIT`.
   uint32_t loaned_samples;
   // The payload bound, in bytes, of a type whose size varies. Zero means growable. A
-  // fixed-size type is bounded to its exact encoded size. A bound that does not fit
-  // `size_t` is `HYPHA_STATUS_INVALID_ARGUMENT`; a larger loan or publish fails with
+  // fixed-size type is bounded to its exact encoded size. A bound above 4294967295, the
+  // largest payload a frame carries, or one that does not fit `size_t` is
+  // `HYPHA_STATUS_INVALID_ARGUMENT`; a larger loan or publish fails with
   // `HYPHA_STATUS_TOO_LARGE` and sends nothing.
   uint64_t max_payload;
   // The first slot size, in bytes, of a growable publisher: a hint, not a bound. Zero
-  // takes the framework default (4096). A value that does not fit `size_t` is
+  // takes the framework default (4096). A value above the payload bound (4294967295 for a
+  // growable publisher), or one that does not fit `size_t`, is
   // `HYPHA_STATUS_INVALID_ARGUMENT`.
   uint64_t initial_payload;
 } HyphaPublisherOptions;

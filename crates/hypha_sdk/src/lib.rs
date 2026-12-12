@@ -148,7 +148,11 @@ pub use hypha_node::safe::msgs;
 /// The parameter-file loader a node uses: includes, `${NAME}`, duplicate refusal.
 pub use hypha_node::safe::parameters;
 /// The one stream shape of every topic: the publishers and subscribers a topic admits, the
-/// deepest queue a subscriber may ask for, and the queue a depth of 0 keeps.
-pub use hypha_node::safe::{DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS};
+/// deepest queue a subscriber may ask for, the queue a depth of 0 keeps, the bytes a queue
+/// holds in one port and the queue that leaves ([`effective_queue`]), and the most loans.
+pub use hypha_node::safe::{
+    DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
+    effective_queue,
+};
 pub use hypha_node::safe::{RosDuration, RosTime};
 pub use hypha_node::safe::{is_valid_md5, schema_hash_from_md5};

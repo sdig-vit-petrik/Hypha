@@ -13,6 +13,7 @@ mod churn;
 mod corruption;
 pub(crate) mod crash;
 mod exhaust;
+mod growth;
 mod kill;
 mod limits;
 mod storm;

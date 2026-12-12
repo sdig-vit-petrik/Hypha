@@ -289,7 +289,10 @@ impl Transport {
             refuse_reserved(&spec.name);
             return Err(PortError::InvalidTopic);
         }
-        if spec.loaned_samples == 0 {
+        if spec.loaned_samples == 0 || spec.loaned_samples > crate::qos::MAX_LOANED_SAMPLES {
+            log::error!(target: "hypha/transport",
+                "hypha_shm: topic '{}': {} loans are refused; a publisher holds 1 to {} loans",
+                spec.name, spec.loaned_samples, crate::qos::MAX_LOANED_SAMPLES);
             return Err(PortError::ResourceLimit);
         }
         if !spec.definition.is_empty() && !spec.has_valid_schema_identity() {

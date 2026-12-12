@@ -4,20 +4,23 @@
 use hypha_core::port::{PayloadCapacity, PortError, TopicSpec};
 
 pub use hypha_core::port::qos::{
-    DEFAULT_QUEUE, MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS, PoolSize, pool_samples_for,
-    queue_depth, worst_case_pool_samples,
+    DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
+    PoolSize, effective_queue, pool_samples_for, queue_depth, worst_case_pool_samples,
 };
 
 /// The pool of one publisher for subscribers whose queues hold `depths` samples, whose
 /// messages are at most `payload` bytes, holding `loaned_samples` loans:
-/// [`pool_samples_for`] slots of the frame header and `payload`.
+/// [`pool_samples_for`] slots of the frame header and `payload`, each queue held to
+/// [`MAX_QUEUE_BYTES`] ([`effective_queue`]).
 #[must_use]
 pub fn pool_size(
     depths: impl IntoIterator<Item = usize>,
     loaned_samples: usize,
     payload: usize,
 ) -> PoolSize {
-    hypha_core::port::qos::pool_size(depths, loaned_samples, crate::layout::slot_size(payload))
+    let sample_bytes = crate::layout::slot_size(payload);
+    let queues = depths.into_iter().map(|depth| effective_queue(depth, sample_bytes));
+    hypha_core::port::qos::pool_size(queues, loaned_samples, sample_bytes)
 }
 
 /// The payload capacity of a publisher of `spec`: the encoded size of a fixed-size type,
@@ -57,14 +60,20 @@ pub(crate) fn resolve_payload(spec: &TopicSpec) -> Result<PayloadCapacity, PortE
     hypha_core::port::qos::resolve_payload(spec.payload_capacity, fixed)
 }
 
-/// The slots of a publisher's first port: what the subscribers of `control` need now
-/// ([`pool_samples_for`] of their depths), or with none yet what one subscriber of the
+/// The slots of a publisher's first port of slots of `slot_size` bytes: what the
+/// subscribers of `control` need now ([`pool_samples_for`] of their queues, each held to
+/// [`MAX_QUEUE_BYTES`] by [`effective_queue`]), or with none yet what one subscriber of the
 /// default queue needs, so the usual first subscriber grows nothing.
-pub(crate) fn first_port_slots(control: &crate::control::Control, max_loans: usize) -> usize {
+pub(crate) fn first_port_slots(
+    control: &crate::control::Control,
+    max_loans: usize,
+    slot_size: usize,
+) -> usize {
     let depths: Vec<usize> =
         control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
     let depths = if depths.is_empty() { vec![DEFAULT_QUEUE] } else { depths };
-    pool_samples_for(depths, max_loans).min(worst_case_pool_samples(max_loans))
+    let queues = depths.into_iter().map(|depth| effective_queue(depth, slot_size));
+    pool_samples_for(queues, max_loans).min(worst_case_pool_samples(max_loans))
 }
 
 /// The pool of a publisher's first port ([`first_port_slots`]) of samples that carry
@@ -74,8 +83,8 @@ pub(crate) fn first_port_pool(
     max_loans: usize,
     payload: usize,
 ) -> PoolSize {
-    let samples = first_port_slots(control, max_loans);
     let sample_bytes = crate::layout::slot_size(payload);
+    let samples = first_port_slots(control, max_loans, sample_bytes);
     let bytes = u64::try_from(samples.saturating_mul(sample_bytes)).unwrap_or(u64::MAX);
     PoolSize { samples, sample_bytes, bytes }
 }

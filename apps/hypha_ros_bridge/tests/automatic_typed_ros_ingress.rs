@@ -478,8 +478,8 @@ fn a_typed_consumer_accepts_automatic_ros_ingress_and_follows_a_schema_change() 
     let master = FakeMaster::start(&topic, &first_talker.api_uri);
 
     let consumer = BusNode::new(&unique_name("typed_ingress_consumer")).expect("consumer node");
-    // A consumer declares no policy, so it cannot open the topic; this test opens the
-    // topic first.
+    // Every topic has one shape, so either endpoint may open it; a publisher opens it
+    // here, before the consumer joins.
     let _opener = consumer
         .publish_raw(&topic, CounterV1::TYPE_NAME, CounterV1::SCHEMA_HASH, "")
         .expect("the topic's opener");

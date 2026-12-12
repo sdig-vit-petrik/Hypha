@@ -20,17 +20,22 @@ fn a_pool_larger_than_the_free_shared_memory_costs_only_the_slots_it_uses() {
     install();
 
     let free = shm_free_bytes();
-    // The first port of a publisher with no subscriber yet: one default queue, sized to
-    // twice the free space.
-    let samples = qos::pool_samples_for([qos::DEFAULT_QUEUE], PUBLISHER_LOANED_SAMPLES);
-    let Some(payload) =
-        usize::try_from(free.saturating_mul(2) / u64::try_from(samples).expect("samples fit u64"))
-            .ok()
-            .filter(|size| *size <= MAX_PAYLOAD_LEN)
+    // The first port of a publisher with no subscriber yet holds one default queue, held to
+    // 64 MiB of samples: a payload whose pool is a tenth larger than the free space.
+    let mut samples = qos::pool_samples_for([qos::DEFAULT_QUEUE], PUBLISHER_LOANED_SAMPLES);
+    let mut payload = 0_u64;
+    for _ in 0..8 {
+        payload = free.saturating_mul(11) / 10 / u64::try_from(samples).expect("samples fit u64");
+        let size = usize::try_from(payload).unwrap_or(usize::MAX);
+        samples = qos::pool_size([qos::DEFAULT_QUEUE], PUBLISHER_LOANED_SAMPLES, size).samples;
+    }
+    let Some(payload) = usize::try_from(payload).ok().filter(|size| *size <= MAX_PAYLOAD_LEN)
     else {
         // A frame cannot say a payload this large: a full pool fits this file system.
         return;
     };
+    let pool = qos::pool_size([qos::DEFAULT_QUEUE], PUBLISHER_LOANED_SAMPLES, payload);
+    assert!(pool.bytes > free, "{pool:?} exceeds {free} free bytes");
     let transport = Transport::with_name(&unique_name("shm_cap")).expect("transport");
     let big = format!("/{}", unique_name("shm_cap_big"));
     let publisher = transport
