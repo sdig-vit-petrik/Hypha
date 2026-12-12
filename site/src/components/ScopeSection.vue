@@ -19,6 +19,7 @@ const outOfScope = [
         Small on purpose.
         <VibeSticker class="ml-2 align-middle text-base" :tilt="-2" tone="moss">boundaries are healthy</VibeSticker>
       </p>
+      <p class="mt-4"><VibeSticker :tilt="1" tone="amber">small but it performs — that's what she said 💀</VibeSticker></p>
       <ul class="mt-8 space-y-4 text-[1.05rem] leading-[1.6] text-ink-soft" role="list">
         <li v-for="item in outOfScope" :key="item" class="flex gap-4">
           <span class="mt-[0.8em] h-px w-5 shrink-0 bg-muted" aria-hidden="true" />
