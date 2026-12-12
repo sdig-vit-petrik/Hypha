@@ -137,6 +137,22 @@ class Plans(unittest.TestCase):
             "cargo nextest run --locked -p hypha_ffi --test argument_preamble", commands
         )
 
+    def test_a_test_that_starts_a_cxx_peer_builds_the_cxx_first(self) -> None:
+        # playback_scenarios starts its peer through the module tests/playback/mod.rs.
+        for path in [
+            "apps/hypha_tools/src/main.rs",
+            "apps/hypha_tools/tests/playback_scenarios.rs",
+        ]:
+            with self.subTest(path=path):
+                commands = [c for c, _ in affected.plan([path], WORKSPACE).steps]
+                build = commands.index("./build.sh --tests")
+                nextest = next(i for i, c in enumerate(commands) if c.startswith("cargo nextest"))
+                self.assertLess(build, nextest, commands)
+        commands = [
+            c for c, _ in affected.plan(["apps/hypha_tools/tests/load_cli.rs"], WORKSPACE).steps
+        ]
+        self.assertNotIn("./build.sh --tests", commands)
+
     def test_helper_module_reading_examples_is_not_a_test_target(self) -> None:
         workspace = {
             **WORKSPACE,

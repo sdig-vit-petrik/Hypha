@@ -68,7 +68,7 @@ impl Port {
             ring_capacity: control.max_depth(),
             page: usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096),
         };
-        Segment::prepare(control.directory(), shape, payload, shared.preallocate_all)
+        Segment::prepare(control.directory(), shape, payload)
     }
 
     /// Take an id for the `prepared` segment, move it into the stream and add its table
@@ -121,7 +121,7 @@ impl Port {
         let sync = PortSync {
             epoch: u64::MAX,
             depths: vec![0; control.subscriber_slots()],
-            reserved: vec![shared.preallocate_all; segment.shape().slots],
+            reserved: vec![false; segment.shape().slots],
             latched: None,
             retired: false,
         };
@@ -372,7 +372,6 @@ pub(crate) struct Shared {
     /// `None` for a growable publisher.
     pub(crate) max_payload: Option<usize>,
     pub(crate) max_loans: usize,
-    pub(crate) preallocate_all: bool,
     loans: AtomicUsize,
     ports: Mutex<Ports>,
     /// Held while the pool grows, so one growth runs at a time and the loans of other threads
@@ -428,7 +427,6 @@ pub(crate) struct PublisherSettings {
     pub(crate) max_payload: Option<usize>,
     pub(crate) initial_payload: usize,
     pub(crate) max_loans: usize,
-    pub(crate) preallocate_all: bool,
 }
 
 impl Publisher {
@@ -452,7 +450,6 @@ impl Publisher {
             topic: &settings.topic,
             policy: &policy,
             max_loans: settings.max_loans,
-            preallocate_all: settings.preallocate_all,
         };
         let prepared = match Port::prepare(&context, settings.initial_payload) {
             Ok(Some(prepared)) => prepared,
@@ -496,7 +493,6 @@ impl Publisher {
             latched: settings.latched,
             max_payload: settings.max_payload,
             max_loans: settings.max_loans,
-            preallocate_all: settings.preallocate_all,
             loans: AtomicUsize::new(0),
             ports: Mutex::new(Ports { current, retired: Vec::new() }),
             growth: Mutex::new(()),
@@ -607,7 +603,6 @@ impl Publisher {
             topic: &shared.topic,
             policy: &shared.policy,
             max_loans: shared.max_loans,
-            preallocate_all: shared.preallocate_all,
         };
         let gone = || failed("cannot grow a publisher", "its stream was removed");
         let prepared = Port::prepare(&context, payload)?.ok_or_else(gone)?;
@@ -725,7 +720,6 @@ struct PortContext<'a> {
     topic: &'a str,
     policy: &'a QosPolicy,
     max_loans: usize,
-    preallocate_all: bool,
 }
 
 /// Remove `ports` from the table and their segments from the stream, under the registry.

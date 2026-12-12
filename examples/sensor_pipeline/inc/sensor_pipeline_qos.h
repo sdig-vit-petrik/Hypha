@@ -16,7 +16,7 @@ namespace sensor_pipeline {
 /// The IMU: 400 Hz, and a queue of 200 samples, the `queue_size` of the ROS node. A
 /// subscriber whose run() thread stalls loses samples after 200 / 400 Hz = 0.5 s. Two
 /// publishers: the source, or `hypha play` in a replay. A sample is 312 bytes and its
-/// frame name, so 512 bytes bound it and a bounded deployment admits the topic.
+/// frame name, so 512 bytes bound it.
 inline constexpr hypha::Qos IMU_QOS{
     .name = "imu", .publishers = 2, .subscribers = 4, .maxDepth = 200, .maxPayloadDynamic = 512
 };

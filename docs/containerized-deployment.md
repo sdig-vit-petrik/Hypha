@@ -24,10 +24,7 @@ Every container of one system also has:
   `0600`, so a process of another UID cannot open them.
 - The same `HYPHA_DOMAIN`: a domain is one system. Processes in different
   domains do not see each other, even on the same volume.
-- `HYPHA_BOUNDED_MEMORY=1` for a fixed shared-memory budget. In a bounded
-  deployment a publisher without a payload limit is refused (`ResourceLimit`). `0` or
-  no variable leaves it off; any other value is refused. In every deployment a
-  publisher whose segment does not fit into the free space of `/dev/shm` is refused.
+- A publisher whose segment does not fit into the free space of `/dev/shm` is refused.
 - The same service policies. A topic's creator declares its policy (`HyphaQos`, from the
   C ABI or the SDK that wraps it); an opener that declares a different policy is refused with
   `QosMismatch`. A process that publishes a topic without declaring one gives it hypha's
@@ -178,9 +175,8 @@ its subscribers hold at once, not the table's size. The nav2d system of the play
   (`hypha::maxPayloadDynamic(bytes)`) or the limits of its policy (`hypha::Qos`).
 - Growable publishers (a variable-size message without `maxPayloadDynamic`) start with
   small slots. A larger loan replaces the segment with one of twice the slot size; the
-  loan fails with `ResourceLimit` when that segment does not fit. A bounded deployment
-  (`HYPHA_BOUNDED_MEMORY=1`) refuses them. hypha's own topics are bounded, so every node
-  starts there: per publisher, `~/state` takes 1.2 MB (64 KiB, 18 slots) and `/tf` and
+  loan fails with `ResourceLimit` when that segment does not fit. hypha's own topics are
+  bounded: per publisher, `~/state` takes 1.2 MB (64 KiB, 18 slots) and `/tf` and
   `/tf_static` 19.6 MB (16 KiB, 1193 slots). A larger message is refused (`TooLarge`), not grown
   (`docs/cpp-api/qos.md` §7.1).
 - The `size=` of a tmpfs volume is a cap, not a reservation.

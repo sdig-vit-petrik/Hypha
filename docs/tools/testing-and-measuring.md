@@ -121,7 +121,6 @@ report is written; if the report cannot be written, it prints `hypha load: RUN F
 |---|---|---|
 | `[run] duration_s`, `warmup_s`, `cooldown_s` | yes | The measuring window; the time before it that no statistic counts; the time after it in which publishers keep sending, so a lost last frame of the window shows as a gap |
 | `[run] sample_interval_s` | yes | The period of the time series and of the workers' heartbeat |
-| `[run] bounded_memory` | yes | Runs the workers as a bounded deployment (`HYPHA_BOUNDED_MEMORY`) |
 | `[recorder] enabled`, `compression` | no (off, `lz4`) | A real `hypha record` child that records every topic of the run |
 | `[[process]] name` | yes | A worker, `[a-z][a-z0-9_]*`; `recorder` is the report's name for the recorder and is refused |
 | `[[topic]] name`, `bytes`, `rate_hz`, `publisher`, `subscribers` | yes | One topic: message size (at least 20 bytes, the probe header), rate (messages per second, or `"max"` for back to back), publishing process, subscribers |
@@ -230,8 +229,7 @@ counted or bounded facts, not speeds:
   readers, which keep pace (a queue of 32 at 100 Hz loses a sample only if its reader is not scheduled for
   320 ms).
 - `max_rss_growth_bytes` per process and `max_shm_growth_bytes` for the domain, both 1 MiB: memory stays
-  flat after the warm-up. Every publisher is bounded, and `bounded_memory = true` runs the workers as a
-  bounded deployment, the condition of NFR-05. The warm-up is long enough for every pool slot of every
+  flat after the warm-up. Every publisher is bounded, the condition of NFR-05. The warm-up is long enough for every pool slot of every
   topic to be written once (the file's header has the arithmetic). The shared-memory limit is unverified on
   Linux.
 

@@ -76,7 +76,6 @@ cpus = [2, 3]          # Linux: the CPUs it may run on; sched_setaffinity
   receive with `ResourceLimit`. An owning receive returns it. A drain of a callback subscription, a cycle
   input or a framework input ends as on an empty queue and logs the failure once at ERROR, again after
   a receive that did not fail.
-  `HYPHA_BOUNDED_MEMORY=1` reserves the pools up front.
 
 A unit may not be named `hypha_launch_setup`: `up` uses that window while it builds the session. Every
 unit starts with the environment of the `up` command (also when a tmux server already runs) plus its own

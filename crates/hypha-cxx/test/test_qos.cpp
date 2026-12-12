@@ -438,7 +438,7 @@ TEST_F(QosFixture, ATransformTopicAdmitsMorePublishersThanTheDefaultPolicy)
     EXPECT_NE(refusal.find("QosMismatch"), std::string::npos) << refusal;
 }
 
-// A bounded deployment admits the framework's reports (64 KiB) and transforms (16 KiB).
+// The framework's reports are bounded to 64 KiB and transforms to 16 KiB.
 TEST_F(QosFixture, TheReportAndTransformPoliciesBoundTheirMessages)
 {
     auto state = this->node->advertise<hypha_msgs::NodeState>(hypha::Topic{testTopic("/report")});

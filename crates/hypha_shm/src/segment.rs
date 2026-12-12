@@ -121,9 +121,8 @@ pub(crate) struct Prepared {
 impl Segment {
     /// Prepare a segment of `shape` for payloads of `max_payload` bytes under a temporary
     /// name in the stream directory `stream`: the control part and the writable slots. It
-    /// takes no registry lock, so a pool of gigabytes costs the other nodes nothing. When
-    /// `preallocate_all` is true (`HYPHA_BOUNDED_MEMORY=1`), every payload slot is reserved
-    /// up front so no loan later invokes `posix_fallocate` or fails with `ENOSPC`.
+    /// takes no registry lock, so a pool of gigabytes costs the other nodes nothing. Only the
+    /// control part is reserved here; a payload slot is reserved at its first loan.
     ///
     /// The temporary name is `p<pid>-<n>.new`; a crash leaves it for the reclaim of a dead
     /// node, which removes the `.new` files of a stream. `None` when `stream` is gone.
@@ -135,7 +134,6 @@ impl Segment {
         stream: &Path,
         shape: SegmentShape,
         max_payload: usize,
-        preallocate_all: bool,
     ) -> Result<Option<Prepared>, PortError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!("p{}-{}.new", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
@@ -159,8 +157,7 @@ impl Segment {
         #[cfg(test)]
         crate::registry::count::note_reservation();
         let total = u64::try_from(shape.total_bytes()).unwrap_or(u64::MAX);
-        let control_bytes = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
-        let reserve_bytes = if preallocate_all { total } else { control_bytes };
+        let reserve_bytes = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
         let sized =
             file.set_len(total).and_then(|()| hypha_sys::shm::preallocate(&file, 0, reserve_bytes));
         if let Err(cause) = sized {
@@ -447,9 +444,8 @@ mod tests {
         stream: &Path,
         port: u64,
         shape: SegmentShape,
-        preallocate_all: bool,
     ) -> Result<(Segment, hypha_sys::shm::SlotPool), PortError> {
-        let prepared = Segment::prepare(stream, shape, 64, preallocate_all)?.expect("a stream");
+        let prepared = Segment::prepare(stream, shape, 64)?.expect("a stream");
         Ok(prepared.place(stream, port)?.expect("placed"))
     }
 
@@ -465,7 +461,7 @@ mod tests {
     #[test]
     fn a_segment_is_created_and_opened_and_refuses_what_lies_outside_it() {
         let directory = stream_directory("shape");
-        let (publisher, _pool) = create(&directory, 3, shape(), false).expect("create");
+        let (publisher, _pool) = create(&directory, 3, shape()).expect("create");
         assert!(publisher.reserve_slot(3).is_ok());
         let past = publisher.reserve_slot(4).expect_err("a slot past the pool");
         assert_eq!(past.kind(), std::io::ErrorKind::InvalidInput);
@@ -493,7 +489,7 @@ mod tests {
         install();
         let directory = stream_directory("impossible");
         let huge = SegmentShape { slots: usize::MAX, ..shape() };
-        let refused = create(&directory, 5, huge, false);
+        let refused = create(&directory, 5, huge);
         assert_eq!(refused.err(), Some(PortError::ResourceLimit));
         let line = format!("for a publisher of {}", directory.display());
         assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
@@ -507,7 +503,7 @@ mod tests {
     fn a_pool_that_cannot_be_mapped_is_a_resource_limit() {
         install();
         let directory = stream_directory("unmappable");
-        let (segment, _pool) = create(&directory, 6, shape(), false).expect("create");
+        let (segment, _pool) = create(&directory, 6, shape()).expect("create");
         let slots = u64::try_from(segment.shape().slots).expect("slots");
         let payload_offset = u64::try_from(segment.shape().payload_offset()).expect("offset");
         drop(segment);
@@ -536,13 +532,13 @@ mod tests {
                 .map(|entry| entry.path())
                 .collect::<Vec<_>>()
         };
-        let prepared = Segment::prepare(&directory, shape(), 64, false).expect("prepare");
+        let prepared = Segment::prepare(&directory, shape(), 64).expect("prepare");
         assert_eq!(temporaries().len(), 1, "the segment waits under its temporary name");
         assert!(!segment_path(&directory, 7).exists());
         drop(prepared);
         assert!(temporaries().is_empty(), "an unplaced segment is unlinked");
 
-        let prepared = Segment::prepare(&directory, shape(), 64, false).expect("prepare");
+        let prepared = Segment::prepare(&directory, shape(), 64).expect("prepare");
         for path in temporaries() {
             std::fs::remove_file(path).expect("a removal of the stream's files");
         }
@@ -550,7 +546,7 @@ mod tests {
         assert!(!segment_path(&directory, 7).exists());
 
         std::fs::remove_dir_all(&directory).expect("remove");
-        assert!(Segment::prepare(&directory, shape(), 64, false).expect("prepare").is_none());
+        assert!(Segment::prepare(&directory, shape(), 64).expect("prepare").is_none());
     }
 
     /// A segment a subscriber cannot open now is refused with code 0, one that is not of
@@ -572,7 +568,7 @@ mod tests {
             (6, segment::SUB_REGION_BYTES, 1, "has another layout"),
         ];
         for (port, word, value, what) in rows {
-            let (segment, _pool) = create(&directory, port, shape(), false).expect("create");
+            let (segment, _pool) = create(&directory, port, shape()).expect("create");
             drop(segment);
             let path = segment_path(&directory, port);
             patch_word(&path, word, value);
@@ -596,7 +592,7 @@ mod tests {
             Segment::open(&directory, 11, 2, 2, 0).err(),
             Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
         );
-        let (seg, _pool) = create(&directory, 12, shape(), false).expect("create");
+        let (seg, _pool) = create(&directory, 12, shape()).expect("create");
         let payload_offset = u64::try_from(seg.shape().payload_offset()).expect("offset");
         drop(seg);
         let path12 = segment_path(&directory, 12);
@@ -610,7 +606,7 @@ mod tests {
             Segment::open(&directory, 12, 2, 2, 0).err(),
             Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
         );
-        let (seg, _pool) = create(&directory, 13, shape(), false).expect("create");
+        let (seg, _pool) = create(&directory, 13, shape()).expect("create");
         drop(seg);
         patch_word(&segment_path(&directory, 13), segment::SLOTS, 0);
         assert_eq!(

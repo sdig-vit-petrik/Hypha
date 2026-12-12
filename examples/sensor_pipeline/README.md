@@ -143,7 +143,6 @@ The IMU queue holds 200 samples, 0.5 s at 400 Hz, so a stall of 1.5 s loses samp
 `sensor_pipeline_qos.h` declares `imu` (`maxDepth = 200`, the `queue_size` of the ROS
 node, `maxPayloadDynamic = 512` bytes) and `lidar_cloud` (`maxDepth = 4`,
 `maxPayloadDynamic = 270000` bytes); the processor bounds `centroid` to 256 bytes. Every
-publisher names a bound, so both nodes also run with `HYPHA_BOUNDED_MEMORY=1`. Every
 typed `imu` endpoint declares it through `hypha::QosOf<M>`, and both ends of `lidar_cloud` pass it
 as the port option, so the source and the processor agree whichever starts first. `/tf` carries hypha's own
 `tf` policy.

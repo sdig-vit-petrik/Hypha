@@ -461,7 +461,7 @@ class CloudProcessorNode final : public hypha::ApplicationNode
             hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_),
             sensor_pipeline::CLOUD_QOS
         );
-        // 40 bytes and the frame name: a bound, so a bounded deployment admits the topic.
+        // 40 bytes and the frame name, so 256 bytes bound it.
         this->centroids_ =
             node.advertise<geometry_msgs::PointStamped>("centroid", hypha::maxPayloadDynamic(256));
         this->timer_ = node.timer(
