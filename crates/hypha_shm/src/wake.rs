@@ -103,7 +103,9 @@ pub(crate) fn open_bell_table(directory: &Path) -> Result<Arc<BellTable>, PortEr
     Ok(Arc::new(table))
 }
 
-/// Free every open slot of `table` whose owning node is no longer alive.
+/// Free every open slot of `table` whose owning node is dead. A node whose file is gone keeps
+/// its slots, as the transport's reclaim keeps its ports: the file of a live node can be removed
+/// by hand or by a `/tmp` cleaner (#878).
 fn reclaim_dead_slots(directory: &Path, table: &BellTable) {
     for slot in 0..table.slots() {
         let Some(flags) = table.slot_flags(slot) else { continue };
@@ -112,7 +114,7 @@ fn reclaim_dead_slots(directory: &Path, table: &BellTable) {
         }
         let owner =
             table.slot_u64(slot, FIELD_OWNER).map_or(0, |word| word.load(Ordering::Acquire));
-        if owner == 0 || crate::registry::probe(directory, owner) != Liveness::Alive {
+        if owner == 0 || crate::registry::probe(directory, owner) == Liveness::Dead {
             flags.store(0, Ordering::Release);
             if let Some(word) = table.slot_u64(slot, FIELD_OWNER) {
                 word.store(0, Ordering::Release);
@@ -355,7 +357,8 @@ impl Graph {
     }
 
     /// An endpoint came or went: bump the epoch and ring every live graph watcher. A watcher
-    /// whose owning node died (`SIGKILL`) is cleared immediately (#771).
+    /// whose owning node died (`SIGKILL`) is cleared immediately (#771); one whose node file is
+    /// gone is kept (#878).
     pub(crate) fn notify(&self) {
         if let Some(word) = self.table.header_u64(HEADER_GRAPH_EPOCH) {
             word.fetch_add(1, Ordering::AcqRel);
@@ -370,7 +373,7 @@ impl Graph {
                 .table
                 .slot_u64(slot, FIELD_OWNER)
                 .map_or(0, |word| word.load(Ordering::Acquire));
-            if owner != 0 && crate::registry::probe(&self.directory, owner) != Liveness::Alive {
+            if owner != 0 && crate::registry::probe(&self.directory, owner) == Liveness::Dead {
                 flags.store(0, Ordering::Release);
                 if let Some(word) = self.table.slot_u64(slot, FIELD_OWNER) {
                     word.store(0, Ordering::Release);
@@ -399,7 +402,7 @@ mod tests {
         open_bell_table, remove_dead_bells,
     };
     use crate::fault_tests::{send, spec};
-    use crate::registry::{Access, NodeFile, Registry};
+    use crate::registry::{Access, NodeFile, Registry, node_path};
     use crate::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
     use crate::{Subscriber, Transport};
 
@@ -409,6 +412,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(directory.join("nodes")).expect("create");
         directory
+    }
+
+    /// A node file nobody locks: a dead node.
+    fn dead_node(directory: &std::path::Path, id: u64) {
+        std::fs::write(node_path(directory, id), "ghost\n42\nexe\n").expect("write");
     }
 
     fn rung_since(doorbell: &Doorbell, seen: u32) -> bool {
@@ -517,7 +525,8 @@ mod tests {
         let live = NodeFile::register(&registry, "live_watcher").expect("live");
         let live_bell = Doorbell::bind(&registry, &table, live.id()).expect("live bell");
         live_bell.set_graph_watching(true);
-        // Dead node 99 (no live lock) owns a graph-watching bell slot (simulates SIGKILL).
+        // Dead node 99 (a node file nobody locks) owns a graph-watching bell slot (SIGKILL).
+        dead_node(&directory, 99);
         let dead_bell = Doorbell::bind(&registry, &table, 99).expect("dead bell");
         dead_bell.set_graph_watching(true);
         let dead_handle = dead_bell.handle();
@@ -534,6 +543,7 @@ mod tests {
 
         // Reclaiming dead bells frees any remaining dead non-graph bell slots too.
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        dead_node(&directory, 100);
         let dead_only = Doorbell::bind(&registry, &table, 100).expect("dead non-graph bell");
         let dead_only_handle = dead_only.handle();
         std::mem::forget(dead_only); // simulate SIGKILL (no Drop)
@@ -542,6 +552,28 @@ mod tests {
         assert_eq!(waker.wake(dead_only_handle), Woken::Gone, "reclaim freed dead bell slot");
 
         drop((dead_bell, live_bell, live));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A bell whose owner's node file is gone is kept, by the graph event and by the reclaim:
+    /// the file of a live node can be removed by hand or by a `/tmp` cleaner (#878).
+    #[test]
+    fn a_bell_whose_node_file_is_gone_is_kept() {
+        let directory = directory("file_gone");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let table = open_bell_table(&directory).expect("table");
+        let node = NodeFile::register(&registry, "file_gone").expect("node");
+        let bell = Doorbell::bind(&registry, &table, node.id()).expect("bell");
+        bell.set_graph_watching(true);
+        drop(registry);
+        std::fs::remove_file(node_path(&directory, node.id())).expect("remove the node file");
+
+        Graph::new(&directory, std::sync::Arc::clone(&table)).notify();
+        remove_dead_bells(&directory).expect("reclaim");
+        let seen = bell.current();
+        assert_eq!(Waker::new(table).wake(bell.handle()), Woken::Sent, "the bell is kept");
+        assert!(rung_since(&bell, seen));
+        drop((bell, node));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

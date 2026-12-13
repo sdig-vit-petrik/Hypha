@@ -384,6 +384,37 @@ fn a_region_shorter_than_a_region_is_refused() {
     assert!(crate::test_log::logged(log::Level::Error, &refused), "the line names the node");
 }
 
+/// A subscriber that cannot open its own region names that refusal and does not also warn
+/// that the publisher has not admitted it (#880).
+#[test]
+fn a_subscriber_that_cannot_open_its_region_does_not_blame_the_publisher() {
+    install();
+    let clock = clock();
+    let name = unique_name("units_own_refusal");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    drop(publisher.loan(1).expect("a loan admits it"));
+    let [(slot, generation)] = publisher.regions()[..] else { panic!("one region") };
+    let shared = publisher.shared();
+    let path =
+        crate::chunk::region_path(shared.control.directory(), shared.port_id, slot, generation);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("the region")
+        .set_len(64)
+        .expect("cut");
+    for _ in 0..3 {
+        assert!(subscriber.try_receive().expect("a receive").is_none());
+        advance(&clock, 2 * SECOND);
+    }
+    let refused = format!("its region of publisher port {} of node '{name}'", shared.port_id);
+    assert!(crate::test_log::logged(log::Level::Error, &refused), "its own refusal is named");
+    assert_eq!(logged_count(log::Level::Warn, &format!("topic '{topic}': the publisher of")), 0);
+}
+
 /// Place a subscriber entry of a node that is dead (its node file holds no lock) in the stream
 /// of `publisher`, as a reader killed after it joined leaves it.
 pub(super) fn dead_reader(publisher: &Publisher, node: u64) {

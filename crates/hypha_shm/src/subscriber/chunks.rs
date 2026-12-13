@@ -172,11 +172,7 @@ impl PortReader {
     /// Read from the node's file alone, with no line of its own: a process out of
     /// descriptors names the node by its id.
     fn node_name(&self, entry: &StreamEntry) -> String {
-        let path = crate::registry::node_path(entry.session.directory(), self.node);
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| text.lines().next().map(str::to_owned))
-            .map_or_else(|| format!("node {}", self.node), |name| format!("node '{name}'"))
+        crate::registry::node_label(entry.session.directory(), self.node)
     }
 
     /// An open or a mapping succeeded: one line when one had failed.
@@ -228,7 +224,8 @@ impl PortReader {
             self.warned = false;
             return;
         }
-        if self.warned {
+        // A region this subscriber cannot open is its own refusal, named once by `refused`.
+        if self.warned || self.retry_at.is_some() {
             return;
         }
         let Ok(now) = entry.session.steady_nanos() else { return };
@@ -242,9 +239,10 @@ impl PortReader {
         self.warned = true;
         let node = self.node_name(entry);
         log::warn!(target: "hypha/transport",
-            "hypha_shm: topic '{}': the publisher of {node} has not admitted this subscriber for 2 s; \
-             the cause is in that publisher's log. Its frames reach this subscriber from its \
-             admission on", entry.topic);
+            "hypha_shm: topic '{}': the publisher of {node} has not admitted this subscriber for 2 s. \
+             It tries at its next loan or its node's WaitSet tick, so an idle publisher in a node \
+             with no WaitSet has not tried yet; a refused try is named in that node's log. Its \
+             frames reach this subscriber from its admission on", entry.topic);
     }
 
     /// Take the next sample of the port: map the chunk the head entry names before it is

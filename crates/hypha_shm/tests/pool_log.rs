@@ -40,7 +40,8 @@ fn a_large_publisher_logs_its_pool_and_a_small_one_does_not_at_info() {
     let page = usize::try_from(hypha_sys::shm::page_size()).expect("a page");
     let port = hypha_shm::qos::port_bytes(&[32], 2, 50_000, page);
     let expected = format!(
-        "topic '{camera}' publisher port: 37 slots of 50056 bytes, {} bytes of shared memory",
+        "topic '{camera}' publisher port: 37 slots of 50056 bytes, {} bytes of shared memory for \
+         one subscriber of the default queue (it has none yet);",
         port.shm
     );
     assert!(text.contains(&expected), "log file holds: {text}");

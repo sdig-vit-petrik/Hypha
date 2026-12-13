@@ -551,6 +551,11 @@ fn announce_pool(
 ) {
     let mut depths: Vec<usize> =
         control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
+    let subscribers = match depths.len() {
+        0 => "one subscriber of the default queue (it has none yet)".to_owned(),
+        1 => "1 subscriber".to_owned(),
+        count => format!("{count} subscribers"),
+    };
     // With no subscriber yet, what the first of the default queue costs.
     if depths.is_empty() {
         depths.push(crate::qos::DEFAULT_QUEUE);
@@ -562,16 +567,15 @@ fn announce_pool(
             if port.shm >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
         log::log!(target: "hypha/transport", level,
             "hypha_shm: topic '{}' publisher port: {} slots of {} bytes, {} bytes of shared memory for \
-             {} subscribers (one of the default queue while it has none); each subscriber's queue is \
-             reserved when it is admitted; {} loans",
-            spec.name, port.slots, port.slot_bytes, port.shm, depths.len(), spec.loaned_samples);
+             {subscribers}; each subscriber's queue is reserved when it is admitted; {} loans",
+            spec.name, port.slots, port.slot_bytes, port.shm, spec.loaned_samples);
         crate::shm_capacity::check(&spec.name, port.slots, payload);
     } else {
         log::info!(target: "hypha/transport",
             "hypha_shm: topic '{}' has a growable payload: its slots start at {} bytes ({} bytes of \
-             shared memory for {} subscribers); a larger loan adds a chunk of slots of the next \
+             shared memory for {subscribers}); a larger loan adds a chunk of slots of the next \
              power of two. Name a payload bound to size the port",
-            spec.name, port.slot_bytes, port.shm, depths.len());
+            spec.name, port.slot_bytes, port.shm);
     }
 }
 

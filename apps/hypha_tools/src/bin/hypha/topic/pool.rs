@@ -61,6 +61,10 @@ fn report(args: &PoolArgs, port: &PortBytes) -> String {
             size_text(bytes)
         )
     });
+    let run = match args.publishers {
+        1 => "its 1 publisher runs".to_owned(),
+        count => format!("all {count} publishers run"),
+    };
     format!(
         "topic: publishers {}, subscribers {}, depth {}; loans {}; messages of {} bytes; pages of {} bytes\n{held}\
          port of one publisher: {} slots of {} bytes (the message, headers and alignment {}), {} subscriber regions of {}\n\
@@ -68,7 +72,7 @@ fn report(args: &PoolArgs, port: &PortBytes) -> String {
          the publisher maps: {}\n\
          each subscriber maps: {}, and the stream's control segment of {} once\n\
          /dev/shm of the port: {}\n{growth}\
-         /dev/shm of the topic when all {} publishers run: {}, and the control segment\n",
+         /dev/shm of the topic when {run}: {}, and the control segment\n",
         args.publishers,
         args.subscribers,
         args.depth,
@@ -85,7 +89,6 @@ fn report(args: &PoolArgs, port: &PortBytes) -> String {
         size_text(port.reader_maps),
         size_text(port.control),
         size_text(port.shm),
-        args.publishers,
         size_text(total)
     )
 }
@@ -157,6 +160,7 @@ mod tests {
             assert!(text.contains(&format!("{row}: {bytes} bytes")), "{row}: {text}");
         }
         assert!(!text.contains("is held to"), "{text}");
+        assert!(text.contains("when its 1 publisher runs"), "{text}");
         let grown = hypha_sdk::port_bytes(&[2, 2], 2, 8 << 20).expect("the next class");
         let peak = port.shm + grown.slot_chunks;
         let row = format!("grows its slots to {} bytes: {peak} bytes", 8 << 20);

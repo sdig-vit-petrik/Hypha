@@ -81,6 +81,20 @@ fn await_state(limit: Duration, what: &str, condition: impl FnMut() -> bool) {
     assert!(hypha_testkit::wait_until(limit, condition), "timed out waiting for {what}");
 }
 
+/// Wait until the pane of `window` in session `fleet` is dead and its scrollback holds `line`,
+/// the supervisor's last line. The tests read the exit status from that line, not from tmux:
+/// under load tmux 3.4 can miss the `SIGCHLD` of a pane, which then stays an unreaped zombie
+/// with `pane_dead` 1 and no `pane_dead_status` (#871). `launch_supervisor.rs` tests the exit
+/// code the supervisor computes.
+fn await_unit_end(server: &PrivateServer, window: &str, line: &str, limit: Duration) {
+    await_state(limit, line, || {
+        server.pane_field("fleet", window, "#{pane_dead}") == "1"
+            && server.scrollback("fleet", window).contains(line)
+    });
+}
+
+/// Whether `pid` names a process that has not ended: a zombie that its parent has not reaped
+/// yet still answers `kill(pid, 0)`, so a test waits for it to go.
 fn process_is_alive(pid: i32) -> bool {
     kill(Pid::from_raw(pid), None).is_ok()
 }
@@ -160,14 +174,10 @@ fn unit_that_ends_keeps_its_window() {
         "[[units]]\nname = \"done\"\nexec = \"/bin/sh\"\nargs = [\"-c\", \"echo done-marker; exit 4\"]\n",
     );
     up(&server, &path, "fleet").unwrap();
-    await_state(Duration::from_secs(10), "dead pane", || {
-        server.pane_field("fleet", "done", "#{pane_dead}") == "1"
-    });
+    await_unit_end(&server, "done", "'done' exited 4; not restarting", Duration::from_secs(10));
     assert_eq!(server.window_names("fleet"), vec!["done"]);
-    assert_eq!(server.pane_field("fleet", "done", "#{pane_dead_status}"), "4");
     let scrollback = server.scrollback("fleet", "done");
     assert!(scrollback.contains("done-marker"), "{scrollback}");
-    assert!(scrollback.contains("not restarting"), "{scrollback}");
 }
 
 #[test]
@@ -189,7 +199,9 @@ args = ["-c", 'trap "" TERM; echo stubborn-ready; while :; do sleep 0.1; done']
     let supervisor_pid: i32 =
         server.pane_field("fleet", "stubborn", "#{pane_pid}").parse().unwrap();
     session_down(&server.tmux, "fleet", Duration::from_secs(15)).unwrap();
-    assert!(!process_is_alive(supervisor_pid));
+    await_state(Duration::from_secs(5), "the supervisor to end", || {
+        !process_is_alive(supervisor_pid)
+    });
     assert!(!server.tmux.session_exists("fleet").unwrap());
 }
 
@@ -243,10 +255,8 @@ fn four_immediate_exits_keep_their_windows_without_pty_respawn() {
     up(&server, &path, "fleet").unwrap();
     assert_eq!(server.window_names("fleet"), names);
     for name in names {
-        await_state(Duration::from_secs(10), "immediate exit", || {
-            server.pane_field("fleet", name, "#{pane_dead}") == "1"
-        });
-        assert_eq!(server.pane_field("fleet", name, "#{pane_dead_status}"), "0");
+        let line = format!("'{name}' exited 0; not restarting");
+        await_unit_end(&server, name, &line, Duration::from_secs(10));
     }
     session_down(&server.tmux, "fleet", Duration::from_secs(2)).unwrap();
 }
@@ -300,10 +310,8 @@ fn a_key_typed_in_a_player_units_window_does_not_stall_the_replay() {
         server.scrollback("fleet", "player").contains("Playing back")
     });
     server.run(&["send-keys", "-t", "=fleet:=player", " "]);
-    await_state(Duration::from_secs(60), "the end of the recording", || {
-        server.pane_field("fleet", "player", "#{pane_dead}") == "1"
-    });
-    assert_eq!(server.pane_field("fleet", "player", "#{pane_dead_status}"), "0");
+    let line = "'player' exited 0; not restarting";
+    await_unit_end(&server, "player", line, Duration::from_secs(60));
     let scrollback = server.scrollback("fleet", "player");
     assert!(!scrollback.contains("Controls:"), "the player took the terminal: {scrollback}");
     assert!(!scrollback.contains("[PLAYING]"), "the player drew a progress line: {scrollback}");

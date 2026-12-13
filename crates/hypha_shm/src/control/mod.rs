@@ -298,8 +298,11 @@ impl Control {
             if crate::registry::probe(registry.directory(), node) != Liveness::Dead {
                 continue;
             }
+            let topic =
+                Stream::of_service(&self.name).map_or_else(|| self.name.clone(), |s| s.topic);
             log::info!(target: "hypha/transport",
-                "hypha_shm: stream '{}': the ports of node {node} are reclaimed: it is dead", self.name);
+                "hypha_shm: topic '{topic}': the ports of {} are reclaimed: it is dead",
+                crate::registry::node_label(registry.directory(), node));
             let ports = self.remove_node(registry, node);
             for &port in &ports {
                 if let Err(cause) = crate::chunk::remove_port_files(&self.directory, port) {

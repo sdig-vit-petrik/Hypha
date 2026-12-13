@@ -7,7 +7,7 @@
 //! not usable, and a warning otherwise. `hypha top` and `hypha doctor` read these rules, so
 //! the two show one verdict.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
@@ -182,11 +182,16 @@ fn input_findings(node: &str, input: &RequiredInput, weight: Severity) -> Vec<Fi
     findings
 }
 
-/// The findings of the node registry: a node that died without leaving it, with what keeps
-/// its ports' shared memory and how it goes. `domain_bytes` is the shared memory the domain
-/// holds, when it can be read.
+/// The findings of the node registry: a node that died without leaving it. While a stream of
+/// `topics` names it, its ports hold their shared memory: an error that names those topics and
+/// what frees them. Once they are reclaimed only its node file is left: a warning.
+/// `domain_bytes` is the shared memory the domain holds, when it can be read.
 #[must_use]
-pub fn registry_findings(nodes: &[NodeInfo], domain_bytes: Option<u64>) -> Vec<Finding> {
+pub fn registry_findings(
+    nodes: &[NodeInfo],
+    topics: &[TopicInfo],
+    domain_bytes: Option<u64>,
+) -> Vec<Finding> {
     let held = domain_bytes.map_or_else(String::new, |bytes| {
         format!(" The domain holds {bytes} bytes of shared memory in all.")
     });
@@ -194,19 +199,40 @@ pub fn registry_findings(nodes: &[NodeInfo], domain_bytes: Option<u64>) -> Vec<F
         .iter()
         .filter(|node| !node.is_alive)
         .map(|node| {
+            let names = |stream: &TopicInfo| {
+                stream
+                    .publisher_nodes
+                    .iter()
+                    .chain(&stream.subscriber_nodes)
+                    .any(|n| *n == node.name)
+            };
+            let holding: BTreeSet<&str> =
+                topics.iter().filter(|stream| names(stream)).map(|s| s.name.as_str()).collect();
+            if holding.is_empty() {
+                let detail = format!(
+                    "pid {} is gone. Its ports are reclaimed; its node file stays until a node \
+                     named '{}' starts or `hypha clean` runs with the domain stopped.",
+                    node.pid, node.name
+                );
+                return Finding::of_node(Severity::Warn, "NODE_DEAD", &node.name, detail);
+            }
             let detail = format!(
-                "pid {} is gone. Its ports keep their shared memory until an endpoint of their \
-                 topics probes it (within 5 s of steady time while it runs a WaitSet or sends), \
-                 a node named '{}' starts, or `hypha clean` runs with the domain stopped.{held}",
-                node.pid, node.name
+                "pid {} is gone. Its ports on {} keep their shared memory until a live endpoint \
+                 of those topics probes it (each session probes every 5 s of steady time, from \
+                 its WaitSet tick, its loans and its receives; a topic with no live endpoint is \
+                 never probed), a node named '{}' starts, or `hypha clean` runs with the domain \
+                 stopped.{held}",
+                node.pid,
+                holding.into_iter().collect::<Vec<_>>().join(", "),
+                node.name
             );
             Finding::of_node(Severity::Error, "NODE_DEAD", &node.name, detail)
         })
         .collect()
 }
 
-/// The findings of a bus listing: a topic published under several schemas, and a subscribed
-/// topic that nothing publishes.
+/// The findings of a bus listing: a topic published under several schemas, a subscribed
+/// topic that nothing publishes, and subscribers that a publisher has not admitted.
 #[must_use]
 pub fn listing_findings(topics: &[TopicInfo]) -> Vec<Finding> {
     let mut by_name: BTreeMap<&str, Vec<&TopicInfo>> = BTreeMap::new();
@@ -233,6 +259,19 @@ pub fn listing_findings(topics: &[TopicInfo]) -> Vec<Finding> {
                 format!("subscribed by {}", readers.join(", "))
             };
             findings.push(Finding::of_topic(Severity::Warn, "NO_PUBLISHER", name, detail));
+        }
+        let waiting: usize = streams.iter().map(|stream| stream.waiting_subscribers).sum();
+        if waiting > 0 {
+            let who = if waiting == 1 {
+                "1 subscriber waits".to_owned()
+            } else {
+                format!("{waiting} subscribers wait")
+            };
+            let detail = format!(
+                "{who} to be admitted by a publisher: the publisher tries at its next loan or \
+                 its node's WaitSet tick, and its node's log names a refused try"
+            );
+            findings.push(Finding::of_topic(Severity::Warn, "SUBSCRIBER_WAITING", name, detail));
         }
     }
     findings
