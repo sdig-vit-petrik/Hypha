@@ -5,6 +5,8 @@
 #   tests    Test references, each checked against the tree and against the results:
 #              <crate>/<binary>   a Rust test binary, <crate>/tests/<binary>.rs
 #              <crate>/*          every test of the crate; * also works inside a name
+#              unit:<crate>::<path>  one unit test of the crate's src, by the path nextest
+#                                 gives it (module::tests::name); no pattern
 #              cxx:<file>         a gtest source file of crates/hypha-cxx, without .cpp
 #              run:<name>         a whole run of the qualification, passed to the report
 #                                 as --run <name>=pass|fail: check, clang_tidy,
@@ -96,9 +98,10 @@ tests = [
   "hypha_node/runtime",
   "hypha_cycle/input_verdict",
   "hypha_cycle/trigger_capture",
+  "unit:hypha_cycle::trigger_schedule::tests::a_host_trigger_older_than_the_limit_is_late",
 ]
 evidence = "a harness, by hand (corrupt, reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_cycle::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`)."
-gap = "The zero-copy window after the check is accepted (architecture §3.4). The trigger schedule's age check is a unit test of `hypha_cycle`, which a test reference cannot name (#891)."
+gap = "The zero-copy window after the check is accepted (architecture §3.4)."
 
 [[requirement]]
 id = "FSR-11"
@@ -120,8 +123,9 @@ tests = [
   "hypha_shm/waitset_wake_cadence",
   "hypha_node/runtime",
   "hypha_core/dispatch_batch_turn",
+  "unit:hypha_shm::wake::tests::a_wake_that_finds_no_bell_is_counted_as_failed",
 ]
-gap = "A unit test of `hypha_shm` (`wake.rs`, a wake to a gone bell is counted as failed) makes a wake-up fail and reads its count, but a test reference cannot name a unit test (#891). No test makes the bell file fail to open or map (FM-100; #892)."
+gap = "No test makes the bell file fail to open or map (FM-100; #892)."
 
 [[requirement]]
 id = "FSR-14"
@@ -167,8 +171,11 @@ tests = [
   "hypha_shm/stream_shape",
   "hypha_shm/resource_qos",
   "cxx:abi_revision_mismatch_is_refused",
+  "unit:hypha_shm::domain::tests::a_domain_directory_that_cannot_be_used_is_refused_with_its_name",
+  "unit:hypha_shm::domain::tests::a_domain_directory_open_to_a_group_or_others_is_refused",
+  "unit:hypha_shm::registry::tests::a_lock_that_stays_held_is_refused_after_the_timeout",
 ]
-gap = "Unit tests of `hypha_shm` refuse a domain directory of another user (FM-91, `domain.rs`) and a registry held past the time limit (FM-98, `registry.rs`), but a test reference cannot name a unit test (#891). No test refuses an operating-system resource (FM-90, FM-102; #892)."
+gap = "No test refuses an operating-system resource (FM-90, FM-102; #892)."
 
 [[requirement]]
 id = "FSR-19"
