@@ -49,7 +49,7 @@ checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the fi
                            counter, magic, listing epoch, release wake word
   bells                    shared bell table: domain graph epoch and 512 cache-line bell slots
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
-  streams/<key>/ctl        a stream's control segment: name, port tables, flags (HYCTL005)
+  streams/<key>/ctl        a stream's control segment: name, port tables, flags (HYCTL006)
   streams/<key>/p<id>.s<n> slot chunk n of port id: 64-byte header, then slots (HYSLT001)
   streams/<key>/p<id>.g<j>-<g>  region of subscriber slot j, generation g: its ring and hold bits
   streams/<key>/t<id>-<n>.new   a file of port id being made
@@ -92,23 +92,23 @@ dies in any way, SIGKILL included (`SHM-C1`).
 A stream's control segment holds:
 
 - the header: table sizes, the deepest queue (256), schema hash, and a text of the full service
-  name and the creator node (control magic `HYCTL005`);
-- a publisher table of 64 entries of 5 words: state, node id, port id, `ADMITTED` (bit `j` set
-  while subscriber slot `j` is admitted at the generation the publisher saw) and `STATUS` (0, or
-  the cause of the publisher's last refused growth). A publisher has one port for life;
+  name and the creator node (control magic `HYCTL006`);
+- a publisher table of 64 entries of 4 words: state, node id, port id and `ADMITTED` (bit `j` set
+  while subscriber slot `j` is admitted at the generation the publisher saw). A publisher has one
+  port for life;
 - a subscriber table of 64 entries: state, generation, node id, port id, depth, `CHUNKS` (a hint
   counter, §6.5), wake handle, pending flag;
 - two epochs, bumped on every change of each table.
 
-The segment is 976 words: 2 pages on 4 KiB pages. Publishers write `ADMITTED`, `STATUS` and
-`CHUNKS` without the registry lock, as `PENDING`; they never change which entries exist.
+The segment is 912 words: 2 pages on 4 KiB pages. Publishers write `ADMITTED` and `CHUNKS`
+without the registry lock, as `PENDING`; they never change which entries exist.
 
 Every stream has the one shape of `hypha_core::port::qos`, so any endpoint opens what another
 created, a publisher or a subscriber alike. An opener refuses a header whose magic, tables or
 deepest queue differ from its own build's (`Backend`, status 6, with a line that names the
 segment), and a subscriber refuses a slot chunk of another magic, port or serial, or of a shape
 past the port's index space, with the same line. A process of abi.revision 44 (`HYCTL002`) and
-one of this build (`HYCTL005`) cannot share a domain: run `./clean-shm.sh` or `hypha clean` after
+one of this build (`HYCTL006`) cannot share a domain: run `./clean-shm.sh` or `hypha clean` after
 an upgrade. Table entries are added and removed under the registry lock only, so creation order is
 total: a publisher registered after a subscriber reads the subscriber in its first scan, and a
 subscriber lists the publishers registered before it exactly (`SHM-C2`).
@@ -130,8 +130,8 @@ the files `p<id>.*` and `t<id>-*.new` of each dead port, node file, unheld bells
 marks, `ctl.new`, and files whose port no entry names (a publisher killed between its entry and
 its first file, or between freeing its entry and its files). Adding a port to a stream under the
 registry write lock also probes each entry's node and frees entries and files of dead nodes;
-their node files stay until `hypha clean`. A publisher's housekeeping does the same for the
-subscribers it admitted, and a subscriber's for the publishers it reads (`SHM-K7`). A node is dead
+their node files stay until `hypha clean`. Each session's probe does the same for the streams it
+publishes or reads (`SHM-K7`). A node is dead
 only when its node file exists and its lock can be taken: a node file that is gone gives no pid to
 check, so that node's entries stay until `hypha clean`. A reclaimed subscriber entry gets a new
 generation when reused.
@@ -174,15 +174,14 @@ on 4 KiB pages, one page on 16 and 64 KiB pages), `ceil_P` a round-up to `P`:
 | Item | Bytes |
 |---|---|
 | Slot chunks of a port | `ceil_P(64 + (1+L)·s) + Σ_i ceil_P(64 + (q_i+2)·s)` |
-| The publisher maps | slot chunks + `R·G` + control `ceil_P(7808)` |
-| A subscriber maps, per publisher, at most | slot chunks + `G`, plus `ceil_P(7808)` once per stream |
+| The publisher maps | slot chunks + `R·G` + control `ceil_P(7296)` |
+| A subscriber maps, per publisher, at most | slot chunks + `G`, plus `ceil_P(7296)` once per stream |
 | `/dev/shm` of a port | slot chunks + `R·G` |
 
-These hold in steady state. A unit whose subscriber left counts until it is released (§6.5): 10 s,
-or at once when a growth needs room; the cache keeps at most one such chunk beyond those a waiting
-subscriber can adopt, so a sizing adds one queue of the largest subscriber per port. Every file
-must also fit the memory limit of the publisher's control group (§6.5 Failure). A growable publisher's class growth holds the old class and
-the new one until the old drains: `hypha topic pool` prints both figures for a growable port. A
+These hold in steady state. A unit whose subscriber left counts until the publisher's next
+housekeeping releases it (§6.5 Release). A container's memory limit must hold these figures
+(§6.5 Sizing a container). A growable publisher's class growth holds the old class and the new
+one until the old drains: `hypha topic pool` prints both figures for a growable port. A
 subscriber maps the chunks its entries name, so it maps every subscriber's queue at most: a heavy
 topic can exceed a 32-bit address space in a subscriber that wants one sample. A port is at most
 `1 + 2R` files and mappings in its publisher, `R ≤ 64`, plus the old class during a growth; a host
@@ -255,21 +254,20 @@ history filter stay as they are.
 
 #### States
 
-The publisher keeps, under its port lock, one state per subscriber slot and one per unit. No other
+The publisher keeps, under its port lock, one state per subscriber slot and one per chunk. No other
 state exists: a waiting subscriber owns nothing.
 
 | State | Holds | Who changes it | Lock |
 |---|---|---|---|
 | Slot `Free` | nothing | `sync`: an entry appears (`→ Waiting`) | port |
 | Slot `Waiting{g, depth, retry}` | its own try time and backoff | `sync`: entry gone or regenerated (`→ Free` / `→ Waiting{g'}`); `admit`: unit installed (`→ Admitted`); a refusal backs off its `retry` | port; files made under the growth mutex with no port lock |
-| Slot `Admitted{g, depth, queue, unit}` | its unit, its ring of generation `g` | `sync`: entry gone, regenerated or node dead (`→ Free` / `→ Waiting{g'}`; its unit `→ Unowned`); a class growth swaps its unit's chunk | port |
-| Unit `Owned(j, g)` | region `g<j>-<g>`, a chunk of the class | installed by `admit`, or by a class growth | port |
-| Unit `Unowned(since)` | its chunk; its region is released at the next housekeeping (tick, graph event, or a loan's) | `sync` at a leave; `admit` hands its chunk to a new subscriber of the same size (`→ Owned`) | port |
-| Unit released | — | `release` at the tick or the graph event, or a growth that needs room | port, then the file unlinked with no lock |
+| Slot `Admitted{g, depth, queue, unit}` | its unit: region `g<j>-<g>` and a chunk of the class; its ring of generation `g` | `sync`: entry gone, regenerated or node dead (`→ Free` / `→ Waiting{g'}`; its chunk `→ Unowned`, its region to the release); a class growth swaps its unit's chunk | port |
+| Chunk `Unowned` | a chunk of a subscriber that left, or of an old class | `sync` at a leave; a class growth | port |
+| Released | — | `release` at a housekeeping or a class growth | port, then the file unlinked with no lock |
 | Class `Current(s)` / old class | the slot class of loans / chunks that drain | `grow_class` | growth mutex, then port |
 
-`STATUS`, `ADMITTED` and the `CHUNKS` hints are written from these states only; they hold no state
-of their own.
+`ADMITTED` and the `CHUNKS` hints are written from these states only; they hold no state of their
+own.
 
 #### Transitions
 
@@ -279,12 +277,12 @@ of their own.
   every admitted region's hold bit of each of its slots. No ring entry then names it: `hand_over` sets
   a hold bit before the push, and a subscriber clears its bit (`Release`) only after its sample is gone.
 - `SHM-K3` admit, all or none: for a `Waiting{g}` slot `j` whose try is due, the publisher makes the
-  region `g<j>-<g>` and, unless an `Unowned` chunk of exactly `q + 2` slots of the current class
-  exists, a slot chunk, both as temporaries. Both are reserved, then both renamed; a refusal of
-  either unlinks both. Under the port lock it then re-reads the table (`sync`): when slot `j` still
-  waits at `g`, it installs the unit, resets the ring to `g` (`Release`), pushes the latched slot,
-  sets bit `j` of `ADMITTED`, bumps `CHUNKS` of entry `j` and wakes it; else the files go back to the
-  release list. A ring of the subscriber's own generation means admitted; it pops only such a ring.
+  region `g<j>-<g>` and a slot chunk of `q + 2` slots of the current class, both as temporaries.
+  Both are reserved, then both renamed, the chunk first; a refusal of either unlinks both. Under the
+  port lock it then re-reads the table (`sync`): when slot `j` still waits at `g`, it installs the
+  unit, resets the ring to `g` (`Release`), pushes the latched slot, sets bit `j` of `ADMITTED`,
+  bumps `CHUNKS` of entry `j` and wakes it; else the files go to the release. A ring of the
+  subscriber's own generation means admitted; it pops only such a ring.
 - `SHM-K4` hint: after a release, and after an admission for its own entry, the publisher bumps
   `CHUNKS` (`Release`). A receive loads its hint once (`Acquire`). On a change it opens its region
   `g<j>-<g>` if it has none, and drops each chunk mapping of a listed port that holds no sample and
@@ -301,58 +299,64 @@ of their own.
   reserved.
 - `SHM-K6` leave: `sync` finds entry `j` gone or regenerated. The publisher resets `j`'s ring to
   generation 0, so a peer that still maps it pops nothing, stops reading its hold bitset (`SHM-P4`),
-  clears bit `j` of `ADMITTED`, marks its unit `Unowned(now)` and its region for release, and makes
+  clears bit `j` of `ADMITTED`, marks its chunk `Unowned` and its region for release, and makes
   every waiting slot's next try due 1 s after its last. A waiting slot that leaves owns nothing and
   leaves nothing.
-- `SHM-K7` dead: the housekeeping probes the node lock of each admitted subscriber's node every 5 s
-  of steady time, and a subscriber's housekeeping (its receive and the tick) the node of each
-  publisher it reads. For a dead one it tries the registry write lock without waiting and, when it
-  gets it, frees the dead node's entries and files, temporaries included, as a reclaim does
-  (§5.3); `sync` then sees the leave (`SHM-K6`), and a subscriber lets go of a dead publisher's
-  mappings once it has read its ring out. Within about 5 s of a publisher's death its frames that
-  are still queued in chunks a subscriber had not mapped are dropped, uncounted: the reclaim
-  unlinks those chunks, also under another subscriber. The no-publisher warning and the input's
-  silence limit report the source's loss. While another holder has the lock the probe is due again
-  at the next housekeeping. The probe holds neither the growth mutex nor the port lock.
+- `SHM-K7` dead: each session probes the node lock of every node of the streams it publishes or
+  reads, every 5 s of steady time, the first 5 s after it starts. Its housekeeping tick, a loan's
+  housekeeping and a receive run the probe when it is due. For a dead node it tries the registry
+  write lock without waiting and, when it gets it, frees the dead node's entries and files in each
+  of those streams, temporaries included, as a reclaim does (§5.3); `sync` then sees the leave
+  (`SHM-K6`), and a subscriber lets go of a dead publisher's mappings once it has read its ring
+  out. Within about 5 s of a publisher's death its frames that are still queued in chunks a
+  subscriber had not mapped are dropped, uncounted: the reclaim unlinks those chunks, also under
+  another subscriber. The no-publisher warning and the input's silence limit report the source's
+  loss. While another holder has the lock the probe is due again 1 s later. The probe holds
+  neither the growth mutex nor a port lock.
 
 #### When each runs
 
-| Event | sync | admit (`SHM-K3`) | release | class growth |
-|---|---|---|---|---|
-| A loan | yes | the slots whose try is due; waits for another thread's growth | what an admission's refusal needs; and at most once a second of steady time, when a file waits for it or a probe is due, the `SHM-K7` probe and the release rule, skipped while another thread grows | when the loan exceeds the class |
-| A send | yes | no | no | no |
-| Graph event, housekeeping tick (each second while the node's `WaitSet` runs; `Transport::replay_latched`) | yes, after the `SHM-K7` probe | as a loan | yes, after the admission | no |
+The housekeeping of a port runs at a loan, at the graph event and at the housekeeping tick (each
+second while the node's `WaitSet` runs; `Transport::replay_latched`). It runs when a waiting
+slot's try is due, and otherwise at most once a second of steady time when a file waits for its
+release or the probe is due. It takes the table (`sync`), runs the probe when due (`SHM-K7`),
+releases (§Release), then admits each due slot, smallest unit first (`SHM-K3`). A housekeeping
+with an admission due waits for a growth another thread of the publisher runs, so a frame sent
+meanwhile reaches a subscriber that was in the table before it; one with none due is skipped
+while another thread grows. A housekeeping whose steady source fails does nothing; the next one
+tries again.
+
+| Event | sync | housekeeping | class growth |
+|---|---|---|---|
+| A loan | yes | yes | first, when the loan exceeds the class |
+| A send | yes | no | no |
+| Graph event, housekeeping tick | yes | yes | no |
 
 A publisher whose node runs no `WaitSet` (a publish and sleep loop) therefore releases and probes at
 its loans; it never waits for the registry there.
 
-A send never makes, adopts or releases a file. A join therefore gets its first try at the joiner's
-graph event in the publisher's node, or at the publisher's next loan, whichever comes first; the
-thread that makes the unit pays its `posix_fallocate` (a 65 MiB queue costs about 8 ms).
+A send never makes or releases a file. A join therefore gets its first try at the joiner's graph
+event in the publisher's node, or at the publisher's next loan, whichever comes first; the thread
+that makes the unit pays its `posix_fallocate` (a 65 MiB queue costs about 8 ms).
 
 #### Retries
 
 Each waiting slot keeps its own retry: due at once for a new generation; after a refusal, after 1,
 2, 4, 8, 16, then every 32 s of steady time; 1 s after the last try when any subscriber leaves. A
-refused slot delays only itself; the others are tried, smallest unit first. A steady source that
-fails leaves a try due. The class growth keeps its own retry. `STATUS` names the cause of the last
-refusal. The publisher warns at the first refusal of each kind, admission or class growth, then at
-most once a minute with the count held back, and logs one info line at the next success after a
-warning. The admission warning names each waiting slot and the bytes its unit needs; the class
-growth warning says that loans above the slot size fail until it grows.
+refused slot delays only itself; the others are tried, smallest unit first. The class growth keeps
+one retry of its own for every loan above the class: a refused class growth backs off the larger
+and the smaller ones alike. The publisher warns at the first refusal of an admission or a class
+growth, then at most once a minute for both together, with the count held back, and logs one info
+line at the next success after a warning. The admission warning names each waiting slot and the
+bytes its unit needs; the class growth warning says that loans above the slot size fail until it
+grows.
 
 #### Release
 
-One rule, applied at each housekeeping (§When each runs): a slot chunk that is `Unowned`, or of an
-old class, and free (`SHM-K2`) is released 10 s of steady time after it lost its owner (an old
-class's at once), and at once when an admission or a class growth was refused for any cause but a
-backend error: space, memory, descriptors, an index range or the chunk table (the retention is a
-cache that yields under pressure: the refused growth is tried again right after, once). The cache is
-capped: the port keeps the unowned chunks of the current class that a waiting slot can adopt, one
-each, and beyond those the one unowned last; the others go at the next housekeeping. A region is
-released at the first housekeeping after its subscriber left (`SHM-K6` reset its ring). A
-`since` that the steady source could not give is stamped at the next tick that reads one. A
-release drops the record, unlinks the file, unmaps it and bumps `CHUNKS` (`SHM-K4`). A subscriber
+One rule, applied at each housekeeping before its admissions and at the start of each class
+growth: every region whose subscriber left (`SHM-K6` reset its ring) and every `Unowned` chunk that
+is free (`SHM-K2`) is released. A release drops the record, unlinks the file, unmaps it and bumps
+`CHUNKS` (`SHM-K4`). A subscriber that leaves and joins again makes its unit again. A subscriber
 that never drops its samples pins 2 slots: it alone stops, with `BorrowLimit`.
 
 #### Class growth
@@ -371,59 +375,28 @@ bound and never grows; removing class growth leaves the rest of this section as 
 
 A growth is refused for a refused `posix_fallocate` (full `/dev/shm`), `EMFILE`, `ENOMEM` (a 32-bit
 address space or `RLIMIT_AS`), `EAGAIN` (`RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`), no free index range
-or a full chunk table (128). It is also refused, as `NoSpace`, before any file is made, for a file
-that does not fit the memory limit of the publisher's control group: a tmpfs page counts against
-that group, and past its limit the kernel does not refuse the reservation; the group's OOM killer
-ends a process of the group, not necessarily the one that reserved. Before each reservation (base
-chunk, unit, class growth) the publisher reads its group in `/proc/self/cgroup` and every ancestor
-with a limit, and refuses a file that does not fit each of them with that group's own margin, an
-eighth of its limit, at most 16 MiB. A group's headroom is its limit (v1 `memory.limit_in_bytes`,
-v2 `memory.max`) less its working set, as the kubelet counts it: the charged memory (v1
-`memory.usage_in_bytes`, v2 `memory.current`) less the inactive file cache of `memory.stat` (v1
-`total_inactive_file`, v2 `inactive_file`). A tmpfs page is `shmem` on the anonymous LRU lists,
-never in that file field, so it stays counted. A path with a
-`..` component is not read. No limit, or no readable group (macOS), means no check. A file larger
-than the whole volume, or than the smallest limit of the walk less its margin, can never fit: its
-warning says so, and the slot is tried again only when the subscriber table changes; a class growth
-that can never fit refuses, until then, the loans of its size and larger, and a smaller loan is
-still tried.
+or a full chunk table (128). Existing units keep serving every admitted subscriber; nothing mapped is
+touched. A subscriber that has waited for a live publisher for 2 s warns once, naming the topic and
+the publisher's node and saying that the cause is in that publisher's log; one info line once
+admitted. A subscriber that cannot open or map a chunk or its region names the error text (`errno`)
+and the publisher's node once, and one line when it maps again. `Subscriber::waiting_publishers`
+(C `HyphaInputTransport.waiting_publishers`) counts the live publishers that have not admitted it;
+`Publisher::waiting_subscribers` and `hypha topic list -v` (`2 subscribers (1 waiting)`) count the
+other side.
 
-The checks and the reservations of a unit (region and chunk), of a class growth or of a base chunk
-hold the domain's reservation lock (`reserve.lock` in the domain directory, `flock`) once, so the
-processes of one group never both pass the check for room only one of them has; the renames that
-follow need no lock. The lock is tried once, then once a millisecond while the tries last:
+#### Sizing a container
 
-| Who | Tries (`chunk::room`) | Busy |
-|---|---|---|
-| A loan, its admissions or its class growth | 1: it never waits | the due slots stay due, and loans try again after 10 ms of steady time; a class growth fails that loan with `ResourceLimit`, and the next loan tries again at once |
-| The tick or the graph event | 100, shared by all its admissions (about 100 ms) | the remaining slots stay due for the next tick, loan or graph event |
-| A publisher's creation (its base chunk) | 2000 (about 2 s), with no registry lock held | the publisher is refused with `ResourceLimit` and the busy cause |
-
-A lock another node holds is never a refused try: nothing backs off, nothing is parked, no cache is
-released. `STATUS` is `Busy` (7), and the publisher logs at most once a minute that another node of
-the domain is reserving shared memory and that it tries again; a waiting subscriber's warning names
-that cause, never "no room". Processes of different domains in one group are not serialized.
-
-The check sees one moment: a reservation is permanent, and a process of the group whose memory
-grows later can still pass the limit; the group's OOM killer then picks any process of the group
-(measured: the growing one, not the hypha node). Size the limit for the peak of every process. A
-refused join may wait for another port's cached unit to expire (about 10 s and its own back-off).
-Under over-demand, room goes to the port that reserves first: one topic can wait while others are
-admitted. Existing units keep serving every admitted subscriber; nothing mapped is
-touched. A subscriber that has waited for a live publisher for 2 s warns once, naming the topic, the
-publisher's node and the `STATUS` cause; one info line once admitted. A subscriber that cannot open
-or map a chunk or its region names the error text (`errno`) and the publisher's node once, and one
-line when it maps again. `Subscriber::waiting_publishers` (C `HyphaInputTransport.waiting_publishers`)
-counts the live publishers that have not admitted it; `Publisher::waiting_subscribers` and
-`hypha topic list -v` (`2 subscribers (1 waiting)`) count the other side.
+A container's memory limit must hold, for each publishing process, the shared memory `hypha topic
+pool` gives for its ports, plus the peak of every process in the container. tmpfs pages count
+against the container of the process that reserves them, and past the limit the kernel's OOM
+killer ends a process of the container: hypha does not check the limit.
 
 #### Where a subscriber's stream starts
 
 A subscriber's stream from a publisher starts at its admission. Frames the publisher sends before it
 admits the subscriber do not reach it, and they are not loss: `missing_sequences` does not count
 them. The publisher admits a waiting subscriber at its next loan (each send takes one), housekeeping
-tick or graph event. That is at once, unless another node of the domain is reserving shared memory
-at that moment (a loan never waits for the lock) or the memory does not fit. To receive the first
+tick or graph event. That is at once, unless the reservation is refused (§Failure). To receive the first
 frames, wait until the subscriber's `waiting_publishers` is 0 before the publisher starts sending:
 `InputState.transport.waitingPublishers` in C++, `InputState::transport.waiting_publishers` in Rust.
 Meanwhile the publisher's node runs its `WaitSet`, or takes loans, so that the admission happens.
@@ -444,29 +417,12 @@ and pushes on the main one (`loom.rs`). A payload is a `Relaxed` word (a missing
 stale read) and a loom `UnsafeCell` (a write not ordered after the last read fails the model).
 Threads stand for processes: the words are one coherent `MAP_SHARED` mapping, ordered by the
 same memory model. The waker's compare-and-swap is one word, so a detach never undoes a newer
-attach. Miri runs the ring stress test under 32 seeds. Planted bugs fail the models (2026-12-05,
-2026-12-08, 2026-12-09, 2026-12-12): the flag taken before the word is read, an entry read without
-its second generation check or with `Relaxed` loads, an entry's state stored before its fields, a
-`Relaxed` clear, a reader with no second look at the earlier ports, a reader that goes on from a
-port it skipped, a listing taken without its second epoch read, an epoch bumped before its
-entry, a replayed slot written again before it is free, a hint bumped before the region is
-placed, a chunk placed after the push that names it, and a region named by its slot alone.
+attach. Miri runs the ring stress test under 32 seeds. Planted bugs fail the models.
 
-The chunked port's tests (`fault_tests::chunks`, `chunks_pressure`, `chunks_units`,
-`chunks_process`) count and drive steady time with a test clock. Loss is the subscriber's own count
-of missing sequences. They cover growth and shrink across processes, four sender threads with joins
-and leaves, a latched sample across growths and a shrink and in a unit's chunk, eviction, the sizes
-of `qos::port_bytes` against `st_blocks` and the publisher's mappings, a unit or a class refused at
-each of its files or renames (injected; a real full tmpfs in the ignored `t3_tmpfs` and
-`tmpfs_a_cached_free_unit_yields_to_a_join` tests), a full chunk table, the last serial, a send that
-admits nobody, smallest-first tries, a chunk or region a subscriber cannot open, a chunk of another
-build named once, a slot retaken while its unit is made, a new generation beside its departed
-region, a killed reader reclaimed by the tick (`SHM-K7`), and an idle publisher, in the transport
-and in a node whose `WaitSet` runs (`hypha_node` `waitset_runs`). `ring::tests` covers a peek whose
-head moved. Not covered: a subscriber's mapped bytes and `VmLck` against `port_bytes` (its
-mappings depend on which chunks its frames came from), and a child under a real `RLIMIT_MEMLOCK`
-(the refusal is injected at the open instead). Each test was checked against the mutation it
-names (2026-12-12).
+The chunked port's tests (`fault_tests::chunks*`) count and drive steady time with a test clock;
+loss is the subscriber's own count of missing sequences. Not covered: a subscriber's mapped bytes
+and `VmLck` against `port_bytes` (its mappings depend on which chunks its frames came from), and a
+child under a real `RLIMIT_MEMLOCK` (the refusal is injected at the open instead).
 
 Each ordering of `ring.rs` and `masks.rs` was weakened to `Relaxed` in turn (2026-12-04).
 The models fail for the push and pop CAS, `tail`'s `Release` store, the pop's loads of `head`

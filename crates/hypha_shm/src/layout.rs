@@ -8,8 +8,8 @@ use hypha_wire::frame::FrameHeader;
 use crate::masks::hold_words;
 use crate::ring::ring_words;
 
-/// The magic word of a control segment: `HYCTL005`.
-pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL005");
+/// The magic word of a control segment: `HYCTL006`.
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL006");
 
 /// The magic word of a slot chunk: `HYSLT001`.
 pub(crate) const SLOT_CHUNK_MAGIC: u64 = u64::from_le_bytes(*b"HYSLT001");
@@ -40,7 +40,7 @@ pub(crate) mod control {
     /// The words of the text area: 1 KiB.
     pub(crate) const TEXT_WORDS: usize = 128;
     /// The words of one publisher entry.
-    pub(crate) const PUBLISHER_WORDS: usize = 5;
+    pub(crate) const PUBLISHER_WORDS: usize = 4;
     /// The words of one subscriber entry.
     pub(crate) const SUBSCRIBER_WORDS: usize = 8;
 }
@@ -56,9 +56,6 @@ pub(crate) mod publisher_entry {
     /// Bit `j` set while subscriber slot `j` is admitted at the generation the publisher saw
     /// (`SHM-K3`). Written by the publisher without the registry lock.
     pub(crate) const ADMITTED: usize = 3;
-    /// 0, or the [`crate::layout::GrowthStatus`] of the publisher's last failed growth.
-    /// Written by the publisher without the registry lock.
-    pub(crate) const STATUS: usize = 4;
 
     use super::PortState;
     use crate::atomic::{AtomicU64, Ordering};
@@ -87,17 +84,13 @@ pub(crate) mod publisher_entry {
         None
     }
 
-    /// Writer: take the free entry in `words` for `port` on `node`, no subscriber admitted
-    /// and no failure. `STATE` is stored last, so a reader that sees the entry active sees
+    /// Writer: take the free entry in `words` for `port` on `node`, no subscriber admitted.
+    /// `STATE` is stored last, so a reader that sees the entry active sees
     /// all its fields.
     pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64) {
-        for (field, value) in [
-            (NODE, node),
-            (PORT, port),
-            (ADMITTED, 0),
-            (STATUS, 0),
-            (STATE, PortState::Active.word()),
-        ] {
+        for (field, value) in
+            [(NODE, node), (PORT, port), (ADMITTED, 0), (STATE, PortState::Active.word())]
+        {
             if let Some(word) = words.get(field) {
                 word.store(value, Ordering::Release);
             }
@@ -231,72 +224,13 @@ impl PortState {
     }
 }
 
-/// Why a publisher's last growth failed: the `STATUS` word of its entry (shm-transport
-/// §6.5). 0 is no failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GrowthStatus {
-    /// `/dev/shm` has no room for the chunk (`posix_fallocate` refused).
-    NoSpace = 1,
-    /// The process has no file descriptor left (`EMFILE`).
-    NoDescriptor = 2,
-    /// The system refuses the mapping (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`).
-    NoMemory = 3,
-    /// The port's index space has no free range for the chunk.
-    NoIndexRange = 4,
-    /// The port holds the most chunks it may.
-    TableFull = 5,
-    /// Another failure of a file of the domain.
-    Backend = 6,
-    /// Another node of the domain held the reservation lock: no room was looked at.
-    Busy = 7,
-}
-
-impl GrowthStatus {
-    /// The word stored in `STATUS`.
-    pub(crate) const fn word(self) -> u64 {
-        match self {
-            Self::NoSpace => 1,
-            Self::NoDescriptor => 2,
-            Self::NoMemory => 3,
-            Self::NoIndexRange => 4,
-            Self::TableFull => 5,
-            Self::Backend => 6,
-            Self::Busy => 7,
-        }
-    }
-
-    /// The status a word names; `None` for 0 and any unknown value.
-    pub(crate) const fn of(word: u64) -> Option<Self> {
-        match word {
-            1 => Some(Self::NoSpace),
-            2 => Some(Self::NoDescriptor),
-            3 => Some(Self::NoMemory),
-            4 => Some(Self::NoIndexRange),
-            5 => Some(Self::TableFull),
-            6 => Some(Self::Backend),
-            7 => Some(Self::Busy),
-            _ => None,
-        }
-    }
-
-    /// What the status says, for a log line.
-    pub(crate) const fn cause(self) -> &'static str {
-        match self {
-            Self::NoSpace => {
-                "the shared memory file system, or the memory limit of the publisher's control \
-                 group, has no room"
-            }
-            Self::NoDescriptor => "the publisher has no file descriptor left",
-            Self::NoMemory => {
-                "the publisher's process has no memory or address space for the mapping, or \
-                 RLIMIT_MEMLOCK refuses it under HYPHA_MLOCK=1"
-            }
-            Self::NoIndexRange => "the port's index space has no free range",
-            Self::TableFull => "the port holds the most chunks it may",
-            Self::Backend => "a file of the domain cannot be written",
-            Self::Busy => "another node of the domain is reserving shared memory; trying again",
-        }
-    }
+/// The bit of subscriber slot `slot` in a word of slots, as `ADMITTED` holds it. A stream
+/// has 64 subscriber slots: a slot past them is a broken invariant.
+pub(crate) fn slot_bit(slot: usize) -> u64 {
+    u32::try_from(slot)
+        .ok()
+        .and_then(|shift| 1_u64.checked_shl(shift))
+        .unwrap_or_else(|| hypha_sys::fail_stop("a subscriber slot past the 64 of a stream"))
 }
 
 /// The shape of a control segment.
@@ -415,11 +349,11 @@ mod tests {
     }
 
     #[test]
-    fn the_control_segment_has_976_words() {
+    fn the_control_segment_has_912_words() {
         let shape = ControlShape { max_publishers: 64, subscribers: 64 };
         assert_eq!(shape.publishers_at(), control::HEADER_WORDS + control::TEXT_WORDS);
-        assert_eq!(shape.subscribers_at(), shape.publishers_at() + 64 * 5);
-        assert_eq!(shape.words(), 976);
+        assert_eq!(shape.subscribers_at(), shape.publishers_at() + 64 * 4);
+        assert_eq!(shape.words(), 912);
     }
 
     /// A region is 6176 bytes: 8 KiB on 4 KiB pages, one page on 16 and 64 KiB pages.

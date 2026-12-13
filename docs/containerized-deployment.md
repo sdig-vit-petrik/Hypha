@@ -28,7 +28,7 @@ Every container of one system also has:
   `/dev/shm` is refused; a subscriber whose queue does not fit waits (§3).
 - The same hypha build. Every topic has one stream shape, so containers start in any order.
   A different build refuses the stream layout with `Backend` (status 6), and the log names the
-  segment: processes of abi.revision 44 (`HYCTL002`) and 46 (`HYCTL005`) cannot share a domain,
+  segment: processes of abi.revision 44 (`HYCTL002`) and of this build (`HYCTL006`) cannot share a domain,
   and a mixed domain needs `hypha clean` with every process stopped ("Resetting the bus", §4).
 
 ## 2. Example: three Compose projects
@@ -147,10 +147,7 @@ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 
 `hypha-shm` holds the chunks of each publisher's port (`architecture/shm-transport.md` §6.1): a
 base chunk of its latch and loans, one chunk of each current subscriber's queue plus 2 borrowed
-samples, and one region of each admitted subscriber (8 KiB on 4 KiB pages). Count one more queue
-of the largest subscriber per publisher for the cache: a publisher keeps at most one chunk whose
-subscriber left (beyond those a waiting subscriber can take), for 10 s, unless a join or a growth
-needs its room. Each slot is the size of the topic's payload limit and 56 B of
+samples, and one region of each admitted subscriber (8 KiB on 4 KiB pages). Each slot is the size of the topic's payload limit and 56 B of
 frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 give 16 × (32 + 2) + 1
 + 2 = 547 slots. The table is for the 547 slots:
 
@@ -165,42 +162,18 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
 
 - **Each chunk is reserved whole when it is made.** The base chunk at the publisher's creation;
   a subscriber's queue when the publisher admits it, at its next loan or the next housekeeping of
-  its node's `WaitSet` (once a second). An idle subscriber therefore holds its whole queue. A
-  subscriber that leaves gives its chunk back 10 s later. No write can fail, so no node dies of
-  SIGBUS.
+  its node's `WaitSet` (once a second). An idle subscriber therefore holds its whole queue; one
+  that leaves gives it back at the publisher's next housekeeping (`architecture/shm-transport.md`
+  §6.5). No write can fail, so no node dies of SIGBUS.
 - **A full volume stops a join, never a send.** A publisher whose base chunk finds no room is
   refused with `ResourceLimit` and a line that names the stream. A subscriber whose queue finds no
   room waits: every subscriber already admitted keeps every frame, the publisher logs `the
-  publisher cannot admit subscriber slot <j>: the shared memory file system, or the memory limit of
-  the publisher's control group, has no room: …`, at most once a minute, with the bytes each waiting
-  queue needs, and tries again after 1, 2, 4, 8, 16, then every 32 s. A queue larger than the whole
-  volume or the memory limit can never fit: the line says so, and it is tried again only when a
-  subscriber joins or leaves. The subscriber logs once after 2 s and reports it in
-  `waitingPublishers`; `hypha topic list -v` shows `(n waiting)`.
-- **A memory limit counts the volume's pages.** A tmpfs page counts against the memory control
-  group (`mem_limit`, cgroup v1 or v2) of the process that reserves it. Past the limit the kernel
-  does not refuse the reservation: the group's OOM killer ends a process of the group, which need
-  not be the one that reserved. Before each reservation a publisher reads its own group and every
-  ancestor with a limit, and refuses a file that does not fit each of them with that group's
-  margin, an eighth of its limit, at most 16 MiB, as a full volume (`NoSpace`): `a file of <n>
-  bytes does not fit the memory limit of <m> bytes of control group <dir> …`. A group's headroom
-  is its limit less its working set as the kubelet counts it: the charged memory less the inactive
-  file cache, so a container that logs or records to disk is not refused for that cache. A
-  process with no limit, or no readable group, is not checked.
-- **The check sees one moment.** A reservation is permanent; a process of the group whose memory
-  grows later can still pass the limit, and the group's OOM killer then picks a process of the
-  group (measured: the growing process, not the hypha node). Size the limit for the peak of every
-  process in the container. Under over-demand the room goes to the port that reserves first, so a
-  topic can wait while others are admitted, and a refused join may wait for another port's cached
-  queue to expire (about 10 s and its back-off).
-- **Reservations of one domain take turns.** The check and the reservation hold the domain's
-  reservation lock (`reserve.lock` in the domain directory), so two processes of one group never
-  both pass the check for room only one of them has. A send never waits for it: a loan tries it
-  once and leaves its joins due; the node's housekeeping waits at most about 100 ms, a publisher's
-  creation about 2 s. While another node holds it the publisher logs `another node of the domain
-  is reserving shared memory; trying again`, never "no room", and nothing backs off. Processes
-  of different domains in one container are not serialized: give each domain its own volume and
-  limit, or leave room for both.
+  publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm: …`, at most
+  once a minute, with the bytes each waiting queue needs, and tries again after 1, 2, 4, 8, 16, then
+  every 32 s. The subscriber logs once after 2 s and reports it in `waitingPublishers`; `hypha
+  topic list -v` shows `(n waiting)`.
+- **A memory limit counts the volume's pages.** Size a container's memory limit by the rule of
+  `architecture/shm-transport.md` §6.5 (Sizing a container): hypha does not check the limit.
 - At creation a publisher whose port for its current subscribers exceeds the free space logs `a
   full publisher pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the
   volume, or lower the topic's payload limit (`hypha::maxPayloadDynamic(bytes)`) or its
@@ -217,9 +190,6 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
   about 6,300 mappings. A mapping the kernel refuses fails the growth or the receive with
   `ResourceLimit`, logged; raise `vm.max_map_count` on such a host.
 - The `size=` of a tmpfs volume is a cap, not a reservation.
-- Memory limits: a tmpfs page counts against the memory limit (`mem_limit`)
-  of the container whose process reserved it. That is the publisher, for its
-  chunks. Include all of its ports in that limit.
 
 ## 4. Lifecycle
 
@@ -311,8 +281,8 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 | `hypha_shm: cannot open the registry lock: Permission denied (os error 13)` at node creation | a container runs with another `user:` | give every container of the domain the same numeric `user:` |
 | `no publisher connected to topic '<t>' in domain '<d>' after <n> ms` | the publisher is not running, runs in another domain, is on another `hypha-shm`, or sends another type or version of the type (another MD5) | check `HYPHA_DOMAIN` and that every container mounts the same `hypha-shm`; `hypha topic list -v` shows the types and MD5s published on the topic |
 | `<n> topics of another hypha build are in this domain: they are not visible to this build` | containers run hypha builds from before and after the streams of #209 | use one hypha build in all containers; reset the bus |
-| `the publisher cannot admit subscriber slot <j>: the shared memory file system, or the memory limit …, has no room`, with `cannot reserve <n> bytes of /dev/shm` or `does not fit the memory limit of <m> bytes` (`ResourceLimit`) | `hypha-shm` is full, or the publisher's container is at its memory limit | enlarge `size=` or `mem_limit`, or lower the topic's payload limit or its subscribers' queues; a waiting subscriber is admitted at the next try |
-| `a file of <n> bytes can never fit …` | one subscriber's queue is larger than the whole volume or the memory limit | lower that subscriber's queue or the topic's payload limit; it is tried again when a subscriber joins or leaves |
+| `the publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm: …` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its subscribers' queues; a waiting subscriber is admitted at the next try |
+| a process of the container is killed by the OOM killer | the container's memory limit does not hold its ports' shared memory and its processes' peak | size the limit by `architecture/shm-transport.md` §6.5 (Sizing a container) |
 | `topic '<t>': a queue of <n> samples is refused` (`InvalidArgument`) | a subscriber asks for a queue deeper than 256 | use a depth of 1 to 256, or 0 for the default 32 |
 | `topic '<t>' holds the 64 subscribers a topic admits` (`ResourceLimit`) | the stream has 64 subscribers | close a subscriber; tools and bridges count too |
 | `topic '<t>' refused a frame: CRC mismatch` | something writes into `hypha-shm` | see §5 |

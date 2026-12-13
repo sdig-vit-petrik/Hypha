@@ -112,15 +112,7 @@ fn churn_step(
                 // follows the one that grew the port, under the publisher's own id.
                 let mut early = publisher.loan(8).expect("a loan");
                 *sequence = sequence.wrapping_add(1);
-                // A class growth on a loan never waits for the reservation lock: while
-                // another thread reserves it fails, retryable, and the next loan tries again.
-                let mut busy = 0_u32;
-                while let Err(cause) = send_sized(&publisher, publisher_id, *sequence, LARGE) {
-                    assert_eq!(cause, PortError::ResourceLimit, "a growth");
-                    busy = busy.saturating_add(1);
-                    assert!(busy < 1_000_000, "a growth never found the lock free");
-                    std::thread::yield_now();
-                }
+                send_sized(&publisher, publisher_id, *sequence, LARGE).expect("a growth");
                 *sequence = sequence.wrapping_add(1);
                 early.as_mut_bytes().copy_from_slice(&sequence.to_le_bytes());
                 let now = steady_nanos().expect("a steady time");
@@ -221,8 +213,8 @@ impl Survivors {
     }
 
     /// The files of the domain but the chunks of the survivor's port: it adds a chunk and a
-    /// region for each peer subscriber it admits, and keeps them 10 s after the peer left so
-    /// a peer that comes back makes no file (§6.5). Every other file a peer leaves is a leak.
+    /// region for each peer subscriber it admits, and keeps them until its next housekeeping
+    /// once the peer left (§6.5). Every other file a peer leaves is a leak.
     fn files(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
         let port = self.publisher.port_id();
         let mut files = paths_under(self.directory);

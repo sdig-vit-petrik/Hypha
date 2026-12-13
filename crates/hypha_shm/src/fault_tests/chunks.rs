@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hypha_core::port::{PayloadCapacity, PortError};
 use hypha_testkit::unique_name;
 
+use super::chunks_units::dead_reader;
 use super::{clocked, send, spec, whole_frame};
-use crate::chunk::{CREATED, inject_refusals, injected_left};
-use crate::layout::GrowthStatus;
+use crate::chunk::{hook_steps, refuse_makes};
 use crate::test_log::{install, logged_count};
 use crate::{Publisher, Subscriber, Transport};
 
@@ -91,57 +91,50 @@ fn directory_of(publisher: &Publisher) -> std::path::PathBuf {
 /// descriptor, as injected at the file's creation) stops the admission of the new
 /// subscriber and never a send to an admitted one. Every send succeeds, the admitted
 /// subscriber misses no sequence, the new one waits and sees one waiting publisher, the
-/// publisher warns once a minute and stores the cause, and it tries again after 1, 2, 4 s of
-/// steady time, never at a loan before. Once the cause goes and the next try is due, it is
-/// admitted.
+/// publisher warns once a minute, and it tries again after 1, 2, 4 s of steady time, never
+/// at a loan before. Once the cause goes and the next try is due, it is admitted.
 #[test]
 fn t3_a_refused_growth_stops_a_join_never_a_send() {
     install();
-    for status in [GrowthStatus::NoSpace, GrowthStatus::NoMemory, GrowthStatus::NoDescriptor] {
-        let clock = clock();
-        let name = unique_name("chunks_full");
-        let transport = clocked(&name, &clock);
-        let topic = format!("/{name}");
-        let admitted = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
-        let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
-        send(&publisher, 1, 1).expect("the send that admits the first subscriber");
-        let mut seen = Seen::default();
+    let clock = clock();
+    let name = unique_name("chunks_full");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let admitted = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
+    let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
+    send(&publisher, 1, 1).expect("the send that admits the first subscriber");
+    let mut seen = Seen::default();
+    seen.drain(&admitted);
+
+    let made = refuse_makes(0, u32::MAX);
+    let late = transport.subscribe(&spec(&topic, 8)).expect("a later subscriber");
+    for sequence in 2..=2001 {
+        send(&publisher, 1, sequence).expect("a send to an admitted subscriber");
         seen.drain(&admitted);
-
-        inject_refusals(u32::MAX, status);
-        let late = transport.subscribe(&spec(&topic, 8)).expect("a later subscriber");
-        for sequence in 2..=2001 {
-            send(&publisher, 1, sequence).expect("a send to an admitted subscriber");
-            seen.drain(&admitted);
-            if sequence % 10 == 0 {
-                advance(&clock, SECOND);
-            }
+        if sequence % 10 == 0 {
+            advance(&clock, SECOND);
         }
-        // A try stops at its first refused file: the unit is made all or none.
-        let tries = u32::MAX - injected_left();
-        // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s.
-        assert_eq!(tries, 11, "{status:?}: the tries go by steady time, not by the loans");
-        assert_eq!((seen.received, seen.loss), (2001, 0), "{status:?}: the admitted one");
-        assert_eq!(late.waiting_publishers(), 1, "{status:?}: the new one waits");
-        assert_eq!(late.try_receive().expect("a receive").map(|_| ()), None);
-        assert_eq!(publisher.waiting_subscribers(), 1);
-        let status_word = publisher.shared().control.status(publisher.shared().entry);
-        assert_eq!(status_word, Some(status), "the table names the cause");
-        let warning = format!("topic '{topic}': the publisher cannot admit subscriber slot 1");
-        assert_eq!(logged_count(log::Level::Warn, &warning), 4, "{status:?}: one a minute");
-
-        inject_refusals(0, status);
-        send(&publisher, 1, 2002).expect("a send before the next try is due");
-        assert_eq!(late.waiting_publishers(), 1, "no try before it is due");
-        advance(&clock, 32 * SECOND);
-        send(&publisher, 1, 2003).expect("the send whose loan admits it");
-        assert_eq!(late.waiting_publishers(), 0, "{status:?}: admitted at the next due try");
-        let first = late.try_receive().expect("a receive").expect("its first frame");
-        assert_eq!(whole_frame(&first).1, 2003, "its stream starts at its admission");
-        assert_eq!(publisher.shared().control.status(publisher.shared().entry), None);
-        let line = format!("topic '{topic}': the publisher admitted subscriber slot 1 after 11");
-        assert_eq!(logged_count(log::Level::Info, &line), 1, "one line once it grew again");
     }
+    // A try stops at its first refused file: the unit is made all or none.
+    // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s.
+    assert_eq!(made.get(), 11, "the tries go by steady time, not by the loans");
+    assert_eq!((seen.received, seen.loss), (2001, 0), "the admitted one");
+    assert_eq!(late.waiting_publishers(), 1, "the new one waits");
+    assert_eq!(late.try_receive().expect("a receive").map(|_| ()), None);
+    assert_eq!(publisher.waiting_subscribers(), 1);
+    let warning = format!("topic '{topic}': the publisher cannot admit subscriber slot 1");
+    assert_eq!(logged_count(log::Level::Warn, &warning), 4, "one a minute");
+
+    hook_steps(None);
+    send(&publisher, 1, 2002).expect("a send before the next try is due");
+    assert_eq!(late.waiting_publishers(), 1, "no try before it is due");
+    advance(&clock, 32 * SECOND);
+    send(&publisher, 1, 2003).expect("the send whose loan admits it");
+    assert_eq!(late.waiting_publishers(), 0, "admitted at the next due try");
+    let first = late.try_receive().expect("a receive").expect("its first frame");
+    assert_eq!(whole_frame(&first).1, 2003, "its stream starts at its admission");
+    let line = format!("topic '{topic}': the publisher admitted subscriber slot 1 after 11");
+    assert_eq!(logged_count(log::Level::Info, &line), 1, "one line once it grew again");
 }
 
 /// §5: a subscriber that leaves may free space, so the next try is due a second after the
@@ -155,10 +148,10 @@ fn t3_a_leave_makes_the_next_try_due_a_second_after_the_last() {
     let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
     let leaver = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send");
-    inject_refusals(u32::MAX, GrowthStatus::NoSpace);
+    let made = refuse_makes(0, u32::MAX);
     let late = transport.subscribe(&spec(&topic, 8)).expect("a later subscriber");
     // A try stops at its first refused file.
-    let tries = || u32::MAX - injected_left();
+    let tries = || made.get();
     send(&publisher, 1, 2).expect("a send");
     assert_eq!(tries(), 1, "a try at the join; the next after 1 s");
     advance(&clock, 7 * SECOND);
@@ -168,59 +161,12 @@ fn t3_a_leave_makes_the_next_try_due_a_second_after_the_last() {
     send(&publisher, 1, 4).expect("a send");
     assert_eq!(tries(), 3, "a try at 10 s; the next after 4 s more, at 14 s");
     drop(leaver);
-    inject_refusals(0, GrowthStatus::NoSpace);
+    hook_steps(None);
     send(&publisher, 1, 5).expect("a send at the leave");
     assert_eq!(late.waiting_publishers(), 1, "not due before a second after the last try");
     advance(&clock, SECOND);
     send(&publisher, 1, 6).expect("a send");
     assert_eq!(late.waiting_publishers(), 0, "admitted a second after the last try");
-}
-
-/// §6.5: an unowned chunk goes 10 s of steady time after its subscriber left, once free,
-/// never before; a subscriber that reconnects within the 10 s at the same depth adopts its old
-/// chunk and makes its region of its new generation alone. The region of a subscriber that
-/// left goes at the next tick, and `ADMITTED` drops its bit at the leave.
-#[test]
-fn a_reconnect_within_10_s_adopts_its_chunk_and_a_leave_releases_it_after() {
-    let clock = clock();
-    let name = unique_name("chunks_shrink");
-    let transport = clocked(&name, &clock);
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
-    let directory = directory_of(&publisher);
-    let port = publisher.port_id();
-    let idle = port_files(&directory, port);
-    assert_eq!(idle.len(), 1, "the base chunk alone: {idle:?}");
-
-    let subscriber = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
-    send(&publisher, 1, 1).expect("a send");
-    let joined = port_files(&directory, port);
-    assert_eq!(joined.len(), 3, "the base, the subscriber's chunk and its region: {joined:?}");
-    assert_eq!(publisher.admitted(), 0b1);
-    drop(subscriber);
-    publisher.housekeep();
-    assert_eq!(publisher.admitted(), 0, "the leave clears its bit of ADMITTED");
-    assert_eq!(port_files(&directory, port).len(), 2, "its region went at the tick");
-
-    let made = CREATED.load(Ordering::Relaxed);
-    advance(&clock, 5 * SECOND);
-    let back = transport.subscribe(&spec(&topic, 8)).expect("the subscriber again");
-    send(&publisher, 1, 2).expect("a send");
-    assert_eq!(CREATED.load(Ordering::Relaxed), made + 1, "the reconnect made its region alone");
-    let chunks: Vec<_> =
-        port_files(&directory, port).into_iter().filter(|f| f.0.contains(".s")).collect();
-    assert_eq!(chunks, joined.iter().filter(|f| f.0.contains(".s")).cloned().collect::<Vec<_>>());
-    assert_eq!(whole_frame(&back.try_receive().expect("a receive").expect("a frame")).1, 2);
-    drop(back);
-
-    send(&publisher, 1, 3).expect("a send that sees the leave");
-    advance(&clock, 10 * SECOND - 1);
-    publisher.housekeep();
-    assert_eq!(port_files(&directory, port).len(), 2, "the chunk stays 10 s");
-    advance(&clock, 1);
-    publisher.housekeep();
-    assert_eq!(port_files(&directory, port), idle, "the chunk went");
-    assert_eq!(publisher.pool(), (3, 3), "the port is its base chunk again");
 }
 
 /// §6.5 Class growth: a growable publisher's loan above its slots makes a class of the next
@@ -261,6 +207,7 @@ fn a_class_growth_adds_one_chunk_and_the_old_class_drains_and_goes() {
         assert_eq!(sequences, [1, 2, 3], "every frame, in order, across the growth");
     }
     send(&publisher, 1, 4).expect("a send in the new class");
+    advance(&clock, SECOND);
     publisher.housekeep();
     let left = publisher.chunks();
     assert!(left.iter().all(|chunk| chunk.slot_size == grown[0].slot_size), "{left:?}");
@@ -416,33 +363,10 @@ fn t8_a_port_reserves_and_maps_what_port_bytes_states() {
     }
 }
 
-/// T12, §6.5 Release: a join that finds the chunk table full releases the free unowned
-/// chunks and the departed regions under pressure and is tried again at once.
-#[test]
-fn t12_a_full_chunk_table_yields_its_free_unowned_chunks_to_a_join() {
-    let clock = clock();
-    let name = unique_name("chunks_table");
-    let transport = clocked(&name, &clock);
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 1)).expect("a publisher");
-    for depth in 1..=127 {
-        let reader = transport.subscribe(&spec(&topic, depth)).expect("a subscriber");
-        drop(publisher.loan(1).expect("a loan that admits it"));
-        drop(reader);
-    }
-    assert_eq!(publisher.chunks().len(), 128, "the base and 127 unowned chunks of 10 s");
-    let reader = transport.subscribe(&spec(&topic, 200)).expect("one more");
-    drop(publisher.loan(1).expect("a loan"));
-    assert!(publisher.waiting_slots().is_empty(), "admitted");
-    assert_eq!(publisher.chunks().len(), 2, "the base and the joiner's chunk");
-    assert_eq!(publisher.regions().len(), 1, "the departed regions went too");
-    drop(reader);
-}
-
 /// T12, §6.5 Class growth: a class growth that finds no room (here the chunk table: two
-/// classes of 63 queues, the older one pinned by held samples) fails that loan alone, with
-/// the cause in the table, while the admitted subscribers keep every frame sent; once the
-/// samples that pinned the old class go, the next due try releases it and grows.
+/// classes of 63 queues, the older one pinned by held samples) fails that loan alone, while
+/// the admitted subscribers keep every frame sent; once the samples that pinned the old class
+/// go, the next due try releases it and grows.
 #[test]
 fn t12_a_class_growth_with_no_room_fails_that_loan_alone() {
     let clock = clock();
@@ -464,8 +388,6 @@ fn t12_a_class_growth_with_no_room_fails_that_loan_alone() {
     super::storm::send_sized(&publisher, 1, 3, 1000).expect("the first class growth");
     let refused = super::storm::send_sized(&publisher, 1, 4, 3000);
     assert_eq!(refused, Err(PortError::ResourceLimit), "the second finds no room");
-    let shared = publisher.shared();
-    assert_eq!(shared.control.status(shared.entry), Some(GrowthStatus::TableFull));
     super::storm::send_sized(&publisher, 1, 4, 1000).expect("a send that fits the class");
     let mut seen = Seen::default();
     seen.drain(&readers[0]);
@@ -587,4 +509,86 @@ fn a_departed_region_goes_at_the_next_tick_and_a_new_generation_has_its_own() {
         |generation| crate::chunk::region_path(&directory, publisher.port_id(), slot, generation);
     assert!(!path(old).exists() && path(new).exists());
     assert_eq!(sequences(&back), [2], "it reads its own region");
+}
+
+/// `SHM-K7` and Release on the loan path: a publisher whose node runs no `WaitSet` (a publish
+/// and sleep loop) probes a dead reader and releases its unit at its loans, at most once a
+/// second of steady time, and never waits for the registry: while another holder has it, the
+/// probe is skipped and due again a second later.
+#[test]
+fn a_publisher_with_no_waitset_reclaims_a_dead_reader_at_its_loans_without_waiting() {
+    let clock = clock();
+    let name = unique_name("units_loans");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    send(&publisher, 1, 1).expect("a send: the session's first probe is due at 6 s");
+    dead_reader(&publisher, 1 << 40);
+    send(&publisher, 1, 2).expect("a send admits it");
+    assert_eq!(publisher.admitted(), 0b1, "the dead reader was admitted");
+    let directory = publisher.shared().session.directory().to_path_buf();
+    let held = crate::registry::Registry::lock(&directory, crate::registry::Access::Write)
+        .expect("another holder");
+    advance(&clock, 5 * SECOND);
+    let waits = crate::registry::count::waits();
+    send(&publisher, 1, 3).expect("a send while the registry is held");
+    assert_eq!(crate::registry::count::waits(), waits, "the loan did not wait for it");
+    assert_eq!(publisher.admitted(), 0b1, "the probe was skipped");
+    drop(held);
+    advance(&clock, SECOND);
+    send(&publisher, 1, 4).expect("a send");
+    assert_eq!(publisher.admitted(), 0, "the next loan's probe reclaimed it");
+    assert!(publisher.regions().is_empty(), "and released its region");
+    assert_eq!(publisher.chunks().len(), 1, "and its chunk");
+}
+
+/// A session that runs no housekeeping tick keeps no list of the endpoints that went: the
+/// lists of its publishers and stream readers are as long as the live ones and one more.
+#[test]
+fn a_session_with_no_tick_lists_its_live_endpoints_alone() {
+    let name = unique_name("units_lists");
+    let transport = crate::Transport::with_name(&name).expect("a transport");
+    for round in 0..50 {
+        let topic = format!("/{name}_{round}");
+        drop(transport.publish(&spec(&topic, 4)).expect("a publisher"));
+        drop(transport.subscribe(&spec(&topic, 4)).expect("a subscriber"));
+    }
+    assert!(transport.watched().0 <= 1 && transport.watched().1 <= 1, "{:?}", transport.watched());
+}
+
+/// `SHM-K7` on the subscriber side: its probe of the publishers' nodes runs every 5 s of
+/// steady time, and one that finds the registry busy runs again a second later, not at
+/// every receive.
+#[test]
+fn a_subscriber_probes_every_5_s_and_a_second_after_a_busy_registry() {
+    let clock = clock();
+    let name = unique_name("units_sub_probe");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    // The session's first probe is due 5 s after its start, at 6 s.
+    assert!(subscriber.try_receive().expect("a receive").is_none());
+    let node = 1_u64 << 42;
+    let directory = crate::domain::directory().expect("the domain").to_path_buf();
+    super::write_private(&directory.join(format!("nodes/{node}.node")), b"dead\n4242\nexe\n");
+    subscriber.with_entry(|table, _| {
+        let registry = crate::registry::Registry::lock(&directory, crate::registry::Access::Write)
+            .expect("the registry");
+        table.place_publisher(&registry, node, node).expect("a dead publisher's entry");
+    });
+    let listed = || subscriber.with_entry(|table, _| table.publishers().count()).expect("a stream");
+    let receive = |nanos: u64| {
+        advance(&clock, nanos);
+        assert!(subscriber.try_receive().expect("a receive").is_none());
+    };
+    receive(4 * SECOND);
+    assert_eq!(listed(), 1, "no probe within 5 s of the last");
+    let held = crate::registry::Registry::lock(&directory, crate::registry::Access::Write)
+        .expect("another holder");
+    receive(SECOND);
+    drop(held);
+    receive(0);
+    assert_eq!(listed(), 1, "the busy probe waits a second");
+    receive(SECOND);
+    assert_eq!(listed(), 0, "and then reclaims the dead publisher");
 }

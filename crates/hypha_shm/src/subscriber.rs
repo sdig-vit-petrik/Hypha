@@ -101,8 +101,13 @@ impl StreamReader {
         reader
     }
 
-    /// The housekeeping of the stream: probe its publishers' nodes when due, and let go of
-    /// the ports of the publishers that left once read out.
+    /// The stream's control segment.
+    pub(crate) fn control(&self) -> &Arc<crate::control::Control> {
+        &self.entry.control
+    }
+
+    /// The housekeeping of the stream: let go of the ports of the publishers that left once
+    /// read out.
     pub(crate) fn housekeep(&self) {
         locked(&self.ports).housekeep(&self.entry);
     }

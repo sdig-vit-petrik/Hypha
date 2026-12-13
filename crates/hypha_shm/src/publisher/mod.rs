@@ -51,12 +51,8 @@ pub(crate) struct Shared {
     /// Held while files are made or released, so one growth runs at a time and the loans and
     /// sends of other threads go on with the chunks that exist.
     growth: Mutex<()>,
-    /// Lets one warning of a refused admission through per minute.
+    /// Lets one warning of a refused admission or class growth through per minute.
     growth_warnings: hypha_time::Throttle,
-    /// Lets one warning of a refused class growth through per minute.
-    class_warnings: hypha_time::Throttle,
-    /// Lets one line of a reservation lock another node held through per minute.
-    busy_warnings: hypha_time::Throttle,
     pool_refusals: Mutex<hypha_core::port::RefusalEpisode>,
     pool_refusing: AtomicBool,
     /// After the port, so the record goes when the port is gone.
@@ -82,11 +78,6 @@ impl Shared {
         {
             self.session.waker().wake_entry(waker, pending);
         }
-    }
-
-    /// The session's steady time, or `None` when its source fails: a timer then waits.
-    fn now(&self) -> Option<u64> {
-        self.session.steady_nanos().ok()
     }
 }
 
@@ -175,8 +166,6 @@ impl Publisher {
             port: Mutex::new(port),
             growth: Mutex::new(()),
             growth_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
-            class_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
-            busy_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
             pool_refusals: Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: AtomicBool::new(false),
             _schema_release: schema_release,
@@ -220,7 +209,8 @@ impl Publisher {
             shared.loans.fetch_sub(1, Ordering::AcqRel);
             return Err(PortError::LoanLimit);
         }
-        let claimed = chunks::prepare_loan(shared, size).map(|()| {
+        let claimed = chunks::grow_class(shared, size).map(|()| {
+            chunks::housekeep(shared);
             let mut port = locked(&shared.port);
             port.sync(shared);
             port.claim()
@@ -268,12 +258,7 @@ impl Publisher {
     pub fn waiting_subscribers(&self) -> usize {
         let admitted = self.shared.control.admitted(self.shared.entry);
         self.live_subscribers()
-            .filter(|entry| {
-                u32::try_from(entry.index)
-                    .ok()
-                    .and_then(|bit| 1_u64.checked_shl(bit))
-                    .is_none_or(|bit| admitted & bit == 0)
-            })
+            .filter(|entry| admitted & crate::layout::slot_bit(entry.index) == 0)
             .count()
     }
 
@@ -304,11 +289,10 @@ impl Publisher {
     }
 }
 
-/// Admit the subscribers whose try is due, making the files they need, hand them a latched
-/// sample, release what may go and probe the admitted subscribers' nodes: the graph event
-/// and the housekeeping tick of the session.
+/// The housekeeping of the port at the graph event and the housekeeping tick of the session:
+/// release what is free, then admit the subscribers whose try is due.
 pub(crate) fn on_graph_event(shared: &Shared) {
-    chunks::tend(shared);
+    chunks::housekeep(shared);
 }
 
 impl Drop for Shared {

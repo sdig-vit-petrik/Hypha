@@ -27,7 +27,7 @@ use hypha_wire::frame::FrameHeader;
 
 use crate::control::corrupted;
 use crate::layout::{
-    GrowthStatus, INDEX_SPACE, RING_WORDS, SLOT_CHUNK_MAGIC, WORD, chunk, chunk_bytes, region_bytes,
+    INDEX_SPACE, RING_WORDS, SLOT_CHUNK_MAGIC, WORD, chunk, chunk_bytes, region_bytes,
 };
 use crate::masks::{clear_hold, hold_words, pub_flag_words};
 use crate::registry::create_private;
@@ -69,37 +69,32 @@ pub(crate) fn page() -> usize {
     usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096)
 }
 
-/// Why a chunk could not be made: the status its publisher stores, the error and the
-/// reason its caller logs, throttled.
+/// Why a chunk could not be made: the error and the reason its caller logs, throttled.
 #[derive(Debug)]
 pub(crate) struct Refused {
-    pub(crate) status: GrowthStatus,
     pub(crate) error: PortError,
     pub(crate) reason: String,
-    /// True when the file can never fit: it is larger than the volume or the memory limit.
-    pub(crate) never: bool,
 }
 
 impl Refused {
-    /// The refusal of a file operation `what` that failed with `cause`.
+    /// The refusal of a file operation `what` that failed with `cause`: a resource limit when
+    /// the volume, the memory or the descriptors ran out, else a backend error.
     pub(crate) fn of(what: &str, cause: &std::io::Error) -> Self {
         use std::io::ErrorKind::{OutOfMemory, QuotaExceeded, StorageFull, WouldBlock};
-        let status = match cause.kind() {
-            StorageFull | QuotaExceeded => GrowthStatus::NoSpace,
-            OutOfMemory | WouldBlock => GrowthStatus::NoMemory,
-            _ if cause.raw_os_error().is_some_and(is_emfile) => GrowthStatus::NoDescriptor,
-            _ => GrowthStatus::Backend,
+        let limited =
+            matches!(cause.kind(), StorageFull | QuotaExceeded | OutOfMemory | WouldBlock)
+                || cause.raw_os_error().is_some_and(is_emfile);
+        let error = if limited {
+            PortError::ResourceLimit
+        } else {
+            PortError::Backend(crate::registry::BACKEND_REGISTRY)
         };
-        Self::with(status, format!("{what}: {cause}"))
+        Self { error, reason: format!("{what}: {cause}") }
     }
 
-    /// A refusal of `status` for `reason`.
-    pub(crate) fn with(status: GrowthStatus, reason: String) -> Self {
-        let error = match status {
-            GrowthStatus::Backend => PortError::Backend(crate::registry::BACKEND_REGISTRY),
-            _ => PortError::ResourceLimit,
-        };
-        Self { status, error, reason, never: false }
+    /// A resource limit for `reason`.
+    pub(crate) const fn limit(reason: String) -> Self {
+        Self { error: PortError::ResourceLimit, reason }
     }
 }
 
@@ -116,83 +111,70 @@ const fn is_emfile(code: i32) -> bool {
     code == 24 || code == 23
 }
 
+/// A step of making a port file, as a test's hook sees it ([`hook_steps`]).
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Step<'a> {
+    /// A file of this many bytes is about to be made.
+    Make(usize),
+    /// A file is about to be renamed into place at this path.
+    Place(&'a Path),
+}
+
+/// A test's hook: it sees each step of this thread and refuses it by answering true.
+#[cfg(test)]
+pub(crate) type StepHook = Box<dyn FnMut(Step<'_>) -> bool>;
+
 #[cfg(test)]
 thread_local! {
-    /// File creations of this thread to let through, then to refuse, and the status the
-    /// refusals take ([`inject_refusals`], [`inject_refusal_after`]).
-    static INJECTED: std::cell::Cell<(u32, u32, GrowthStatus)> =
-        const { std::cell::Cell::new((0, 0, GrowthStatus::NoSpace)) };
-    /// Files of this thread larger than this are refused, as a `/dev/shm` with that much
-    /// room left would ([`refuse_above`]).
-    static ABOVE: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
-    /// Renames of this thread to let through before one is refused ([`refuse_place_after`]).
-    static PLACES: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static HOOK: std::cell::RefCell<Option<StepHook>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Refuse the next `count` file creations of this thread with `status`, as a full
-/// `/dev/shm` or a resource limit would, before any file is made; 0 ends the refusals.
+/// Show each step of this thread to `hook`; `None` ends it. A refused make is a resource
+/// limit, as a full `/dev/shm` gives; a refused rename is a backend error.
 #[cfg(test)]
-pub(crate) fn inject_refusals(count: u32, status: GrowthStatus) {
-    INJECTED.set((0, count, status));
+pub(crate) fn hook_steps(hook: Option<StepHook>) {
+    HOOK.set(hook);
 }
 
-/// Let `skip` file creations of this thread through, then refuse one with `status`.
+/// True when the hook refuses `step`.
 #[cfg(test)]
-pub(crate) fn inject_refusal_after(skip: u32, status: GrowthStatus) {
-    INJECTED.set((skip, 1, status));
+fn refused_step(step: Step<'_>) -> bool {
+    HOOK.with_borrow_mut(|hook| hook.as_mut().is_some_and(|hook| hook(step)))
 }
 
-/// Refuse every file of this thread larger than `bytes` with a full `/dev/shm`;
-/// `usize::MAX` ends it.
+/// Let `skip` file makes of this thread through, refuse the next `count`, and count every
+/// make in the cell this returns.
+#[cfg(test)]
+pub(crate) fn refuse_makes(skip: u32, count: u32) -> std::rc::Rc<std::cell::Cell<u32>> {
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let counted = std::rc::Rc::clone(&seen);
+    hook_steps(Some(Box::new(move |step| {
+        let Step::Make(_) = step else { return false };
+        let at = counted.get();
+        counted.set(at.saturating_add(1));
+        at >= skip && at < skip.saturating_add(count)
+    })));
+    seen
+}
+
+/// Refuse every file of this thread larger than `bytes`, as a `/dev/shm` with that much room
+/// left would.
 #[cfg(test)]
 pub(crate) fn refuse_above(bytes: usize) {
-    ABOVE.set(bytes);
+    hook_steps(Some(Box::new(move |step| matches!(step, Step::Make(len) if len > bytes))));
 }
 
-/// Let `skip` renames of this thread through, then refuse one, as a failed `rename` would.
+/// Let `skip` renames of this thread through, then refuse one.
 #[cfg(test)]
 pub(crate) fn refuse_place_after(skip: u32) {
-    PLACES.set(Some(skip));
+    let mut seen = 0_u32;
+    hook_steps(Some(Box::new(move |step| {
+        let Step::Place(_) = step else { return false };
+        seen = seen.saturating_add(1);
+        seen == skip.saturating_add(1)
+    })));
 }
-
-/// The injected refusals of this thread still to come.
-#[cfg(test)]
-pub(crate) fn injected_left() -> u32 {
-    INJECTED.get().1
-}
-
-#[cfg(test)]
-fn refuse_injected(len: usize) -> Option<Refused> {
-    if len > ABOVE.get() {
-        return Some(Refused::with(GrowthStatus::NoSpace, format!("no room for {len} bytes")));
-    }
-    let (skip, left, status) = INJECTED.get();
-    if skip > 0 {
-        INJECTED.set((skip.saturating_sub(1), left, status));
-        return None;
-    }
-    (left > 0).then(|| {
-        INJECTED.set((0, left.saturating_sub(1), status));
-        Refused::with(status, "an injected refusal".to_owned())
-    })
-}
-
-#[cfg(test)]
-fn refuse_place() -> Option<Refused> {
-    let skip = PLACES.get()?;
-    PLACES.set(skip.checked_sub(1));
-    (skip == 0).then(|| Refused::with(GrowthStatus::Backend, "an injected rename refusal".into()))
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The files this thread placed, in order.
-    pub(crate) static PLACED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Port files made by this process, a test's count of file creations.
-#[cfg(test)]
-pub(crate) static CREATED: AtomicU64 = AtomicU64::new(0);
 
 /// A port file under its temporary name, unlinked when it drops unplaced.
 #[derive(Debug)]
@@ -221,10 +203,7 @@ pub(crate) struct Prepared<T> {
 
 /// Make the file `target` of port `port` in the stream directory `stream` under a
 /// temporary name: `len` bytes, reserved whole, the words `header` written, then mapped by
-/// `map`. `None` when the stream is gone. The file is closed when this returns. The caller
-/// holds the domain's reservation lock (`_held`) across the room check and the reservation
-/// of every file of its unit: two processes of a control group never both pass the check for
-/// room only one of them has.
+/// `map`. `None` when the stream is gone. The file is closed when this returns.
 fn prepare<T>(
     stream: &Path,
     port: u64,
@@ -232,19 +211,12 @@ fn prepare<T>(
     len: usize,
     header: &[(usize, u64)],
     map: impl FnOnce(&File) -> std::io::Result<T>,
-    _held: &Reservation,
 ) -> Result<Option<Prepared<T>>, Refused> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     #[cfg(test)]
-    if let Some(refused) = refuse_injected(len) {
-        return Err(refused);
+    if refused_step(Step::Make(len)) {
+        return Err(Refused::limit(format!("an injected refusal of {len} bytes")));
     }
-    check_room(stream, len, memory_limit()).inspect_err(|_| {
-        #[cfg(test)]
-        ROOM_REFUSALS.fetch_add(1, Ordering::Relaxed);
-    })?;
-    #[cfg(test)]
-    after_check(len);
     let path = stream.join(format!("t{port}-{}.new", NEXT.fetch_add(1, Ordering::Relaxed)));
     let file = match create_private(&path) {
         Ok(file) => file,
@@ -263,21 +235,15 @@ fn prepare<T>(
     };
     let temporary = Temporary { path, placed: false };
     #[cfg(test)]
-    {
-        crate::registry::count::note_reservation();
-        CREATED.fetch_add(1, Ordering::Relaxed);
-    }
+    crate::registry::count::note_reservation();
     let bytes = u64::try_from(len).unwrap_or(u64::MAX);
     // A size the file system cannot hold at all is a resource limit, as a full one is.
     file.set_len(bytes).map_err(|cause| {
-        Refused::with(
-            GrowthStatus::NoSpace,
-            format!(
-                "cannot size a port file of {len} bytes in {}: {cause}; free {}",
-                stream.display(),
-                crate::domain::SHARED_MEMORY_ROOT
-            ),
-        )
+        Refused::limit(format!(
+            "cannot size a port file of {len} bytes in {}: {cause}; free {}",
+            stream.display(),
+            crate::domain::SHARED_MEMORY_ROOT
+        ))
     })?;
     crate::registry::step();
     hypha_sys::shm::preallocate(&file, 0, bytes).map_err(|cause| {
@@ -310,8 +276,12 @@ impl Placement {
     pub(crate) fn place<T>(&mut self, file: Prepared<T>) -> Result<Option<T>, Refused> {
         let Prepared { mut temporary, target, mapped } = file;
         #[cfg(test)]
-        if let Some(refused) = refuse_place() {
-            return Err(refused);
+        if refused_step(Step::Place(&target)) {
+            let reason = "an injected rename refusal".to_owned();
+            return Err(Refused {
+                error: PortError::Backend(crate::registry::BACKEND_REGISTRY),
+                reason,
+            });
         }
         crate::registry::step();
         match std::fs::rename(&temporary.path, &target) {
@@ -319,8 +289,6 @@ impl Placement {
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(cause) => return Err(Refused::of("cannot place a port file", &cause)),
         }
-        #[cfg(test)]
-        PLACED.with_borrow_mut(|placed| placed.push(target.clone()));
         self.placed.push(target);
         Ok(Some(mapped))
     }
@@ -379,7 +347,7 @@ pub(crate) struct SlotChunk {
 
 impl SlotChunk {
     /// Prepare slot chunk `shape` of port `port` in the stream directory `stream`, reserved
-    /// whole under the reservation lock `held`. `None` when the stream is gone.
+    /// whole. `None` when the stream is gone.
     ///
     /// # Errors
     /// The [`Refused`] of the step that failed; the temporary is unlinked.
@@ -387,7 +355,6 @@ impl SlotChunk {
         stream: &Path,
         port: u64,
         shape: ChunkShape,
-        held: &Reservation,
     ) -> Result<Option<Prepared<Self>>, Refused> {
         let len = shape.bytes();
         let header = [
@@ -400,26 +367,17 @@ impl SlotChunk {
             (chunk::MAX_PAYLOAD, u64::try_from(shape.max_payload).unwrap_or(u64::MAX)),
         ];
         let target = slot_chunk_path(stream, port, shape.serial);
-        prepare(
-            stream,
-            port,
-            target,
-            len,
-            &header,
-            |file| {
-                let pool = SlotPool::map(file, 0, len, chunk::HEADER_BYTES, shape.slot_size)?;
-                Ok(Self {
-                    shape,
-                    pool: Arc::new(pool),
-                    flags: (0..pub_flag_words(shape.slots)).map(|_| AtomicU64::new(0)).collect(),
-                })
-            },
-            held,
-        )
+        prepare(stream, port, target, len, &header, |file| {
+            let pool = SlotPool::map(file, 0, len, chunk::HEADER_BYTES, shape.slot_size)?;
+            Ok(Self {
+                shape,
+                pool: Arc::new(pool),
+                flags: (0..pub_flag_words(shape.slots)).map(|_| AtomicU64::new(0)).collect(),
+            })
+        })
     }
 
-    /// Make and place slot chunk `shape`, as [`Self::prepare`] then a [`Placement`], under the
-    /// reservation lock taken with `tries` ([`reserve`]).
+    /// Make and place slot chunk `shape`, as [`Self::prepare`] then a [`Placement`].
     ///
     /// # Errors
     /// The [`Refused`] of the step that failed; no file stays.
@@ -427,11 +385,8 @@ impl SlotChunk {
         stream: &Path,
         port: u64,
         shape: ChunkShape,
-        mut tries: u32,
     ) -> Result<Option<Self>, Refused> {
-        let Some(held) = reserve(stream, &mut tries)? else { return Ok(None) };
-        let Some(prepared) = Self::prepare(stream, port, shape, &held)? else { return Ok(None) };
-        drop(held);
+        let Some(prepared) = Self::prepare(stream, port, shape)? else { return Ok(None) };
         let mut placement = Placement::default();
         let made = placement.place(prepared)?;
         placement.commit();
@@ -450,8 +405,7 @@ pub(crate) struct RegionFile {
 
 impl RegionFile {
     /// Prepare the region of subscriber slot `slot` at `generation` of port `port` in the
-    /// stream directory `stream`, reserved whole under the reservation lock `held`. `None`
-    /// when the stream is gone.
+    /// stream directory `stream`, reserved whole. `None` when the stream is gone.
     ///
     /// # Errors
     /// The [`Refused`] of the step that failed; the temporary is unlinked.
@@ -460,19 +414,12 @@ impl RegionFile {
         port: u64,
         slot: usize,
         generation: u64,
-        held: &Reservation,
     ) -> Result<Option<Prepared<Self>>, Refused> {
         let len = region_bytes(page());
         let target = region_path(stream, port, slot, generation);
-        prepare(
-            stream,
-            port,
-            target,
-            len,
-            &[],
-            |file| Ok(Self { slot, generation, map: AtomicMapping::map(file, 0, len)? }),
-            held,
-        )
+        prepare(stream, port, target, len, &[], |file| {
+            Ok(Self { slot, generation, map: AtomicMapping::map(file, 0, len)? })
+        })
     }
 
     /// The path of the file.
@@ -705,13 +652,5 @@ pub(crate) fn remove_port_files(stream: &Path, port: u64) -> Result<(), String> 
     Ok(())
 }
 
-mod room;
 #[cfg(test)]
 pub(crate) mod tests;
-
-#[cfg(test)]
-pub(crate) use room::{AFTER_CHECK, BUSY, LOCK_TRIES, ROOM_REFUSALS, fake_cgroup};
-pub(crate) use room::{RESERVE_TRIES_CREATE, RESERVE_TRIES_TICK, Reservation, reserve};
-#[cfg(test)]
-use room::{after_check, memory_margin};
-use room::{check_room, memory_limit};

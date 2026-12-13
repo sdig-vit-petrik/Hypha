@@ -1,6 +1,6 @@
 //! The views of a port that the tests of this crate read.
 
-use super::{Masks, Owner, Port, Reader, Ring, bit};
+use super::{Masks, Owner, Port, Reader, Ring};
 use crate::atomic::AtomicU64;
 
 impl Port {
@@ -18,7 +18,7 @@ impl Port {
                 slots: chunk.file.shape.slots,
                 slot_size: chunk.file.shape.slot_size,
                 owners: match chunk.owner {
-                    Owner::Reader(slot) => bit(slot),
+                    Owner::Reader(slot) => crate::layout::slot_bit(slot),
                     _ => 0,
                 },
                 base_chunk: chunk.owner == Owner::Base,
@@ -80,16 +80,14 @@ impl Port {
     }
 }
 
-/// A failed growth's next try is due after its wait on steady time; with a steady source that
-/// failed it is due at once, so a refused subscriber is never left waiting for a clock.
+/// A failed growth's next try is due after its wait on steady time, not before.
 #[test]
-fn a_failed_try_is_due_after_its_wait_or_at_once_without_a_steady_time() {
+fn a_failed_try_is_due_after_its_wait() {
     let mut retry = super::Retry::default();
-    assert!(retry.due(Some(0)) && retry.due(None), "no failure: always due");
-    retry.failed(Some(10), hypha_core::port::PortError::ResourceLimit);
-    assert!(!retry.due(Some(10)), "not within its wait");
-    assert!(retry.due(Some(10 + super::SECOND)), "after a second");
-    assert!(retry.due(None), "a steady source that failed leaves it due");
+    assert!(retry.due(0), "no failure: always due");
+    retry.failed(10, hypha_core::port::PortError::ResourceLimit);
+    assert!(!retry.due(10), "not within its wait");
+    assert!(retry.due(10 + super::SECOND), "after a second");
 }
 
 /// A free range may end at the last index of the index space, not past it; it never

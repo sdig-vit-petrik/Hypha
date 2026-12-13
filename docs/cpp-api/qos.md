@@ -64,32 +64,19 @@ its latch and loans alone: 3 slots.
 A port is chunks, and grows by adding one: mapped memory never moves, and a reader keeps its queue,
 its queued samples and the samples it holds. When a subscriber joins, the publisher makes a chunk of
 that subscriber's queue plus 2 and its region, both reserved whole in `/dev/shm` or neither, then
-admits it: the subscriber's stream from that publisher starts there. The files are made by whichever
-comes first: the publisher's next loan, which then waits for them (a 65 MiB queue cost a loan 8.1 ms
-on the reference host, against 1.4 ms for a send), or the graph event and the once-a-second
-housekeeping of the publisher node's running `WaitSet`. A send never admits and makes no file: a
-subscriber that joins between a loan and its send gets frames from the next loan on. A subscriber
-that leaves keeps its chunk for 10 s, so one that comes back at the same queue makes its region
-alone. A publisher keeps one such chunk, beyond those a waiting subscriber can take, and a join or a
-growth that finds no room releases them at once and tries again. The housekeeping also finds a
-subscriber or a publisher whose process died, within 5 s, and lets go of its port. A publisher
-whose node runs no `WaitSet` does the same at its loans, at most once a second, without waiting
-for the registry. A reservation must fit the memory limit of the publisher's control group
-(containerized-deployment.md §3).
+admits it, at its next loan or at the housekeeping of its node's running `WaitSet`. A send never
+admits. A subscriber that leaves gives its chunk back at the publisher's next housekeeping. When
+`/dev/shm` is full, or the system refuses a mapping, a join waits; it never stops a send to a
+subscriber the publisher admitted. The rules, the retries and the sizing of a container's memory
+limit are in `docs/architecture/shm-transport.md` §6.5.
 
 Frames a publisher sends before it admits a subscriber do not reach that subscriber, and they are
-not counted as loss. The admission is at once, unless another node of the domain is reserving
-shared memory at that moment or the memory does not fit. To receive the first frames, wait until the
-subscriber's `InputState.transport.waitingPublishers` is 0 before the publisher starts
-(`docs/architecture/shm-transport.md` §6.5).
-
-When `/dev/shm` is full, or the system refuses a mapping, a join waits; it never stops a send to a
-subscriber the publisher admitted. The subscriber's `InputState.transport.waitingPublishers` counts
-the publishers that have not admitted it, and it logs one warning after 2 s naming the publisher's
-node and the cause. The publisher warns once, then once a minute, and tries again after 1, 2, 4, 8,
-16, then every 32 s, for each waiting subscriber on its own. A subscriber that cannot map a chunk fails its receives with `ResourceLimit`
-and tries again each second; what it misses meanwhile counts in `loss.sequence`. Each running
-publisher of a topic has its own port. The design is in `docs/architecture/shm-transport.md` §6.5.
+not counted as loss. The admission is at once, unless the reservation is refused. To receive the
+first frames, wait until the subscriber's `InputState.transport.waitingPublishers` is 0 before the
+publisher starts (`docs/architecture/shm-transport.md` §6.5). The same counter shows a join that
+waits, and the subscriber logs one warning after 2 s naming the publisher's node. A subscriber that
+cannot map a chunk fails its receives with `ResourceLimit` and tries again each second; what it
+misses meanwhile counts in `loss.sequence`.
 
 A large message needs a payload bound and short queues:
 

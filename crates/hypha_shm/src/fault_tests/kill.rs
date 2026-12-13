@@ -252,7 +252,8 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let mut expected = before;
         let id = reclaimer.node_id().and_then(|id| u64::try_from(id).ok());
         expected.insert(crate::registry::node_path(directory, id.expect("a node id")));
-        // The publisher keeps the dead subscriber's chunk and region 10 s, for a reconnect.
+        // The publisher keeps the dead subscriber's chunk and region until its next
+        // housekeeping.
         let port = publisher.port_id();
         let mut left = paths_under(directory);
         left.retain(|path| {

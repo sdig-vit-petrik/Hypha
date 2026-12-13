@@ -363,19 +363,6 @@ impl Control {
         }
     }
 
-    /// The `STATUS` word of publisher entry `index`: why its last growth failed.
-    pub(crate) fn status(&self, index: usize) -> Option<crate::layout::GrowthStatus> {
-        self.publisher_word(index, publisher_entry::STATUS)
-            .and_then(|word| crate::layout::GrowthStatus::of(word.load(Ordering::Acquire)))
-    }
-
-    /// Publisher: store `status` in its entry `index`, without the registry lock.
-    pub(crate) fn set_status(&self, index: usize, status: Option<crate::layout::GrowthStatus>) {
-        if let Some(word) = self.publisher_word(index, publisher_entry::STATUS) {
-            word.store(status.map_or(0, crate::layout::GrowthStatus::word), Ordering::Release);
-        }
-    }
-
     fn publisher_word(&self, index: usize, field: usize) -> Option<&AtomicU64> {
         self.publisher_words(index)?.get(field)
     }

@@ -13,7 +13,7 @@ use hypha_core::port::{
 use crate::control::Control;
 use crate::locked;
 use crate::publisher::{Publisher, PublisherSettings, Shared};
-use crate::registry::{Access, NodeFile, Registry};
+use crate::registry::{Access, Liveness, NodeFile, Registry};
 use crate::subscriber::Subscriber;
 use crate::waitset::{Listener, Pace, WaitSet};
 use crate::wake::{Doorbell, Graph, Waker, open_bell_table};
@@ -32,6 +32,13 @@ const UNLOCKED_ATTEMPTS: usize = 3;
 
 /// The size of a pool from which its line is an info message at start, not a debug one.
 const NOTEWORTHY_POOL_BYTES: u64 = 1 << 20;
+
+/// The steady nanoseconds of a second: what a probe that found the registry busy, or a
+/// mapping the system refused, waits before it is tried again.
+pub(crate) const SECOND: u64 = 1_000_000_000;
+
+/// The steady nanoseconds between two probes of the nodes of a session's streams (`SHM-K7`).
+const PROBE_INTERVAL_NANOS: u64 = 5 * SECOND;
 
 /// Where a session reads the steady time that stamps take: a subscriber's creation.
 #[derive(Clone)]
@@ -63,8 +70,12 @@ pub(crate) struct Session {
     pace: Pace,
     /// The native waits of the session's `WaitSet`s that were entered.
     native_waits: AtomicU64,
-    /// The streams the session's subscribers read, for the housekeeping tick.
-    readers: std::sync::Mutex<Vec<std::sync::Weak<crate::subscriber::StreamReader>>>,
+    /// The session's publishers, for the housekeeping and the probe.
+    publishers: Mutex<Vec<Weak<Shared>>>,
+    /// The streams the session's subscribers read, for the housekeeping and the probe.
+    readers: Mutex<Vec<Weak<crate::subscriber::StreamReader>>>,
+    /// The steady time of the next probe of the nodes of the session's streams (`SHM-K7`).
+    probe_at: AtomicU64,
 }
 
 impl Session {
@@ -74,16 +85,59 @@ impl Session {
 
     /// Tend `reader` at the session's housekeeping tick while it lives.
     pub(crate) fn watch_reader(&self, reader: &Arc<crate::subscriber::StreamReader>) {
-        let mut readers = locked(&self.readers);
-        // The list stays as long as the live readers in a session that runs no tick.
-        readers.retain(|weak| weak.strong_count() > 0);
-        readers.push(Arc::downgrade(reader));
+        watch(&self.readers, reader);
     }
 
-    /// The readers the session tends, a test's count.
+    /// The publishers and the stream readers the session tends, a test's count.
     #[cfg(test)]
-    pub(crate) fn watched_readers(&self) -> usize {
-        locked(&self.readers).len()
+    pub(crate) fn watched(&self) -> (usize, usize) {
+        (locked(&self.publishers).len(), locked(&self.readers).len())
+    }
+
+    /// True when the probe of the session's streams is due at `now`.
+    pub(crate) fn probe_due(&self, now: u64) -> bool {
+        now >= self.probe_at.load(Ordering::Acquire)
+    }
+
+    /// Probe the nodes of every stream the session publishes or reads, every 5 s of steady
+    /// time (`SHM-K7`): when one is dead, each stream frees its dead nodes' entries and files
+    /// under the registry write lock, and its next `sync` or refresh sees them leave. It never
+    /// waits for the registry: while another holder has it, the probe is due again a second
+    /// later. The tick, a loan's housekeeping and a receive call it.
+    pub(crate) fn probe(&self, now: u64) {
+        let due = self.probe_at.load(Ordering::Acquire);
+        let next = now.saturating_add(PROBE_INTERVAL_NANOS);
+        if now < due
+            || self
+                .probe_at
+                .compare_exchange(due, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return;
+        }
+        // The endpoints are let go before the registry is locked: a last one's drop locks it.
+        let mut controls: Vec<Arc<Control>> = Vec::new();
+        each(&self.publishers, |shared| controls.push(Arc::clone(&shared.control)));
+        each(&self.readers, |reader| controls.push(Arc::clone(reader.control())));
+        controls.sort_unstable_by_key(Arc::as_ptr);
+        controls.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        let dead = |node: u64| crate::registry::probe(&self.directory, node) == Liveness::Dead;
+        let any_dead = controls.iter().any(|control| {
+            control.publishers().any(|entry| dead(entry.node))
+                || control.subscribers().any(|entry| dead(entry.node))
+        });
+        if !any_dead {
+            return;
+        }
+        match Registry::try_lock(&self.directory, Access::Write) {
+            Ok(Some(registry)) => {
+                for control in &controls {
+                    control.reclaim_dead(&registry);
+                }
+            }
+            Ok(None) => self.probe_at.store(now.saturating_add(SECOND), Ordering::Release),
+            Err(_) => {}
+        }
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -130,8 +184,6 @@ impl Session {
 #[derive(Debug)]
 pub struct Transport {
     session: Arc<Session>,
-    /// The publishers of this session, for the graph event.
-    publishers: Mutex<Vec<Weak<Shared>>>,
 }
 
 impl Transport {
@@ -139,7 +191,7 @@ impl Transport {
     /// test's count.
     #[cfg(test)]
     pub(crate) fn watched(&self) -> (usize, usize) {
-        (locked(&self.publishers).len(), self.session.watched_readers())
+        self.session.watched()
     }
 
     /// Open a session under a generated node name.
@@ -195,9 +247,16 @@ impl Transport {
             steady,
             pace,
             native_waits: AtomicU64::new(0),
-            readers: std::sync::Mutex::new(Vec::new()),
+            publishers: Mutex::new(Vec::new()),
+            readers: Mutex::new(Vec::new()),
+            probe_at: AtomicU64::new(0),
         };
-        Ok(Self { session: Arc::new(session), publishers: Mutex::new(Vec::new()) })
+        // The first probe is due 5 s after the session starts: the endpoints it makes now
+        // live, and a peer that died is reclaimed by the node that joins it.
+        if let Ok(now) = session.steady_nanos() {
+            session.probe_at.store(now.saturating_add(PROBE_INTERVAL_NANOS), Ordering::Release);
+        }
+        Ok(Self { session: Arc::new(session) })
     }
 
     /// How many native waits the `WaitSet`s of this session entered: a run under
@@ -248,45 +307,17 @@ impl Transport {
         self.session.graph_epoch()
     }
 
-    /// The housekeeping of each publisher of this session (shm-transport §6.5): probe the
-    /// admitted subscribers' nodes every 5 s, admit the subscribers whose try is due (make
-    /// their units, hand them the last sample of a latched topic, wake them), then release
-    /// what the release rule lets go. Then each stream a subscriber of the session reads
-    /// probes its publishers' nodes every 5 s and lets go of a dead one's port (`SHM-K7`).
-    /// The graph event of a session calls it, and the node's `WaitSet` each second, so an
-    /// idle endpoint tends its ports too.
+    /// The housekeeping tick and the graph event of this session (shm-transport §6.5): the
+    /// probe of its streams' nodes when due, then the housekeeping of each publisher (release,
+    /// then the admissions that are due) and of each stream a subscriber reads (let go of the
+    /// ports of publishers that left, once read out). The graph event of a session calls it,
+    /// and the node's `WaitSet` each second, so an idle endpoint tends its ports too.
     pub fn replay_latched(&self) {
-        // Each publisher is taken from the list and the list let go before its growth: a
-        // growth makes files and may wait for the registry, and the session's other
-        // publishers are made meanwhile.
-        let mut at = 0;
-        loop {
-            let shared = {
-                let publishers = locked(&self.publishers);
-                let Some(weak) = publishers.get(at) else { break };
-                weak.upgrade()
-            };
-            if let Some(shared) = shared {
-                crate::publisher::on_graph_event(&shared);
-            }
-            at = at.saturating_add(1);
+        if let Ok(now) = self.session.steady_nanos() {
+            self.session.probe(now);
         }
-        locked(&self.publishers).retain(|weak| weak.strong_count() > 0);
-        // The same for each stream a subscriber of the session reads: a publisher that died
-        // is reclaimed and its mappings go once read out, with no receive and no join.
-        let mut at = 0;
-        loop {
-            let reader = {
-                let readers = locked(&self.session.readers);
-                let Some(weak) = readers.get(at) else { break };
-                weak.upgrade()
-            };
-            if let Some(reader) = reader {
-                reader.housekeep();
-            }
-            at = at.saturating_add(1);
-        }
-        locked(&self.session.readers).retain(|weak| weak.strong_count() > 0);
+        each(&self.session.publishers, |shared| crate::publisher::on_graph_event(shared));
+        each(&self.session.readers, |reader| reader.housekeep());
     }
 
     /// Lists the streams of the domain with their endpoint counts, without this session's
@@ -372,12 +403,7 @@ impl Transport {
         if let Some((hash, frame)) = schema_record {
             crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
         }
-        {
-            // The list stays as long as the live publishers in a session that runs no tick.
-            let mut publishers = locked(&self.publishers);
-            publishers.retain(|weak| weak.strong_count() > 0);
-            publishers.push(Arc::downgrade(publisher.shared()));
-        }
+        watch(&self.session.publishers, publisher.shared());
         self.session.notify_graph();
         Ok(publisher)
     }
@@ -472,6 +498,29 @@ impl Transport {
 }
 
 /// Refuses, and logs, a topic name of `spec` too long for its stream.
+/// Keep `member` in `list` while it lives. The list stays as long as the live members in a
+/// session that runs no tick.
+fn watch<T>(list: &Mutex<Vec<Weak<T>>>, member: &Arc<T>) {
+    let mut members = locked(list);
+    members.retain(|weak| weak.strong_count() > 0);
+    members.push(Arc::downgrade(member));
+}
+
+/// Run `tend` on each live member of `list`, one at a time with the list let go (a member's
+/// housekeeping makes files and endpoints are made meanwhile), then drop the dead ones.
+fn each<T>(list: &Mutex<Vec<Weak<T>>>, mut tend: impl FnMut(&Arc<T>)) {
+    let mut at = 0_usize;
+    loop {
+        let member = locked(list).get(at).map(Weak::upgrade);
+        let Some(member) = member else { break };
+        if let Some(member) = member {
+            tend(&member);
+        }
+        at = at.saturating_add(1);
+    }
+    locked(list).retain(|weak| weak.strong_count() > 0);
+}
+
 fn refuse_overlong(spec: &TopicSpec) -> Result<(), PortError> {
     match hypha_core::port::stream::overlong_reason(spec) {
         None => Ok(()),

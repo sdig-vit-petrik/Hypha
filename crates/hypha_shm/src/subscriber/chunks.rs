@@ -20,9 +20,7 @@ use super::{MAX_LISTINGS, Missed, Sample, StreamEntry};
 use crate::chunk::{ChunkView, RegionView, ViewError, slot_chunk_path};
 use crate::layout::{PortState, decode};
 use crate::registry::Liveness;
-
-/// The steady nanoseconds between two tries to map a chunk or a region the system refused.
-const MAP_RETRY_NANOS: u64 = 1_000_000_000;
+use crate::transport::SECOND;
 
 /// The chunks of a port that a reader remembers as refused, so a faulty peer's file is
 /// opened and named once.
@@ -34,12 +32,6 @@ thread_local! {
     pub(crate) static HINT_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// The steady nanoseconds before a probe that found the registry busy is tried again.
-const PROBE_RETRY_NANOS: u64 = 1_000_000_000;
-
-/// The steady nanoseconds between two probes of the publishers' nodes (`SHM-K7`).
-const PROBE_INTERVAL_NANOS: u64 = 5_000_000_000;
-
 /// The steady nanoseconds a subscriber waits for a publisher's admission before it warns.
 const WAIT_WARNING_NANOS: u64 = 2_000_000_000;
 
@@ -48,8 +40,6 @@ const WAIT_WARNING_NANOS: u64 = 2_000_000_000;
 pub(crate) struct PortReader {
     id: u64,
     node: u64,
-    /// The port's entry in the publisher table.
-    entry: usize,
     /// True while the port is in the table.
     listed: bool,
     /// The subscriber's own region of the port, once the publisher made it.
@@ -80,11 +70,10 @@ enum Taken {
 }
 
 impl PortReader {
-    fn new(id: u64, node: u64, entry: usize) -> Self {
+    fn new(id: u64, node: u64) -> Self {
         Self {
             id,
             node,
-            entry,
             listed: true,
             region: None,
             chunks: Vec::new(),
@@ -167,8 +156,7 @@ impl PortReader {
     /// steady time, named once with the system's text and the publisher's node.
     fn refused(&mut self, entry: &StreamEntry, what: &str, cause: ViewError) {
         // A steady source that failed leaves the next try due at the next receive.
-        let next =
-            entry.session.steady_nanos().map_or(0, |now| now.saturating_add(MAP_RETRY_NANOS));
+        let next = entry.session.steady_nanos().map_or(0, |now| now.saturating_add(SECOND));
         if self.retry_at.is_none() {
             log::error!(target: "hypha/transport",
                 "hypha_shm: topic '{}': the system refuses to open or map {what} of publisher port {} \
@@ -229,7 +217,7 @@ impl PortReader {
     }
 
     /// Track the wait for the publisher's admission: one warning after 2 s of steady time,
-    /// naming the publisher's node and the cause it stored, and one line once admitted.
+    /// naming the publisher's node, and one line once admitted.
     fn watch_admission(&mut self, entry: &StreamEntry) {
         if self.admitted(entry) {
             if self.warned {
@@ -253,13 +241,10 @@ impl PortReader {
         }
         self.warned = true;
         let node = self.node_name(entry);
-        let cause = entry.control.status(self.entry).map_or(
-            "it has not made the chunk and the region yet",
-            crate::layout::GrowthStatus::cause,
-        );
         log::warn!(target: "hypha/transport",
-            "hypha_shm: topic '{}': the publisher of {node} has not admitted this subscriber for 2 s: \
-             {cause}. Its frames reach this subscriber from its admission on", entry.topic);
+            "hypha_shm: topic '{}': the publisher of {node} has not admitted this subscriber for 2 s; \
+             the cause is in that publisher's log. Its frames reach this subscriber from its \
+             admission on", entry.topic);
     }
 
     /// Take the next sample of the port: map the chunk the head entry names before it is
@@ -355,13 +340,11 @@ pub(crate) struct Ports {
     hint: u64,
     /// Sorted by id. A port no longer in the table stays until its ring is empty.
     readers: Vec<PortReader>,
-    /// The steady time of the next probe of the publishers' nodes (`SHM-K7`).
-    probe_at: u64,
 }
 
 impl Ports {
     pub(super) const fn new() -> Self {
-        Self { epoch: u64::MAX, hint: u64::MAX, readers: Vec::new(), probe_at: 0 }
+        Self { epoch: u64::MAX, hint: u64::MAX, readers: Vec::new() }
     }
 
     /// The reader of port `id`.
@@ -370,11 +353,14 @@ impl Ports {
         self.readers.iter().find(|reader| reader.id == id)
     }
 
-    /// Read the publisher table again when it changed, and the regions and chunks again when
-    /// the hint moved (`SHM-K4`). The hint is loaded once, before the files are looked at, so
-    /// a chunk made after the look moves it again.
+    /// Probe the session's streams when due (`SHM-K7`), then read the publisher table again
+    /// when it changed, and the regions and chunks again when the hint moved (`SHM-K4`). The
+    /// hint is loaded once, before the files are looked at, so a chunk made after the look
+    /// moves it again.
     fn refresh(&mut self, entry: &StreamEntry) {
-        self.probe(entry);
+        if let Ok(now) = entry.session.steady_nanos() {
+            entry.session.probe(now);
+        }
         let hint = entry.control.chunks_hint(entry.index);
         let moved = hint != self.hint;
         self.hint = hint;
@@ -386,11 +372,11 @@ impl Ports {
             for reader in &mut self.readers {
                 reader.listed = listed.iter().any(|(id, ..)| *id == reader.id);
             }
-            for (id, node, index) in listed {
+            for (id, node) in listed {
                 if self.readers.iter().any(|reader| reader.id == id) {
                     continue;
                 }
-                let mut reader = PortReader::new(id, node, index);
+                let mut reader = PortReader::new(id, node);
                 reader.open_region(entry);
                 let at = self.readers.partition_point(|other| other.id < id);
                 self.readers.insert(at, reader);
@@ -409,41 +395,14 @@ impl Ports {
         }
     }
 
-    /// Probe the nodes of the listed publishers every 5 s of steady time (`SHM-K7`): a dead
-    /// one's entries and files are freed under the registry write lock, as a reclaim does,
-    /// and the next refresh sees it leave. It never waits for the registry: while another
-    /// holder has it, the probe is due again at the next call.
-    fn probe(&mut self, entry: &StreamEntry) {
-        let Ok(now) = entry.session.steady_nanos() else { return };
-        if now < self.probe_at {
-            return;
-        }
-        self.probe_at = now.saturating_add(PROBE_INTERVAL_NANOS);
-        let directory = entry.session.directory();
-        let dead = self
-            .readers
-            .iter()
-            .filter(|reader| reader.listed)
-            .any(|reader| crate::registry::probe(directory, reader.node) == Liveness::Dead);
-        if !dead {
-            return;
-        }
-        match crate::registry::Registry::try_lock(directory, crate::registry::Access::Write) {
-            Ok(Some(registry)) => entry.control.reclaim_dead(&registry),
-            // Busy: tried again a second later, not at every receive.
-            Ok(None) => self.probe_at = now.saturating_add(PROBE_RETRY_NANOS),
-            Err(_) => {}
-        }
-    }
-
     /// Let go of the ports that left the table once their rings are read out: their
     /// mappings go with them.
     fn drop_departed(&mut self, entry: &StreamEntry) {
         self.readers.retain(|reader| reader.listed || reader.has_entries(entry));
     }
 
-    /// The housekeeping tick of the stream: the probe, the table read again, and the ports
-    /// that left and are read out let go of.
+    /// The housekeeping tick of the stream: the table read again, and the ports that left
+    /// and are read out let go of.
     pub(super) fn housekeep(&mut self, entry: &StreamEntry) {
         self.refresh(entry);
         self.drop_departed(entry);
@@ -496,7 +455,7 @@ impl Ports {
 }
 
 /// A listed port: its id, its node and its entry in the publisher table.
-type Listed = (u64, u64, usize);
+type Listed = (u64, u64);
 
 /// The active ports of the publisher table, each with its node and its entry, and the
 /// epoch they were read at.
@@ -511,7 +470,7 @@ fn listing(entry: &StreamEntry) -> Option<(u64, Vec<Listed>)> {
         let listed = control
             .publishers()
             .filter(|port| port.state == PortState::Active)
-            .map(|port| (port.port, port.node, port.index))
+            .map(|port| (port.port, port.node))
             .collect();
         (control.publisher_epoch() == epoch).then_some((epoch, listed))
     })

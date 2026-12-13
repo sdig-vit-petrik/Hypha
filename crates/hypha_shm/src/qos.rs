@@ -63,8 +63,8 @@ pub(crate) fn resolve_payload(spec: &TopicSpec) -> Result<PayloadCapacity, PortE
 /// What one publisher's port maps and reserves in steady state, on pages of `page` bytes
 /// (`docs/architecture/shm-transport.md` §6.5): the base chunk of the latch and the loans,
 /// one chunk of each subscriber's queue plus 2, the subscriber regions and the stream's
-/// control segment. A subscriber that leaves counts for 10 s, and a growable publisher's
-/// previous slot class until it drains; nothing else.
+/// control segment. A subscriber that leaves counts until the publisher's next housekeeping,
+/// and a growable publisher's previous slot class until it drains; nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PortBytes {
     /// The page size of the figures.

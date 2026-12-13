@@ -260,12 +260,34 @@ pub fn publisher_subscriber_count(publisher: &HyphaPublisher) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PAYLOAD_LEN, payload_bound};
+    use super::{
+        MAX_PAYLOAD_LEN, PayloadCapacity, PublisherSettings, endpoint_limits, payload_bound,
+    };
+    use crate::status::Error;
 
     #[test]
     fn a_growable_port_is_bounded_by_the_frame_not_unbounded() {
         assert_eq!(payload_bound(Some(8)), 8);
         assert_eq!(payload_bound(None), MAX_PAYLOAD_LEN);
         assert_eq!(payload_bound(Some(usize::MAX)), MAX_PAYLOAD_LEN);
+    }
+
+    /// The largest bound a frame carries is accepted and one byte more is refused, checked
+    /// before any shared memory is reserved.
+    #[test]
+    fn the_payload_bound_is_accepted_up_to_what_a_frame_carries() {
+        let settings = |payload| PublisherSettings {
+            latch: false,
+            loaned_samples: 0,
+            payload,
+            initial_payload: 0,
+        };
+        assert!(
+            endpoint_limits("/t", &settings(PayloadCapacity::Bounded(MAX_PAYLOAD_LEN))).is_ok()
+        );
+        assert!(matches!(
+            endpoint_limits("/t", &settings(PayloadCapacity::Bounded(MAX_PAYLOAD_LEN + 1))),
+            Err(Error::InvalidArgument)
+        ));
     }
 }

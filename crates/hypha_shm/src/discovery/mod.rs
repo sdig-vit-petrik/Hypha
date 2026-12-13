@@ -166,12 +166,7 @@ fn read_service_ports(
         let waiting_subscribers = control
             .subscribers()
             .filter(|entry| others(entry.node))
-            .filter(|entry| {
-                u32::try_from(entry.index)
-                    .ok()
-                    .and_then(|bit| 1_u64.checked_shl(bit))
-                    .is_none_or(|bit| admitted_by_all & bit == 0)
-            })
+            .filter(|entry| admitted_by_all & crate::layout::slot_bit(entry.index) == 0)
             .count();
         publisher_nodes.sort_unstable();
         subscriber_nodes.sort_unstable();

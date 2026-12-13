@@ -78,21 +78,14 @@ impl Publisher {
         locked(&self.shared.port).set_all_masks(value);
     }
 
-    /// Run what the housekeeping tick runs: the admission of the waiting subscribers whose
-    /// try is due, the release and the probe, at the session's steady time.
+    /// Run what the housekeeping tick runs, at the session's steady time.
     pub(crate) fn housekeep(&self) {
-        super::chunks::tend(&self.shared);
+        super::chunks::housekeep(&self.shared);
     }
 
     /// Grow the slot class for a loan of `size` bytes, as a loan that found it too small does.
     pub(crate) fn grow_class_for(&self, size: usize) -> Result<(), PortError> {
-        super::chunks::grow_class_for(&self.shared, size)
-    }
-
-    /// Run the housekeeping tick unless another thread grows the port, as a `WaitSet` whose
-    /// tick meets a growth does.
-    pub(crate) fn housekeep_unless_growing(&self) {
-        super::chunks::grow(&self.shared, super::chunks::Wait::No, super::chunks::Run::Tick);
+        super::chunks::grow_class(&self.shared, size)
     }
 
     /// The subscriber slots admitted, from the table's `ADMITTED` word.
@@ -228,9 +221,9 @@ fn a_base_chunk_that_cannot_be_made_refuses_the_publisher_and_leaves_no_entry() 
     let topic = format!("/{}", unique_name("base_refused"));
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
     let keeper = transport.subscribe(&spec).expect("a subscriber keeps the stream");
-    crate::chunk::inject_refusals(1, crate::layout::GrowthStatus::NoSpace);
+    let made = crate::chunk::refuse_makes(0, 1);
     assert_eq!(transport.publish(&spec).err(), Some(PortError::ResourceLimit));
-    assert_eq!(crate::chunk::injected_left(), 0);
+    assert_eq!(made.get(), 1, "the base chunk was refused");
     let table = keeper.with_entry(|control, _| control.publishers().count()).expect("a stream");
     assert_eq!(table, 0, "the refused publisher left no entry");
     let line = format!("topic '{topic}': the publisher is refused: its base chunk of");

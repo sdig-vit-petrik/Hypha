@@ -110,7 +110,7 @@ one of the 64 subscriber slots each. A subscriber may open a topic before its pu
 | `MAX_BORROWED_SAMPLES` | 2 | hypha copies a sample and releases it at once |
 | `MAX_SUBSCRIBERS` / `MAX_PUBLISHERS` | 64 / 64 | The endpoints of every stream, framework topics included |
 | `HISTORY_SIZE` | 1 | The ROS 1 latch: the last sample of each publisher |
-| `MAX_QUEUE_BYTES` | 64 MiB | The samples one queue holds in one publisher port: a queue of `n` is held to `max(1, 64 MiB / sample)`, with one warning per depth and slot size of each port |
+| `MAX_QUEUE_BYTES` | 64 MiB | The samples one queue holds in one publisher port: a queue of `n` is held to `max(1, 64 MiB / sample)`, with one warning per admission |
 | `MAX_LOANED_SAMPLES` | 64 | The loans one publisher may hold; more is `ResourceLimit` |
 | Overflow | oldest dropped | A full ring drops its oldest sample; a publisher never blocks |
 | Payload allocation | bounded or growable | A bounded publisher has its payload limit; a growable one adds a chunk of the next power of two that fits when a loan does not fit |

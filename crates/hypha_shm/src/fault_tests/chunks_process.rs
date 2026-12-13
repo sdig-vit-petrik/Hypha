@@ -142,11 +142,11 @@ fn t1_a_child_reader_misses_nothing_while_63_readers_join_and_leave_in_bursts() 
     child.kill();
 }
 
-/// T2: a chunk is released only once no subscriber holds a slot of it and it was unowned
-/// for 10 s of steady time; then its file goes, and the child drops its mapping at its next
-/// receive. A sample the child holds stays a whole frame after the publisher is gone.
+/// T2: an unowned chunk is released only once no subscriber holds a slot of it; then its file
+/// goes at the next housekeeping, and the child drops its mapping at its next receive. A
+/// sample the child holds stays a whole frame after the publisher is gone.
 #[test]
-fn t2_a_chunk_goes_after_its_last_hold_and_10_s_and_the_child_drops_its_mapping() {
+fn t2_a_chunk_goes_after_its_last_hold_and_the_child_drops_its_mapping() {
     let clock = Arc::new(AtomicU64::new(SECOND));
     let name = unique_name("chunks_t2");
     let transport = clocked(&name, &clock);
@@ -175,15 +175,14 @@ fn t2_a_chunk_goes_after_its_last_hold_and_10_s_and_the_child_drops_its_mapping(
     let directory = publisher.shared().control.directory().to_path_buf();
     let file = crate::chunk::slot_chunk_path(&directory, port, leaver_chunk.serial);
 
-    publisher.housekeep();
-    clock.fetch_add(10 * SECOND, Ordering::AcqRel);
+    clock.fetch_add(SECOND, Ordering::AcqRel);
     publisher.housekeep();
     assert!(file.exists(), "a slot the child holds keeps the chunk");
     child.tell("drop");
     child.said("dropped");
-    clock.fetch_add(1, Ordering::AcqRel);
+    clock.fetch_add(SECOND, Ordering::AcqRel);
     publisher.housekeep();
-    assert!(!file.exists(), "released once free and unowned 10 s");
+    assert!(!file.exists(), "released at the next housekeeping once free");
     child.tell(&format!("maps {port}"));
     let maps = child.said("maps");
     assert!(!maps.split(',').any(|serial| serial == leaver_chunk.serial.to_string()), "{maps}");
@@ -248,7 +247,7 @@ fn t5_four_sender_threads_with_joins_and_leaves_keep_a_child_reader_gap_free() {
 
 /// `SHM-K7`: a child reader killed with SIGKILL is reclaimed by the publisher's tick, with
 /// no other join to probe the table: at the first probe 5 s of steady time after the last,
-/// its entry is freed, its region goes and its chunk is unowned; 10 s later the chunk goes.
+/// its entry is freed and its region and its chunk go.
 #[test]
 fn k7_a_killed_reader_s_unit_is_reclaimed_by_the_tick_with_no_other_join() {
     let clock = Arc::new(AtomicU64::new(SECOND));
@@ -268,10 +267,7 @@ fn k7_a_killed_reader_s_unit_is_reclaimed_by_the_tick_with_no_other_join() {
     publisher.housekeep();
     assert_eq!(publisher.admitted(), 0, "the probe found it dead");
     assert!(publisher.regions().is_empty(), "its region went");
-    assert_eq!(publisher.chunks()[1].owners, 0, "its chunk is unowned");
-    clock.fetch_add(10 * SECOND, Ordering::AcqRel);
-    publisher.housekeep();
-    assert_eq!(publisher.chunks().len(), 1, "and goes 10 s later");
+    assert_eq!(publisher.chunks().len(), 1, "and its chunk");
 }
 
 /// Run the ignored test `child` of this module in a mount namespace of its own, on a tmpfs of
@@ -308,42 +304,6 @@ fn t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send() {
     on_tmpfs("t3_tmpfs_child");
 }
 
-/// §6.5 Release on a real tmpfs of 4 MiB: the unit chunk of a subscriber that left, cached
-/// for its 10 s, does not keep a join out. The join's chunk does not fit beside it; the
-/// refusal releases it under pressure and the join is admitted at once.
-#[test]
-#[ignore = "needs a tmpfs mount (qualification)"]
-fn tmpfs_a_cached_free_unit_yields_to_a_join() {
-    on_tmpfs("tmpfs_cached_child");
-}
-
-/// The child of [`tmpfs_a_cached_free_unit_yields_to_a_join`].
-#[test]
-#[ignore = "the child of a tmpfs test: it runs on a tmpfs of 4 MiB"]
-fn tmpfs_cached_child() {
-    if !small_tmpfs() {
-        return;
-    }
-    let clock = Arc::new(AtomicU64::new(SECOND));
-    let transport = clocked("tmpfs_cached", &clock);
-    let topic = "/tmpfs_cached";
-    // Slots of 9056 bytes: a queue of 256 takes 2.3 MB, so two such queues do not fit.
-    let bounded =
-        spec(topic, 256).with_payload_capacity(hypha_core::port::PayloadCapacity::Bounded(9000));
-    let publisher = transport.publish(&bounded).expect("a publisher");
-    let leaver = transport.subscribe(&spec(topic, 256)).expect("a subscriber");
-    send(&publisher, 1, 1).expect("a send admits it");
-    drop(leaver);
-    publisher.housekeep();
-    let cached = publisher.chunks()[1];
-    assert_eq!(cached.owners, 0, "its chunk is cached, unowned");
-    let joiner = transport.subscribe(&spec(topic, 255)).expect("a subscriber of another depth");
-    send(&publisher, 1, 2).expect("a send whose loan admits it");
-    assert_eq!(joiner.waiting_publishers(), 0, "admitted at once, no steady time passed");
-    assert!(publisher.chunks().iter().all(|chunk| chunk.serial != cached.serial), "released");
-    assert_eq!(whole_frame(&joiner.try_receive().expect("a receive").expect("a frame")).1, 2);
-}
-
 /// The child of [`t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send`], inside its mount
 /// namespace. Run alone it finds no small tmpfs and does nothing.
 #[test]
@@ -373,7 +333,7 @@ fn t3_tmpfs_child() {
     }
     assert!(created > 0, "the filler took the rest");
     let late = transport.subscribe(&spec(topic, 8)).expect("a subscriber on a full /dev/shm");
-    let made = crate::chunk::CREATED.load(Ordering::Relaxed);
+    let made = crate::chunk::refuse_makes(0, 0);
     for sequence in 2..=2001 {
         send(&publisher, 1, sequence).expect("every send succeeds");
         seen.drain(&admitted);
@@ -385,8 +345,7 @@ fn t3_tmpfs_child() {
     assert_eq!(late.waiting_publishers(), 1, "the new subscriber waits");
     // 200 s of steady time: tries at 0, 1, 3, 7, 15, 31, 63, 95, 127, 159, 191 s, each
     // stopped at its region, whose reservation /dev/shm refused.
-    let tries = crate::chunk::CREATED.load(Ordering::Relaxed) - made;
-    assert_eq!(tries, 11, "the tries go by steady time, not by the loans");
+    assert_eq!(made.get(), 11, "the tries go by steady time, not by the loans");
     let warning = "topic '/tmpfs': the publisher cannot admit subscriber slot 1";
     assert_eq!(crate::test_log::logged_count(log::Level::Warn, warning), 4, "one a minute");
     std::fs::remove_file(filler).expect("the filler goes");

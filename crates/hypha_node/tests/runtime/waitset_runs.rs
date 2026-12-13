@@ -441,9 +441,9 @@ fn slot_chunk_files() -> usize {
 }
 
 /// shm-transport §6.5 When each runs: a publisher that sends nothing, in a node whose
-/// `WaitSet` runs, admits a subscriber that joins and, once it left, releases its unit 10 s
-/// of steady time later, at the housekeeping of the run. Each turn moves the node's steady
-/// clock one second; nothing is sent and nothing times.
+/// `WaitSet` runs, admits a subscriber that joins and, once it left, releases its unit at the
+/// next housekeeping of the run. Each turn moves the node's steady clock one second; nothing
+/// is sent and nothing times.
 #[test]
 fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_running() {
     STEPPED_NANOS.store(1_000_000_000, Ordering::Release);
@@ -485,7 +485,7 @@ fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_runnin
     let admitted = turns.iter().position(|row| row.3 == Some(0)).expect("admitted in the run");
     let gone = turns.iter().position(|row| row.1 == base && row.3.is_none()).expect("released");
     assert!(turns[admitted].1 > base, "its unit chunk existed: {turns:?}");
-    // The tick of the next turn sees the leave; the unit goes 10 s of steady time after.
+    // The tick of the next turn sees the leave and releases the unit.
     let kept = turns[gone].2 - turns[admitted].2;
-    assert_eq!(kept, 11_000_000_000, "released at the first tick 10 s after: {turns:?}");
+    assert_eq!(kept, 1_000_000_000, "released at the next tick: {turns:?}");
 }

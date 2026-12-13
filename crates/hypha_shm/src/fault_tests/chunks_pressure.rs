@@ -12,12 +12,10 @@ use hypha_testkit::unique_name;
 
 use super::chunks::sequences;
 use super::{clocked, send, spec};
-use crate::chunk::{CREATED, inject_refusals, refuse_above};
-use crate::control::Control;
-use crate::layout::GrowthStatus;
-use crate::publisher::{AFTER_MAKE, SHRINK_RUNS};
+use crate::Transport;
+use crate::chunk::{hook_steps, refuse_above, refuse_makes};
+use crate::publisher::{AFTER_MAKE, GROWTH_WAITS, SHRINK_RUNS};
 use crate::test_log::{install, logged};
-use crate::{Subscriber, Transport};
 
 const SECOND: u64 = 1_000_000_000;
 
@@ -130,30 +128,6 @@ fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
     assert_eq!(sequences(&subscriber), [1, 2], "the region opens on the timer");
 }
 
-/// `SHM-K4`: a join refused for a full table releases the free unowned chunks under pressure
-/// and bumps every subscriber's chunk hint, so a subscriber that mapped one drops it.
-#[test]
-fn a_chunk_released_to_make_room_moves_the_chunk_hint() {
-    let clock = clock();
-    let name = unique_name("pressure_room");
-    let transport = clocked(&name, &clock);
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 1)).expect("a publisher");
-    let steady = transport.subscribe(&spec(&topic, 1)).expect("a subscriber that stays");
-    for depth in 2..=127 {
-        let reader = transport.subscribe(&spec(&topic, depth)).expect("a subscriber");
-        drop(publisher.loan(1).expect("a loan that admits it"));
-        drop(reader);
-    }
-    assert_eq!(publisher.chunks().len(), 128, "a full table");
-    let hint = || steady.with_entry(Control::chunks_hint).expect("an entry");
-    let before = hint();
-    let reader = transport.subscribe(&spec(&topic, 200)).expect("one more");
-    drop(publisher.loan(1).expect("a loan that makes room"));
-    assert!(hint() > before, "the release moved the hint");
-    drop(reader);
-}
-
 /// A port that left the table between a subscriber's listing and its receive (its entry freed
 /// with the epoch as it was, as a dead node's reclaim may leave it) is a departed publisher:
 /// its queued frames in chunks the subscriber had not mapped are gone with it, with no
@@ -188,7 +162,7 @@ fn a_chunk_of_a_port_that_left_the_table_is_no_peer_s_fault() {
 }
 
 /// §6.5 When each runs: a loan runs the release at most once a second of steady time (here
-/// a chunk a reader pins keeps an old class to release), the tick at each tick.
+/// a chunk a reader pins keeps an old class to release).
 #[test]
 fn a_loan_releases_at_most_once_a_second() {
     let clock = clock();
@@ -212,47 +186,7 @@ fn a_loan_releases_at_most_once_a_second() {
     advance(&clock, SECOND);
     send(&publisher, 1, 103).expect("a send");
     assert_eq!(runs() - before, 2, "and one a second later");
-    publisher.housekeep();
-    assert_eq!(runs() - before, 3, "the tick releases at each tick");
     drop(held);
-}
-
-/// §6.5: after a class growth each subscriber owns a chunk of its own; when readers leave, the
-/// port keeps one unit for a comeback and releases the others, so readers that come back
-/// adopt that one and make the rest, and the port does not grow (review 3 measured a port
-/// that doubled at each such cycle).
-#[test]
-fn readers_that_leave_and_come_back_after_a_class_growth_do_not_grow_the_port() {
-    let clock = clock();
-    let name = unique_name("pressure_rejoin");
-    let transport = clocked(&name, &clock);
-    let topic = format!("/{name}");
-    let growable =
-        spec(&topic, 8).with_payload_capacity(PayloadCapacity::Growable).with_initial_payload(64);
-    let publisher = transport.publish(&growable).expect("a publisher");
-    let mut readers: Vec<Subscriber> =
-        (0..4).map(|_| transport.subscribe(&spec(&topic, 8)).expect("a subscriber")).collect();
-    send(&publisher, 1, 1).expect("a send");
-    super::storm::send_sized(&publisher, 1, 2, 1000).expect("a class growth");
-    advance(&clock, 20 * SECOND);
-    publisher.housekeep();
-    let size = |publisher: &crate::Publisher| -> usize {
-        publisher.chunks().iter().map(|chunk| chunk.slots * chunk.slot_size).sum()
-    };
-    let grown = size(&publisher);
-    let made = CREATED.load(Ordering::Relaxed);
-    for cycle in 0..3 {
-        readers.clear();
-        send(&publisher, 1, 3 + cycle).expect("a send that sees them leave");
-        advance(&clock, SECOND);
-        readers = (0..4).map(|_| transport.subscribe(&spec(&topic, 8)).expect("again")).collect();
-        send(&publisher, 1, 10 + cycle).expect("a send that admits them");
-        assert!(publisher.waiting_slots().is_empty());
-    }
-    // Each comeback makes its 4 regions, and at most the 3 chunks past the one cached.
-    let made = CREATED.load(Ordering::Relaxed) - made;
-    assert!((3 * 4..=3 * (4 + 3)).contains(&made), "{made} files");
-    assert!(size(&publisher) <= grown, "the port did not grow");
 }
 
 /// `Transport::replay_latched` lets go of the session's list of publishers before it grows
@@ -319,31 +253,50 @@ fn a_chunk_made_for_a_slot_retaken_meanwhile_is_installed_unowned() {
     assert_eq!(sequences(&second), [1]);
 }
 
-/// No subscriber is admitted while a class growth makes its files, by a tick either: its
-/// chunk would be of the class that ends, and it would own none of the new one.
+/// No subscriber is admitted while a class growth makes its files, by a tick either: the tick
+/// waits for the growth, else the chunk it made would be of the class that ends, and the
+/// subscriber would own none of the new one.
 #[test]
 fn no_subscriber_is_admitted_while_a_class_growth_makes_its_chunks() {
     let name = unique_name("pressure_class_admit");
-    let transport = Arc::new(Transport::with_name(&name).expect("a transport"));
+    let transport = Transport::with_name(&name).expect("a transport");
     let topic = format!("/{name}");
     let growable =
         spec(&topic, 4).with_payload_capacity(PayloadCapacity::Growable).with_initial_payload(64);
-    let publisher = Arc::new(transport.publish(&growable).expect("a publisher"));
+    let publisher = transport.publish(&growable).expect("a publisher");
     let leaver = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send");
     drop(leaver);
-    send(&publisher, 1, 2).expect("a send that sees it leave: its chunk is free to adopt");
-    let (hook_transport, hook_publisher, hook_topic) =
-        (Arc::clone(&transport), Arc::clone(&publisher), topic.clone());
-    let joined = Arc::new(std::sync::Mutex::new(None));
-    let hook_joined = Arc::clone(&joined);
-    after_make(move || {
-        let again = hook_transport.subscribe(&spec(&hook_topic, 4)).expect("a join");
-        hook_publisher.housekeep_unless_growing();
-        assert_eq!(hook_publisher.admitted(), 0, "not admitted during the growth");
-        *crate::locked(&hook_joined) = Some(again);
+    send(&publisher, 1, 2).expect("a send that sees it leave");
+    let made = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let before = GROWTH_WAITS.load(Ordering::Relaxed);
+    let joined = std::thread::scope(|scope| {
+        let growth = scope.spawn(|| {
+            let (hook_made, hook_publisher) = (Arc::clone(&made), publisher.shared().clone());
+            after_make(move || {
+                hook_made.store(true, Ordering::Release);
+                let mut looks = 0_u64;
+                while GROWTH_WAITS.load(Ordering::Relaxed) == before {
+                    looks += 1;
+                    assert!(looks < 10_000_000, "the tick did not wait for the growth");
+                    std::thread::yield_now();
+                }
+                let admitted = hook_publisher.control.admitted(hook_publisher.entry);
+                assert_eq!(admitted, 0, "not admitted during the growth");
+            });
+            super::storm::send_sized(&publisher, 1, 3, 1000).expect("a class growth");
+        });
+        let mut looks = 0_u64;
+        while !made.load(Ordering::Acquire) {
+            looks += 1;
+            assert!(looks < 10_000_000, "the growth made no file");
+            std::thread::yield_now();
+        }
+        let joined = transport.subscribe(&spec(&topic, 4)).expect("a join");
+        publisher.housekeep();
+        growth.join().expect("the growth");
+        joined
     });
-    super::storm::send_sized(&publisher, 1, 3, 1000).expect("a class growth");
     let admitted = publisher.admitted();
     let current = publisher.chunks().iter().map(|chunk| chunk.slot_size).max().expect("a chunk");
     let owned: u64 = publisher
@@ -351,8 +304,9 @@ fn no_subscriber_is_admitted_while_a_class_growth_makes_its_chunks() {
         .iter()
         .filter(|chunk| chunk.slot_size == current)
         .fold(0, |bits, chunk| bits | chunk.owners);
+    assert_eq!(admitted, 0b1, "the tick admitted it after the growth");
     assert_eq!(admitted & !owned, 0, "each admitted subscriber owns a chunk of the class");
-    drop(crate::locked(&joined).take());
+    drop(joined);
 }
 
 /// A waiting subscriber whose publisher's node is dead is no waiting publisher: the dead one
@@ -379,7 +333,7 @@ fn a_dead_publisher_is_not_counted_as_waiting() {
 /// §5: the publisher's tries go by steady time even when it sends nothing: the session's
 /// housekeeping tick (`replay_latched`, which a node's `WaitSet` calls each second) admits a
 /// subscriber refused earlier once its try is due, and releases what a subscriber that left
-/// held 10 s later (review 3: an idle publisher still refused after 600 s).
+/// held (review 3: an idle publisher still refused after 600 s).
 #[test]
 fn an_idle_publisher_admits_a_refused_subscriber_and_shrinks_at_the_housekeeping_tick() {
     let clock = clock();
@@ -387,18 +341,15 @@ fn an_idle_publisher_admits_a_refused_subscriber_and_shrinks_at_the_housekeeping
     let transport = clocked(&name, &clock);
     let topic = format!("/{name}");
     let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
-    inject_refusals(u32::MAX, GrowthStatus::NoSpace);
+    drop(refuse_makes(0, u32::MAX));
     let late = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
     transport.replay_latched();
     assert_eq!(late.waiting_publishers(), 1, "refused");
-    inject_refusals(0, GrowthStatus::NoSpace);
+    hook_steps(None);
     advance(&clock, SECOND);
     transport.replay_latched();
     assert_eq!(late.waiting_publishers(), 0, "admitted with no send");
     drop(late);
-    transport.replay_latched();
-    advance(&clock, 10 * SECOND);
-    transport.replay_latched();
     advance(&clock, SECOND);
     transport.replay_latched();
     assert_eq!(publisher.chunks().len(), 1, "the departed subscriber's chunk went");
@@ -428,7 +379,7 @@ fn a_queue_that_finds_no_room_keeps_no_smaller_one_waiting() {
     send(&publisher, 1, 2).expect("a send that sees them leave");
     let large = transport.subscribe(&spec(&topic, 3)).expect("a larger queue in slot 0");
     let small = transport.subscribe(&spec(&topic, 2)).expect("a smaller queue in slot 1");
-    inject_refusals(1, GrowthStatus::Backend);
+    drop(refuse_makes(0, 1));
     send(&publisher, 1, 3).expect("a send");
     assert_eq!(small.waiting_publishers(), 1, "the one refusal fell on the smallest");
     assert_eq!(large.waiting_publishers(), 0);
@@ -445,7 +396,7 @@ fn a_refused_admission_does_not_fail_a_class_growth() {
     let growable =
         spec(&topic, 4).with_payload_capacity(PayloadCapacity::Growable).with_initial_payload(64);
     let publisher = transport.publish(&growable).expect("a publisher");
-    inject_refusals(1, GrowthStatus::NoSpace);
+    drop(refuse_makes(0, 1));
     let waiting = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send; the admission is refused");
     assert_eq!(waiting.waiting_publishers(), 1);
@@ -458,8 +409,8 @@ fn a_refused_admission_does_not_fail_a_class_growth() {
 }
 
 /// A class growth whose subscriber leaves while its chunks are made installs that subscriber's
-/// new chunk unowned, and the release lets it go: the port keeps no chunk for a slot that
-/// left.
+/// new chunk unowned, and the loan's release lets it go: the port keeps no chunk for a slot
+/// that left.
 #[test]
 fn a_class_chunk_of_a_subscriber_that_left_meanwhile_is_released() {
     let clock = clock();
@@ -476,11 +427,8 @@ fn a_class_chunk_of_a_subscriber_that_left_meanwhile_is_released() {
     super::storm::send_sized(&publisher, 1, 2, 1000).expect("a class growth");
     let class = crate::layout::slot_size(1024);
     let grown: Vec<_> = publisher.chunks().into_iter().filter(|c| c.slot_size == class).collect();
-    let left = grown.iter().find(|chunk| chunk.slots == 6 + 2).expect("the leaver's new chunk");
-    assert_eq!((left.owners, left.base_chunk), (0, false), "installed unowned");
+    assert!(grown.iter().all(|chunk| chunk.slots != 6 + 2), "the leaver's new chunk went");
+    assert_eq!(grown.iter().filter(|chunk| chunk.owners == 0b1).count(), 1, "the other's");
     assert_eq!(publisher.admitted(), 0b1);
-    advance(&clock, 10 * SECOND);
-    publisher.housekeep();
-    assert!(publisher.chunks().iter().all(|chunk| chunk.serial != left.serial), "released");
     assert_eq!(sequences(&stays), [1, 2]);
 }

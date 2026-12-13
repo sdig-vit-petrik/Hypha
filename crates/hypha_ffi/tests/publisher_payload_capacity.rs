@@ -192,34 +192,9 @@ fn a_publisher_s_loans_and_payload_limits_are_checked_with_their_reason() {
         assert!(last.contains(reason), "{options:?}: {last}");
         unsafe { hypha_publisher_destroy(out) };
     }
-    // The largest bound a frame carries is accepted as a bound. Its base chunk holds
-    // gigabytes, so the host's /dev/shm or memory limit may refuse the reservation as a
-    // resource limit; the bound itself is never the reason.
-    let topic = format!("/{}", unique("publish_limits"));
-    let options = HyphaPublisherOptions { max_payload: max_frame, ..Default::default() };
-    let mut out = null_mut();
-    let status = unsafe {
-        hypha_publish(
-            node,
-            topic.as_ptr().cast(),
-            topic.len(),
-            c"test/Bytes".as_ptr(),
-            10,
-            c"d9d213e8c146065ec958333c617eb1a6".as_ptr(),
-            32,
-            c"".as_ptr(),
-            0,
-            &raw const options,
-            &raw mut out,
-        )
-    };
-    let last = common::last_error();
-    assert!(
-        matches!(status, HyphaStatus::Ok | HyphaStatus::ResourceLimit),
-        "the largest bound is accepted: {status:?}: {last}"
-    );
-    assert!(!last.contains("payload bound"), "the bound is not the reason: {last}");
-    unsafe { hypha_publisher_destroy(out) };
+    // The largest bound itself is accepted below the C ABI
+    // (hypha_node publisher::tests::the_payload_bound_is_accepted_up_to_what_a_frame_carries):
+    // a publisher of it would reserve gigabytes of /dev/shm.
     unsafe { hypha_node_destroy(node) };
 }
 
