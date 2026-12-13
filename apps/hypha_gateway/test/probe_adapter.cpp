@@ -112,11 +112,6 @@ class ProbeBridge final : public gw::Bridge
         return id;
     }
 
-    bool remove(gw::Endpoints& endpoints, gw::RouteId id) override
-    {
-        return endpoints.remove(id);
-    }
-
     void cycle(gw::Endpoints& endpoints) override
     {
         fault("cycle");

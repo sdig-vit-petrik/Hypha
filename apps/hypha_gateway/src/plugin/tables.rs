@@ -44,7 +44,6 @@ pub type CreateFn<Table> =
 pub struct HyphaGatewayBridge {
     pub self_: *mut c_void,
     pub add: Option<AddFn>,
-    pub remove: Option<unsafe extern "C" fn(*mut c_void, *mut HyphaGatewayHost, u64) -> bool>,
     pub cycle: Option<unsafe extern "C" fn(*mut c_void, *mut HyphaGatewayHost)>,
     pub health: Option<unsafe extern "C" fn(*mut c_void, *mut HyphaGatewayCheck)>,
     pub destroy: Option<DestroyFn>,
@@ -150,7 +149,6 @@ struct PluginBridge {
     kind: String,
     self_: *mut c_void,
     add: AddFn,
-    remove: unsafe extern "C" fn(*mut c_void, *mut HyphaGatewayHost, u64) -> bool,
     cycle: unsafe extern "C" fn(*mut c_void, *mut HyphaGatewayHost),
     health: unsafe extern "C" fn(*mut c_void, *mut HyphaGatewayCheck),
     destroy: DestroyFn,
@@ -162,7 +160,6 @@ impl PluginBridge {
             kind,
             self_: table.self_,
             add: table.add?,
-            remove: table.remove?,
             cycle: table.cycle?,
             health: table.health?,
             destroy: table.destroy?,
@@ -209,12 +206,6 @@ impl Bridge for PluginBridge {
             reason = format!("route `{}`: the bridge gave no reason", route.name);
         }
         Err(refusal_of(status, reason))
-    }
-
-    fn remove(&mut self, endpoints: &mut EndpointManager<'_>, id: RouteId) -> bool {
-        let id = u64::try_from(id).unwrap_or(u64::MAX);
-        // SAFETY: as in `add`.
-        unsafe { (self.remove)(self.self_, host_handle(endpoints), id) }
     }
 
     fn cycle(&mut self, endpoints: &mut EndpointManager<'_>) {
@@ -517,7 +508,6 @@ pub fn factory(table: HyphaGatewayBridgeFactory) -> BridgeFactory {
                 let empty = HyphaGatewayBridge {
                     self_: std::ptr::null_mut(),
                     add: None,
-                    remove: None,
                     cycle: None,
                     health: None,
                     destroy: None,

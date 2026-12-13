@@ -195,15 +195,6 @@ impl Bridge for TrdpBridge {
         Ok(id)
     }
 
-    fn remove(&mut self, endpoints: &mut EndpointManager<'_>, id: RouteId) -> bool {
-        let Some(at) = self.ports.iter().position(|port| port.id == id) else {
-            return false;
-        };
-        let port = self.ports.remove(at);
-        self.driver.close(port.com_id);
-        endpoints.remove(id)
-    }
-
     fn cycle(&mut self, endpoints: &mut EndpointManager<'_>) {
         self.driver.process();
         for port in self.ports.iter_mut().filter(|port| port.sink) {

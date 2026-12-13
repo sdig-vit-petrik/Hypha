@@ -262,17 +262,6 @@ impl Bridge for CanBridge {
         Ok(id)
     }
 
-    fn remove(&mut self, endpoints: &mut EndpointManager<'_>, id: RouteId) -> bool {
-        let Some(at) = self.routes.iter().position(|entry| entry.route_id == id) else {
-            return false;
-        };
-        let node_id = self.routes.remove(at).node_id;
-        if !self.node_open(node_id) {
-            self.driver.close(node_id);
-        }
-        endpoints.remove(id)
-    }
-
     fn cycle(&mut self, endpoints: &mut EndpointManager<'_>) {
         self.last_cycle_io_error = false;
         self.last_bus_fault = self.driver.state() == BusState::Fault;

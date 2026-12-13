@@ -29,9 +29,6 @@ pub trait Bridge {
         route: &Route,
     ) -> Result<RouteId, Refused>;
 
-    /// Close the fieldbus side of a route and remove it. False for an unknown id.
-    fn remove(&mut self, endpoints: &mut EndpointManager<'_>, id: RouteId) -> bool;
-
     /// One cycle: fieldbus input to the bus, then bus input to the fieldbus. It must not
     /// block: a bridge over a blocking stack runs its own I/O thread.
     fn cycle(&mut self, endpoints: &mut EndpointManager<'_>);

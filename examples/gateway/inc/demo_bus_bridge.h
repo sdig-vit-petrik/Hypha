@@ -52,12 +52,6 @@ class DemoBusBridge final : public hypha::gateway::Bridge
         return id;
     }
 
-    bool remove(hypha::gateway::Endpoints& endpoints, hypha::gateway::RouteId id) override
-    {
-        this->routes.erase(id);
-        return endpoints.remove(id);
-    }
-
     void cycle(hypha::gateway::Endpoints& endpoints) override
     {
         for (const auto& [id, slot] : this->routes) {

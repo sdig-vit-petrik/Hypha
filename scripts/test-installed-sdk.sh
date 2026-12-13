@@ -374,7 +374,6 @@ class CustomBusBridge final : public gw::Bridge
         }
         return endpoints.add(route);
     }
-    bool remove(gw::Endpoints& endpoints, gw::RouteId id) override { return endpoints.remove(id); }
     void cycle(gw::Endpoints&) override {}
     gw::HealthCheck health() const override
     {

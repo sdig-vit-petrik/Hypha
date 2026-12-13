@@ -84,10 +84,6 @@ fn the_udp_bridge_carries_datagrams_both_ways_and_refuses_a_shared_length() -> R
     assert!(endpoints.counters(1).forwarded >= 1);
     let health = bridge.health();
     assert_eq!((health.name.as_str(), health.level), ("bridge/udp", Level::Ok), "{health:?}");
-
-    assert!(bridge.remove(&mut endpoints, 0));
-    assert!(bridge.remove(&mut endpoints, 1));
-    assert_eq!(endpoints.size(), 0);
     Ok(())
 }
 

@@ -349,9 +349,6 @@ class Bridge
     [[nodiscard]] virtual std::expected<RouteId, Error>
     add(Endpoints& endpoints, const Route& route) = 0;
 
-    /// Close the fieldbus side of a route and `endpoints.remove()` it.
-    virtual bool remove(Endpoints& endpoints, RouteId id) = 0;
-
     /// One cycle: fieldbus input to the bus, then bus input to the fieldbus. Never blocks.
     virtual void cycle(Endpoints& endpoints) = 0;
 
@@ -397,14 +394,6 @@ inline int32_t bridgeAdd(
         }
         *id = *added;
         return HYPHA_GATEWAY_OK;
-    });
-}
-
-inline bool bridgeRemove(void* self, HyphaGatewayHost* host, uint64_t id) noexcept
-{
-    return guarded(self).run("Bridge::remove", false, [&](Bridge& bridge) {
-        Endpoints endpoints(host);
-        return bridge.remove(endpoints, id);
     });
 }
 
@@ -459,7 +448,6 @@ bridgeCreate(void* context, HyphaGatewayBridge* bridge, HyphaGatewayReason* reas
         *bridge = HyphaGatewayBridge{
             .self = new Guarded<Bridge>(std::move(*created)),
             .add = bridgeAdd,
-            .remove = bridgeRemove,
             .cycle = bridgeCycle,
             .health = bridgeHealth,
             .destroy = bridgeDestroy,

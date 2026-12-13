@@ -205,8 +205,6 @@ typedef struct HyphaGatewayBridge
         uint64_t*                id,
         HyphaGatewayReason*      reason
     );
-    /* Close the fieldbus side of a route and its endpoint. False for an unknown id. */
-    bool (*remove)(void* self, HyphaGatewayHost* host, uint64_t id);
     /* One cycle: fieldbus input to the bus, then bus input to the fieldbus. Never blocks. */
     void (*cycle)(void* self, HyphaGatewayHost* host);
     /* The bridge's health now, written with hypha_gateway_check_set(). */

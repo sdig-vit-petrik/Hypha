@@ -224,16 +224,6 @@ impl Bridge for UdpBridge {
         })
     }
 
-    fn remove(&mut self, endpoints: &mut EndpointManager<'_>, id: RouteId) -> bool {
-        for group in &mut self.incoming {
-            group.routes.retain(|member| member.id != id);
-        }
-        // A port closes with its last route.
-        self.incoming.retain(|group| !group.routes.is_empty());
-        self.outgoing.retain(|remote| remote.id != id);
-        endpoints.remove(id)
-    }
-
     fn cycle(&mut self, endpoints: &mut EndpointManager<'_>) {
         self.last_cycle_had_error = false;
         let mut failures = Vec::new();

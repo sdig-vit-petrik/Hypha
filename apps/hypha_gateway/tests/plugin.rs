@@ -93,14 +93,6 @@ unsafe extern "C" fn demo_add(
     opened
 }
 
-unsafe extern "C" fn demo_remove(this: *mut c_void, host: *mut HyphaGatewayHost, id: u64) -> bool {
-    // SAFETY: `this` is the `Demo` that `create_demo` boxed, used by this call alone.
-    let demo = unsafe { &mut *this.cast::<Demo>() };
-    demo.id = None;
-    // SAFETY: `host` is the handle of this call.
-    unsafe { hypha_gateway_endpoint_close(host, id) }
-}
-
 unsafe extern "C" fn demo_cycle(this: *mut c_void, host: *mut HyphaGatewayHost) {
     // SAFETY: `this` is the `Demo` that `create_demo` boxed, used by this call alone.
     let demo = unsafe { &*this.cast::<Demo>() };
@@ -126,7 +118,6 @@ fn demo_table() -> HyphaGatewayBridge {
     HyphaGatewayBridge {
         self_: Box::into_raw(Box::new(Demo::default())).cast(),
         add: Some(demo_add),
-        remove: Some(demo_remove),
         cycle: Some(demo_cycle),
         health: Some(demo_health),
         destroy: Some(demo_destroy),
@@ -152,7 +143,6 @@ unsafe extern "C" fn create_incomplete(
     let table = HyphaGatewayBridge {
         self_: null_mut(),
         add: Some(demo_add),
-        remove: Some(demo_remove),
         cycle: None,
         health: Some(demo_health),
         destroy: Some(demo_destroy),
@@ -313,8 +303,6 @@ fn a_custom_bridge_table_reads_its_parameters_and_publishes_onto_the_bus() -> Re
         ("bridge/demo", Level::Warn, "one frame a cycle")
     );
 
-    assert!(bridge.remove(&mut endpoints, id));
-    assert_eq!(endpoints.size(), 0);
     drop(bridge);
     assert_eq!(DEMO_DESTROYED.load(Ordering::Relaxed).wrapping_sub(destroyed), 1, "destroyed once");
     Ok(())
