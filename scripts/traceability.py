@@ -14,7 +14,8 @@ docs/requirements-specification.md without an entry, an entry without a requirem
 and a test reference that names no test in the tree. They also refuse a safety
 requirement (class SR) without failure modes, failure modes on another class, a
 failure mode that docs/failure-analysis.md does not list, and a failure mode of class
-C, R or F there that no safety requirement names.
+C, R or F there that no safety requirement names, and a failure mode of class U there
+whose Covered by cell cites no assumption of use (`AoU-nn`).
 
 report writes the result of every requirement from the test results it is given: the
 JUnit files of cargo nextest, the directory of gtest XML files that ctest fills
@@ -39,7 +40,7 @@ line and the lines indented more below it, up to the line that closes them. Code
 
 Exit status: 0 done (report: every requirement verified; uncovered: every such line is
 marked), 1 the generated file differs,
-a measurement run failed, a requirement is not verified for another reason than a test
+a measurement run or the `vehicle` run failed, a requirement is not verified for another reason than a test
 not yet written, a line no test ran has no mark, or a mark covers no such line, 2 an
 input is invalid, 3 (report) the only requirements not verified have no test yet and a
 recorded gap.
@@ -67,7 +68,21 @@ SPECIFICATION = REPO / "docs" / "requirements-specification.md"
 FAILURE_ANALYSIS = REPO / "docs" / "failure-analysis.md"
 RUST_ROOTS = ("crates", "apps")
 CXX_TEST_DIRS = ("crates/hypha-cxx/test", "crates/hypha-cxx/base/test")
-RUN_NAMES = ("check", "clang_tidy", "coverage", "miri", "loom", "kani", "fuzz", "asan", "tsan")
+RUN_NAMES = (
+    "check",
+    "vehicle",
+    "clang_tidy",
+    "coverage",
+    "miri",
+    "loom",
+    "kani",
+    "fuzz",
+    "asan",
+    "tsan",
+)
+# A run that no requirement names, but whose failure fails the qualification: the build
+# that is the item (docs/verification-plan.md §1).
+GATING_RUNS = ("vehicle",)
 # Runs that are reported with their outcome but are no reference of a requirement yet:
 # what each still lacks is its note.
 MEASUREMENT_NOTES = {
@@ -91,6 +106,9 @@ SPEC_ROW = re.compile(
 FAILURE_MODE_ROW = re.compile(r"^\| (FM-\w+) \|")
 # A failure mode that hypha contains, reports or ends in a fail-stop, also in part.
 RELIED_CLASS = re.compile(r"\b[CRF]\b")
+# A failure mode that hypha does not detect, also in part; the integrator covers it.
+UNDETECTED_CLASS = re.compile(r"\bU\b")
+ASSUMPTION_OF_USE = re.compile(r"\bAoU-\d+")
 GTEST_SUITE = re.compile(r"^\s*TEST(?:_F)?\(\s*(\w+)\s*,", re.MULTILINE)
 
 STATUS_OK = "pass"
@@ -165,27 +183,30 @@ def load_methods(specification: Path) -> dict[str, tuple[list[str], str]]:
     return methods
 
 
-def load_failure_modes(analysis: Path) -> dict[str, str]:
-    """The class cell of each failure mode of the failure analysis."""
+def load_failure_modes(analysis: Path) -> dict[str, tuple[str, str]]:
+    """The class cell and the Covered by cell of each failure mode of the failure analysis."""
     try:
         text = analysis.read_text(encoding="utf-8")
     except OSError as error:
         raise InputError(f"{analysis.name}: {error}") from error
-    modes: dict[str, str] = {}
+    modes: dict[str, tuple[str, str]] = {}
     for line in text.splitlines():
         row = FAILURE_MODE_ROW.match(line)
         if row is not None:
             cells = line.split("|")
             # | ID | ... | Class | Covered by |: the class is the third cell from the end.
-            modes[row.group(1)] = cells[-3].strip() if len(cells) >= 4 else ""
+            modes[row.group(1)] = (
+                (cells[-3].strip(), cells[-2].strip()) if len(cells) >= 4 else ("", "")
+            )
     if not modes:
         raise InputError(f"{analysis.name}: no failure mode row found")
     return modes
 
 
-def check_failure_modes(requirements: list[Requirement], modes: dict[str, str]) -> None:
-    """Each safety requirement names failure modes the analysis lists, and each failure
-    mode that hypha contains, reports or ends in a fail-stop has a safety requirement."""
+def check_failure_modes(requirements: list[Requirement], modes: dict[str, tuple[str, str]]) -> None:
+    """Each safety requirement names failure modes the analysis lists, each failure mode
+    that hypha contains, reports or ends in a fail-stop has a safety requirement, and each
+    failure mode that hypha does not detect (class U) cites an assumption of use."""
     errors: list[str] = []
     named: set[str] = set()
     for requirement in requirements:
@@ -199,9 +220,11 @@ def check_failure_modes(requirements: list[Requirement], modes: dict[str, str]) 
                 errors.append(f"{requirement.id}: {mode} is not in {FAILURE_ANALYSIS.name}")
         if is_safety:
             named.update(requirement.failure_modes)
-    for mode, safety_class in modes.items():
+    for mode, (safety_class, covered_by) in modes.items():
         if RELIED_CLASS.search(safety_class) and mode not in named:
             errors.append(f"{mode} (class {safety_class}) has no requirement of class SR")
+        if UNDETECTED_CLASS.search(safety_class) and not ASSUMPTION_OF_USE.search(covered_by):
+            errors.append(f"{mode} (class {safety_class}) cites no assumption of use (AoU-nn)")
     if errors:
         raise InputError("\n".join(errors))
 
@@ -895,8 +918,10 @@ def command_report(arguments: argparse.Namespace) -> int:
 
 def exit_status(open_count: int, regressions: int, results: Results) -> int:
     """The report's exit status. A measurement run whose limits failed changes nothing:
-    it ran on no reference platform; one that failed to run is a failure."""
-    if regressions > 0 or "fail" in results.measurements.values():
+    it ran on no reference platform; one that failed to run is a failure, as is a failed
+    run of GATING_RUNS."""
+    failed_gate = any(results.runs.get(name) is False for name in GATING_RUNS)
+    if regressions > 0 or failed_gate or "fail" in results.measurements.values():
         return 1
     if open_count > 0:
         return EXIT_ONLY_KNOWN_GAPS

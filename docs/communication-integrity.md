@@ -173,6 +173,16 @@ The library detects; the application decides what a detected fault means.
   section 3.
 - A 32-bit CRC does not detect every corruption. Random corruption of a frame
   passes with a probability of about 2^-32.
+- The Hamming distance of CRC-32C (polynomial 0x1EDC6F41) depends on the length the
+  code covers: the header fields and the payload. It detects every error of up to 5 bits
+  in at most 5,243 bits (655 bytes), every error of up to 7 bits in at most 177 bits, and
+  every error of up to 3 bits up to 2,147,483,615 bits (about 256 MiB). A payload may be
+  longer (`hypha_wire::MAX_PAYLOAD_LEN` is 4 GiB); above that length only errors of an
+  odd number of bits are certain to be detected. Every error of an odd number of bits is detected,
+  because the polynomial has the factor x+1. Source: P. Koopman, CRC polynomial zoo,
+  `0x8f6e37a0` (users.ece.cmu.edu/~koopman/crc/c32/0x8f6e37a0_len.txt). The residual
+  error rate of a given bit error rate and frame length follows from these figures and
+  is the integrator's (AoU-09).
 - A plain subscriber is not supervised: silence and the life sign exist for cycle
   inputs only.
 - The checks cover the path between hypha endpoints on one host. Data that leaves

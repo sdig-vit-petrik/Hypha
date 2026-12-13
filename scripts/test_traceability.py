@@ -174,6 +174,17 @@ class SourceChecks(unittest.TestCase):
         source = SOURCE.replace('["FM-01"]', '["FM-01", "FM-09"]')
         self.assertIn("FSR-01: FM-09 is not in failure-analysis.md", self.refused(source))
 
+    def test_a_class_u_failure_mode_without_an_assumption_of_use_is_refused(self) -> None:
+        for covered in ("", "Open item O-1"):
+            tree = Tree(self)
+            tree.write(
+                "docs/failure-analysis.md",
+                FAILURE_ANALYSIS.replace("| U | AoU-01 |", f"| U | {covered} |"),
+            )
+            with self.assertRaises(traceability.InputError) as raised:
+                traceability.load_checked(tree.root)
+            self.assertIn("FM-02 (class U) cites no assumption of use", str(raised.exception))
+
     def test_a_contained_failure_mode_without_a_safety_requirement_is_refused(self) -> None:
         source = SOURCE.replace('["FM-01"]', '["FM-02"]')
         message = self.refused(source)
@@ -251,6 +262,13 @@ class ReferenceResults(unittest.TestCase):
         traceability.read_run("miri=fail", results)
         count = traceability.reference_count(tree.root, "run:miri", results)
         self.assertEqual(count, traceability.Count(1, 1))
+
+    def test_the_vehicle_run_is_a_known_run(self) -> None:
+        tree = Tree(self)
+        results = tree.results()
+        traceability.read_run("vehicle=pass", results)
+        self.assertEqual(traceability.reference_count(tree.root, "run:vehicle", results).run, 1)
+        self.assertIsNone(traceability.reference_error(tree.root, "run:vehicle"))
 
     def test_a_malformed_run_argument_is_refused(self) -> None:
         for argument in ("miri", "miri=ok", "lint=pass", "rated_load=ok", "miri=limits-fail"):
@@ -408,6 +426,14 @@ class Report(unittest.TestCase):
         )
         with mock.patch.object(traceability, "REPO", tree.root):
             self.assertEqual(traceability.uncovered_lines(cobertura, ["alpha"]), ([], []))
+
+    def test_a_failed_vehicle_run_fails_the_qualification(self) -> None:
+        results = traceability.Results()
+        traceability.read_run("vehicle=pass", results)
+        self.assertEqual(traceability.exit_status(0, 0, results), 0)
+        traceability.read_run("vehicle=fail", results)
+        self.assertEqual(traceability.exit_status(0, 0, results), 1)
+        self.assertEqual(traceability.exit_status(1, 0, results), 1)
 
     def test_a_measurement_whose_limits_failed_changes_no_exit_status(self) -> None:
         for outcome in ("pass", "limits-fail"):

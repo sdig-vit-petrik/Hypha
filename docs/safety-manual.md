@@ -20,6 +20,7 @@ application.
 |---|---|
 | Item | The library `libhypha_ffi`, its C interface (`hypha/hypha_ffi.h`) and the C++ SDK headers (`hypha/`, `ros/` and the directories of the standard message packages, such as `std_msgs/` and `hypha_msgs/`) |
 | Version | The release tag; the C ABI revision of `abi.revision` is part of the library file name |
+| Build | The vehicle build of the library (`--no-default-features`), as [safety-plan.md](safety-plan.md) §1 defines it: no simulated time, replay or step harness |
 | Platform | Linux on amd64 or arm64, one host ([release-policy.md](release-policy.md) §3), with a kernel set up as AoU-23 to AoU-27 state |
 | Function | Publish-subscribe communication between processes of one host over shared memory, with a checked frame around each message; periodic and triggered cycles with supervised inputs; timers; node parameters |
 | Not in the item | The tools (`hypha topic`, `record`, `play`, `launch` and the others), the ROS 1 bridge, the Foxglove adapter, simulated time and replay, the Rust SDK of the tools, the examples |
@@ -31,7 +32,7 @@ No such assessment exists.
 
 | | |
 |---|---|
-| In scope | Every crate of hypha linked into `libhypha_ffi` on Linux. The checks are in `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision). The rest carries them: `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_ffi`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, and `hypha_replay` outside the vehicle build. The parameter-file parser (`toml` and the crates it pulls in) while it is linked. The C++ SDK of §1 |
+| In scope | Every crate of hypha linked into `libhypha_ffi` on Linux. The checks are in `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision). The rest carries them: `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_ffi`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, `hypha_fieldbus` (linked through `hypha_node` until #847 removes it) and `hypha_replay` outside the vehicle build. The parameter-file parser (`toml` and the crates it pulls in) while it is linked. The C++ SDK of §1 |
 | Pre-existing, not assessed by this project | The Linux kernel ([failure-analysis.md](failure-analysis.md) §3.7, AoU-23); the Rust `std` and the compiler; the `libc` crate; the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4) |
 
 The argument is fail-stop:
@@ -57,8 +58,11 @@ injection (`crates/hypha_shm/src/fault_tests`, [failure-analysis.md](failure-ana
   each step of a loan, a send, a receive and a release.
 - A wrong frame that this delivers is refused by the frame checks (FM-96). A lost one
   shows as a gap, a `Stale` input or silence.
-- Not covered: the `unsafe` code of `hypha_sys` and `hypha_ffi` itself, which no second
-  person has reviewed; and TR-12, a bounded time for every call, for which the argument
+- Not covered: the `unsafe` code of the item, which no second person has reviewed. It is
+  in `hypha_sys`, in `hypha_ffi`, and in the hardware CRC-32C kernels of `hypha_wire`
+  (`crc32c/aarch64.rs`, `crc32c/x86_64.rs`), which run CPU intrinsics chosen at run time
+  by feature detection ([rust-style.md](rust-style.md) lists these places). Also not
+  covered: TR-12, a bounded time for every call, for which the argument
   rests on AoU-01 alone.
 
 The limit: the checks run in the same process and address space as the transport, the
@@ -192,7 +196,7 @@ failure modes that each one covers are in the Covered by column of
 | AoU-16 | A supervisor outside the item restarts or stops failed processes and limits restarts. |
 | AoU-17 | Simulated time is not enabled in operation. |
 | AoU-18 | All processes of a domain run on one host and one kernel. |
-| AoU-19 | One domain runs one hypha version. A version change stops every process and resets the shared memory. |
+| AoU-19 | One domain runs one hypha version. A version change stops every process and resets the shared memory of the domain. The reset is `hypha clean` run with the domain stopped ([tools/running.md](tools/running.md)); that tool is outside the item, so the integrator qualifies it or resets the memory by other means. |
 | AoU-20 | A thread of a safety function does not log to a sink that can block, or its log level keeps the hot path silent. |
 | AoU-21 | A callback subscription whose data a safety function needs has a check of its own that the data keeps arriving (a cycle input with `silence_ms`, or a watchdog): hypha does not detect a sample left unread by a lost notification. |
 | AoU-22 | A `WaitSet` is used by one thread at a time: between runs by any thread, during a run by the thread that runs it and, from other threads, only by the calls the C header allows during a run. A call or a run that breaks this is refused with `InvalidState` and changes nothing (FM-37, #83); the application treats that status from a `WaitSet` call as a fault of its own threading. |
@@ -201,6 +205,8 @@ failure modes that each one covers are in the Covered by column of
 | AoU-25 | On the aarch64 target the kernel is built with `PREEMPT_RT`. The safety-related threads run under `SCHED_FIFO` or `SCHED_RR`, above all work of lower integrity, on CPUs the integrator chooses. The integrator sets the real-time throttling (`kernel.sched_rt_runtime_us`) by analysis. |
 | AoU-26 | The host does not suspend in operation. Its clock source keeps `CLOCK_MONOTONIC` within the rate tolerance of the safety function. |
 | AoU-27 | The host cannot run out of memory in operation, or the safety-related processes are exempt from the OOM killer (`oom_score_adj` of -1000) and memory cgroups limit the other processes. |
+| AoU-28 | hypha does not detect a stray write into the control part of a segment (slot masks, rings, tables). Its effects are a lost sample, a refused send or subscribe, or an input that turns `Stale` (§2). The system treats such an effect that persists as a fault of the transport: it stops every process of the domain and starts them again after the domain's shared memory is reset, as for a version change (AoU-19), by the watchdog and the supervisor (AoU-01, AoU-16). Only processes of the system can write a segment (AoU-12). |
+| AoU-29 | The memory of the host and of each safety-related process is sized for the worst case of the system (AoU-06, AoU-27), so that no allocation fails in operation. An allocation that fails inside the library aborts the process: no allocator or handler of its own replaces the Rust default. In the C++ SDK it throws `std::bad_alloc`, which the SDK reports as a failed run or as `ResourceLimit` where it catches it. The system treats the abort and the failed run as the failure of a node (AoU-01, AoU-16). |
 
 ## 8. Known limits
 
@@ -214,7 +220,10 @@ the data after the check (FM-21); and anything about a plain subscriber's data a
 The transport (`hypha_shm` and the shared memory) is the plain channel, and hypha's frame
 checks are the measures against corruption, repetition, wrong order, loss, delay and a
 wrong address (a frame is bound to its topic). Two parts are missing: nothing binds a
-frame to its sender, and no residual error rate has been calculated (#13). A safety
+frame to its sender, and no residual error rate by frame size has been calculated
+(planned work on it was closed as not planned on 2026-11-29). The only figure is the one of
+[communication-integrity.md](communication-integrity.md) §5: random corruption passes
+with a probability of about 2^-32. A safety
 function whose integrity depends on the message content therefore applies AoU-09 and
 AoU-10.
 

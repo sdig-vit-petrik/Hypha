@@ -9,7 +9,8 @@ and details, with file:line where the check has one. It calls the checks that ex
 adds only what none of them covers:
 
   traceability      scripts/traceability.py render --verify
-  qualification     target/qualification/report.md names HEAD; the coverage files exist
+  qualification     target/qualification/report.md names HEAD and records the `vehicle` run as
+                    pass (fail when it does not); the coverage files exist
   unsafe            every shipped `unsafe` of crates/*/src: the SAFETY comment above it
                     and its place in the list of docs/rust-style.md
   dependencies      cargo tree of hypha_ffi against docs/dependency-assessment.md §2
@@ -47,6 +48,8 @@ OPEN_ITEM_SECTIONS = {
 }
 RUNTIME_PARTS = {"core", "alloc", "std"}
 TEST_DIRS = {"tests", "fault_tests"}
+# Crates that only tests use (dev-dependencies): not in the item, so not counted as shipped.
+TEST_ONLY_CRATES = {"hypha_testkit", "hypha_testing_mcap"}
 
 Check = dict[str, object]
 
@@ -94,21 +97,37 @@ def check_traceability() -> Check:
     return check("traceability", "pass" if status == 0 else "fail", last_lines(output))
 
 
+def vehicle_run(report: str) -> str:
+    """The outcome of the `vehicle` run in the Runs table of report.md, or `absent`."""
+    match = re.search(r"^\|\s*vehicle\s*\|\s*([^|]*?)\s*\|", report, re.M)
+    return match.group(1) if match else "absent"
+
+
 def check_qualification() -> Check:
     report = QUALIFICATION / "report.md"
-    absent = [
-        name
-        for name in ("target/qualification/report.md", *COVERAGE_FILES)
-        if not (REPO / name).is_file()
-    ]
-    if absent:
-        return check("qualification", "missing", [f"{name}: not found" for name in absent])
+    if not report.is_file():
+        details = ["target/qualification/report.md: not found"]
+        details += [f"{name}: not found" for name in COVERAGE_FILES if not (REPO / name).is_file()]
+        return check("qualification", "missing", details)
+    text = report.read_text("utf-8")
     _, head = run(["git", "rev-parse", "HEAD"])
-    match = re.search(r"^\|?\s*Commit\s*\|\s*([0-9a-f]{40})", report.read_text("utf-8"), re.M)
+    match = re.search(r"^\|?\s*Commit\s*\|\s*([0-9a-f]{40})", text, re.M)
     if match is None or match.group(1) != head:
         named = match.group(1) if match else "no commit"
         return check("qualification", "fail", [f"report.md is for {named}, HEAD is {head}"])
-    return check("qualification", "pass", ["report.md is for HEAD", *COVERAGE_FILES])
+    outcome = vehicle_run(text)
+    if outcome != "pass":
+        return check(
+            "qualification",
+            "fail",
+            [f"report.md: run `vehicle` (scripts/check-vehicle.sh) is {outcome}, not pass"],
+        )
+    absent = [name for name in COVERAGE_FILES if not (REPO / name).is_file()]
+    if absent:
+        return check("qualification", "missing", [f"{name}: not found" for name in absent])
+    return check(
+        "qualification", "pass", ["report.md is for HEAD", "run vehicle: pass", *COVERAGE_FILES]
+    )
 
 
 # --- unsafe inventory -----------------------------------------------------------------
@@ -129,6 +148,11 @@ def code_of(line: str) -> str:
 def test_only_file(path: Path) -> bool:
     stem = path.stem
     return stem == "tests" or stem.endswith("_tests") or bool(TEST_DIRS & set(path.parts))
+
+
+def test_only_crate(relative: str) -> bool:
+    """Whether a path below crates/ (`<crate>/src/...`) is in a crate that only tests use."""
+    return relative.split("/", 1)[0] in TEST_ONLY_CRATES
 
 
 def has_safety_comment(lines: list[str], index: int, kind: str) -> bool:
@@ -228,11 +252,14 @@ def check_unsafe() -> Check:
     details = [
         f"clippy undocumented_unsafe_blocks {'denied in Cargo.toml' if lint else 'NOT denied'}",
         f"allowed places: {', '.join(places)}",
+        f"not counted, test-only crates: {', '.join(sorted(TEST_ONLY_CRATES))}",
     ]
     failed = not lint
     inventory = []
     for path in sorted((REPO / "crates").glob("*/src/**/*.rs")):
         relative = path.relative_to(REPO / "crates").as_posix()
+        if test_only_crate(relative):
+            continue
         for use in unsafe_uses(path, path.read_text("utf-8")):
             where = f"crates/{relative}:{use['line']}"
             inventory.append(

@@ -121,7 +121,7 @@ tests = [
   "hypha_node/runtime",
   "hypha_core/dispatch_batch_turn",
 ]
-gap = "No test of `hypha_shm` makes a wake-up fail and reads its count."
+gap = "A unit test of `hypha_shm` (`wake.rs`, a wake to a gone bell is counted as failed) makes a wake-up fail and reads its count, but a test reference cannot name a unit test. No test makes the bell file fail to open or map (FM-100)."
 
 [[requirement]]
 id = "FSR-14"
@@ -168,7 +168,7 @@ tests = [
   "hypha_shm/resource_qos",
   "cxx:abi_revision_mismatch_is_refused",
 ]
-gap = "No test refuses a domain owned by another user (FM-91), a refused operating-system resource (FM-90, FM-102) or a registry held past the time limit (FM-98)."
+gap = "Unit tests of `hypha_shm` refuse a domain directory of another user (FM-91, `domain.rs`) and a registry held past the time limit (FM-98, `registry.rs`), but a test reference cannot name a unit test. No test refuses an operating-system resource (FM-90, FM-102)."
 
 [[requirement]]
 id = "FSR-19"

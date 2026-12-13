@@ -136,6 +136,12 @@ const CRC_ONLY_BLOCK: usize = 3 * 256;
 const K_256: u32 = xnmodp(256 * 8);
 
 /// Scalar + 3-way unrolled hardware CRC-32C using only the `crc` extension.
+///
+/// # Safety
+/// The CPU must support `crc`, the feature in this function's
+/// `#[target_feature]`. `update_raw` and `try_crc_only` call it only after
+/// `detect_backend` verifies `crc`. It takes a slice and reads only inside
+/// `bytes`.
 #[expect(unsafe_code, reason = "aarch64 CRC-32C hardware intrinsics")]
 #[target_feature(enable = "crc")]
 unsafe fn update_crc_only(mut state: u32, bytes: &[u8]) -> u32 {
@@ -164,6 +170,12 @@ unsafe fn update_crc_only(mut state: u32, bytes: &[u8]) -> u32 {
 }
 
 /// Scalar hardware CRC-32C: 8-, 4-, 2-, and 1-byte steps.
+///
+/// # Safety
+/// The CPU must support `crc`, the feature in this function's
+/// `#[target_feature]`. Its callers are the `crc` functions of this file,
+/// reached only after `detect_backend` verifies `crc`. It takes a slice and
+/// reads only inside `bytes`.
 #[expect(unsafe_code, reason = "aarch64 CRC-32C scalar hardware intrinsics")]
 #[target_feature(enable = "crc")]
 unsafe fn update_crc_scalar(mut state: u32, bytes: &[u8]) -> u32 {
@@ -185,6 +197,14 @@ unsafe fn update_crc_scalar(mut state: u32, bytes: &[u8]) -> u32 {
     state
 }
 
+/// Unaligned 16-byte load from `ptr` as two `u64` lanes.
+///
+/// # Safety
+/// `ptr` must be valid for a 16-byte read. It need not be aligned.
+/// The CPU must support `neon`, the feature in this function's
+/// `#[target_feature]`. `AArch64` always has it.
+/// The fused kernels call it only at offsets below their `consumed` count. Its
+/// length check keeps every such read inside `bytes`.
 #[expect(unsafe_code, reason = "aarch64 NEON unaligned 16-byte load")]
 #[target_feature(enable = "neon")]
 #[inline]
@@ -195,6 +215,11 @@ unsafe fn load_u64x2(ptr: *const u8) -> uint64x2_t {
 
 /// Pack a `(k_lo, k_hi)` constant pair into one NEON register so folding uses
 /// `pmull` + `pmull2` with zero GP-to-SIMD register transfers.
+///
+/// # Safety
+/// The CPU must support `neon`, the feature in this function's
+/// `#[target_feature]`. `AArch64` always has it.
+/// It takes no pointer argument. The pair it loads is a local array.
 #[expect(unsafe_code, reason = "aarch64 NEON constant register load")]
 #[target_feature(enable = "neon")]
 #[inline]
@@ -205,6 +230,12 @@ unsafe fn fold_vec(k: (u64, u64)) -> uint64x2_t {
 }
 
 /// Fold 16-byte lane `v` forward onto `next` using `pmull` + `pmull2` + `veorq_u64`.
+///
+/// # Safety
+/// The CPU must support `neon` and `aes`, the features in this function's
+/// `#[target_feature]`. `aes` is the PMULL instruction set, which
+/// `detect_backend` probes as `pmull`. The fused kernels call it only after
+/// `detect_backend` verifies `crc` and `pmull`. It takes no pointer.
 #[expect(unsafe_code, reason = "aarch64 PMULL carry-less folding intrinsics")]
 #[target_feature(enable = "neon,aes")]
 #[inline]
@@ -216,6 +247,12 @@ unsafe fn fold_neon(v: uint64x2_t, next: uint64x2_t, k: uint64x2_t) -> uint64x2_
 }
 
 /// Fold 16-byte lane `v` forward onto `next` using `pmull` + `pmull2` + `veor3q_u64`.
+///
+/// # Safety
+/// The CPU must support `neon`, `aes` and `sha3`, the features in this
+/// function's `#[target_feature]`. `aes` is probed as `pmull`.
+/// `update_fused_eor3` calls it only after `detect_backend` verifies `crc`,
+/// `pmull` and `sha3`. It takes no pointer.
 #[expect(unsafe_code, reason = "aarch64 PMULL + EOR3 carry-less folding intrinsics")]
 #[target_feature(enable = "neon,aes,sha3")]
 #[inline]
@@ -227,6 +264,10 @@ unsafe fn fold_eor3(v: uint64x2_t, next: uint64x2_t, k: uint64x2_t) -> uint64x2_
 }
 
 /// XOR 32-bit CRC register `state` into the low 32 bits of `v`.
+///
+/// # Safety
+/// The CPU must support `neon`, the feature in this function's
+/// `#[target_feature]`. `AArch64` always has it. It takes no pointer.
 #[expect(unsafe_code, reason = "aarch64 NEON lane manipulation")]
 #[target_feature(enable = "neon")]
 #[inline]
@@ -236,6 +277,12 @@ unsafe fn xor_state(v: uint64x2_t, state: u32) -> uint64x2_t {
 }
 
 /// Reduce one 16-byte folded vector to a 32-bit raw CRC register via two `__crc32cd`.
+///
+/// # Safety
+/// The CPU must support `crc` and `neon`, the features in this function's
+/// `#[target_feature]`. `neon` is always present on `AArch64`. The fused kernels
+/// reach it only after `detect_backend` verifies `crc` and `pmull`. It takes no
+/// pointer.
 #[expect(unsafe_code, reason = "aarch64 CRC-32C vector reduction")]
 #[target_feature(enable = "crc,neon")]
 #[inline]
@@ -246,6 +293,12 @@ unsafe fn reduce_16(v: uint64x2_t) -> u32 {
 
 /// Advance raw CRC register `crc` by $N$ zero bytes using pre-offset constant
 /// `k_minus_33 = x^(8N - 33) mod P(x)` in two hardware instructions (`pmull` + `crc32cx`).
+///
+/// # Safety
+/// The CPU must support `crc` and `aes`, the features in this function's
+/// `#[target_feature]`. `aes` is probed as `pmull`. Its callers are
+/// `lane_shift_const` and the fused kernels, reached only after `detect_backend`
+/// verifies `crc` and `pmull`. It takes no pointer.
 #[expect(unsafe_code, reason = "aarch64 hardware GF(2) CRC shift")]
 #[target_feature(enable = "crc,aes")]
 #[inline]
@@ -257,6 +310,11 @@ unsafe fn shift_hw(crc: u32, k_minus_33: u32) -> u32 {
 
 /// Compute `x^(8 * CRC_LANE_STRIDE * iters - 33) mod P(x)` for `iters >= 1` using
 /// hardware carry-less multiplication over [`SHIFT_POW2`].
+///
+/// # Safety
+/// The CPU must support `crc` and `aes`, the features in this function's
+/// `#[target_feature]`. `aes` is probed as `pmull`. The fused kernels call it
+/// only after `detect_backend` verifies `crc` and `pmull`. It takes no pointer.
 #[expect(unsafe_code, reason = "aarch64 hardware GF(2) exponentiation over SHIFT_POW2")]
 #[target_feature(enable = "crc,aes")]
 #[inline]
@@ -298,6 +356,14 @@ unsafe fn read_u64_le(ptr: *const u8) -> u64 {
 /// on the loop function so LLVM inlines every intrinsic with zero call overhead.
 macro_rules! define_fused_kernel {
     ($name:ident, $features:literal, $fold_fn:ident) => {
+        /// Fused kernel: 8-way PMULL folding and 4-way CRC32 over `bytes`.
+        ///
+        /// # Safety
+        /// The CPU must support the features in this function's `#[target_feature]`:
+        /// `crc`, `aes` and `neon`, and `sha3` for `update_fused_eor3`. `aes` is
+        /// probed as `pmull`. `update_raw`, `try_fused` and `try_fused_eor3` call these
+        /// only after `detect_backend` verifies those features. It takes no raw pointer.
+        /// Its raw reads stay inside `bytes`, under the `consumed <= rest.len()` checks.
         #[expect(unsafe_code, reason = "aarch64 fused PMULL + CRC32 kernel")]
         #[target_feature(enable = $features)]
         unsafe fn $name(mut state: u32, bytes: &[u8]) -> u32 {
