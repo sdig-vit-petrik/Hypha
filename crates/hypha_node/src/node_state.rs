@@ -135,9 +135,112 @@ pub fn node_state(node: &HyphaNode) -> NodeState {
     state
 }
 
+/// The `.msg` sources of `hypha_msgs/NodeState` and the two types it nests: package,
+/// name, text. The first is the root.
+const STATE_SOURCES: [(&str, &str, &str); 3] = [
+    ("hypha_msgs", "NodeState", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeState.msg")),
+    ("hypha_msgs", "NodeCheck", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeCheck.msg")),
+    (
+        "hypha_msgs",
+        "RequiredInput",
+        include_str!("../../hypha_msgs/msg/hypha_msgs/RequiredInput.msg"),
+    ),
+];
+
+/// The `.msg` sources of `diagnostic_msgs/DiagnosticArray` and the types it nests.
+const DIAGNOSTICS_SOURCES: [(&str, &str, &str); 4] = [
+    (
+        "diagnostic_msgs",
+        "DiagnosticArray",
+        include_str!("../../hypha_msgs/msg/diagnostic_msgs/DiagnosticArray.msg"),
+    ),
+    ("std_msgs", "Header", include_str!("../../hypha_msgs/msg/std_msgs/Header.msg")),
+    (
+        "diagnostic_msgs",
+        "DiagnosticStatus",
+        include_str!("../../hypha_msgs/msg/diagnostic_msgs/DiagnosticStatus.msg"),
+    ),
+    (
+        "diagnostic_msgs",
+        "KeyValue",
+        include_str!("../../hypha_msgs/msg/diagnostic_msgs/KeyValue.msg"),
+    ),
+];
+
+/// The definition text of the first of `sources`, with the types it nests, as a schema
+/// record carries it.
+fn definition_of(sources: &[(&str, &str, &str)]) -> Result<String, crate::status::Error> {
+    use hypha_msgdef::spec::TypeName;
+    let invalid = crate::status::Error::InvalidSchema;
+    let (root_package, root_name, _) = sources.first().ok_or(invalid)?;
+    let separator = "=".repeat(80);
+    let mut text = String::new();
+    for (index, (package, name, source)) in sources.iter().enumerate() {
+        if index > 0 {
+            text.push_str(&separator);
+            text.push_str("\nMSG: ");
+            text.push_str(package);
+            text.push('/');
+            text.push_str(name);
+            text.push('\n');
+        }
+        text.push_str(source);
+        if !source.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    let root = TypeName::new(root_package, root_name);
+    hypha_msgdef::definition::parse_definition(&root, &text)
+        .ok()
+        .and_then(|specs| hypha_msgdef::resolve::definition_text(&specs, &root).ok())
+        .ok_or(invalid)
+}
+
+/// The definition text of `hypha_msgs/NodeState`, as the schema record of `~/state`
+/// carries it, so a tool decodes the report with no compiled-in type.
+///
+/// # Errors
+/// `InvalidSchema` when the sources do not parse; they are compiled in, so this never
+/// happens in a build whose tests pass.
+pub fn node_state_definition() -> Result<String, crate::status::Error> {
+    definition_of(&STATE_SOURCES)
+}
+
+/// The definition text of `diagnostic_msgs/DiagnosticArray`, for a node that publishes
+/// its own diagnostics.
+///
+/// # Errors
+/// As [`node_state_definition`].
+pub fn diagnostics_definition() -> Result<String, crate::status::Error> {
+    definition_of(&DIAGNOSTICS_SOURCES)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compiled_in_definition_hashes_to_its_generated_type() {
+        use hypha_core::message::MessageIdentity;
+        use hypha_msgdef::spec::TypeName;
+        use hypha_msgs::diagnostic_msgs::DiagnosticArray;
+        let cases = [
+            (node_state_definition(), "hypha_msgs", "NodeState", NodeState::SCHEMA_HASH),
+            (
+                diagnostics_definition(),
+                "diagnostic_msgs",
+                "DiagnosticArray",
+                <DiagnosticArray as MessageIdentity>::SCHEMA_HASH,
+            ),
+        ];
+        for (text, package, name, hash) in cases {
+            let text = text.expect("the compiled-in sources parse");
+            let root = TypeName::new(package, name);
+            let specs = hypha_msgdef::definition::parse_definition(&root, &text).expect("parses");
+            let md5 = hypha_msgdef::resolve::message_identity(&specs, &root).expect("resolves");
+            assert_eq!(md5, hash, "{package}/{name}");
+        }
+    }
     use crate::cycle::{InputCapture, Loss, Transport};
 
     /// The state of a node with no application checks.

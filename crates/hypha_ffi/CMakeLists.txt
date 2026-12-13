@@ -62,6 +62,14 @@ if(HYPHA_BUILD_TESTING_MCAP)
       "${HYPHA_CARGO_ARTIFACT_DIR}/${HYPHA_FFI_PROFILE_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}hypha_testing_mcap${CMAKE_STATIC_LIBRARY_SUFFIX}")
   list(APPEND HYPHA_CARGO_BYPRODUCTS "${HYPHA_TESTING_MCAP_LIB}")
 endif()
+# The static library of the fieldbus gateway (crate hypha_gateway), with HYPHA_BUILD_APPS.
+# apps/hypha_gateway wraps it as hypha::gateway.
+if(HYPHA_BUILD_APPS)
+  set(HYPHA_GATEWAY_LIB
+      "${HYPHA_CARGO_ARTIFACT_DIR}/${HYPHA_FFI_PROFILE_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}hypha_gateway${CMAKE_STATIC_LIBRARY_SUFFIX}"
+      CACHE INTERNAL "")
+  list(APPEND HYPHA_CARGO_BYPRODUCTS "${HYPHA_GATEWAY_LIB}")
+endif()
 
 add_custom_target(
   hypha_ffi_cargo ALL

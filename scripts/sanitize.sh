@@ -4,7 +4,9 @@
 # Builds the C++ tests with a sanitizer and runs them: address (AddressSanitizer and
 # UndefinedBehaviorSanitizer, the default) into build-asan/, thread (ThreadSanitizer)
 # into build-tsan/. Any report fails the run. The Rust core in libhypha_ffi is not
-# instrumented; its own sanitizer runs need a nightly toolchain.
+# instrumented; its own sanitizer runs need a nightly toolchain. The gateway's adapter
+# tests then run the sanitized example and probe adapter: a report ends such a process
+# with another exit code than the test expects.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -44,3 +46,4 @@ fi
 # bounds them, as each sanitized process takes several times its memory.
 ctest --test-dir "$dir" -j "${CTEST_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN)}" \
   --output-on-failure
+HYPHA_GATEWAY_BUILD_DIR="$PWD/$dir" cargo nextest run --locked -p hypha_gateway -E 'binary(adapter)'

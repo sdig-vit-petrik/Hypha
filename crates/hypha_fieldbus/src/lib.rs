@@ -1,9 +1,8 @@
 //! The core of the fieldbus gateway: route manifests, runtime ROS 1 schemas, and the
 //! translation plans between fieldbus datasets and ROS 1 messages.
 //!
-//! No I/O: the caller reads files and talks to the bus (`hypha_node`), and the bridges
-//! own sockets and fieldbus drivers. The C ABI reaches this crate through
-//! `hypha_node::safe`.
+//! No I/O: the gateway in `apps/hypha_gateway` reads files and talks to the bus, and its
+//! bridges own sockets and fieldbus drivers. No other crate depends on this one.
 //!
 //! # Module map
 //! - `manifest`: the TOML route manifest and its checks
@@ -21,6 +20,8 @@ pub mod ros;
 pub mod schema;
 
 pub use error::{ConfigError, TranslateError};
+/// The freshness verdict of [`Health`]: the cycle's own.
+pub use hypha_cycle::InputVerdict;
 pub use manifest::{Manifest, Route, parse_manifest};
-pub use plan::{Health, Plan};
+pub use plan::{CrcMismatch, Health, Plan};
 pub use schema::RosSchema;

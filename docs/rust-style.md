@@ -35,7 +35,7 @@ The tools carry no safety claim. In them, an index out of range panics instead o
 being read as zero. A crate of tier A takes `[lints] workspace = true`. A crate that
 needs an exception, and every crate of tier B, keeps a table of its own equal to its
 tier's. The exceptions are `unsafe_code` in `hypha_ffi`, `hypha_sys`, `hypha_wire`,
-`hypha_testkit` and `hypha_testing_mcap`, and `multiple_unsafe_ops_per_block` in the
+`hypha_testkit`, `hypha_testing_mcap` and `hypha_gateway`, and `multiple_unsafe_ops_per_block` in the
 SIMD kernels of `hypha_wire`. A crate may also deny a lint its tier does not set, as
 `hypha_wire` and `hypha_testing_mcap` deny `as_conversions`. `scripts/check-size-and-boundaries.sh`
 refuses a table that differs from its tier other than by these exceptions. It also
@@ -98,11 +98,13 @@ These are not visible from the lint configuration alone.
   (the operating-system calls), the test-only module `hypha_testkit/src/env.rs`,
   whose `set_env` / `remove_env` wrap the edition-2024 `unsafe` `std::env::set_var` /
   `remove_var` for every test, the C boundary module
-  `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader, and the hardware CRC-32C
+  `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader, the C boundary of the
+  gateway's plugin interface (`apps/hypha_gateway/src/plugin.rs` and `src/plugin/`), and
+  the hardware CRC-32C
   kernels `hypha_wire/src/crc32c/{aarch64,x86_64}.rs`. This list is the one other
   documents link to. The lint levels hold it: the workspace forbids `unsafe_code`;
-  `hypha_ffi` and `hypha_sys` allow it; `hypha_testkit`, `hypha_testing_mcap` and
-  `hypha_wire` deny it and allow it in the modules above; `hypha_node`, `hypha_replay`,
+  `hypha_ffi` and `hypha_sys` allow it; `hypha_testkit`, `hypha_testing_mcap`,
+  `hypha_gateway` and `hypha_wire` deny it and allow it in the modules above; `hypha_node`, `hypha_replay`,
   `hypha_sdk` and `hypha_tools` forbid it, and
   `hypha_tools` reaches its two OS calls through `hypha_sdk::sys`.
 - A line of the item that no test runs carries a `// COVERAGE: <reason>` comment. The

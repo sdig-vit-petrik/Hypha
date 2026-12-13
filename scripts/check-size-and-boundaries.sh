@@ -55,6 +55,7 @@ EXCEPTIONS = {
     "crates/hypha_sys": UNSAFE,  # the operating-system calls
     "crates/hypha_testkit": UNSAFE,  # src/env.rs: set_var and remove_var
     "crates/hypha_testing_mcap": UNSAFE,  # src/ffi.rs, its C boundary
+    "apps/hypha_gateway": UNSAFE,  # src/plugin.rs and src/plugin/: the plugin's C boundary
     # The CRC-32C SIMD kernels: one block chains many intrinsics.
     "crates/hypha_wire": {**UNSAFE, ("clippy", "multiple_unsafe_ops_per_block"): (None,)},
 }
@@ -221,7 +222,7 @@ SLEEP_ALLOWLIST = frozenset({
 MAX_PROD_ALLOWS = 3
 # 7. Silent defaults in the tier A crates (#652, #692): a broken invariant read as zero, false,
 #    "" or a default value. Shrink-only: fail stop instead (docs/rust-style.md, House rules).
-MAX_KERNEL_DEFAULTS = 121
+MAX_KERNEL_DEFAULTS = 120
 TIER_B_CRATES = ("crates/hypha_testkit/", "crates/hypha_testing_mcap/")
 
 import re

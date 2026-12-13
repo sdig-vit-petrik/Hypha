@@ -19,8 +19,6 @@ mod clock;
 mod config;
 mod cycle;
 mod endpoint_types;
-mod fieldbus;
-mod fieldbus_types;
 mod lifecycle;
 mod loan;
 mod log;
@@ -74,20 +72,8 @@ pub use cycle::{
     hypha_input_source_create, hypha_input_source_destroy, hypha_step_cycle_begin,
     hypha_step_cycle_end,
 };
-pub use fieldbus::{
-    hypha_fieldbus_endpoint_param_info, hypha_fieldbus_execute_rx, hypha_fieldbus_execute_tx,
-    hypha_fieldbus_field_info, hypha_fieldbus_manifest_destroy, hypha_fieldbus_manifest_info,
-    hypha_fieldbus_manifest_load, hypha_fieldbus_plan_compile, hypha_fieldbus_plan_destroy,
-    hypha_fieldbus_plan_health, hypha_fieldbus_plan_info, hypha_fieldbus_route_info,
-};
-pub use fieldbus_types::{
-    HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
-    HyphaFieldbusFieldInfo, HyphaFieldbusManifestInfo, HyphaFieldbusParamKind,
-    HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo, HyphaFieldbusScalar,
-};
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{HyphaInputSource, HyphaStep};
-pub use hypha_node::fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
 
 pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::node::HyphaNode;

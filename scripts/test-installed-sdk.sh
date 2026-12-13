@@ -315,35 +315,28 @@ if [ -f "${PREFIX}/lib/cmake/hypha/hyphaGatewayTargets.cmake" ]; then
   echo "==> Building a custom gateway against installed hypha::gateway..."
   readonly GATEWAY_DIR="${WORK_DIR}/gateway-src"
   mkdir -p "${GATEWAY_DIR}"
+  # No hypha_add_node and no hypha::sdk: the gateway's static library holds the node.
   cat >"${GATEWAY_DIR}/CMakeLists.txt" <<'EOF_GATEWAY'
 cmake_minimum_required(VERSION 3.20)
 project(hypha_gateway_probe LANGUAGES CXX)
 find_package(hypha CONFIG REQUIRED)
-hypha_add_node(custom_gateway main.cpp)
+add_executable(custom_gateway main.cpp)
 target_link_libraries(custom_gateway PRIVATE hypha::gateway)
 EOF_GATEWAY
   cat >"${GATEWAY_DIR}/main.cpp" <<'EOF_GATEWAY'
 #include <hypha_gateway/bridge.h>
-#include <hypha_gateway/can.h>
-#include <hypha_gateway/trdp.h>
-#include <hypha_gateway/udp.h>
+#include <hypha_gateway/can_driver.h>
+#include <hypha_gateway/trdp_driver.h>
 
-class StubTrdp final : public hypha::gateway::trdp::ITrdpDriver
+namespace gw = hypha::gateway;
+
+class StubTrdp final : public gw::trdp::ITrdpDriver
 {
   public:
-    std::expected<void, std::string> openSink(const hypha::gateway::trdp::PdPort&) override
-    {
-        return {};
-    }
-    std::expected<void, std::string> openSource(const hypha::gateway::trdp::PdPort&) override
-    {
-        return {};
-    }
+    std::expected<void, std::string> openSink(const gw::trdp::PdPort&) override { return {}; }
+    std::expected<void, std::string> openSource(const gw::trdp::PdPort&) override { return {}; }
     void close(uint32_t) override {}
-    hypha::gateway::trdp::PdReceive get(uint32_t, std::span<uint8_t>) override
-    {
-        return {};
-    }
+    gw::trdp::PdReceive get(uint32_t, std::span<uint8_t>) override { return {}; }
     std::expected<void, std::string> put(uint32_t, std::span<const uint8_t>) override
     {
         return {};
@@ -352,45 +345,55 @@ class StubTrdp final : public hypha::gateway::trdp::ITrdpDriver
     void process() override {}
 };
 
-class CustomBusBridge final : public hypha::gateway::Bridge
+class StubCan final : public gw::canopen::ICanOdDriver
 {
   public:
-    explicit CustomBusBridge(hypha::gateway::EndpointManager& manager) : endpoints(manager) {}
-    std::string_view kind() const override { return "my_proprietary_bus"; }
-    std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
-    add(const hypha::fieldbus::Route& route) override
+    std::expected<void, std::string> open(uint8_t) override { return {}; }
+    void close(uint8_t) override {}
+    std::expected<void, std::string> read(uint8_t, uint16_t, uint8_t, std::span<uint8_t>) override
     {
-        hypha::gateway::EndpointParams params(route, this->kind());
+        return {};
+    }
+    std::expected<void, std::string>
+    write(uint8_t, uint16_t, uint8_t, std::span<const uint8_t>) override
+    {
+        return {};
+    }
+    gw::canopen::BusState state() override { return gw::canopen::BusState::Operational; }
+};
+
+class CustomBusBridge final : public gw::Bridge
+{
+  public:
+    std::expected<gw::RouteId, gw::Error> add(gw::Endpoints& endpoints, const gw::Route& route) override
+    {
+        gw::EndpointParams params(route, "my_proprietary_bus");
         static_cast<void>(params.requiredInt("channel", 0, 255));
         if (auto done = params.finish(); !done.has_value()) {
             return std::unexpected(std::move(done.error()));
         }
-        return this->endpoints.add(route);
+        return endpoints.add(route);
     }
-    bool remove(hypha::gateway::RouteId id) override { return this->endpoints.remove(id); }
-    void cycle() override {}
-    hypha::HealthCheck health() const override
+    void cycle(gw::Endpoints&) override {}
+    gw::HealthCheck health() const override
     {
-        return hypha::gateway::makeHealthCheck(
-            "bridge/my_proprietary_bus", hypha::gateway::HealthLevel::Ok, "ok"
-        );
+        return gw::makeHealthCheck("bridge/my_proprietary_bus", gw::HealthLevel::Ok, "ok");
     }
-
-  private:
-    hypha::gateway::EndpointManager& endpoints;
 };
 
 int main(int argc, char** argv)
 {
-    return hypha::gateway::runGateway(argc, argv, "custom_gateway", {
-        hypha::gateway::udpBridge(),
-        hypha::gateway::trdpBridge([]() -> std::expected<std::unique_ptr<hypha::gateway::trdp::ITrdpDriver>, std::string> {
+    return gw::runGateway(argc, argv, "custom_gateway", {
+        gw::udpBridge(),
+        gw::trdpBridge([]() -> std::expected<std::unique_ptr<gw::trdp::ITrdpDriver>, std::string> {
             return std::make_unique<StubTrdp>();
         }),
-        [](hypha::gateway::EndpointManager& endpoints)
-            -> std::expected<std::unique_ptr<hypha::gateway::Bridge>, hypha::fieldbus::Error> {
-            return std::make_unique<CustomBusBridge>(endpoints);
-        },
+        gw::canBridge([]() -> std::expected<std::unique_ptr<gw::canopen::ICanOdDriver>, std::string> {
+            return std::make_unique<StubCan>();
+        }),
+        gw::customBridge("my_proprietary_bus", []() -> std::expected<std::unique_ptr<gw::Bridge>, gw::Error> {
+            return std::make_unique<CustomBusBridge>();
+        }),
     });
 }
 EOF_GATEWAY
@@ -404,6 +407,11 @@ EOF_GATEWAY
   set -e
   if [ "${GW_USAGE}" -ne 2 ] || [ "${GW_MISSING}" -ne 78 ]; then
     echo "ERROR: custom_gateway returned usage=${GW_USAGE} missing=${GW_MISSING}, expected 2 and 78." >&2
+    exit 1
+  fi
+  # The adapter process holds one runtime: the static library's, not the C++ SDK's.
+  if command -v ldd >/dev/null && ldd "${WORK_DIR}/gateway/custom_gateway" | grep -q hypha_ffi; then
+    echo "ERROR: custom_gateway loads libhypha_ffi; a gateway must not load the C++ SDK." >&2
     exit 1
   fi
 fi

@@ -1419,6 +1419,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hypha_gateway"
+version = "0.3.0"
+dependencies = [
+ "hypha_fieldbus",
+ "hypha_sdk",
+ "hypha_testkit",
+]
+
+[[package]]
 name = "hypha_log"
 version = "0.3.0"
 dependencies = [
@@ -1461,7 +1470,6 @@ version = "0.3.0"
 dependencies = [
  "hypha_core",
  "hypha_cycle",
- "hypha_fieldbus",
  "hypha_log",
  "hypha_msgdef",
  "hypha_msgs",

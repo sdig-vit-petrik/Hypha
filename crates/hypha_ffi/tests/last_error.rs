@@ -108,7 +108,6 @@ fn refusals() -> Vec<Refusal> {
             hypha_step_cycle_bind_input(null_mut(), &raw const spec, &mut 0, &mut 0)
         }),
         ("step begin", || unsafe { hypha_step_cycle_begin(null_mut(), 0, &mut 0, &mut 0) }),
-        ("fieldbus", || unsafe { hypha_fieldbus_manifest_info(null(), null_mut()) }),
         ("log", || unsafe { hypha_log_module_register(null(), 3, &mut 0) }),
         ("param", || unsafe { hypha_param_validate_nonempty(null(), 3) }),
         ("number", || hypha_param_validate_number(1.0, 99, 0.0, 0.0)),
@@ -120,7 +119,7 @@ fn refusals() -> Vec<Refusal> {
 fn a_refused_call_records_a_reason_and_the_next_successful_call_clears_it() {
     for (family, refused) in refusals() {
         // A reason planted by an earlier refusal must not survive a refusal that has its own.
-        assert_eq!(unsafe { hypha_fieldbus_plan_info(null(), null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_state(null(), null_mut(), null_mut(), 0) }, INVALID);
         let stale = last_error();
         assert_eq!(refused(), INVALID, "{family}");
         let reason = last_error();

@@ -67,6 +67,23 @@ impl CrcPlan {
             Endianness::Big => crc.to_be_bytes(),
         }
     }
+
+    /// The CRC value that `bytes` hold on the wire.
+    const fn value(&self, bytes: [u8; 4]) -> u32 {
+        match self.byte_order {
+            Endianness::Little => u32::from_le_bytes(bytes),
+            Endianness::Big => u32::from_be_bytes(bytes),
+        }
+    }
+}
+
+/// The two CRC values of a dataset whose integrity check failed, for a diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrcMismatch {
+    /// The CRC computed over the covered bytes.
+    pub computed: u32,
+    /// The CRC the dataset carries.
+    pub received: u32,
 }
 
 /// An inline `##@CRC fcs32` field: the CRC of the message bytes before its slot.
@@ -95,6 +112,18 @@ pub struct Health {
     pub stagnant: bool,
     /// The newest accepted message is older than `silence_ms`.
     pub late: bool,
+}
+
+impl Health {
+    /// No message was accepted yet.
+    pub const WAITING: Self =
+        Self { verdict: InputVerdict::NeverArrived, stagnant: false, late: false };
+
+    /// Every check holds: the verdict is `Usable` and the alive field moves.
+    #[must_use]
+    pub const fn usable(&self) -> bool {
+        matches!(self.verdict, InputVerdict::Usable) && !self.stagnant
+    }
 }
 
 /// The range of a supervision limit, as a refusal says it.
@@ -129,7 +158,7 @@ impl InputSupervision {
     /// The health at `now`.
     fn health(&self, now: i64) -> Health {
         let Some(arrival) = self.last_arrival else {
-            return Health { verdict: InputVerdict::NeverArrived, stagnant: false, late: false };
+            return Health::WAITING;
         };
         let silence = self.supervision.limits().silence_nanos;
         let silent =
@@ -274,6 +303,19 @@ impl Plan {
         };
         let refused = TranslateError::SizeMismatch { expected, actual: received.len() };
         if fits { received.get(..self.dataset_size).ok_or(refused) } else { Err(refused) }
+    }
+
+    /// The CRC values of `received` when its `[routes.integrity]` check fails: what
+    /// [`TranslateError::Integrity`] of [`Plan::execute_rx`] does not carry. `None` for a
+    /// route with no such check, a dataset of the wrong size, and a CRC that holds.
+    #[must_use]
+    pub fn crc_mismatch(&self, received: &[u8]) -> Option<CrcMismatch> {
+        let dataset = self.dataset(received).ok()?;
+        let plan = self.crc.as_ref()?;
+        let computed = plan.bytes(dataset);
+        let carried: [u8; 4] = dataset.get(plan.crc_range.clone())?.try_into().ok()?;
+        (computed != carried)
+            .then(|| CrcMismatch { computed: plan.value(computed), received: plan.value(carried) })
     }
 
     /// Translate the fieldbus bytes `received` into the ROS 1 message `out`. Returns the

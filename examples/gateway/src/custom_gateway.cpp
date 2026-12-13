@@ -4,7 +4,6 @@
 // Run: hypha_custom_gateway custom.toml [node name]
 
 #include <hypha_gateway/bridge.h>
-#include <hypha_gateway/udp.h>
 
 #include "demo_bus_bridge.h"
 

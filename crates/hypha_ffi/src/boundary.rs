@@ -149,27 +149,6 @@ pub(crate) unsafe fn borrow_bytes_mut<'a>(
     Ok(unsafe { std::slice::from_raw_parts_mut(bytes, len) })
 }
 
-/// `InvalidArgument` when the `a_len` bytes at `a` and the `b_len` bytes at `b` share a byte.
-/// An empty range shares none. It compares addresses only and reads nothing.
-///
-/// A caller checks this before it borrows one range as `&[u8]` and the other as `&mut [u8]`:
-/// the two slices of overlapping ranges are undefined behaviour.
-pub(crate) fn require_disjoint(
-    a: *const u8,
-    a_len: usize,
-    b: *const u8,
-    b_len: usize,
-) -> Result<(), HyphaStatus> {
-    if a_len == 0 || b_len == 0 {
-        return Ok(());
-    }
-    let (a, b) = (a.addr(), b.addr());
-    if a < b.saturating_add(b_len) && b < a.saturating_add(a_len) {
-        return Err(HyphaStatus::InvalidArgument);
-    }
-    Ok(())
-}
-
 /// Copy `bytes` into the caller's buffer of `capacity` bytes. `TooLarge` when they do
 /// not fit, with nothing written; nothing is written for no bytes either. A null `out`
 /// with room is `InvalidArgument`.
@@ -308,28 +287,6 @@ mod tests {
             );
             let above = isize::MAX as usize / size_of::<u32>() + 1;
             assert_eq!(borrow_slice(values.as_ptr(), above), Err(HyphaStatus::InvalidArgument));
-        }
-    }
-
-    #[test]
-    fn require_disjoint_refuses_a_shared_byte_and_accepts_touching_and_empty_ranges() {
-        let buffer = [0_u8; 16];
-        let at = |offset: usize| buffer[offset..].as_ptr();
-        let rows = [
-            // (a offset, a len, b offset, b len, disjoint)
-            (0, 4, 4, 4, true),
-            (4, 4, 0, 4, true),
-            (0, 4, 3, 4, false),
-            (3, 4, 0, 4, false),
-            (0, 8, 2, 2, false),
-            (2, 2, 0, 8, false),
-            (0, 4, 0, 4, false),
-            (0, 0, 0, 4, true),
-            (2, 4, 2, 0, true),
-        ];
-        for (a, a_len, b, b_len, disjoint) in rows {
-            let expected = if disjoint { Ok(()) } else { Err(HyphaStatus::InvalidArgument) };
-            assert_eq!(require_disjoint(at(a), a_len, at(b), b_len), expected);
         }
     }
 }
