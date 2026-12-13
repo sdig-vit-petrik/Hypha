@@ -4,7 +4,6 @@
 //! steady time with a test clock and counts; loss is what the subscriber sees, the gaps in
 //! the sequences it receives.
 
-use std::os::unix::fs::MetadataExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -57,7 +56,10 @@ impl Seen {
 
 /// The files of port `port` in the stream of `subscriber`, by name, with the bytes each
 /// reserves of `/dev/shm`.
+#[cfg(target_os = "linux")]
 fn port_files(directory: &std::path::Path, port: u64) -> Vec<(String, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+
     let mut files: Vec<(String, u64)> = std::fs::read_dir(directory)
         .expect("the stream")
         .flatten()
