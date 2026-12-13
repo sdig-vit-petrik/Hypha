@@ -96,7 +96,7 @@ RawPublisherHandle::RawPublisherHandle(
     std::string                  dataType,
     std::string                  md5,
     const std::string&           definition,
-    const HyphaPublisherOptions& qos
+    const HyphaPublisherOptions& options
 )
     : topicName(std::move(topic)), dataTypeName(std::move(dataType)), md5Sum(std::move(md5))
 {
@@ -105,7 +105,7 @@ RawPublisherHandle::RawPublisherHandle(
         this->creation = HYPHA_STATUS_INVALID_STATE;
         return;
     }
-    const Status status = hypha_publish_with_qos(
+    const Status status = hypha_publish(
         node,
         this->topicName.data(),
         this->topicName.size(),
@@ -115,7 +115,7 @@ RawPublisherHandle::RawPublisherHandle(
         this->md5Sum.size(),
         definition.data(),
         definition.size(),
-        &qos,
+        &options,
         this->publisher.put()
     );
     this->creation = status;
@@ -308,7 +308,7 @@ void SubscriberHandle::release()
     const std::optional<std::string>& dataType,
     const std::string&                md5,
     const std::string&                definition,
-    const HyphaSubscriberOptions&     qos,
+    const HyphaSubscriberOptions&     options,
     HyphaSubscriber**                 out
 )
 {
@@ -324,7 +324,7 @@ void SubscriberHandle::release()
         md5.size(),
         definition.data(),
         definition.size(),
-        &qos,
+        &options,
         out
     );
 }
@@ -334,7 +334,7 @@ LoanedRawSubscriberHandle openLoanedSubscriber(
     const std::string&            dataType,
     const std::string&            md5,
     const std::string&            definition,
-    const HyphaSubscriberOptions& qos
+    const HyphaSubscriberOptions& options
 )
 {
     HyphaNode* node = nodeHandle();
@@ -343,7 +343,7 @@ LoanedRawSubscriberHandle openLoanedSubscriber(
     }
     HyphaSubscriber* subscriber = nullptr;
     const Status     status = subscribeOnNode(
-        node, pattern, std::optional<std::string>(dataType), md5, definition, qos, &subscriber
+        node, pattern, std::optional<std::string>(dataType), md5, definition, options, &subscriber
     );
     if (status != HYPHA_STATUS_OK) {
         return LoanedRawSubscriberHandle(status);
@@ -351,26 +351,15 @@ LoanedRawSubscriberHandle openLoanedSubscriber(
     return LoanedRawSubscriberHandle(subscriber, status);
 }
 
-LoanedRawSubscriberHandle subscribeLoanedTypedWithQos(
-    const std::string&            pattern,
-    const std::string&            dataType,
-    const std::string&            md5,
-    const std::string&            definition,
-    const HyphaSubscriberOptions& qos
-)
-{
-    return openLoanedSubscriber(pattern, dataType, md5, definition, qos);
-}
-
-RawPublisherHandle publishRawWithQos(
+RawPublisherHandle publishRaw(
     const std::string&           topic,
     const std::string&           dataType,
     const std::string&           md5,
     const std::string&           definition,
-    const HyphaPublisherOptions& qos
+    const HyphaPublisherOptions& options
 )
 {
-    return RawPublisherHandle(topic, dataType, md5, definition, qos);
+    return RawPublisherHandle(topic, dataType, md5, definition, options);
 }
 
 std::expected<SubscriberHandle, Status> attachSubscription(
@@ -379,7 +368,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     const std::optional<std::string>&            dataType,
     const std::string&                           md5,
     const std::string&                           definition,
-    const HyphaSubscriberOptions&                qos
+    const HyphaSubscriberOptions&                options
 )
 {
     HyphaNode* node = nodeHandle();
@@ -390,7 +379,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     held->pattern = pattern;
     held->callback = std::move(callback);
     const Status status =
-        subscribeOnNode(node, pattern, dataType, md5, definition, qos, held->subscriber.put());
+        subscribeOnNode(node, pattern, dataType, md5, definition, options, held->subscriber.put());
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(status);
     }
@@ -417,18 +406,6 @@ std::expected<SubscriberHandle, Status> attachSubscription(
         return std::unexpected(registerStatus);
     }
     return SubscriberHandle(held);
-}
-
-std::expected<SubscriberHandle, Status> subscribeTypedWithQos(
-    const std::string&                           pattern,
-    const std::string&                           dataType,
-    std::function<void(const hypha::RawSample&)> callback,
-    const std::string&                           md5,
-    const std::string&                           definition,
-    const HyphaSubscriberOptions&                qos
-)
-{
-    return attachSubscription(pattern, std::move(callback), dataType, md5, definition, qos);
 }
 
 TimerHandle::TimerHandle() = default;
@@ -576,6 +553,7 @@ hypha::InputState toInputState(const HyphaInputState& raw)
         raw.transport.loan_budget,
         raw.transport.loan_held,
         raw.transport.loan_refused,
+        raw.transport.waiting_publishers,
     };
     return state;
 }

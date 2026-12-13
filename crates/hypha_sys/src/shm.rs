@@ -193,24 +193,35 @@ impl ReadMapping {
 pub struct SlotPool {
     raw: RawMapping,
     slot_size: usize,
+    /// The byte of the mapping where slot 0 starts.
+    first: usize,
     claimed: Box<[AtomicBool]>,
 }
 
 impl SlotPool {
-    /// Map `len` bytes of `file` from `offset`, shared and writable, and cut them into
-    /// slots of `slot_size` bytes.
+    /// Map `len` bytes of `file` from `offset`, shared and writable, and cut the bytes from
+    /// `first` on into slots of `slot_size` bytes. The bytes before `first` (a chunk's header)
+    /// are mapped and never handed out.
     ///
     /// # Errors
     /// The `mmap` failure, or `InvalidInput` when `offset` is misaligned, the region
-    /// exceeds the file, `slot_size` is zero, or fewer than one slot fits.
-    pub fn map(file: &File, offset: u64, len: usize, slot_size: usize) -> std::io::Result<Self> {
-        let slots = len.checked_div(slot_size).unwrap_or(0);
+    /// exceeds the file, `first` lies past `len`, `slot_size` is zero, or fewer than one slot
+    /// fits.
+    pub fn map(
+        file: &File,
+        offset: u64,
+        len: usize,
+        first: usize,
+        slot_size: usize,
+    ) -> std::io::Result<Self> {
+        let slots =
+            len.checked_sub(first).and_then(|rest| rest.checked_div(slot_size)).unwrap_or(0);
         if slots == 0 {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         }
         let raw = RawMapping::map(file, offset, len, true)?;
         let claimed = (0..slots).map(|_| AtomicBool::new(false)).collect();
-        Ok(Self { raw, slot_size, claimed })
+        Ok(Self { raw, slot_size, first, claimed })
     }
 
     /// How many slots the pool holds.
@@ -233,7 +244,7 @@ impl SlotPool {
         if flag.swap(true, Ordering::Acquire) {
             return None;
         }
-        let offset = index.checked_mul(self.slot_size)?;
+        let offset = index.checked_mul(self.slot_size)?.checked_add(self.first)?;
         Some(SlotMut { pool: Arc::clone(self), index, offset })
     }
 }
@@ -257,7 +268,7 @@ impl SlotMut {
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
         let address = self.pool.raw.start.as_ptr().wrapping_add(self.offset);
-        // SAFETY: `SlotPool::map` verified `slots * slot_size <= len` and `slot_mut`
+        // SAFETY: `SlotPool::map` verified `first + slots * slot_size <= len` and `slot_mut`
         // verified `index < slots` and claimed this slot exclusively. The bytes are
         // initialized and the borrow ends before `self` drops.
         unsafe { std::slice::from_raw_parts(address, self.pool.slot_size) }
@@ -267,7 +278,7 @@ impl SlotMut {
     pub fn as_mut_bytes(&mut self) -> &mut [u8] {
         let address = self.pool.raw.start.as_ptr().wrapping_add(self.offset);
         // SAFETY: `SlotPool::map` checked the mapping is writable and `slot_mut` that the
-        // slot lies inside it (`index < slots`, `slots * slot_size <= len`). The claim flag
+        // slot lies inside it (`index < slots`, `first + slots * slot_size <= len`). The claim flag
         // makes this the one view of the slot in the process, and `&mut self` the one borrow
         // of it; no other process maps the payload writable (module contract). The bytes are
         // initialized, and the borrow ends before the pool, which this value holds, drops.
@@ -418,7 +429,9 @@ mod tests {
         assert!(ReadMapping::map(&file, 1, 8).is_err(), "unaligned offset");
         let past = usize::try_from(page).expect("page") + 1;
         assert!(ReadMapping::map(&file, 0, past).is_err(), "past the file");
-        assert!(SlotPool::map(&file, 0, 64, 0).is_err(), "zero slot size");
+        assert!(SlotPool::map(&file, 0, 64, 0, 0).is_err(), "zero slot size");
+        assert!(SlotPool::map(&file, 0, 64, 65, 8).is_err(), "a first slot past the mapping");
+        assert!(SlotPool::map(&file, 0, 64, 56, 16).is_err(), "no slot after the first byte");
         std::fs::remove_file(path).expect("remove");
     }
 
@@ -430,7 +443,7 @@ mod tests {
         let read_only = std::fs::File::open(&path).expect("open read-only");
         let error = AtomicMapping::map(&read_only, 0, 64).expect_err("no write access");
         assert_eq!(error.raw_os_error(), Some(libc::EACCES));
-        let error = SlotPool::map(&read_only, 0, 64, 16).expect_err("no write access");
+        let error = SlotPool::map(&read_only, 0, 64, 0, 16).expect_err("no write access");
         assert_eq!(error.raw_os_error(), Some(libc::EACCES));
         assert!(ReadMapping::map(&read_only, 0, 64).is_ok(), "reading needs no write access");
         std::fs::remove_file(path).expect("remove");
@@ -445,8 +458,10 @@ mod tests {
         assert_eq!((atomics.len(), atomics.is_empty()), (64, false));
         let reader = ReadMapping::map(&file, 0, 128).expect("map");
         assert_eq!((reader.len(), reader.is_empty()), (128, false));
-        let pool = SlotPool::map(&file, 0, 64, 16).expect("pool");
+        let pool = SlotPool::map(&file, 0, 64, 0, 16).expect("pool");
         assert_eq!((pool.slots(), pool.slot_size()), (4, 16));
+        let headed = SlotPool::map(&file, 0, 64, 16, 16).expect("pool");
+        assert_eq!(headed.slots(), 3, "the bytes before the first slot hold none");
         std::fs::remove_file(path).expect("remove");
     }
 
@@ -455,7 +470,7 @@ mod tests {
     fn a_slot_is_claimed_once_until_its_view_drops() {
         let page = page_size();
         let (path, file) = file_of(page, "slots");
-        let pool = Arc::new(SlotPool::map(&file, 0, 64, 16).expect("pool"));
+        let pool = Arc::new(SlotPool::map(&file, 0, 80, 16, 16).expect("pool"));
         assert_eq!(pool.slots(), 4);
         let mut slot = pool.slot_mut(1).expect("free");
         assert!(pool.slot_mut(1).is_none(), "claimed");
@@ -464,8 +479,9 @@ mod tests {
         assert_eq!(slot.as_bytes(), &[9_u8; 16]);
         drop(slot);
         assert!(pool.slot_mut(1).is_some(), "released");
-        let reader = ReadMapping::map(&file, 0, 64).expect("map");
-        assert_eq!(reader.bytes(16, 16), Some(&[9_u8; 16][..]));
+        let reader = ReadMapping::map(&file, 0, 80).expect("map");
+        assert_eq!(reader.bytes(32, 16), Some(&[9_u8; 16][..]), "slot 1 starts after the first");
+        assert_eq!(reader.bytes(0, 16), Some(&[0_u8; 16][..]), "the header stays untouched");
         std::fs::remove_file(path).expect("remove");
     }
 }

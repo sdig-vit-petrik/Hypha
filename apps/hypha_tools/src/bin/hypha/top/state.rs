@@ -610,7 +610,7 @@ mod tests {
             subscribers: subscribers.len(),
             publisher_nodes: publishers.iter().map(|node| (*node).to_owned()).collect(),
             subscriber_nodes: subscribers.iter().map(|node| (*node).to_owned()).collect(),
-            policy: None,
+            waiting_subscribers: 0,
         };
         let mut state = AppState::new();
         state.set_listing(&[

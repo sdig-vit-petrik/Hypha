@@ -115,9 +115,8 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     EXPECT_EQ(status.datasetSize, 5U);
 
     Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        statusTopic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
-    );
+    auto      subscriber =
+        hypha::subscribeRawOfType(statusTopic, gateway_test::doorStatusType(), collector);
     ASSERT_TRUE(subscriber.has_value());
     auto publisher = hypha::rawPublisher(commandTopic, gateway_test::doorCommandType());
     ASSERT_TRUE(publisher.has_value());
@@ -193,9 +192,8 @@ TEST_F(Can, DestroyingTheBridgeClosesRemainingNodes)
     auto              manifest = gateway_test::manifest(routes(statusTopic, commandTopic));
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        statusTopic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
-    );
+    auto      subscriber =
+        hypha::subscribeRawOfType(statusTopic, gateway_test::doorStatusType(), collector);
     ASSERT_TRUE(subscriber.has_value());
     hypha::gateway::EndpointManager endpoints(*manifest);
     {

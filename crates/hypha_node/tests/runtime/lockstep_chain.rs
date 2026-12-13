@@ -174,8 +174,7 @@ impl Stage {
         let inputs = inputs
             .iter()
             .map(|input| {
-                // A publisher that declares the test policy opens the topic, so the subscriber
-                // keeps its depth; the player feeds the topic later.
+                // A publisher opens the topic; the player feeds it later.
                 let declarer = bus.publisher(input.topic, 0, 0);
                 let reader = source(set, Some(bus.subscriber(input.topic, input.depth)));
                 let index = cycle.bind(set, &reader, Queued, input.depth).expect("an input");

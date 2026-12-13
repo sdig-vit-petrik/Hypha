@@ -41,7 +41,7 @@ fn recording_times_are_the_framework_send_stamp() {
 
     // A frame stamped on another timeline than the host's: a vehicle recording replayed.
     let stamp = 1_600_000_000_123_456_789_u64;
-    session.on_sample(&sample(&topic, stamp), &[1], None);
+    session.on_sample(&sample(&topic, stamp), &[1]);
     assert_eq!(session.recorder().counters().len(), 1, "schema must resolve");
     drop(session.finish());
 
@@ -60,7 +60,7 @@ fn a_frame_without_a_framework_stamp_is_dropped_not_given_another_time() {
     let mut session =
         RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
-    session.on_sample(&sample(&topic, 0), &[1], None);
+    session.on_sample(&sample(&topic, 0), &[1]);
 
     let failure = session.failure().expect("a strict session fails on the drop").to_owned();
     assert!(failure.contains("the frame carries no framework send time"), "{failure}");
@@ -83,10 +83,10 @@ fn a_frame_sent_before_the_first_clock_is_written_at_the_first_stamp() {
     let mut session =
         RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
 
-    session.on_sample(&sample(&topic, 0), &[1], None);
+    session.on_sample(&sample(&topic, 0), &[1]);
     assert!(session.recorder().counters().is_empty(), "held until a stamp is known");
-    session.on_sample(&sample(&topic, 700), &[0], None);
-    session.on_sample(&sample(&topic, 800), &[1], None);
+    session.on_sample(&sample(&topic, 700), &[0]);
+    session.on_sample(&sample(&topic, 800), &[1]);
     drop(session.finish());
 
     assert_eq!(recorded_times(&output), vec![(700, 700), (700, 700), (800, 800)]);
@@ -115,7 +115,7 @@ fn a_frame_that_never_gets_a_stamp_is_not_written() {
     let mut session =
         RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
 
-    session.on_sample(&sample(&topic, 0), &[1], None);
+    session.on_sample(&sample(&topic, 0), &[1]);
     drop(session.finish());
 
     let found = recorded_times(&output);
@@ -136,7 +136,7 @@ fn a_looping_replay_is_recorded_with_its_repeated_times() {
         RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
     for stamp in [100_u64, 200, 100, 200] {
-        session.on_sample(&sample(&topic, stamp), &[1], None);
+        session.on_sample(&sample(&topic, stamp), &[1]);
     }
 
     assert!(session.failure().is_none(), "a second pass is no failure");
@@ -179,13 +179,13 @@ fn two_streams_of_one_topic_are_two_channels_each_with_its_own_schema() {
     let mut session =
         RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
-    session.on_sample(&sample(&topic, 100), &[1], None);
+    session.on_sample(&sample(&topic, 100), &[1]);
     let other = SampleIdentity {
         schema_hash: hypha_sdk::schema_hash_from_md5(uint8_md5).expect("a valid MD5"),
         ..sample(&topic, 200)
     };
-    session.on_sample(&other, &[2], None);
-    session.on_sample(&sample(&topic, 300), &[0], None);
+    session.on_sample(&other, &[2]);
+    session.on_sample(&sample(&topic, 300), &[0]);
 
     assert!(session.failure().is_none(), "{:?}", session.failure());
     let counts = session.recorder().counters();
@@ -251,7 +251,7 @@ fn a_recording_of_one_type_is_the_file_the_recorder_made_before_streams() {
         RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
     let written: [(u64, &[u8]); 3] = [(100, &[1]), (200, &[0]), (300, &[1])];
     for (stamp, bytes) in written {
-        session.on_sample(&sample(&topic, stamp), bytes, None);
+        session.on_sample(&sample(&topic, stamp), bytes);
     }
     drop(session.finish());
 

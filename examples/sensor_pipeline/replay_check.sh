@@ -143,7 +143,7 @@ replay_once() {
     local recording="${work_dir}/${run}.mcap"
     rm -f "${recording}"
 
-    # 1. The node first: it creates its topics with the policies of sensor_pipeline_qos.h.
+    # 1. The node first: its subscribers are ready before the player sends.
     HYPHA_USE_SIM_TIME=1 "${processor_bin}" "${config}" >"${node_out}" 2>"${node_err}" &
     local node_pid=$!
     started_pids+=("${node_pid}")

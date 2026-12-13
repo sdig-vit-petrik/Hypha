@@ -3,12 +3,11 @@
 use std::sync::Arc;
 
 use hypha_core::message::MessageIdentity;
-use hypha_core::port::TopicSpec;
+use hypha_core::port::{PayloadCapacity, TopicSpec};
 use hypha_msgs::hypha_msgs::NodeState;
 use hypha_wire::frame::MAX_PAYLOAD_LEN;
 
 use crate::node::HyphaNode;
-use crate::qos::Declaration;
 use crate::status::Error;
 
 pub(crate) type BackendPublisher = crate::backend::Publisher;
@@ -44,14 +43,38 @@ fn payload_bound(port_bound: Option<usize>) -> usize {
     port_bound.map_or(MAX_PAYLOAD_LEN, |bound| bound.min(MAX_PAYLOAD_LEN))
 }
 
-/// What `open_publisher` opens a publisher with, once the options are read.
+/// What `open_publisher` opens a publisher with, once the options are read. A topic's
+/// service has one shape for every topic: a publisher says only what is its own.
 pub struct PublisherSettings {
     /// True when the publisher latches its samples.
     pub latch: bool,
     /// Samples this publisher may hold on loan at once. Zero selects the default.
     pub loaned_samples: u32,
-    /// The service policy and payload bound of the publisher.
-    pub declaration: Declaration,
+    /// The largest message of a variable-size type; a fixed-size type is bounded to its
+    /// exact size.
+    pub payload: PayloadCapacity,
+    /// The first slot size, in bytes, of a growable publisher; zero is the default.
+    pub initial_payload: usize,
+}
+
+impl PublisherSettings {
+    /// A publisher that does not latch, holds the default loans and has the payload bound
+    /// `payload`.
+    #[must_use]
+    pub const fn bounded_by(payload: PayloadCapacity) -> Self {
+        Self { latch: false, loaned_samples: 0, payload, initial_payload: 0 }
+    }
+}
+
+/// The payload bound of `max_payload` bytes as the C ABI states it: zero is growable.
+///
+/// # Errors
+/// `InvalidArgument` for a bound that does not fit `usize`.
+pub fn payload_capacity(max_payload: u64) -> Result<PayloadCapacity, Error> {
+    if max_payload == 0 {
+        return Ok(PayloadCapacity::Growable);
+    }
+    usize::try_from(max_payload).map(PayloadCapacity::Bounded).map_err(|_| Error::InvalidArgument)
 }
 
 /// The node's own report topics and the one type each carries.
@@ -89,6 +112,49 @@ fn refuse_a_foreign_report_type(
     Ok(())
 }
 
+/// The loans of a publisher of `settings` on `name`, once its limits are checked: zero is
+/// the default, more than [`MAX_LOANED_SAMPLES`] is a resource limit, a payload bound above
+/// what a frame carries ([`MAX_PAYLOAD_LEN`]) or a first slot size above the bound is an
+/// invalid argument. Each refusal records its reason.
+///
+/// [`MAX_LOANED_SAMPLES`]: hypha_core::port::qos::MAX_LOANED_SAMPLES
+fn endpoint_limits(name: &str, settings: &PublisherSettings) -> Result<usize, Error> {
+    use crate::last_error::refuse;
+    use hypha_core::port::qos::MAX_LOANED_SAMPLES;
+
+    let loaned_samples = match usize::try_from(settings.loaned_samples) {
+        Ok(0) => hypha_core::port::PUBLISHER_LOANED_SAMPLES,
+        Ok(count) if count <= MAX_LOANED_SAMPLES => count,
+        _ => {
+            let reason = format!(
+                "topic '{name}': {} loans are refused; a publisher holds 1 to {MAX_LOANED_SAMPLES} loans",
+                settings.loaned_samples
+            );
+            return Err(refuse(Error::ResourceLimit, &reason));
+        }
+    };
+    let limit = match settings.payload {
+        PayloadCapacity::Bounded(limit) if limit > MAX_PAYLOAD_LEN => {
+            let reason = format!(
+                "topic '{name}': a payload bound of {limit} bytes is refused; a frame carries at \
+                 most {MAX_PAYLOAD_LEN} bytes"
+            );
+            return Err(refuse(Error::InvalidArgument, &reason));
+        }
+        PayloadCapacity::Bounded(limit) => limit,
+        PayloadCapacity::Growable => MAX_PAYLOAD_LEN,
+    };
+    if settings.initial_payload > limit {
+        let reason = format!(
+            "topic '{name}': a first slot of {} bytes is refused; it is above the payload bound \
+             of {limit} bytes",
+            settings.initial_payload
+        );
+        return Err(refuse(Error::InvalidArgument, &reason));
+    }
+    Ok(loaned_samples)
+}
+
 /// Open a publisher of `node` on `topic`, which may name the node (`~/x`).
 ///
 /// The publisher has no `owner_node`: a framework publisher belongs to no application.
@@ -103,19 +169,14 @@ pub(crate) fn open_publisher(
     let resolved = node.resolve_name(topic)?;
     let name = resolved.as_str();
     refuse_a_foreign_report_type(node, name, data_type, md5)?;
-    let loaned_samples = match settings.loaned_samples {
-        0 => hypha_core::port::PUBLISHER_LOANED_SAMPLES,
-        count => usize::try_from(count).map_err(|_| Error::InvalidArgument)?,
-    };
-    let Declaration { request, payload, initial_payload } = settings.declaration;
+    let loaned_samples = endpoint_limits(name, &settings)?;
     let mut spec = TopicSpec::new(name)
         .with_type(data_type)
         .with_md5(md5)
         .with_definition(definition)
         .with_loaned_samples(loaned_samples)
-        .with_payload_capacity(payload)
-        .with_initial_payload(initial_payload)
-        .with_qos(request);
+        .with_payload_capacity(settings.payload)
+        .with_initial_payload(settings.initial_payload);
     if settings.latch {
         spec = spec.latched();
     }
@@ -144,11 +205,11 @@ pub(crate) fn open_publisher(
 }
 
 /// Publish `topic` of `node`, which may name the node (`~/x`), with the type identity
-/// and `settings`; see `hypha_publish_with_qos`. The publisher belongs to `node`.
+/// and `settings`; see `hypha_publish`. The publisher belongs to `node`.
 ///
 /// # Errors
 /// `InvalidTopic` for a refused name or type identity, and the transport's error.
-pub fn publish_with_qos(
+pub fn publish(
     node: &HyphaNode,
     topic: &str,
     data_type: &str,
@@ -199,12 +260,34 @@ pub fn publisher_subscriber_count(publisher: &HyphaPublisher) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PAYLOAD_LEN, payload_bound};
+    use super::{
+        MAX_PAYLOAD_LEN, PayloadCapacity, PublisherSettings, endpoint_limits, payload_bound,
+    };
+    use crate::status::Error;
 
     #[test]
     fn a_growable_port_is_bounded_by_the_frame_not_unbounded() {
         assert_eq!(payload_bound(Some(8)), 8);
         assert_eq!(payload_bound(None), MAX_PAYLOAD_LEN);
         assert_eq!(payload_bound(Some(usize::MAX)), MAX_PAYLOAD_LEN);
+    }
+
+    /// The largest bound a frame carries is accepted and one byte more is refused, checked
+    /// before any shared memory is reserved.
+    #[test]
+    fn the_payload_bound_is_accepted_up_to_what_a_frame_carries() {
+        let settings = |payload| PublisherSettings {
+            latch: false,
+            loaned_samples: 0,
+            payload,
+            initial_payload: 0,
+        };
+        assert!(
+            endpoint_limits("/t", &settings(PayloadCapacity::Bounded(MAX_PAYLOAD_LEN))).is_ok()
+        );
+        assert!(matches!(
+            endpoint_limits("/t", &settings(PayloadCapacity::Bounded(MAX_PAYLOAD_LEN + 1))),
+            Err(Error::InvalidArgument)
+        ));
     }
 }

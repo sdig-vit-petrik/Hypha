@@ -47,13 +47,9 @@ TEST(GatewayExample, CustomBridgeTranslatesDatasetOntoTheBus)
 
     auto received = std::make_shared<std::vector<std::vector<uint8_t>>>();
     auto subscriber = hypha::subscribeRawOfType(
-        demoRoute.shmTopic,
-        doorCommand,
-        [received](const hypha::RawSample& sample) {
+        demoRoute.shmTopic, doorCommand, [received](const hypha::RawSample& sample) {
             received->emplace_back(sample.bytes.begin(), sample.bytes.end());
-        },
-        0,
-        hypha::defaultQos
+        }
     );
     ASSERT_TRUE(subscriber.has_value());
 

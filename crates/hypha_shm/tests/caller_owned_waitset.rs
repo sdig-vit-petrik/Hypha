@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hypha_core::port::{
-    PortError, QosPolicy, QosRequest, TopicSpec,
+    PortError, TopicSpec,
     dispatch::{AttachmentId, MAX_REGISTRATIONS, StopReason},
 };
 use hypha_shm::waitset::{Dispatcher, EventOutcome, Pace, Progression, Trigger};
@@ -17,11 +17,6 @@ use hypha_shm::{Steady, Subscriber, Transport};
 use hypha_testkit::unique_name;
 
 const BUDGET: u32 = 64;
-
-/// The policy of a subscriber that creates its own service.
-fn declared_qos() -> QosRequest {
-    QosRequest::Declared(QosPolicy::new("waitset", 8, 16, 8))
-}
 
 /// Counts what one run delivered, then stops the run after enough work.
 struct CountingDispatcher {
@@ -112,7 +107,7 @@ fn an_event_driven_subscription_delivers_queued_data_on_the_calling_thread() {
 #[test]
 fn a_periodic_subscription_ticks_without_any_publisher() {
     let topic = format!("/{}", unique_name("waitset_periodic"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared_qos());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
 
     let receiver = Transport::with_name(&unique_name("waitset_periodic_rx")).expect("rx");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
@@ -134,7 +129,7 @@ fn a_periodic_subscription_ticks_without_any_publisher() {
 #[test]
 fn a_stop_handle_ends_a_run_from_another_thread() {
     let topic = format!("/{}", unique_name("waitset_stop"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared_qos());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
 
     let receiver = Transport::with_name(&unique_name("waitset_stop_rx")).expect("rx");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
@@ -170,10 +165,10 @@ fn two_waitsets_run_on_two_application_threads() {
     let transport_a = Transport::with_name(&unique_name("waitset_pair_rx_a")).expect("rx a");
     let transport_b = Transport::with_name(&unique_name("waitset_pair_rx_b")).expect("rx b");
     let subscriber_a = transport_a
-        .subscribe(&TopicSpec::new(&topic_a).with_type("hypha_test/Data").with_qos(declared_qos()))
+        .subscribe(&TopicSpec::new(&topic_a).with_type("hypha_test/Data"))
         .expect("sub a");
     let subscriber_b = transport_b
-        .subscribe(&TopicSpec::new(&topic_b).with_type("hypha_test/Data").with_qos(declared_qos()))
+        .subscribe(&TopicSpec::new(&topic_b).with_type("hypha_test/Data"))
         .expect("sub b");
 
     let mut waitset_a = transport_a.waitset(&unique_name("waitset_pair_ctl_a")).expect("ws a");
@@ -218,7 +213,7 @@ fn thread_count() -> usize {
 #[test]
 fn the_caller_owned_path_adds_no_thread() {
     let topic = format!("/{}", unique_name("waitset_nothread"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared_qos());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
 
     let before = thread_count();
     let receiver = Transport::with_name(&unique_name("waitset_nothread_rx")).expect("rx");
@@ -285,7 +280,7 @@ impl Dispatcher for EndingTick {
 #[test]
 fn a_tick_that_ends_the_run_is_reported_after_its_turn() {
     let topic = format!("/{}", unique_name("waitset_tick"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared_qos());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
     let receiver = Transport::with_name(&unique_name("waitset_tick_rx")).expect("rx");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
     for (ending, reason, error) in [

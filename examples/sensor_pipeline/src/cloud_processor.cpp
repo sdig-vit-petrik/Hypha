@@ -5,8 +5,6 @@
 
 #include <hypha/hypha.h>
 
-#include "sensor_pipeline_qos.h"
-
 #include <geometry_msgs/PointStamped.h>
 #include <sensor_msgs/Imu.h>
 #include <sensor_msgs/PointCloud2.h>
@@ -451,15 +449,12 @@ class CloudProcessorNode final : public hypha::ApplicationNode
 
     void setup(hypha::Node& node) override
     {
-        // The imu policy comes from QosOf<Imu>, the lidar_cloud policy is the port option of
-        // sensor_pipeline_qos.h. A topic a tool opened first refuses them (QosMismatch).
+        // 200 samples, the `queue_size` of the ROS node: 0.5 s at 400 Hz.
         this->imu_ = node.subscribe<sensor_msgs::Imu>(
-            "imu", hypha::bind<&ImuCounter::onImu>(this->imuCounter_)
+            "imu", hypha::bind<&ImuCounter::onImu>(this->imuCounter_), hypha::queueSize(200)
         );
         this->clouds_ = node.subscribe<sensor_msgs::PointCloud2>(
-            "cloud",
-            hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_),
-            sensor_pipeline::CLOUD_QOS
+            "cloud", hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_)
         );
         // 40 bytes and the frame name, so 256 bytes bound it.
         this->centroids_ =

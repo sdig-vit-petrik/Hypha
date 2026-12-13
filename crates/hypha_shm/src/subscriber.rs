@@ -1,94 +1,30 @@
 //! The subscriber endpoint: one stream, or every stream of a pattern or schema set.
 //!
 //! A subscriber holds one entry of each stream's subscriber table, so one ring in each
-//! publisher port. It maps each port's payload read-only (SHM-D2). It pops only from a ring
-//! the publisher set up for its own generation (SHM-P4), and a sample it holds keeps the
-//! slot until it drops (SHM-P2). Ports are read in the order of their ids, and a port that
-//! cannot be read now holds back the later ports of its node, so a growable publisher's
-//! retired port drains before its successor (§6.5, #743).
+//! publisher port, in its own region (SHM-D2). It maps each slot chunk an entry names
+//! read-only, by the entry's serial (`SHM-K5`). It pops only from a ring the publisher set up
+//! for its own generation, which means it was admitted (`SHM-K3`), and a sample it holds keeps
+//! the slot until it drops (SHM-P2). A publisher has one port for life, so each port's ring
+//! keeps that publisher's order ([`chunks`]).
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosRequest, SchemaScope, TopicSpec};
-use hypha_sys::shm::ReadMapping;
+use hypha_core::port::{PortError, SchemaScope, TopicSpec};
 use hypha_wire::frame::{FrameHeader, TopicCode, message_bytes};
 
+use crate::chunk::{ChunkView, RegionView};
 use crate::control::Control;
-use crate::domain::MAX_BORROWED_SAMPLES;
 use crate::layout::{PortState, subscriber_entry};
 use crate::locked;
 use crate::registry::{Access, Registry};
-use crate::ring::{Taken, take_in_order};
-use crate::segment::Segment;
 use crate::transport::Session;
+#[cfg(test)]
+use chunks::PortReader;
+use chunks::Ports;
 use follow::{Follow, Streams, selects};
-
-/// One publisher port a subscriber reads.
-#[derive(Debug)]
-struct PortReader {
-    id: u64,
-    /// Stable logical publisher identity across pool growth (#761): ports of one publisher are
-    /// read in order of their segment `id`s.
-    publisher: u64,
-    segment: Segment,
-    payload: ReadMapping,
-    /// Samples of this port the subscriber holds.
-    borrowed: AtomicUsize,
-}
-
-impl PortReader {
-    fn slot_bytes(&self, slot: usize) -> Option<&[u8]> {
-        self.payload.bytes(self.segment.slot_offset(slot)?, self.segment.shape().slot_size)
-    }
-}
-
-/// The ports of a stream, as last read from its table.
-#[derive(Debug, Default)]
-struct Ports {
-    /// The publisher epoch they were read at; `u64::MAX` before the first read.
-    epoch: u64,
-    /// Sorted by id. A port no longer in the table stays until its ring is empty.
-    readers: Vec<(Arc<PortReader>, bool)>,
-    /// Set while a publisher's pool cannot be mapped, so that each failure is logged once.
-    unmapped_logged: bool,
-    /// The listed ports whose segment could not be opened, to open again.
-    unread: Vec<Unread>,
-}
-
-/// The most receives between two tries to open a port that could not be opened.
-const MAX_OPEN_INTERVAL: u32 = 1024;
-
-/// A listed port whose segment could not be opened.
-///
-/// A failure that can pass (no descriptor, no memory) is tried again at the next receive,
-/// then after twice as many receives each time, up to [`MAX_OPEN_INTERVAL`]: it costs a few
-/// samples' delay, and one that stays costs one `open` in a thousand receives. A segment
-/// that is not of this build is not tried again.
-#[derive(Debug)]
-struct Unread {
-    id: u64,
-    publisher: u64,
-    /// Receives since the last try.
-    skipped: u32,
-    /// Receives to let pass before the next try; `None` for a segment not of this build.
-    interval: Option<u32>,
-}
-
-impl Unread {
-    fn is_due(&self) -> bool {
-        self.interval.is_some_and(|interval| self.skipped >= interval)
-    }
-
-    /// True when the port's frames wait for a later open: later ports of the same logical
-    /// publisher wait with them (#761). A segment not of this build is never read and holds
-    /// nothing back.
-    fn holds_back(&self, reader: &PortReader) -> bool {
-        self.interval.is_some() && self.publisher == reader.publisher && self.id < reader.id
-    }
-}
 
 /// The most listings of a publisher table that a refresh makes while the table changes.
 const MAX_LISTINGS: usize = 16;
@@ -128,7 +64,8 @@ impl Drop for StreamEntry {
                 {
                     self.control.remove_subscriber(&registry, self.index);
                 }
-                if !self.control.has_ports() {
+                // A stream made again at the path is another's: it is not removed.
+                if !self.control.has_ports() && self.control.is_current() {
                     crate::registry::step();
                     let _ = std::fs::remove_dir_all(self.control.directory());
                 }
@@ -143,7 +80,7 @@ impl Drop for StreamEntry {
 
 /// A stream and the ports read from it.
 #[derive(Debug)]
-struct StreamReader {
+pub(crate) struct StreamReader {
     entry: Arc<StreamEntry>,
     ports: Mutex<Ports>,
 }
@@ -152,241 +89,32 @@ struct StreamReader {
 enum Missed {
     Empty,
     BorrowLimit,
-    /// A publisher's pool cannot be mapped: the subscriber fails, it does not skip the port.
+    /// A publisher's chunk cannot be mapped: the subscriber fails, it does not skip the port.
     Failed(PortError),
 }
 
 impl StreamReader {
-    fn new(entry: StreamEntry) -> Self {
-        Self {
-            entry: Arc::new(entry),
-            ports: Mutex::new(Ports {
-                epoch: u64::MAX,
-                readers: Vec::new(),
-                unmapped_logged: false,
-                unread: Vec::new(),
-            }),
-        }
+    /// The reader of `entry`, which its session tends at each housekeeping tick.
+    fn new(entry: StreamEntry) -> Arc<Self> {
+        let reader = Arc::new(Self { entry: Arc::new(entry), ports: Mutex::new(Ports::new()) });
+        reader.entry.session.watch_reader(&reader);
+        reader
     }
 
-    /// Read the publisher table again when it changed, and open again the ports that could
-    /// not be opened and are due.
-    ///
-    /// # Errors
-    /// [`PortError::ResourceLimit`] when the system refuses the mapping of a publisher's
-    /// pool (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`): the port stays queued and is
-    /// tried again at the next call.
-    fn refresh(&self, ports: &mut Ports) -> Result<(), PortError> {
-        let control = &self.entry.control;
-        let epoch = control.publisher_epoch();
-        for port in &mut ports.unread {
-            port.skipped = port.skipped.saturating_add(1);
-        }
-        let due: Vec<(u64, u64)> = ports
-            .unread
-            .iter()
-            .filter(|port| port.is_due())
-            .map(|port| (port.id, port.publisher))
-            .collect();
-        if epoch == ports.epoch && due.is_empty() {
-            return Ok(());
-        }
-        let mut resource_limit = false;
-        if epoch != ports.epoch
-            && let Some((epoch, listed)) = self.listing()
-        {
-            ports.epoch = epoch;
-            let is_listed = |id: u64| listed.iter().any(|(port, _)| *port == id);
-            for (reader, listed_now) in &mut ports.readers {
-                *listed_now = is_listed(reader.id);
-            }
-            ports.unread.retain(|port| is_listed(port.id));
-            for (id, publisher) in listed {
-                let known = ports.readers.iter().any(|(reader, _)| reader.id == id)
-                    || ports.unread.iter().any(|port| port.id == id);
-                if !known && self.open_port(ports, id, publisher).is_err() {
-                    resource_limit = true;
-                }
-            }
-        }
-        for (id, publisher) in due {
-            if ports.unread.iter().any(|port| port.id == id)
-                && self.open_port(ports, id, publisher).is_err()
-            {
-                resource_limit = true;
-            }
-        }
-        ports.readers.sort_by_key(|(reader, _)| reader.id);
-        if resource_limit {
-            return Err(PortError::ResourceLimit);
-        }
-        ports.unmapped_logged = false;
-        Ok(())
+    /// The stream's control segment.
+    pub(crate) fn control(&self) -> &Arc<crate::control::Control> {
+        &self.entry.control
     }
 
-    /// The ports of the publisher table, with their logical publisher ids, and the epoch they
-    /// were read at.
-    ///
-    /// The table is read with no lock, one entry after another, while writers add and free
-    /// entries. A listing during which the epoch moved can show a port without one added
-    /// before it at a later index, and the reader would read the newer port first (#743). It
-    /// is made again, up to [`MAX_LISTINGS`] times; `None` keeps the ports read so far.
-    fn listing(&self) -> Option<(u64, Vec<(u64, u64)>)> {
-        let control = &self.entry.control;
-        (0..MAX_LISTINGS).find_map(|_| {
-            let epoch = control.publisher_epoch();
-            let listed = control
-                .publishers()
-                .filter(|entry| matches!(entry.state, PortState::Active | PortState::Retired))
-                .map(|entry| (entry.port, entry.publisher))
-                .collect();
-            (control.publisher_epoch() == epoch).then_some((epoch, listed))
-        })
-    }
-
-    /// Open the segment of the listed port `id` of logical `publisher`. A segment that cannot
-    /// be opened is kept as unread and tried again ([`Unread`]); the first failure and the
-    /// recovery each log a line.
-    fn open_port(&self, ports: &mut Ports, id: u64, publisher: u64) -> Result<(), PortError> {
-        let unread = ports.unread.iter().position(|port| port.id == id);
-        let control = &self.entry.control;
-        let opened = Segment::open(
-            control.directory(),
-            id,
-            control.subscriber_slots(),
-            control.max_depth(),
-            self.entry.index,
-        );
-        match opened {
-            Ok(Some((segment, payload))) => {
-                let reader =
-                    PortReader { id, publisher, segment, payload, borrowed: AtomicUsize::new(0) };
-                ports.readers.push((Arc::new(reader), true));
-                if let Some(at) = unread {
-                    ports.unread.swap_remove(at);
-                    log::info!(target: "hypha/transport",
-                        "hypha_shm: topic '{}': publisher port {id} is read again", self.entry.topic);
-                }
-                Ok(())
-            }
-            Ok(None) => {
-                if let Some(at) = unread {
-                    ports.unread.swap_remove(at);
-                }
-                Ok(())
-            }
-            Err(PortError::ResourceLimit) => {
-                if unread.is_none() {
-                    ports.unread.push(Unread { id, publisher, skipped: 0, interval: Some(0) });
-                }
-                if !ports.unmapped_logged {
-                    ports.unmapped_logged = true;
-                    log::error!(target: "hypha/transport",
-                        "hypha_shm: topic '{}': the system refuses to map the pool of publisher port {id} \
-                         (no memory or address space, or RLIMIT_MEMLOCK under HYPHA_MLOCK=1); each receive \
-                         fails with a resource limit and tries again", self.entry.topic);
-                }
-                Err(PortError::ResourceLimit)
-            }
-            Err(PortError::Backend(crate::control::BACKEND_CORRUPTED)) => {
-                if let Some(port) = unread.and_then(|at| ports.unread.get_mut(at)) {
-                    port.skipped = 0;
-                    port.interval = None;
-                } else {
-                    ports.unread.push(Unread { id, publisher, skipped: 0, interval: None });
-                }
-                log::warn!(target: "hypha/transport",
-                    "hypha_shm: topic '{}': publisher port {id} cannot be read and is skipped", self.entry.topic);
-                Ok(())
-            }
-            Err(_) => {
-                if let Some(port) = unread.and_then(|at| ports.unread.get_mut(at)) {
-                    port.skipped = 0;
-                    port.interval = port
-                        .interval
-                        .map(|interval| interval.max(1).saturating_mul(2).min(MAX_OPEN_INTERVAL));
-                } else {
-                    ports.unread.push(Unread { id, publisher, skipped: 0, interval: Some(1) });
-                    log::warn!(target: "hypha/transport",
-                        "hypha_shm: topic '{}': publisher port {id} cannot be read now; its samples \
-                         wait, and it is opened again at later receives", self.entry.topic);
-                }
-                Ok(())
-            }
-        }
+    /// The housekeeping of the stream: let go of the ports of the publishers that left once
+    /// read out.
+    pub(crate) fn housekeep(&self) {
+        locked(&self.ports).housekeep(&self.entry);
     }
 
     /// The next sample of this stream that is not history of an unlatched publisher.
     fn receive(&self) -> Result<Sample, Missed> {
-        let entry = &self.entry;
-        let mut ports = locked(&self.ports);
-        self.refresh(&mut ports).map_err(Missed::Failed)?;
-        let readers = &ports.readers;
-        let ring = |at: usize| {
-            let (reader, _) = readers.get(at)?;
-            let ring = reader.segment.ring(entry.index)?;
-            (ring.generation() == entry.generation).then_some((reader, ring))
-        };
-        let publishers: Vec<u64> = readers.iter().map(|(reader, _)| reader.publisher).collect();
-        let held: Vec<bool> = readers
-            .iter()
-            .map(|(reader, _)| ports.unread.iter().any(|port| port.holds_back(reader)))
-            .collect();
-        let mut outside_pool = 0_usize;
-        // At most one pop per entry of this subscriber's queue in each port (SHM-R5): a ring
-        // that keeps refilling or names no slot of the pool is read again next time.
-        let taken = take_in_order(
-            &publishers,
-            &held,
-            entry.depth,
-            |at| ring(at).is_some_and(|(_, ring)| !ring.is_empty()),
-            |at| {
-                readers.get(at).is_some_and(|(reader, _)| {
-                    reader.borrowed.load(Ordering::Acquire) >= MAX_BORROWED_SAMPLES
-                })
-            },
-            |at| {
-                let (reader, ring) = ring(at)?;
-                let slot = ring.pop()?;
-                // A slot the pool holds, mapped whole: what `Sample::frame` relies on.
-                let Some(slot) = usize::try_from(slot).ok().filter(|slot| {
-                    *slot < reader.segment.shape().slots
-                        && reader
-                            .slot_bytes(*slot)
-                            .is_some_and(|bytes| bytes.len() >= FrameHeader::ENCODED_LEN)
-                }) else {
-                    outside_pool = outside_pool.saturating_add(1);
-                    return Some(None);
-                };
-                reader.borrowed.fetch_add(1, Ordering::AcqRel);
-                let sample = Sample { port: Arc::clone(reader), entry: Arc::clone(entry), slot };
-                let header = sample.header();
-                let history = hypha_core::port::stream::is_unlatched_history(
-                    &entry.topic,
-                    &header,
-                    sample.payload(),
-                    entry.created_nanos,
-                );
-                Some((!history).then_some(sample))
-            },
-        );
-        if outside_pool > 0 {
-            log::warn!(target: "hypha/transport",
-                "hypha_shm: topic '{}': a ring named a slot outside its pool ({outside_pool} \
-                 entries); they are skipped", entry.topic);
-        }
-        ports.readers.retain(|(reader, listed)| {
-            *listed
-                || reader
-                    .segment
-                    .ring(entry.index)
-                    .is_some_and(|ring| ring.generation() == entry.generation && !ring.is_empty())
-        });
-        match taken {
-            Taken::Entry(sample) => Ok(sample),
-            Taken::Empty => Err(Missed::Empty),
-            Taken::AtLimit => Err(Missed::BorrowLimit),
-        }
+        locked(&self.ports).receive(&self.entry)
     }
 
     fn live_publishers(&self) -> usize {
@@ -399,6 +127,11 @@ impl StreamReader {
                 crate::registry::probe(directory, port.node) == crate::registry::Liveness::Alive
             })
             .count()
+    }
+
+    /// The live publishers of the stream that have not admitted this subscriber.
+    fn waiting_publishers(&self) -> usize {
+        locked(&self.ports).waiting(&self.entry)
     }
 }
 
@@ -416,8 +149,8 @@ pub struct Subscriber {
 pub(crate) struct EntrySettings<'a> {
     pub(crate) session: &'a Arc<Session>,
     pub(crate) stream: Stream,
-    pub(crate) qos: &'a QosRequest,
-    pub(crate) buffer_size: Option<usize>,
+    /// The subscriber's queue, checked ([`crate::qos::queue_depth`]).
+    pub(crate) depth: usize,
     pub(crate) may_create: bool,
     pub(crate) created_nanos: u64,
 }
@@ -426,41 +159,9 @@ pub(crate) struct EntrySettings<'a> {
 fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamEntry, PortError> {
     let session = settings.session;
     let topic = settings.stream.topic.clone();
-    // Reject declared depth above declared policy before creating the stream (#764).
-    if let QosRequest::Declared(policy) = settings.qos
-        && let Some(depth) = settings.buffer_size.filter(|depth| *depth > policy.max_depth)
-    {
-        log::error!(target: "hypha/transport", "hypha_shm: topic '{topic}': depth {depth} exceeds the {} the \
-                 stream's QoS policy allows; ask for depth 0 to get that depth, or declare in every process that \
-                 may create the topic a policy with a deeper max_depth", policy.max_depth);
-        return Err(PortError::ResourceLimit);
-    }
-    let control = Control::open_or_create(
-        registry,
-        &settings.stream,
-        settings.qos,
-        settings.may_create,
-        session.name(),
-    )?;
-    let max_depth = control.max_depth();
-    if let Some(depth) = settings.buffer_size.filter(|depth| *depth > max_depth) {
-        control.remove_if_empty(registry);
-        log::error!(target: "hypha/transport", "hypha_shm: topic '{topic}': depth {depth} exceeds the {max_depth} the \
-                 stream's QoS policy allows; ask for depth 0 to get that depth, or declare in every process that \
-                 may create the topic a policy with a deeper max_depth");
-        return Err(PortError::ResourceLimit);
-    }
-    let depth = settings.buffer_size.unwrap_or(max_depth).clamp(1, max_depth);
-    let slots = match settings.qos {
-        QosRequest::Declared(_) => {
-            hypha_core::port::qos::subscriber_slots(&topic, settings.qos, control.policy())
-        }
-        QosRequest::Undeclared => hypha_core::port::qos::subscriber_slots(
-            &topic,
-            settings.qos,
-            &hypha_core::port::qos::default_policy(),
-        ),
-    };
+    let control =
+        Control::open_or_create(registry, &settings.stream, settings.may_create, session.name())?;
+    let depth = settings.depth.clamp(1, control.max_depth());
     let port = match registry.next_id() {
         Ok(port) => port,
         Err(cause) => {
@@ -469,14 +170,14 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
         }
     };
     let (index, generation) =
-        match control.add_subscriber(registry, session.node_id(), port, depth, slots, &topic) {
+        match control.add_subscriber(registry, session.node_id(), port, depth, &topic) {
             Ok(added) => added,
             Err(cause) => {
                 control.remove_if_empty(registry);
                 return Err(cause);
             }
         };
-    let before = control.publishers().map(|entry| entry.publisher).collect();
+    let before = control.publishers().map(|entry| entry.port).collect();
     Ok(StreamEntry {
         session: Arc::clone(session),
         control: Arc::new(control),
@@ -487,6 +188,20 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
         before,
         _schema_release: crate::schema::SchemaRelease::new(&settings.stream),
         topic: Arc::from(topic),
+    })
+}
+
+/// The queue of a subscriber of `spec` ([`crate::qos::queue_depth`]).
+///
+/// # Errors
+/// [`PortError::InvalidArgument`], with a line, for a depth above [`crate::qos::MAX_QUEUE`].
+pub(crate) fn subscriber_depth(spec: &TopicSpec) -> Result<usize, PortError> {
+    let Some(asked) = spec.buffer_size else { return Ok(crate::qos::DEFAULT_QUEUE) };
+    crate::qos::queue_depth(asked).inspect_err(|_| {
+        log::error!(target: "hypha/transport",
+            "hypha_shm: topic '{}': a queue of {asked} samples is refused; a subscriber's queue \
+             holds 1 to {} samples (0 for the default {})",
+            spec.name, crate::qos::MAX_QUEUE, crate::qos::DEFAULT_QUEUE);
     })
 }
 
@@ -501,9 +216,9 @@ impl Subscriber {
         let settings = EntrySettings {
             session,
             stream,
-            qos: &spec.qos,
-            buffer_size: spec.buffer_size,
-            may_create: hypha_core::port::qos::subscriber_may_create(&spec.name, &spec.qos),
+            depth: subscriber_depth(spec)?,
+            // Every stream has one shape: a subscriber may create the stream it reads first.
+            may_create: true,
             // Taken before the entry exists, so a live sample is never older.
             created_nanos: session.steady_nanos()?,
         };
@@ -530,7 +245,8 @@ impl Subscriber {
             SchemaScope::Every => None,
             SchemaScope::Stream(hash) => Some(hash),
         };
-        let follow = Follow::open(session, spec, own_schema)?;
+        let depth = subscriber_depth(spec)?;
+        let follow = Follow::open(session, spec, own_schema, depth)?;
         let is_topic = follow.is_none();
         let registry = Registry::lock(session.directory(), Access::Write)?;
         let mut streams = Vec::new();
@@ -540,14 +256,8 @@ impl Subscriber {
                 continue;
             }
             tried.insert((stream.topic.clone(), stream.schema_hash));
-            let settings = EntrySettings {
-                session,
-                stream,
-                qos: &spec.qos,
-                buffer_size: spec.buffer_size,
-                may_create: false,
-                created_nanos,
-            };
+            let settings =
+                EntrySettings { session, stream, depth, may_create: false, created_nanos };
             match add_entry(&registry, settings) {
                 Ok(entry) => streams.push(entry),
                 Err(PortError::NotAvailable) => {}
@@ -608,14 +318,13 @@ impl Subscriber {
         if limited { Err(PortError::BorrowLimit) } else { Ok(None) }
     }
 
-    /// True when the logical publisher that sent `sample` was not yet in the stream's table
-    /// when this subscriber joined it: every frame it sent was owed to the subscriber, from its
-    /// first. Growth keeps the same logical publisher id, so a pre-existing publisher that
-    /// grows does not turn into a new one (#761). The table is changed under the registry lock
-    /// alone, so the order is exact (SHM-C2).
+    /// True when the publisher that sent `sample` was not yet in the stream's table when this
+    /// subscriber joined it: every frame it sent was owed to the subscriber, from its first.
+    /// A publisher has one port for life, so a growth does not turn it into a new one (#761).
+    /// The table is changed under the registry lock alone, so the order is exact (SHM-C2).
     #[must_use]
     pub fn publisher_came_after(&self, sample: &Sample) -> bool {
-        !sample.entry.before.contains(&sample.port.publisher)
+        !sample.entry.before.contains(&sample.port)
     }
 
     /// Number of live publishers of every stream this subscriber reads. A publisher whose
@@ -627,8 +336,20 @@ impl Subscriber {
         Ok(locked(&self.streams)
             .readers
             .iter()
-            .map(StreamReader::live_publishers)
+            .map(|reader| reader.live_publishers())
             .fold(0, usize::saturating_add))
+    }
+
+    /// The live publishers of the streams this subscriber reads that have not admitted it:
+    /// each waits for a chunk or a region this subscriber's admission needs (shm-transport
+    /// §6.5). Its stream from such a publisher starts at admission.
+    #[must_use]
+    pub fn waiting_publishers(&self) -> usize {
+        locked(&self.streams)
+            .readers
+            .iter()
+            .map(|reader| reader.waiting_publishers())
+            .fold(0, usize::saturating_add)
     }
 
     /// True while a publisher port is in the table of a stream this subscriber reads. A
@@ -647,7 +368,7 @@ impl Subscriber {
         locked(&self.streams)
             .readers
             .first()
-            .map_or(crate::qos::DEFAULT_MAX_DEPTH, |stream| stream.entry.depth)
+            .map_or(crate::qos::DEFAULT_QUEUE, |stream| stream.entry.depth)
     }
 
     /// The samples one publisher on each topic this subscriber follows can queue.
@@ -661,15 +382,13 @@ impl Subscriber {
     }
 
     /// The most samples this subscriber can hold queued: one queue of each stream's depth
-    /// for each publisher the stream admits.
+    /// for each publisher a stream admits.
     #[must_use]
     pub fn queue_capacity(&self) -> usize {
         locked(&self.streams)
             .readers
             .iter()
-            .map(|stream| {
-                stream.entry.control.policy().max_publishers.saturating_mul(stream.entry.depth)
-            })
+            .map(|stream| crate::qos::MAX_PUBLISHERS.saturating_mul(stream.entry.depth))
             .fold(0, usize::saturating_add)
     }
 
@@ -698,12 +417,21 @@ impl Subscriber {
         Some(read(&entry.control, entry.index))
     }
 
-    /// True once the first stream has mapped publisher port `id`: at a receive after the
-    /// port joined the table.
+    /// Read the reader of publisher port `id` of the first stream, when it has one.
+    pub(crate) fn with_port<R>(&self, id: u64, read: impl FnOnce(&PortReader) -> R) -> Option<R> {
+        let streams = locked(&self.streams);
+        let ports = locked(&streams.readers.first()?.ports);
+        ports.reader(id).map(read)
+    }
+
+    /// The serials of the slot chunks of port `id` the first stream maps now.
+    pub(crate) fn mapped_chunks(&self, id: u64) -> Vec<u64> {
+        self.with_port(id, PortReader::serials).unwrap_or_default()
+    }
+
+    /// True while the first stream reads publisher port `id`.
     pub(crate) fn maps_port(&self, id: u64) -> bool {
-        locked(&self.streams).readers.first().is_some_and(|stream| {
-            locked(&stream.ports).readers.iter().any(|(reader, _)| reader.id == id)
-        })
+        self.with_port(id, |_| ()).is_some()
     }
 }
 
@@ -729,9 +457,15 @@ fn candidate_streams(
 /// One sample, read where the publisher wrote it. It holds its slot until it drops.
 #[derive(Debug)]
 pub struct Sample {
-    port: Arc<PortReader>,
+    /// The publisher port it came from.
+    port: u64,
+    region: Arc<RegionView>,
+    chunk: Arc<ChunkView>,
+    /// The samples of its port the subscriber holds.
+    borrowed: Arc<AtomicUsize>,
     entry: Arc<StreamEntry>,
-    slot: usize,
+    /// Its slot's global index in the port.
+    index: usize,
 }
 
 impl Sample {
@@ -765,25 +499,28 @@ impl Sample {
         message_bytes(&FrameHeader::read_from(bytes), body)
     }
 
-    /// The whole slot. The receive made the sample only for a slot that the mapping holds
+    /// The whole slot. The receive made the sample only for a slot that the chunk holds
     /// whole, so a slot that is gone is a broken invariant (#652), not an empty message.
     fn frame(&self) -> &[u8] {
-        self.port.slot_bytes(self.slot).unwrap_or_else(|| {
-            hypha_sys::fail_stop("a received slot is outside its pool's mapping")
+        self.chunk.slot_bytes(self.index).unwrap_or_else(|| {
+            hypha_sys::fail_stop("a received slot is outside its chunk's mapping")
         })
     }
 }
 
 impl Drop for Sample {
     fn drop(&mut self) {
-        self.port.segment.release_hold(self.slot, self.entry.index);
-        self.port.borrowed.fetch_sub(1, Ordering::AcqRel);
+        self.region.release_hold(self.index);
+        self.borrowed.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
 /// A weak handle on a stream entry, for a listener.
 pub(crate) type EntryHandle = Weak<StreamEntry>;
 
+mod chunks;
 mod follow;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use chunks::HINT_WORK;

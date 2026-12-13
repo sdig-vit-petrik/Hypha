@@ -18,7 +18,7 @@ use hypha_node::safe::{
 /// (`hypha_node_destroy`): nothing is sent on a node that has left the bus.
 ///
 /// # Safety
-/// `publisher` must come from `hypha_publish_with_qos`. `out` and `out_payload` each
+/// `publisher` must come from `hypha_publish`. `out` and `out_payload` each
 /// point to one writable pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_publisher_loan_frame(

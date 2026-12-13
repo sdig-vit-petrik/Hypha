@@ -7,7 +7,7 @@ Part of [Command-line tools](../tools.md).
 ### `hypha topic` — what is being published
 
 ```text
-hypha topic list [-v]                     every topic of the bus, one line per type; -v: publishers and subscribers
+hypha topic list [-v]                     every topic of the bus, one line per type; -v: publishers and subscribers, and those waiting for a publisher
 hypha topic echo <topic> [-p] [--full] [--count <n>] [--type <type>] [--md5 <prefix>]
                                           print each message, decoded
 hypha topic hz <topic> [--window <n>] [--type <type>] [--md5 <prefix>]
@@ -19,7 +19,7 @@ hypha topic bw <topic> [--type <type>] [--md5 <prefix>]
 hypha topic pub <topic> ['<toml>'...] [--type <package/Name>] [--msg-path <dir>]... [--latched] [--rate <hz>] [--wait <s>]
                                           send a message given as TOML
 hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--depth <n>] [--loans <n>]
-                                          what a publisher's pool reserves
+                                          what a publisher's port maps and reserves
 ```
 
 `pub` sends one message and exits 0, as `ros2 topic pub --once` does (#413):
@@ -46,16 +46,25 @@ hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--dep
   ends, a later subscriber gets nothing.
 - It exits 1 for a type it cannot find, a message that does not fit the type, or a refused send.
 
-`pool` joins no bus. It prints the slots, slot size and shared memory of a publisher whose
-messages are at most `--payload` serialized bytes under a policy of these limits (an omitted limit is
-the `default` policy's: 8, 16, 32), from the rule the transport sizes with. `hypha topic pool
---payload 5038896 --publishers 1 --subscribers 2 --depth 2` is a 5 MP mono8 camera on
-the `imageQos` of `sensor_msgs/Image`: 23 samples of 5039000 bytes, 115897000 bytes (cpp-api.md §7.1).
+`pool` joins no bus. `hypha topic pool --payload <bytes> --publishers N --subscribers N --depth N`
+describes a topic's endpoints: its publishers (1 to 64), its subscribers (0 to 64) and each
+subscriber's queue (1 to 256). The defaults are 1, 1 and 32. It prints, on the host's page size,
+the slots and slot size of one publisher's port, the bytes of its slot chunks, what the publisher
+maps, what each subscriber maps (and the stream's control segment once), what the port reserves of
+`/dev/shm`, the port's `/dev/shm` while a growable publisher grows its slots to the next power of
+two (both classes, until the old one drains), and the topic's `/dev/shm` when every publisher runs. The figures come from
+`qos::port_bytes`, the function the transport sizes its chunks with, and equal what is mapped and
+reserved in steady state (architecture/shm-transport.md §6.1). A count outside these ranges exits
+1. `hypha topic pool --payload 5038896 --subscribers 2 --depth 2` is a 5 MP mono8 camera read by
+two subscribers with queues of 2: 11 slots of 5038952 bytes (cpp-api.md §7.1).
+
+`hypha topic list -v` adds, after the subscriber count, `(n waiting)` when a publisher of the stream
+has not admitted `n` of them: their queues found no room in `/dev/shm` or a mapping was refused.
 
 `list` reads the transport's service listing once and returns; it listens to nothing.
 
-- A topic is listed once a publisher, or a subscriber that declared its policy, opened it, sent or
-  not, so a node with silent topics shows them.
+- A topic is listed once a publisher, or a subscriber that names its MD5, opened it, sent or not, so
+  a node with silent topics shows them.
 - A line names the topic and type, `/odom  [nav_msgs/Odometry]`. A topic with two types, or two
   versions of one, is two lines, each with the first eight hex digits of its MD5: `/odom
   [nav_msgs/Odometry (cd5e73d1)]` (cpp-api.md §5). A stream whose publisher gave no definition shows
@@ -297,7 +306,7 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 
 | Code | Severity | Means |
 |---|---|---|
-| `NODE_DEAD` | error | the registry lists a node whose process is gone |
+| `NODE_DEAD` | error | the registry lists a node whose process is gone; the line says what keeps its ports' shared memory (until an endpoint of their topics probes it within 5 s, a node of its name starts, or `hypha clean` runs with the domain stopped) and the bytes the domain holds |
 | `NODE_MISSING` | error | a named node is not in the registry |
 | `STATE_SILENT` | error | the node publishes a `~/state` topic, and no state arrived within the window |
 | `STATE_UNDECODABLE` | error | a state arrived that does not decode |
@@ -363,9 +372,9 @@ that matches its patterns and the `--type`/`--md5` filters, and one for each str
   their subscriptions, 170 ms. A 1 kHz topic recorded for 6 s on a quiet graph lost 165 to 168 samples to
   the backstop listings when the loop listed itself, and 0 with the helper thread (5 runs of 8; 7, 14 and
   124 in the others, with a build running beside).
-- Slots: each followed stream takes one observer slot of its service per tool
-  (`RESERVED_OBSERVER_SUBSCRIBERS`, 3). A fourth tool on one stream is refused: `all 3 observer slots of
-  '<stream>' are taken by other tools`.
+- Slots: each followed stream takes one of its 64 subscriber slots per tool, as a node's subscriber
+  does. A subscriber past the 64th is refused: `topic '<topic>' holds the 64 subscribers a topic
+  admits`.
 
 What a late stream sent before it was followed. A publisher's first frame has sequence 1, so the
 first sequence a subscriber accepts from it, less one, is the number of its frames the tool never saw.

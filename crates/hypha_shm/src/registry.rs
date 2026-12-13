@@ -182,6 +182,7 @@ pub(crate) mod count {
         static HELD: Cell<usize> = const { Cell::new(0) };
         static WRITES: Cell<u64> = const { Cell::new(0) };
         static RESERVED_UNDER_LOCK: Cell<bool> = const { Cell::new(false) };
+        static WAITS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(super) fn locked(access: Access) {
@@ -198,6 +199,16 @@ pub(crate) mod count {
     /// How many registry locks this thread holds.
     pub(crate) fn held() -> usize {
         HELD.with(Cell::get)
+    }
+
+    /// Note a wait of this thread for a lock another holder has.
+    pub(super) fn note_wait() {
+        WAITS.set(WAITS.get().saturating_add(1));
+    }
+
+    /// The waits of this thread for a lock another holder had.
+    pub(crate) fn waits() -> u64 {
+        WAITS.get()
     }
 
     /// How many times this thread has taken the write lock.
@@ -234,6 +245,20 @@ impl Registry {
     /// [`PortError::Backend`] when the lock file cannot be opened, or another process held
     /// the lock past [`LOCK_TIMEOUT`].
     pub(crate) fn lock(directory: &Path, access: Access) -> Result<Self, PortError> {
+        Self::acquire(directory, access, true)?.ok_or(PortError::Backend(BACKEND_LOCK_TIMEOUT))
+    }
+
+    /// Lock the registry of the domain in `directory` if no other holder has it: `None`
+    /// while one does. It never waits, so a loan may call it.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] when the lock file cannot be opened.
+    pub(crate) fn try_lock(directory: &Path, access: Access) -> Result<Option<Self>, PortError> {
+        Self::acquire(directory, access, false)
+    }
+
+    /// [`Self::lock`], or with `wait` false [`Self::try_lock`].
+    fn acquire(directory: &Path, access: Access, wait: bool) -> Result<Option<Self>, PortError> {
         let (file, table) = open_table(directory)?;
         let started = Instant::now();
         loop {
@@ -257,8 +282,14 @@ impl Registry {
                             epoch.fetch_add(1, Ordering::SeqCst);
                         }
                     }
-                    return Ok(Self { file, table, access, directory: directory.to_path_buf() });
+                    return Ok(Some(Self {
+                        file,
+                        table,
+                        access,
+                        directory: directory.to_path_buf(),
+                    }));
                 }
+                Err(TryLockError::WouldBlock) if !wait => return Ok(None),
                 Err(TryLockError::WouldBlock) if started.elapsed() >= LOCK_TIMEOUT => {
                     log::error!(target: "hypha/transport",
                         "hypha_shm: another process held the registry lock of {} for {} ms; it may be \
@@ -267,6 +298,8 @@ impl Registry {
                     return Err(PortError::Backend(BACKEND_LOCK_TIMEOUT));
                 }
                 Err(TryLockError::WouldBlock) => {
+                    #[cfg(test)]
+                    count::note_wait();
                     let left = LOCK_TIMEOUT.saturating_sub(started.elapsed());
                     // COVERAGE: a wait on a mapped word fails only with an error of the
                     // system call that a valid word cannot cause; the loop tries again.

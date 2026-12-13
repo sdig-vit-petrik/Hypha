@@ -25,7 +25,7 @@ A node runs in two phases:
 
 1. Start-up, before the first `WaitSet` run: the node reads its parameter file (`toml`),
    checks message definitions (`hypha_msgdef`), checks `/dev/shm`, and opens its
-   `hypha_shm` ports. A configuration or policy fault fails at creation, before a cycle
+   `hypha_shm` ports. A configuration or endpoint-limit fault fails at creation, before a cycle
    runs or sends an output (FSR-18, FSR-45).
 2. Steady state, inside a `WaitSet` run and each cycle step: the data path of
    `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_core`,
@@ -58,7 +58,7 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 | ID | hypha requires that the transport | Shown by | Not shown |
 |---|---|---|---|
 | TR-01 | never blocks a publisher on a slow or dead reader | `hypha_shm/subscriber_depth`, `hypha_sdk/peer_kill_isolation`; a full ring evicts (SHM-R1 to R4, loom) | |
-| TR-02 | refuses a loan at once when the pool is empty or `/dev/shm` is full | `hypha_shm/payload_capacity`, `hypha_shm/shm_capacity`, `hypha_ffi/publisher_payload_capacity` | |
+| TR-02 | refuses a loan at once when the pool is empty, and a growth `/dev/shm` refuses waits without stopping a send | `hypha_shm/payload_capacity`, `hypha_shm/shm_capacity`, `hypha_ffi/publisher_payload_capacity` | |
 | TR-03 | uses no more shared memory than the declared limits of a bounded topic | `hypha_shm/shm_capacity`, `hypha_shm/resource_qos` | Memory over time under sustained overload is not measured on Linux (NFR-05) |
 | TR-04 | lets survivors continue, without loss or refusal, when a participant is killed at any point | `hypha_sdk/peer_kill_isolation`, `hypha_shm/dead_publisher_not_counted` | |
 | TR-05 | reclaims the resources of a dead participant when a node of the same name starts | `hypha_shm/stream_probe`; the unit tests of reclaim in `hypha_shm` (`discovery.rs`, `masks.rs`) | |

@@ -3,15 +3,13 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use hypha_core::port::qos::SubscriberSlots;
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_testkit::unique_name;
 use hypha_wire::frame::FrameMetadata;
 
 use super::candidate_streams;
 use crate::layout::subscriber_entry;
 use crate::registry::{Access, Registry};
-use crate::segment::Segment;
 use crate::test_log::{install, logged};
 use crate::transport::Transport;
 use crate::waitset::Trigger;
@@ -21,22 +19,27 @@ fn first_entry(subscriber: &super::Subscriber) -> std::sync::Arc<super::StreamEn
     std::sync::Arc::clone(&crate::locked(&subscriber.streams).readers[0].entry)
 }
 
-/// How many ports of the first stream could not be opened.
-fn unread_count(subscriber: &super::Subscriber) -> usize {
-    crate::locked(&crate::locked(&subscriber.streams).readers[0].ports).unread.len()
+thread_local! {
+    static MATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 thread_local! {
-    static MATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Run once on this thread after a wildcard listed its streams and before it locks the
+    /// registry to join them.
+    static BEFORE_JOIN_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run the hook of [`BEFORE_JOIN_LOCK`], once.
+pub(super) fn before_join_lock() {
+    if let Some(run) = BEFORE_JOIN_LOCK.with_borrow_mut(Option::take) {
+        run();
+    }
 }
 
 /// A wildcard subscriber matched its pattern against the domain's streams (on this thread).
 pub(super) fn count_match() {
     MATCHES.with(|count| count.set(count.get().saturating_add(1)));
-}
-
-fn declared() -> QosRequest {
-    QosRequest::Declared(QosPolicy::new("subscriber_unit", 2, 2, 2))
 }
 
 /// A wake-up address is written into the entry its subscriber still holds, and into no
@@ -45,7 +48,7 @@ fn declared() -> QosRequest {
 fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
     let transport = Transport::with_name(&unique_name("takeover")).expect("transport");
     let topic = format!("/{}", unique_name("takeover"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let entry = &first_entry(&subscriber);
     let waker = |entry: &super::StreamEntry| {
@@ -62,7 +65,7 @@ fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
     entry.control.remove_subscriber(&registry, entry.index);
     let (index, generation) = entry
         .control
-        .add_subscriber(&registry, 99, 99, 1, SubscriberSlots::Unsplit, &topic)
+        .add_subscriber(&registry, 99, 99, 1, &topic)
         .expect("another subscriber takes the slot");
     drop(registry);
     assert_eq!(index, entry.index);
@@ -83,7 +86,7 @@ fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
     install();
     let transport = Transport::with_name(&unique_name("lock_held")).expect("transport");
     let topic = format!("/{}", unique_name("lock_held"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
     let directory = first_entry(&subscriber).session.directory().to_path_buf();
@@ -103,7 +106,7 @@ fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
     assert!(control.subscriber(entry_index).is_some(), "the entry stays for `hypha clean`");
     let lines = [
         format!("the subscriber entry of topic '{topic}' stays until `hypha clean`"),
-        format!("the ports of topic '{topic}' stay until `hypha clean`"),
+        format!("the port of topic '{topic}' stays until `hypha clean`"),
     ];
     for line in lines {
         assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
@@ -111,144 +114,88 @@ fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
     drop(registry);
 }
 
-/// A ring that names a slot outside the pool loses that entry with a line; the entries
-/// after it are still read.
-#[test]
-fn a_ring_entry_outside_the_pool_is_skipped_and_the_next_is_read() {
-    install();
-    let transport = Transport::with_name(&unique_name("bad_slot")).expect("transport");
-    let topic = format!("/{}", unique_name("bad_slot"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
-    let subscriber = transport.subscribe(&spec).expect("subscriber");
-    let publisher = transport.publish(&spec).expect("publisher");
-    let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
+/// Send one byte, `byte`, on `publisher`.
+fn send_byte(publisher: &crate::Publisher, byte: u8) {
     let metadata = FrameMetadata {
         schema_hash: 1,
         publisher_id: 1,
-        sequence: 0,
-        transport_sent_nanos: now,
-        framework_sent_nanos: now,
+        sequence: u64::from(byte),
+        // Later than any subscriber of these tests: never history.
+        transport_sent_nanos: 1 << 62,
+        framework_sent_nanos: 1 << 62,
     };
-    let send = |byte: u8| {
-        let mut loan = publisher.loan(1).expect("loan");
-        loan.as_mut_bytes()[0] = byte;
-        loan.send_frame(metadata, 0).expect("send");
-    };
-    send(1);
+    let mut loan = publisher.loan(1).expect("loan");
+    loan.as_mut_bytes()[0] = byte;
+    loan.send_frame(metadata, 0).expect("send");
+}
+
+/// A ring entry that names a chunk its publisher does not hold, or an index outside its
+/// chunk, was written by a faulty peer (SHM-R5): it is skipped with one line per receive,
+/// and the entries after it are still read.
+#[test]
+fn a_ring_entry_of_no_chunk_is_skipped_and_the_next_is_read() {
+    install();
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let transport = crate::fault_tests::clocked(&unique_name("bad_entry"), &clock);
+    let topic = format!("/{}", unique_name("bad_entry"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(4);
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+    let publisher = transport.publish(&spec).expect("publisher");
+    send_byte(&publisher, 1);
     let first = subscriber.try_receive().expect("receive").expect("the first sample");
     assert_eq!(first.payload(), [1]);
     drop(first);
 
-    let entry = &first_entry(&subscriber);
-    let port = entry.control.publishers().next().expect("the publisher's port").port;
-    let (segment, _payload) = Segment::open(
-        entry.control.directory(),
-        port,
-        entry.control.subscriber_slots(),
-        entry.control.max_depth(),
-        entry.index,
-    )
-    .expect("open")
-    .expect("present");
-    let ring = segment.ring(entry.index).expect("the subscriber's ring");
-    let outside = u64::try_from(segment.shape().slots).expect("slots");
-    ring.push(2, outside, |_| {});
-    send(2);
-
+    let index = first_entry(&subscriber).index;
+    let base = publisher.chunks()[0];
+    for bad in [crate::layout::entry(999, 0), crate::layout::entry(base.serial, base.slots)] {
+        publisher.with_ring(index, |ring| ring.push(4, bad, |_| {})).expect("the ring");
+    }
+    send_byte(&publisher, 2);
     let second = subscriber.try_receive().expect("receive").expect("the next sample");
     assert_eq!(second.payload(), [2]);
-    let line = format!("topic '{topic}': a ring named a slot outside its pool");
+    let line = format!(
+        "topic '{topic}': a ring named a chunk or a slot its publisher does not hold (2 entries)"
+    );
     assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
 }
 
-/// A port whose segment cannot be opened at one receive is opened again at a later one,
-/// with no change of the publisher table in between, and its samples are then read (#743).
+/// A slot chunk the system refuses to map (no memory, `RLIMIT_MEMLOCK`) is not popped: the
+/// receive fails with a resource limit, and the mapping is tried again after a second of
+/// steady time, not at each receive. One error line, one info line once it maps; the
+/// entries the ring evicted meanwhile are the subscriber's missing sequences.
 #[test]
-fn a_port_that_could_not_be_opened_is_opened_again_and_read() {
+fn a_chunk_that_cannot_be_mapped_fails_the_receive_and_is_tried_each_second() {
     install();
-    let transport = Transport::with_name(&unique_name("reopen")).expect("transport");
-    let topic = format!("/{}", unique_name("reopen"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let transport = crate::fault_tests::clocked(&unique_name("no_map"), &clock);
+    let topic = format!("/{}", unique_name("no_map"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
-    let entry = &first_entry(&subscriber);
-    let port = entry.control.publishers().next().expect("the publisher's port").port;
-    let path = crate::segment::segment_path(entry.control.directory(), port);
-    let aside = path.with_extension("aside");
-
-    // A directory in the segment's place: the open fails, as it would for want of a
-    // descriptor. The publisher keeps its mapping and sends into the same file.
-    std::fs::rename(&path, &aside).expect("move the segment aside");
-    std::fs::create_dir(&path).expect("a directory in its place");
-    let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
-    let metadata = FrameMetadata {
-        schema_hash: 1,
-        publisher_id: 1,
-        sequence: 0,
-        transport_sent_nanos: now,
-        framework_sent_nanos: now,
-    };
-    let mut loan = publisher.loan(1).expect("loan");
-    loan.as_mut_bytes()[0] = 7;
-    loan.send_frame(metadata, 0).expect("send");
-    assert!(subscriber.try_receive().expect("receive").is_none(), "the port is not read");
-    let line = format!("topic '{topic}': publisher port {port} cannot be read now");
-    assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
-    assert!(subscriber.try_receive().expect("receive").is_none(), "nor at the next try");
-
-    std::fs::remove_dir(&path).expect("remove the directory");
-    std::fs::rename(&aside, &path).expect("put the segment back");
-    // The second failure doubled the interval: the port is due at the second receive.
-    assert!(subscriber.try_receive().expect("receive").is_none(), "not due yet");
-    let sample = subscriber.try_receive().expect("receive").expect("the waiting sample");
-    assert_eq!(sample.payload(), [7]);
-    let line = format!("topic '{topic}': publisher port {port} is read again");
-    assert!(logged(log::Level::Info, &line), "no line holds '{line}'");
-}
-
-/// A publisher's pool that the system will not map fails the receive with a resource
-/// limit, in place of a skipped port; the next receive maps it once it can.
-#[test]
-fn a_pool_that_cannot_be_mapped_fails_the_receive_until_it_can() {
-    use std::os::unix::fs::FileExt as _;
-
-    install();
-    let transport = Transport::with_name(&unique_name("no_map")).expect("transport");
-    let topic = format!("/{}", unique_name("no_map"));
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
-    let subscriber = transport.subscribe(&spec).expect("subscriber");
-    let _publisher = transport.publish(&spec).expect("publisher");
-    let ctl = &first_entry(&subscriber).control;
-    let port = ctl.publishers().next().expect("the publisher's port").port;
-    let path = crate::segment::segment_path(ctl.directory(), port);
-    let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).expect("open");
-    let at = u64::try_from(crate::layout::segment::SLOT_SIZE * crate::layout::WORD).expect("at");
-    let mut word = [0_u8; 8];
-    file.read_exact_at(&mut word, at).expect("the slot size");
-    let (slots, size) = {
-        let open = Segment::open(
-            ctl.directory(),
-            port,
-            ctl.subscriber_slots(),
-            ctl.max_depth(),
-            first_entry(&subscriber).index,
-        );
-        (open.expect("open").expect("present").0.shape().slots, u64::from_le_bytes(word))
-    };
-    let length = file.metadata().expect("metadata").len();
-    // 2^48 bytes of payload do not fit the address space.
-    let huge = (1_u64 << 48) / u64::try_from(slots).expect("slots");
-    file.write_all_at(&huge.to_le_bytes(), at).expect("patch");
-    file.set_len(length + (1_u64 << 48)).expect("a sparse file");
-
+    send_byte(&publisher, 1);
+    crate::chunk::refuse_views(u32::MAX);
     assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit));
-    assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit), "again");
-    let refused = format!("topic '{topic}': the system refuses to map the pool");
-    let lines = crate::test_log::logged_count(log::Level::Error, &refused);
-    assert_eq!(lines, 1, "one line for the two failed receives");
-    file.write_all_at(&size.to_le_bytes(), at).expect("restore");
-    file.set_len(length).expect("restore the length");
-    assert!(subscriber.try_receive().expect("the pool maps now").is_none());
+    let tried = u32::MAX - crate::chunk::refused_views_left();
+    assert_eq!(tried, 1, "one try");
+    for byte in 2..=5 {
+        send_byte(&publisher, byte);
+        assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit), "{byte}");
+    }
+    assert_eq!(u32::MAX - crate::chunk::refused_views_left(), 1, "no try within the second");
+    clock.fetch_add(1_000_000_000, Ordering::AcqRel);
+    assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit));
+    assert_eq!(u32::MAX - crate::chunk::refused_views_left(), 2, "a try after the second");
+    crate::chunk::refuse_views(0);
+    clock.fetch_add(1_000_000_000, Ordering::AcqRel);
+    let read: Vec<u8> = std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
+        .map(|sample| sample.payload()[0])
+        .collect();
+    assert_eq!(read, [4, 5], "the queue of 2 kept the newest; 1 to 3 were evicted, counted");
+    let refused = format!("topic '{topic}': the system refuses to open or map a slot chunk");
+    assert_eq!(crate::test_log::logged_count(log::Level::Error, &refused), 1, "one line");
+    let again = format!("topic '{topic}': the chunks of publisher port");
+    assert!(logged(log::Level::Info, &again), "no line holds '{again}'");
 }
 
 /// The streams a pattern can match are those of the streams directory: none before there
@@ -264,109 +211,6 @@ fn a_pattern_finds_no_streams_without_a_directory_and_fails_on_an_unlistable_one
     std::fs::write(directory.join("streams"), b"a file").expect("write");
     assert_eq!(candidate_streams(&directory, &spec), Err(PortError::Backend(0)));
     std::fs::remove_dir_all(directory).expect("remove");
-}
-
-/// A reader at its borrow limit on a port that a growth retired, with a frame still queued
-/// there, takes no frame of the publisher's new port: it is told of the limit, and once it
-/// lets a sample go it reads the queued frame, then the new port's (#743).
-#[test]
-fn a_reader_at_its_borrow_limit_on_a_retired_port_does_not_read_its_successor() {
-    let transport = Transport::with_name(&unique_name("limit_grow")).expect("transport");
-    let topic = format!("/{}", unique_name("limit_grow"));
-    let spec = crate::fault_tests::spec(&topic, 4);
-    let subscriber = transport.subscribe(&spec).expect("subscriber");
-    let publisher = transport.publish(&spec).expect("publisher");
-    let send = |first: u8, len: usize| {
-        let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
-        let metadata = FrameMetadata {
-            schema_hash: 1,
-            publisher_id: 1,
-            sequence: u64::from(first),
-            transport_sent_nanos: now,
-            framework_sent_nanos: now,
-        };
-        let mut loan = publisher.loan(len).expect("loan");
-        loan.as_mut_bytes()[0] = first;
-        loan.send_frame(metadata, 0).expect("send");
-    };
-    for first in 1..=3 {
-        send(first, 1);
-    }
-    let held: Vec<_> = (0..2)
-        .map(|_| subscriber.try_receive().expect("receive").expect("a queued sample"))
-        .collect();
-    send(4, 6_000);
-    assert_eq!(
-        subscriber.try_receive().map(|sample| sample.map(|sample| sample.payload()[0])),
-        Err(PortError::BorrowLimit),
-        "frame 3 waits on the retired port, and frame 4 waits behind it"
-    );
-    drop(held);
-    let read: Vec<u8> = std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
-        .map(|sample| sample.payload()[0])
-        .collect();
-    assert_eq!(read, [3, 4]);
-}
-
-/// A port that first fails transiently (`Backend(0)`) and then becomes `BACKEND_CORRUPTED`
-/// updates its existing unread record in place instead of pushing duplicates on every
-/// receive or permanently holding back a later grown port of the same publisher (#765).
-#[test]
-fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_unread() {
-    use std::os::unix::fs::FileExt as _;
-
-    let transport = Transport::with_name(&unique_name("unread_corrupt")).expect("transport");
-    let topic = format!("/{}", unique_name("unread_corrupt"));
-    let policy = QosPolicy::new("unread_corrupt", 4, 4, 4);
-    let spec = TopicSpec::new(&topic)
-        .with_type("hypha_test/Data")
-        .with_qos(QosRequest::Declared(policy))
-        .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
-        .with_initial_payload(64)
-        .keeping(4);
-    let subscriber = transport.subscribe(&spec).expect("subscriber");
-    let publisher = transport.publish(&spec).expect("publisher");
-    let ctl_dir = first_entry(&subscriber).control.directory().to_path_buf();
-    let p1_id = publisher.port_id();
-    let p1 = crate::segment::segment_path(&ctl_dir, p1_id);
-    // Queue one sample on port 1 so it stays in the table after growth, then grow to port 2.
-    crate::fault_tests::send(&publisher, 1, 1).expect("send p1");
-    let mut big = publisher.loan(256).expect("grow to p2");
-    big.as_mut_bytes().fill(2);
-    let now = u64::try_from(hypha_time::steady_now().nanos()).expect("steady");
-    big.send_frame(
-        hypha_wire::frame::FrameMetadata {
-            schema_hash: 1,
-            publisher_id: 2,
-            sequence: 2,
-            transport_sent_nanos: now,
-            framework_sent_nanos: now,
-        },
-        0,
-    )
-    .expect("send p2");
-    let aside = p1.with_extension("aside");
-
-    std::fs::rename(&p1, &aside).expect("move aside");
-    std::fs::create_dir(&p1).expect("dir in place");
-    assert!(subscriber.try_receive().expect("recv 1").is_none(), "retired p1 holds back grown p2");
-
-    std::fs::remove_dir(&p1).expect("rm dir");
-    std::fs::rename(&aside, &p1).expect("restore");
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(&p1)
-        .expect("open")
-        .write_all_at(&0_u64.to_le_bytes(), 0)
-        .expect("corrupt magic");
-
-    let sample = subscriber.try_receive().expect("recv 2").expect("p2 unblocked");
-    assert_eq!(sample.header().metadata.publisher_id, 2);
-    for _ in 0..10 {
-        assert!(subscriber.try_receive().expect("idle recv").is_none());
-    }
-    let unread_len = unread_count(&subscriber);
-    assert_eq!(unread_len, 1, "no duplicate unread entries pushed on repeated receives");
 }
 
 /// A wildcard follows streams created after it, and matches its pattern again only when the
@@ -420,18 +264,12 @@ fn a_wildcard_logs_a_later_stream_it_cannot_join_once() {
         .subscribe(&TopicSpec::new(&pattern).with_type("hypha_test/Data").keeping(2))
         .expect("wildcard");
     let topic = format!("{prefix}/full");
-    let policy = QosRequest::Declared(crate::qos::default_policy());
-    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(policy);
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
     let _publisher = transport.publish(&spec).expect("publisher");
-    // The declared subscribers fill their policy, and the observers their reserved slots.
-    let observer = TopicSpec::new(&topic).with_type("hypha_test/Data");
-    let mut held: Vec<_> = (0..crate::qos::DEFAULT_MAX_SUBSCRIBERS)
-        .map(|_| transport.subscribe(&spec).expect("declared subscriber"))
+    // The subscribers fill every slot of the stream.
+    let held: Vec<_> = (0..crate::qos::MAX_SUBSCRIBERS)
+        .map(|_| transport.subscribe(&spec).expect("subscriber"))
         .collect();
-    held.extend(
-        (0..crate::qos::RESERVED_OBSERVER_SUBSCRIBERS)
-            .map(|_| transport.subscribe(&observer).expect("observer")),
-    );
     let line = format!("topic '{topic}' matches '{pattern}' but cannot be joined");
     assert!(subscriber.try_receive().expect("receive").is_none());
     assert_eq!(subscriber.topics_buffer_size(), 0, "the full stream is skipped");
@@ -445,4 +283,69 @@ fn a_wildcard_logs_a_later_stream_it_cannot_join_once() {
     assert_eq!(subscriber.topics_buffer_size(), 2, "the next stream is joined");
     assert_eq!(crate::test_log::logged_count(log::Level::Warn, &line), 1);
     drop(held);
+}
+
+/// #870: a stream removed while a wildcard subscriber waited for the registry lock to join it
+/// is not marked tried: made again later, it is joined and its frames are read.
+#[test]
+fn a_wildcard_joins_a_stream_made_again_after_it_was_removed_under_the_join() {
+    let transport = Transport::with_name(&unique_name("rejoin")).expect("transport");
+    let prefix = format!("/{}", unique_name("rejoin"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    let topic = TopicSpec::new(&format!("{prefix}/a")).with_type("hypha_test/Data");
+    let first = transport.publish(&topic).expect("a publisher");
+    BEFORE_JOIN_LOCK.with_borrow_mut(|hook| *hook = Some(Box::new(move || drop(first))));
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 0, "the stream went under the join");
+    let again = transport.publish(&topic).expect("the publisher again");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 2, "the stream made again is joined");
+    send_byte(&again, 7);
+    let sample = subscriber.try_receive().expect("receive").expect("its frame");
+    assert_eq!(sample.payload(), [7]);
+}
+
+/// #870: a wildcard whose steady source fails at a join leaves the epoch unseen, so the next
+/// poll joins the stream with no further change of the registry.
+#[test]
+fn a_wildcard_whose_clock_fails_joins_at_the_next_poll() {
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+    let transport = crate::fault_tests::clocked(&unique_name("rejoin_clock"), &clock);
+    let prefix = format!("/{}", unique_name("rejoin_clock"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    let _publisher = transport
+        .publish(&TopicSpec::new(&format!("{prefix}/a")).with_type("hypha_test/Data"))
+        .expect("a publisher");
+    clock.store(u64::MAX, Ordering::Release);
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 0, "no join without a steady time");
+    clock.store(2_000_000_000, Ordering::Release);
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 2, "joined at the next poll");
+}
+
+/// A wildcard whose listing of the streams failed marks the epoch seen: it lists again when
+/// the registry changes, not at every poll.
+#[test]
+fn a_failed_listing_is_tried_again_at_the_next_change_alone() {
+    let transport = Transport::with_name(&unique_name("unlisted")).expect("transport");
+    let prefix = format!("/{}", unique_name("unlisted"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    let directory = crate::domain::directory().expect("the domain").to_path_buf();
+    let (streams, aside) = (directory.join("streams"), directory.join("streams.aside"));
+    std::fs::rename(&streams, &aside).expect("the streams set aside");
+    crate::fault_tests::write_private(&streams, b"not a directory");
+    drop(Registry::lock(&directory, Access::Write).expect("a change moves the epoch"));
+    let matches = || MATCHES.with(std::cell::Cell::get);
+    let before = matches();
+    for _ in 0..10 {
+        assert!(subscriber.try_receive().expect("receive").is_none());
+    }
+    std::fs::remove_file(&streams).expect("the file goes");
+    std::fs::rename(&aside, &streams).expect("the streams back");
+    assert_eq!(matches(), before + 1, "one listing, which failed, for the change");
 }

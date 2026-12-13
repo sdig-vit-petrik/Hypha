@@ -282,8 +282,7 @@ fn payload_of(kind: &Kind, tag: u8) -> Vec<u8> {
     payload
 }
 
-/// A typed subscriber of `kind` on `topic`, once a publisher opened the stream of `kind`:
-/// a subscriber that declares no policy does not create a stream.
+/// A typed subscriber of `kind` on `topic`; it may open the stream of `kind` itself.
 fn subscribe_once_published(bus: &BusNode, topic: &str, kind: &Kind) -> RawSubscriber {
     let mut subscribed = Err(String::new());
     hypha_testkit::wait_until(Duration::from_secs(20), || {

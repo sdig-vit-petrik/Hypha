@@ -153,5 +153,6 @@ fn a_node_short_of_descriptors_is_refused_cleanly_and_recovers() {
             assert!(free < 199, "{mode}: every start was refused: the limit leaves no room");
         }
     }
-    assert!(refusals > 6, "only {refusals} starts were refused: the descriptors were not short");
+    // A port holds no descriptor (it closes each chunk once mapped), so a start needs five.
+    assert!(refusals > 4, "only {refusals} starts were refused: the descriptors were not short");
 }

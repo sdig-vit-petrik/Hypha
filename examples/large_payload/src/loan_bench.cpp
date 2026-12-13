@@ -57,9 +57,8 @@ int64_t nanosSince(Clock::time_point start)
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
 }
 
-inline constexpr hypha::Qos BENCH_QOS{
-    .name = "loan_bench", .publishers = 1, .subscribers = 2, .maxDepth = 3
-};
+/// The queue of a raw sink: as deep as perStep() of a cycle sink.
+inline constexpr uint32_t BENCH_DEPTH = 3;
 
 // The vendor's point, as the Hesai SDK hands it over.
 struct VendorPoint
@@ -227,7 +226,7 @@ class SourceCycle final : public hypha::CycleNode
 {
   public:
     SourceCycle(size_t bound, std::function<void(Output<M>&)> fill)
-        : out(*this, "out", BENCH_QOS, hypha::maxPayloadDynamic(bound)), fill_(std::move(fill))
+        : out(*this, "out", hypha::maxPayloadDynamic(bound)), fill_(std::move(fill))
     {
     }
 
@@ -298,29 +297,26 @@ int runPub(const PubConfig& config)
     std::expected<hypha::RawPublisher, hypha::Status> raw =
         std::unexpected(hypha::Status::InvalidState);
     if (config.mode == "raw") {
-        raw = config.image ? hypha::rawPublisher(
-                                 "/bench",
-                                 rawTypeOf<sensor_msgs::Image>(),
-                                 BENCH_QOS,
-                                 hypha::maxPayloadDynamic(bound)
-                             )
-                           : hypha::rawPublisher(
-                                 "/bench",
-                                 rawTypeOf<sensor_msgs::PointCloud2>(),
-                                 BENCH_QOS,
-                                 hypha::maxPayloadDynamic(bound)
-                             );
+        raw = config.image
+                ? hypha::rawPublisher(
+                      "/bench", rawTypeOf<sensor_msgs::Image>(), hypha::maxPayloadDynamic(bound)
+                  )
+                : hypha::rawPublisher(
+                      "/bench",
+                      rawTypeOf<sensor_msgs::PointCloud2>(),
+                      hypha::maxPayloadDynamic(bound)
+                  );
         if (!raw) {
             std::printf("raw publisher refused: %s\n", raw.error().name().data());
             return 1;
         }
     } else if (config.image) {
         imagePub = node.advertise<sensor_msgs::Image>(
-            hypha::Topic{"/bench"}, BENCH_QOS, hypha::maxPayloadDynamic(bound)
+            hypha::Topic{"/bench"}, hypha::maxPayloadDynamic(bound)
         );
     } else {
         cloudPub = node.advertise<sensor_msgs::PointCloud2>(
-            hypha::Topic{"/bench"}, BENCH_QOS, hypha::maxPayloadDynamic(bound)
+            hypha::Topic{"/bench"}, hypha::maxPayloadDynamic(bound)
         );
     }
 
@@ -503,7 +499,7 @@ template <typename Port>
 class SinkCycle final : public hypha::CycleNode
 {
   public:
-    Arrivals<Port> input{*this, "in", perStep(3), BENCH_QOS};
+    Arrivals<Port> input{*this, "in", perStep(BENCH_DEPTH)};
     FrameCpu*      cpu{nullptr};
     uint64_t*      received{nullptr};
     uint64_t*      checksum{nullptr};
@@ -691,43 +687,35 @@ int runSub(bool image, double seconds, const std::string& mode)
         image ? start(imageViewCycle) : start(cloudViewCycle);
     } else if (mode == "view" && image) {
         imageViews = node.subscribe<hypha::View<sensor_msgs::Image>>(
-            hypha::Topic{"/bench"},
-            [&](const hypha::ViewPtr<sensor_msgs::Image>& m) {
+            hypha::Topic{"/bench"}, [&](const hypha::ViewPtr<sensor_msgs::Image>& m) {
                 ++received;
                 checksum += lastByte(m);
                 frameCpu.mark();
-            },
-            BENCH_QOS
+            }
         );
     } else if (mode == "view") {
         cloudViews = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>(
-            hypha::Topic{"/bench"},
-            [&](const hypha::ViewPtr<sensor_msgs::PointCloud2>& m) {
+            hypha::Topic{"/bench"}, [&](const hypha::ViewPtr<sensor_msgs::PointCloud2>& m) {
                 ++received;
                 checksum += lastByte(m);
                 frameCpu.mark();
-            },
-            BENCH_QOS
+            }
         );
     } else if (mode == "typed" && image) {
         imageSub = node.subscribe<sensor_msgs::Image>(
-            hypha::Topic{"/bench"},
-            [&](const sensor_msgs::Image::ConstPtr& m) {
+            hypha::Topic{"/bench"}, [&](const sensor_msgs::Image::ConstPtr& m) {
                 ++received;
                 checksum += m->data.back();
                 frameCpu.mark();
-            },
-            BENCH_QOS
+            }
         );
     } else if (mode == "typed") {
         cloudSub = node.subscribe<sensor_msgs::PointCloud2>(
-            hypha::Topic{"/bench"},
-            [&](const sensor_msgs::PointCloud2::ConstPtr& m) {
+            hypha::Topic{"/bench"}, [&](const sensor_msgs::PointCloud2::ConstPtr& m) {
                 ++received;
                 checksum += m->data.back();
                 frameCpu.mark();
-            },
-            BENCH_QOS
+            }
         );
     } else {
         const auto callback = [&](const hypha::RawSample& sample) {
@@ -760,8 +748,7 @@ int runSub(bool image, double seconds, const std::string& mode)
                 : hypha::
                       RawType{.dataType = hypha::codec::dataType<sensor_msgs::PointCloud2>(), .md5 = hypha::codec::md5Sum<sensor_msgs::PointCloud2>()},
             callback,
-            0,
-            BENCH_QOS
+            BENCH_DEPTH
         );
         if (!raw) {
             std::printf("raw subscriber refused: %s\n", raw.error().name().data());

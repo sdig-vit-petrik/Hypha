@@ -14,7 +14,7 @@ use std::time::Duration;
 use hypha_core::port::TopicSpec;
 use hypha_node::safe::{
     self, CallbackAction, CycleId, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber,
-    HyphaWaitSet, QosRequest, SubscriberIdentity, SubscriberSettings, node_create, subscribe_typed,
+    HyphaWaitSet, SubscriberIdentity, SubscriberSettings, node_create, subscribe_typed,
     subscriber_counters,
 };
 use hypha_node::{HyphaCycleBindingOptions, HyphaCycleInputMode, InputVerdict};
@@ -67,7 +67,6 @@ fn a_refused_frame_is_counted_and_never_reaches_the_step_of_either_drain() {
         let settings = SubscriberSettings {
             depth: 16,
             no_publisher_warning_after_nanos: HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
-            request: QosRequest::Undeclared,
         };
         let reader = subscribe_typed(&node, &topic, &identity, settings).expect("a subscriber");
 

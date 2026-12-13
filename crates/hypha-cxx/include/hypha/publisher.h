@@ -118,8 +118,8 @@ class Publisher
   private:
     friend class Node;
 
-    /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); StatusError for any other refusal.
+    /// @throws ConfigError when its port table is missing or refused; StatusError for any
+    ///         other refusal.
     Publisher(const detail::TopicSource& source, const detail::EndpointSettings& settings)
     {
         const std::string topic = source.resolveOrThrow();
@@ -128,7 +128,7 @@ class Publisher
         }
         require(validateTopicName(topic), source.describe());
         this->handle = std::make_shared<backend::PublisherHandle<M>>(
-            topic, backend::typedPublisherOptions<M>(settings, 0)
+            topic, backend::typedPublisherOptions(settings, 0)
         );
         require(Status(this->handle->creationStatus()), source.describe());
     }

@@ -6,9 +6,7 @@ use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use hypha_core::port::dispatch::{AttachmentId, Dispatcher, EventOutcome, Progression, Trigger};
-use hypha_core::port::{
-    PayloadCapacity, PortError, QosPolicy, QosRequest, SchemaSelector, TopicSpec,
-};
+use hypha_core::port::{PayloadCapacity, PortError, SchemaSelector, TopicSpec};
 use hypha_shm::{Transport, lookup_schema};
 use hypha_testkit::unique_name;
 use hypha_wire::frame::FrameMetadata;
@@ -17,38 +15,27 @@ fn md5(data_type: &str, definition: &str) -> String {
     hypha_msgdef::md5::md5_from_definition(data_type, definition).expect("md5")
 }
 
-/// Failed declared subscribe (`depth > max_depth`) and failed publish (`Segment::prepare`)
-/// leave no empty ghost stream on disk (#764).
+/// Failed subscribe (`depth > MAX_QUEUE`) and failed publish (its base chunk) leave no
+/// empty ghost stream on disk (#764).
 #[test]
 fn failed_subscribe_and_publish_leave_no_ghost_stream() {
     let run = unique_name("no_ghost");
     let transport = Transport::with_name(&run).expect("transport");
     let observer = Transport::with_name(&format!("{run}_obs")).expect("observer");
 
-    // 1. Failed declared subscribe (depth > max_depth).
+    // 1. Failed subscribe (depth > MAX_QUEUE).
     let topic_a = format!("/{run}/sub");
-    let pol_a = QosPolicy::new("pol_a", 2, 4, 4);
-    let bad_sub = TopicSpec::new(&topic_a)
-        .with_type("std_msgs/String")
-        .with_qos(QosRequest::Declared(pol_a))
-        .keeping(16);
-    assert_eq!(transport.subscribe(&bad_sub).err(), Some(PortError::ResourceLimit));
+    let bad_sub = TopicSpec::new(&topic_a).with_type("std_msgs/String").keeping(257);
+    assert_eq!(transport.subscribe(&bad_sub).err(), Some(PortError::InvalidArgument));
     assert!(observer.list_service_ports().expect("list").iter().all(|s| s.name != topic_a));
-    // A different policy now succeeds because no ghost stream stamped the topic.
-    let pol_b = QosPolicy::new("pol_b", 2, 4, 16);
     let _pub_b = transport
-        .publish(
-            &TopicSpec::new(&topic_a)
-                .with_type("std_msgs/String")
-                .with_qos(QosRequest::Declared(pol_b)),
-        )
-        .expect("later publisher with different policy succeeds");
+        .publish(&TopicSpec::new(&topic_a).with_type("std_msgs/String"))
+        .expect("a later publisher opens the topic");
 
     // 2. Failed publish (impossible bounded payload size).
     let topic_b = format!("/{run}/pub");
     let huge = TopicSpec::new(&topic_b)
         .with_type("std_msgs/String")
-        .with_qos(QosRequest::Declared(QosPolicy::new("huge", 1, 2, 4)))
         .with_payload_capacity(PayloadCapacity::Bounded(usize::MAX / 2));
     assert_eq!(transport.publish(&huge).err(), Some(PortError::ResourceLimit));
     assert!(observer.list_service_ports().expect("list").iter().all(|s| s.name != topic_b));

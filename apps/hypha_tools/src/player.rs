@@ -2,11 +2,11 @@
 
 use crate::approx_f64;
 use crate::recorder::{
-    MD5_METADATA_KEY, RUNTIME_DEFINITION_METADATA_KEY, normalize_runtime_definition, read_policy,
+    MD5_METADATA_KEY, RUNTIME_DEFINITION_METADATA_KEY, normalize_runtime_definition,
 };
 use crate::utc_time::UtcRange;
+use hypha_sdk::StreamKey;
 use hypha_sdk::md5::md5_from_definition;
-use hypha_sdk::{QosPolicy, StreamKey};
 use mcap::records::Record;
 use mcap::sans_io::indexed_reader::{IndexedReadEvent, IndexedReader, IndexedReaderOptions};
 use mcap::sans_io::linear_reader::{LinearReadEvent, LinearReader, LinearReaderOptions};
@@ -270,9 +270,6 @@ pub struct ChannelResolution {
     /// The largest message of the channel in the recording, from its message
     /// indexes; `None` when the recording has none.
     pub max_payload: Option<usize>,
-    /// The service policy the stream was recorded under; `None` when the recording
-    /// holds none.
-    pub policy: Option<QosPolicy>,
 }
 
 /// ROS's own hardcoded convention (tf2's `StaticTransformBroadcaster`). Published latched so a
@@ -492,8 +489,6 @@ impl Player {
 
             let max_payload = max_payloads.get(&ch.id).copied();
             let schema_hash = hypha_sdk::schema_hash_from_md5(&md5).unwrap_or(0);
-            let policy = read_policy(&ch.metadata)
-                .map_err(|cause| format!("channel '{}': {cause}", ch.topic))?;
             let resolution = ChannelResolution {
                 topic: ch.topic.clone(),
                 stream: StreamKey { topic: ch.topic.clone(), schema_hash },
@@ -501,7 +496,6 @@ impl Player {
                 md5,
                 definition,
                 max_payload,
-                policy,
             };
 
             self.channels.push(resolution.clone());

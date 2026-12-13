@@ -152,8 +152,6 @@ rate low) are named checks: `hypha::reportChecks(owner, checks)` of `hypha/intro
 Hypha-playground's `ports/hypha_companions` has ROS's `diagnostic_updater` on it:
 `hypha::DiagnosticUpdater` reports its tasks through `reportChecks` and, with a sink, publishes them
 as one `diagnostic_msgs/DiagnosticArray` on `/diagnostics` for a ROS `diagnostic_aggregator`.
-`diagnostic_msgs::DiagnosticArray` maps to `hypha::diagnosticsQos` (64 publishers, 8 subscribers,
-depth 128, messages up to 64 KiB), as `/tf` does.
 
 ## 3. Time and clock
 

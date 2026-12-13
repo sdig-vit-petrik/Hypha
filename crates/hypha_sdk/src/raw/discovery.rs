@@ -44,7 +44,7 @@ pub(super) fn list_topic_ports(node: &ffi::HyphaNode) -> Result<Vec<TopicInfo>, 
             subscribers: service.subscribers,
             publisher_nodes: service.publisher_nodes.to_vec(),
             subscriber_nodes: service.subscriber_nodes.to_vec(),
-            policy: service.policy.cloned(),
+            waiting_subscribers: service.waiting_subscribers,
         });
     };
     ffi::list_service_ports(node, &mut collect)

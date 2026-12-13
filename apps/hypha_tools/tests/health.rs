@@ -17,7 +17,7 @@ fn stream(name: &str, schema_hash: u64, publishers: &[&str], subscribers: &[&str
         subscribers: subscribers.len(),
         publisher_nodes: names(publishers),
         subscriber_nodes: names(subscribers),
-        policy: None,
+        waiting_subscribers: 0,
     }
 }
 
@@ -50,10 +50,11 @@ fn a_dead_node_is_an_error_and_a_live_one_nothing() {
         pid: 41,
         is_alive,
     };
-    assert_eq!(
-        lines(&registry_findings(&[node("up", true), node("gone", false)])),
-        ["ERROR NODE_DEAD node=gone: pid 41 is gone"]
-    );
+    let found = lines(&registry_findings(&[node("up", true), node("gone", false)], Some(8192)));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("ERROR NODE_DEAD node=gone: pid 41 is gone. Its ports keep"));
+    assert!(found[0].contains("a node named 'gone' starts, or `hypha clean` runs"), "{}", found[0]);
+    assert!(found[0].ends_with("The domain holds 8192 bytes of shared memory in all."));
 }
 
 /// An input or check weighs as an error only while the node's own state is not usable.

@@ -73,9 +73,8 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
     const hypha::fieldbus::Route& command = manifest->routes().at(1);
 
     Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        statusTopic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
-    );
+    auto      subscriber =
+        hypha::subscribeRawOfType(statusTopic, gateway_test::doorStatusType(), collector);
     ASSERT_TRUE(subscriber.has_value());
     auto publisher = hypha::rawPublisher(commandTopic, gateway_test::doorCommandType());
     ASSERT_TRUE(publisher.has_value());
@@ -167,9 +166,7 @@ TEST_F(Udp, RoutesOfOnePortAreToldApartByTheirLength)
     std::vector<hypha::RawSubscriber> peers;
     for (const hypha::fieldbus::Route& item : manifest->routes()) {
         Collector unused;
-        auto      sub = hypha::subscribeRawOfType(
-            item.shmTopic, gateway_test::doorStatusType(), unused, 0, hypha::defaultQos
-        );
+        auto sub = hypha::subscribeRawOfType(item.shmTopic, gateway_test::doorStatusType(), unused);
         ASSERT_TRUE(sub.has_value());
         peers.push_back(std::move(*sub));
     }

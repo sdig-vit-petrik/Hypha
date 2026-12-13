@@ -185,11 +185,8 @@ TEST_F(CycleViewFixture, AViewInAndALoanOutSendTheBytesOfTheTypedPath)
                                                 },
                                                 [&wire](const hypha::RawSample& sample) {
                        wire.emplace_back(sample.bytes.begin(), sample.bytes.end());
-                                                },
-                                                0,
-                                                hypha::QosOf<PointCloud2>::value
-    )
-                                                .value();
+                                                }
+    ).value();
     std::vector<double>               counts;
     auto                              countSub = hypha::Node().subscribe<Float64>(
         hypha::Topic{topicFor("count")}, [&counts](const hypha::MessagePtr<Float64>& message) {
@@ -400,11 +397,8 @@ TEST_F(CycleViewFixture, SendInPlaceWritesTheSameBytesInASlotAndInMemoryOfItsOwn
                                                 },
                                                 [&wire](const hypha::RawSample& sample) {
                        wire.emplace_back(sample.bytes.begin(), sample.bytes.end());
-                                                },
-                                                0,
-                                                hypha::QosOf<PointCloud2>::value
-    )
-                                                .value();
+                                                }
+    ).value();
     ASSERT_TRUE(this->runUntil([&] {
         return wire.size() >= 2;
     }));

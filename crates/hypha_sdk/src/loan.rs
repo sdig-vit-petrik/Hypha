@@ -173,7 +173,6 @@ pub(crate) fn subscribe_on(
     let settings = ffi::SubscriberSettings {
         depth: options.depth,
         no_publisher_warning_after_nanos: ffi::HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
-        request: hypha_node::safe::QosRequest::Undeclared,
     };
     ffi::subscribe_typed(node, topic_pattern, &identity, settings)
         .map(|subscriber| RawSubscriber { subscriber })
@@ -183,8 +182,7 @@ pub(crate) fn subscribe_on(
 /// Why a stream could not be subscribed to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamSubscribeError {
-    /// The stream's service has no observer slot left for a reader that declares no policy:
-    /// other tools hold them all.
+    /// The stream holds the [`crate::MAX_SUBSCRIBERS`] subscribers a topic admits.
     SlotsTaken,
     /// The library refused the subscription for another reason.
     Refused(String),
@@ -195,8 +193,8 @@ impl std::fmt::Display for StreamSubscribeError {
         match self {
             Self::SlotsTaken => write!(
                 out,
-                "all {} observer slots of the stream are taken by other tools",
-                crate::UNDECLARED_SUBSCRIBER_SLOTS
+                "all {} subscriber slots of the stream are taken",
+                crate::MAX_SUBSCRIBERS
             ),
             Self::Refused(message) => write!(out, "{message}"),
         }
@@ -216,7 +214,6 @@ pub(crate) fn subscribe_stream_on(
     let settings = ffi::SubscriberSettings {
         depth: options.depth,
         no_publisher_warning_after_nanos: ffi::HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
-        request: hypha_node::safe::QosRequest::Undeclared,
     };
     ffi::subscribe_stream(node, topic, schema_hash, settings)
         .map(|subscriber| RawSubscriber { subscriber })

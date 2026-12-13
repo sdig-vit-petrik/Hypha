@@ -108,7 +108,7 @@ and runs until a stop. An exception ends the run with `node failed in <phase>: <
 |---|---|---|---|
 | 0 | `kExitClean` | the run stopped as requested | the unit's restart policy |
 | 2 | `kExitUsage` | more than one argument | the unit's restart policy |
-| 78 | `kExitConfiguration` | the parameter file, a parameter or an endpoint policy is refused; an unread key; `failRun(ConfigError)` | never restarts |
+| 78 | `kExitConfiguration` | the parameter file or a parameter is refused; an unread key; `failRun(ConfigError)` | never restarts |
 | 70 | `kExitRuntime` | anything else, and `failRun(reason)` | the unit's restart policy |
 
 - The constructor and `setup()` throw `hypha::ConfigError` or `hypha::ParameterError` for a refused
@@ -202,35 +202,18 @@ The count is the subscribers of every node on the machine at that instant, not d
 
 ### 10.5 Queue depth
 
-A subscriber queues the `maxDepth` of its topic's policy; 32 is the `default` policy's. A topic that
-needs a deeper queue, such as a ROS IMU subscriber with `queue_size` 200, needs a policy of its own.
-Declare it once, in the policy header every node of the stack includes, and map the type to it:
+ROS's `queue_size` maps to `hypha::queueSize(n)` on `subscribe`. A ROS IMU subscriber with
+`queue_size` 200 becomes:
 
 ```cpp
-// my_stack/qos_policies.h: included by every node of the stack
-#include <hypha/qos.h>
-#include <sensor_msgs/Imu.h>
-
-namespace my::policies {
-inline constexpr hypha::Qos imu{
-    .name = "imu", .publishers = 2, .subscribers = 4, .maxDepth = 200};
-}
-
-template <>
-struct hypha::QosOf<sensor_msgs::Imu>
-{
-    static constexpr hypha::Qos value = my::policies::imu;
-};
+auto imu = this->subscribe<sensor_msgs::Imu>("imu", onImu, hypha::queueSize(200));
 ```
 
-- `maxDepth` is 1 to 1024; `publishers` and `subscribers` 1 to 256; `name` 1 to 32 letters, digits, `_`,
-  `-` or `.`. A value outside is refused with `InvalidArgument`.
-- Every typed endpoint of the topic declares the same name and limits (through `QosOf<M>` or the
-  `hypha::Qos` option). Another policy is refused with `QosMismatch`: `advertise` and `subscribe` throw
-  `hypha::ConfigError`.
-- The endpoint that opens a topic first creates it. A raw endpoint, `hypha play` or a bridge declares no
-  policy, so it creates the topic with `default`, and a typed endpoint with the deeper policy is then
-  refused. Start the application nodes first, or map the type to `default`.
+- A queue holds 1 to 256 samples. Without `queueSize`, or with 0, it holds 32. A depth above 256
+  is refused with `InvalidArgument`, and `subscribe` throws.
+- Each subscriber has its own queue. The publisher and the other subscribers need no change, and
+  the nodes may start in any order. There is no QoS to declare (cpp-api.md §7).
+- An `Arrivals` port takes `hypha::perStep(n)`, which is also its queue.
 
 ### 10.6 Threads
 
@@ -422,7 +405,7 @@ const std::optional<std::vector<double>> offsets = hypha::config().optionalArray
 ### 10.9 A runnable sensor node and its replay check
 
 [examples/sensor_pipeline](../../examples/sensor_pipeline/README.md) applies 10.2 to 10.8 in two
-`ApplicationNode`s: a 400 Hz IMU with `maxDepth = 200`, 10 Hz point clouds of 262144 bytes of data, one
+`ApplicationNode`s: a 400 Hz IMU with `queueSize(200)`, 10 Hz point clouds of 262144 bytes of data, one
 timer, and one worker thread that owns the result publisher, looks the transform up at the cloud's stamp
 and publishes. Its replay recipe, `replay_check.sh`, runs the node on simulated time from a recorded
 fixture of 98296 bytes with `hypha play --clock` and `hypha record --sync`, and makes three checks:

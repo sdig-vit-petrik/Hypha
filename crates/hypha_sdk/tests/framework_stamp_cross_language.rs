@@ -100,7 +100,7 @@ fn framework_stamp_round_trips_between_cxx_and_rust() {
             SIM_STAMP.to_string(),
             OVERRIDE_STAMP.to_string(),
         ]);
-        // This subscriber declares no policy, so it waits for the topic before it subscribes.
+        // This subscriber waits for the topic before it subscribes.
         wait_for_topic(&bus, &topic, Duration::from_secs(30));
         let mut subscriber = bus
             .subscribe_raw_with_schema(

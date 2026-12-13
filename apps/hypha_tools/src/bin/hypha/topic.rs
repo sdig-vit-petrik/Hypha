@@ -140,14 +140,20 @@ fn list_type(bus: &BusNode, stream: &TopicInfo, shared: bool) -> String {
     }
 }
 
-/// One line of the listing: `name  [type]`, and with `verbose` the endpoints the stream has.
+/// One line of the listing: `name  [type]`, and with `verbose` the endpoints the stream has
+/// and the subscribers a publisher has not admitted yet, `2 subscribers (1 waiting)`.
 fn list_line(stream: &TopicInfo, data_type: &str, verbose: bool) -> String {
     let line = format!("{}  [{data_type}]", stream.name);
     if !verbose {
         return line;
     }
+    let waiting = if stream.waiting_subscribers > 0 {
+        format!(" ({} waiting)", stream.waiting_subscribers)
+    } else {
+        String::new()
+    };
     format!(
-        "{line}  {}, {}",
+        "{line}  {}, {}{waiting}",
         count_of(stream.publishers, "publisher"),
         count_of(stream.subscribers, "subscriber")
     )
@@ -487,5 +493,32 @@ fn resolve_identity(
             eprintln!("hypha topic: schema lookup failed for '{topic}': {cause}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::list_line;
+
+    /// The verbose listing names the subscribers a publisher has not admitted yet, and
+    /// nothing when all are admitted.
+    #[test]
+    fn a_verbose_line_names_the_waiting_subscribers() {
+        let mut stream = hypha_sdk::TopicInfo {
+            name: "/odom".to_owned(),
+            schema_hash: 1,
+            published: true,
+            publishers: 1,
+            subscribed: true,
+            subscribers: 2,
+            publisher_nodes: vec!["a".to_owned()],
+            subscriber_nodes: vec!["b".to_owned(), "c".to_owned()],
+            waiting_subscribers: 1,
+        };
+        let line = list_line(&stream, "nav_msgs/Odometry", true);
+        assert_eq!(line, "/odom  [nav_msgs/Odometry]  1 publisher, 2 subscribers (1 waiting)");
+        stream.waiting_subscribers = 0;
+        assert!(list_line(&stream, "t", true).ends_with("2 subscribers"));
+        assert_eq!(list_line(&stream, "t", false), "/odom  [t]");
     }
 }

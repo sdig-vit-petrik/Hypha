@@ -161,19 +161,24 @@ fn numbers_out_of_range_are_refused() {
 
 #[test]
 fn more_subscribers_than_a_topic_admits_are_refused_with_the_recorder_counted() {
-    let three = VALID.replace(
+    let count = hypha_tools::load::workload::MAX_SUBSCRIBERS;
+    let names: Vec<String> = (0..count).map(|index| format!("sub_{index}")).collect();
+    let subscribers: Vec<String> =
+        names.iter().map(|name| format!("{{ process = \"{name}\" }}")).collect();
+    let mut full = VALID.replace(
         "subscribers = [{ process = \"sub_b\" }]",
-        "subscribers = [{ process = \"sub_b\" }, { process = \"pub_a\" }, { process = \"sub_c\" }]",
-    ) + "\n[[process]]\nname = \"sub_c\"\n";
-    Workload::from_toml(&three).expect("three subscribers fit the three slots");
+        &format!("subscribers = [{}]", subscribers.join(", ")),
+    );
+    full.extend(names.iter().map(|name| format!("\n[[process]]\nname = \"{name}\"\n")));
+    Workload::from_toml(&full).expect("64 subscribers fit the 64 slots");
 
-    let recorded = three.clone() + "\n[recorder]\nenabled = true\n";
+    let recorded = full.clone() + "\n[recorder]\nenabled = true\n";
     let error = refusal(&recorded);
     assert_eq!(
         error,
         WorkloadError::TooManySubscribers {
             topic: "/load/flood".into(),
-            subscribers: 3,
+            subscribers: count,
             recorder: true
         }
     );

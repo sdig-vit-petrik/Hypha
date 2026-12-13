@@ -25,8 +25,9 @@ use hypha_tools::intercept_relay::{Forward, Relay};
 const SLICE: Duration = Duration::from_millis(250);
 /// The longest gap between two state documents.
 const STATE_PERIOD: Duration = Duration::from_millis(500);
-/// Frames an input queues between two drains: zero, the largest buffer of the input's
-/// service policy depth, so a burst between two drains or across a slice boundary is not lost.
+/// Frames an input queues between two drains: zero, the default queue of 32
+/// (`DEFAULT_QUEUE`); a burst longer than that between two drains drops its oldest frames,
+/// counted.
 const INPUT_DEPTH: usize = 0;
 const STRING_DEFINITION: &str = "string data\n";
 

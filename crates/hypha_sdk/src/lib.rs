@@ -110,7 +110,7 @@ pub mod schema;
 mod status;
 pub mod waitset;
 
-pub use hypha_node::safe::pool_size;
+pub use hypha_node::safe::{pool_size, port_bytes};
 
 /// The operating-system calls a tool needs that only `unsafe` code can make, reached
 /// through `hypha_sys` by `hypha_node`.
@@ -128,7 +128,7 @@ pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberState,
 };
-pub use options::{PayloadCapacity, PublisherOptions, QosPolicy, SubscriberOptions};
+pub use options::{PayloadCapacity, PublisherOptions, SubscriberOptions};
 pub use raw::{
     BusNode, GraphWatch, NodeInfo, RawPublisher, TopicInfo, domain, is_cli_node_name, list_nodes,
     topic_matches_pattern,
@@ -136,15 +136,8 @@ pub use raw::{
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
-/// The queue depth of hypha's `default` policy, which a publisher that declares no policy
-/// creates its topic with: what a subscriber depth of 0 keeps on such a topic.
-pub use hypha_node::safe::DEFAULT_MAX_DEPTH;
 /// What a publisher's pool reserves, and how many loans a publisher holds by default.
 pub use hypha_node::safe::PUBLISHER_LOANED_SAMPLES as DEFAULT_LOANED_SAMPLES;
-pub use hypha_node::safe::PoolSize;
-/// Subscribers a topic admits beyond its policy from endpoints that declare no policy:
-/// tools, bridges, `hypha load` workers. A further undeclared subscriber is refused.
-pub use hypha_node::safe::RESERVED_OBSERVER_SUBSCRIBERS as UNDECLARED_SUBSCRIBER_SLOTS;
 pub use hypha_node::safe::codec;
 pub use hypha_node::safe::message;
 pub use hypha_node::safe::msgdef;
@@ -153,5 +146,13 @@ pub use hypha_node::safe::msgdef::md5;
 pub use hypha_node::safe::msgs;
 /// The parameter-file loader a node uses: includes, `${NAME}`, duplicate refusal.
 pub use hypha_node::safe::parameters;
+/// The one stream shape of every topic: the publishers and subscribers a topic admits, the
+/// deepest queue a subscriber may ask for, the queue a depth of 0 keeps, the bytes a queue
+/// holds in one port and the queue that leaves ([`effective_queue`]), and the most loans.
+pub use hypha_node::safe::{
+    DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
+    effective_queue,
+};
+pub use hypha_node::safe::{PoolSize, PortBytes};
 pub use hypha_node::safe::{RosDuration, RosTime};
 pub use hypha_node::safe::{is_valid_md5, schema_hash_from_md5};

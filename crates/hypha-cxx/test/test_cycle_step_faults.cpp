@@ -326,7 +326,7 @@ TEST_F(CycleStepFaultFixture, AnUndecodableSampleDoesNotFailTheRunAndIsCountedIn
     ) << output;
 }
 
-TEST_F(CycleStepFaultFixture, AGoodAndABadSampleOfOneDrainLeaveTheGoodValue)
+TEST_F(CycleStepFaultFixture, AGoodSampleAndTheBadOnesAfterItInOneDrainLeaveTheGoodValue)
 {
     hypha::Node&           nodeRef = *this->node;
     const std::string      inputTopic = faultTopic("good_then_bad");
@@ -337,19 +337,68 @@ TEST_F(CycleStepFaultFixture, AGoodAndABadSampleOfOneDrainLeaveTheGoodValue)
     LatestSeen seen;
     ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
 
-    // Under simulated time the drain keeps every frame: the capture selects the bad one.
+    // Under simulated time the drain keeps every frame: the capture selects the newest bad
+    // one first. 31 bad frames and the good one fill the default queue of 32.
+    const std::vector<int> badCounts{1, 2, 31};
+    int                    steps = 0;
+    for (const int badCount : badCounts) {
+        const double good = 0.5 + badCount;
+        ::testing::internal::CaptureStderr();
+        ASSERT_EQ(raw.publish(float64Bytes(good)), hypha::Status::Ok);
+        for (int bad = 1; bad <= badCount; ++bad) {
+            const std::vector<uint8_t> undecodable{static_cast<uint8_t>(bad)};
+            ASSERT_EQ(raw.publish(undecodable), hypha::Status::Ok);
+        }
+        hypha_test::advance(100_ms);
+        const hypha::RunResult run = nodeRef.runFor(1_ms);
+        ::testing::internal::GetCapturedStderr();
+        ++steps;
+
+        EXPECT_TRUE(run.ok()) << badCount << " bad samples fail nothing";
+        EXPECT_EQ(seen.steps, steps) << badCount << " bad samples";
+        EXPECT_EQ(seen.value, std::optional<double>(good))
+            << "the good sample before " << badCount << " bad ones is held";
+        EXPECT_TRUE(seen.fresh);
+        EXPECT_EQ(seen.verdict, hypha::InputVerdict::Usable);
+    }
+}
+
+TEST_F(CycleStepFaultFixture, BadSamplesOfTwoPublishersBeyondThePortsQueueKeepTheValueBefore)
+{
+    hypha::Node&           nodeRef = *this->node;
+    const std::string      inputTopic = faultTopic("two_bad_publishers");
+    auto                   first = float64Raw(inputTopic);
+    auto                   second = float64Raw(inputTopic);
+    hypha::Cycle           cycle("two_bad_publishers");
+    hypha::Latest<Float64> input{cycle, hypha::Topic{inputTopic}, hypha::unsupervised};
+    cycle.setRate(hypha::Hz(10.0));
+    LatestSeen seen;
+    ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
+
+    ASSERT_EQ(first.publish(float64Bytes(1.5)), hypha::Status::Ok);
+    hypha_test::advance(100_ms);
+    ASSERT_TRUE(nodeRef.runFor(1_ms).ok());
+    ASSERT_EQ(seen.value, std::optional<double>(1.5));
+
+    // Each publisher fills its own queue of 32: one drain holds 64 bad frames, more than
+    // the port's queue, and the step rejects every one the source keeps.
+    constexpr int badPerPublisher = 32;
     ::testing::internal::CaptureStderr();
-    ASSERT_EQ(raw.publish(float64Bytes(2.5)), hypha::Status::Ok);
-    ASSERT_EQ(raw.publish(std::vector<uint8_t>{0x01}), hypha::Status::Ok);
+    for (int bad = 1; bad <= badPerPublisher; ++bad) {
+        const std::vector<uint8_t> undecodable{static_cast<uint8_t>(bad)};
+        ASSERT_EQ(first.publish(undecodable), hypha::Status::Ok);
+        ASSERT_EQ(second.publish(undecodable), hypha::Status::Ok);
+    }
     hypha_test::advance(100_ms);
     const hypha::RunResult run = nodeRef.runFor(1_ms);
     ::testing::internal::GetCapturedStderr();
 
-    EXPECT_TRUE(run.ok()) << "the bad sample fails nothing";
-    EXPECT_EQ(seen.steps, 1);
-    EXPECT_EQ(seen.value, std::optional<double>(2.5)) << "the good sample of the drain is held";
-    EXPECT_TRUE(seen.fresh);
+    EXPECT_TRUE(run.ok()) << "no bad sample fails the run";
+    EXPECT_EQ(seen.steps, 2);
+    EXPECT_EQ(seen.value, std::optional<double>(1.5)) << "the value before the bad ones is held";
+    EXPECT_FALSE(seen.fresh);
     EXPECT_EQ(seen.verdict, hypha::InputVerdict::Usable);
+    EXPECT_GT(undecodableOfNode(), 32U) << "the step rejected more than the port's queue holds";
 }
 
 TEST_F(CycleStepFaultFixture, AFirstSampleThatDoesNotDecodeLeavesTheInputNeverArrived)

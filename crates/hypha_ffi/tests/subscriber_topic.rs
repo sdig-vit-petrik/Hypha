@@ -84,7 +84,7 @@ fn a_null_data_type_with_a_length_is_refused_and_with_no_length_is_empty() {
     let options = HyphaSubscriberOptions {
         depth: 1,
         no_publisher_warning_after_nanos: 0,
-        qos: common::qos_for_topic(&topic),
+        ..Default::default()
     };
     let subscribe = |data_type_len: usize| {
         let mut subscriber = std::ptr::null_mut();

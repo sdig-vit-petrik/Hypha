@@ -73,8 +73,7 @@ class RawEndpoints : public ::testing::Test
 
 }  // namespace
 
-// A raw subscriber that declares a policy opens a topic before its publisher does, and
-// the raw publisher, which declares none, adopts it.
+// A raw subscriber opens a topic before its publisher does.
 TEST_F(RawEndpoints, ARawSampleCarriesItsTransportAge)
 {
     constexpr int64_t QUEUED_NANOS = 30'000'000;
@@ -82,8 +81,7 @@ TEST_F(RawEndpoints, ARawSampleCarriesItsTransportAge)
     const std::string topic = testTopic("/raw/transport_age");
 
     std::vector<int64_t> ages;
-    auto                 subscriber =
-        hypha::subscribeRawOfType(topic, BYTES, AgeCollector{&ages}, 0, hypha::defaultQos).value();
+    auto subscriber = hypha::subscribeRawOfType(topic, BYTES, AgeCollector{&ages}, 0).value();
     auto publisher = bytesPublisher(topic);
 
     ASSERT_EQ(publisher.publish(bytesOf("aged")), hypha::Status::Ok);
@@ -100,8 +98,7 @@ TEST_F(RawEndpoints, EveryByteValueAndAnEmptyPayloadSurvive)
 {
     const std::string        topic = testTopic("/raw/bytes");
     std::vector<std::string> seen;
-    auto                     subscriber =
-        hypha::subscribeRawOfType(topic, BYTES, Collector{&seen}, 0, hypha::defaultQos).value();
+    auto subscriber = hypha::subscribeRawOfType(topic, BYTES, Collector{&seen}, 0).value();
     auto publisher = bytesPublisher(topic);
 
     std::vector<uint8_t> payload(256);
@@ -123,9 +120,7 @@ TEST_F(RawEndpoints, ACallbackMayDestroyItsOwnSubscriber)
     size_t                              deliveries = 0;
     std::optional<hypha::RawSubscriber> subscriber;
     subscriber.emplace(
-        hypha::subscribeRawOfType(
-            topic, BYTES, SelfRemovingCollector{&subscriber, &deliveries}, 2, hypha::defaultQos
-        )
+        hypha::subscribeRawOfType(topic, BYTES, SelfRemovingCollector{&subscriber, &deliveries}, 2)
             .value()
     );
     auto publisher = bytesPublisher(topic);

@@ -1,66 +1,130 @@
 //! The tests of `publisher`.
 
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
 use hypha_core::port::{PortError, TopicSpec};
 use hypha_testkit::unique_name;
 
-use super::{Port, PortState, remove_ports};
+use super::chunks::Port;
+use super::{Publisher, PublisherSettings};
 use crate::locked;
-use crate::registry::{Access, Registry, count};
-use crate::segment::segment_path;
+use crate::registry::count;
+use crate::ring::Ring;
 use crate::test_log::{install, logged};
 use crate::transport::Transport;
 
-/// A publisher sizes and reserves its segment before it takes the registry lock, which it
-/// holds for the id, the table entry and the rename alone (#680).
+/// One slot chunk of a port, as a test sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChunkInfo {
+    pub(crate) serial: u64,
+    pub(crate) base: usize,
+    pub(crate) slots: usize,
+    pub(crate) slot_size: usize,
+    /// The subscriber slots that own it.
+    pub(crate) owners: u64,
+    /// True for the chunk of the latch and the loans.
+    pub(crate) base_chunk: bool,
+}
+
+/// The views of a publisher that the tests of this crate read.
+impl Publisher {
+    /// The free slots and all slots of every chunk, once the port has caught up with the
+    /// subscriber table (SHM-P4): a slot held in a chunk that only drains is held all the
+    /// same.
+    pub(crate) fn pool(&self) -> (usize, usize) {
+        let mut port = locked(&self.shared.port);
+        port.sync(&self.shared);
+        port.pool()
+    }
+
+    /// The id of the publisher's port.
+    pub(crate) fn port_id(&self) -> u64 {
+        self.shared.port_id
+    }
+
+    /// The slot chunks of the port, by base index.
+    pub(crate) fn chunks(&self) -> Vec<ChunkInfo> {
+        locked(&self.shared.port).chunk_infos()
+    }
+
+    /// The subscriber slot and generation of each region the port maps.
+    pub(crate) fn regions(&self) -> Vec<(usize, u64)> {
+        locked(&self.shared.port).regions()
+    }
+
+    /// Make the port's next chunk take serial `serial`.
+    pub(crate) fn set_next_serial(&self, serial: u64) {
+        locked(&self.shared.port).set_next_serial(serial);
+    }
+
+    /// Read the ring of subscriber slot `slot` in the publisher's mapping of its region.
+    pub(crate) fn with_ring<R>(&self, slot: usize, read: impl FnOnce(&Ring<'_>) -> R) -> Option<R> {
+        locked(&self.shared.port).with_ring(slot, read)
+    }
+
+    /// Read every word of subscriber slot `slot`'s region, as the publisher maps it.
+    pub(crate) fn with_region<R>(
+        &self,
+        slot: usize,
+        read: impl FnOnce(&[AtomicU64]) -> R,
+    ) -> Option<R> {
+        locked(&self.shared.port).with_region(slot, read)
+    }
+
+    /// Set every loan and latch word of every chunk, and every hold word the port may touch
+    /// of every region, to `value`.
+    pub(crate) fn set_all_masks(&self, value: u64) {
+        locked(&self.shared.port).set_all_masks(value);
+    }
+
+    /// Run what the housekeeping tick runs, at the session's steady time.
+    pub(crate) fn housekeep(&self) {
+        super::chunks::housekeep(&self.shared);
+    }
+
+    /// Grow the slot class for a loan of `size` bytes, as a loan that found it too small does.
+    pub(crate) fn grow_class_for(&self, size: usize) -> Result<(), PortError> {
+        super::chunks::grow_class(&self.shared, size)
+    }
+
+    /// The subscriber slots admitted, from the table's `ADMITTED` word.
+    pub(crate) fn admitted(&self) -> u64 {
+        self.shared.control.admitted(self.shared.entry)
+    }
+
+    /// Hold the growth mutex, as a thread that makes a chunk does.
+    pub(crate) fn hold_growth(&self) -> std::sync::MutexGuard<'_, ()> {
+        locked(&self.shared.growth)
+    }
+
+    /// The subscriber slots waiting to be admitted, from the publisher's own state.
+    pub(crate) fn waiting_slots(&self) -> Vec<usize> {
+        locked(&self.shared.port).waiting_slots()
+    }
+}
+
+/// A publisher creates its port's entry under the registry lock and makes its base chunk
+/// with no lock held (#680).
 #[test]
-fn a_publisher_reserves_its_segment_without_the_registry_lock() {
+fn a_publisher_reserves_its_base_chunk_without_the_registry_lock() {
     let transport = Transport::with_name(&unique_name("reserve")).expect("transport");
     let topic = format!("/{}", unique_name("reserve"));
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
     let _ = count::take_reserved_under_lock();
     let publisher = transport.publish(&spec).expect("publisher");
-    assert!(!count::take_reserved_under_lock(), "the segment was reserved under the lock");
+    assert!(!count::take_reserved_under_lock(), "the chunk was reserved under the lock");
     assert!(publisher.loan(1).is_ok());
+    let chunks = publisher.chunks();
+    assert_eq!(chunks.len(), 1, "a publisher with no subscriber holds its base chunk alone");
+    assert_eq!((chunks[0].base, chunks[0].slots), (0, 3), "the latch and two loans");
+    assert!(publisher.regions().is_empty(), "and no region");
 }
 
-/// A port is prepared, its pool reserved, while another holder has the registry: only the
-/// placing waits for the lock, and only then does the table gain the entry.
+/// A loan takes no registry lock, a growth neither: chunks are made and renamed in the
+/// stream with no lock, and the port's entry does not change.
 #[test]
-fn a_port_is_prepared_while_the_registry_is_held_and_placed_after() {
-    let transport = Transport::with_name(&unique_name("prepare")).expect("transport");
-    let topic = format!("/{}", unique_name("prepare"));
-    let spec = TopicSpec::new(&topic)
-        .with_type("hypha_test/Data")
-        .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable);
-    let publisher = transport.publish(&spec).expect("publisher");
-    let shared = publisher.shared();
-    let context = super::PortContext {
-        session: &shared.session,
-        control: &shared.control,
-        topic: &shared.topic,
-        policy: &shared.policy,
-        max_loans: shared.max_loans,
-    };
-    let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
-    // A second lock of this process would wait 2 s and fail: the preparing takes none.
-    let prepared = Port::prepare(&context, 1 << 20).expect("prepare").expect("a stream");
-    let entries = shared.control.publishers().count();
-    let port = Port::place(prepared, &held, &context, Some(1)).expect("place").expect("placed");
-    assert_eq!(shared.control.publishers().count(), entries + 1, "placing adds the entry");
-    assert!(segment_path(shared.control.directory(), port.id).exists());
-    assert_eq!(port.segment.shape().slots, port.segment.masks().expect("masks").slots());
-    shared.control.set_publisher_state(&held, port.entry, PortState::Free);
-    drop(held);
-    remove_ports(shared, &[std::sync::Arc::new(port)]);
-}
-
-/// A loan takes no registry lock. The loan that grows the pool takes it once, to place
-/// the new port, and reserves nothing under it; the first loan after it removes the
-/// drained old port under it; every later loan takes none.
-#[test]
-fn loans_take_no_registry_lock_and_growth_takes_it_only_to_place_the_port() {
+fn loans_and_growth_take_no_registry_lock() {
     let transport = Transport::with_name(&unique_name("grow_lock")).expect("transport");
     let topic = format!("/{}", unique_name("grow_lock"));
     let spec = TopicSpec::new(&topic)
@@ -68,26 +132,18 @@ fn loans_take_no_registry_lock_and_growth_takes_it_only_to_place_the_port() {
         .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
         .with_initial_payload(64);
     let publisher = transport.publish(&spec).expect("publisher");
-    let first = publisher.port_id();
-    let _ = count::take_reserved_under_lock();
-
+    let subscriber = transport.subscribe(&spec).expect("a subscriber");
     let before = count::writes();
     for _ in 0..8 {
         drop(publisher.loan(64).expect("a loan that fits"));
     }
-    assert_eq!(count::writes(), before, "a loan that fits takes no registry lock");
-
-    drop(publisher.loan(1000).expect("a loan that grows the pool"));
-    assert_ne!(publisher.port_id(), first, "the pool grew");
-    assert_eq!(count::writes(), before + 1, "growth takes the lock once, to place the port");
-    assert!(!count::take_reserved_under_lock(), "the new segment was reserved under the lock");
-
-    drop(publisher.loan(1000).expect("a loan that removes the drained port"));
-    assert_eq!(count::writes(), before + 2, "the drained old port is removed under the lock");
+    drop(publisher.loan(1000).expect("a loan that grows the class"));
     for _ in 0..8 {
         drop(publisher.loan(1000).expect("a loan after the growth"));
     }
-    assert_eq!(count::writes(), before + 2, "a loan takes no registry lock");
+    assert_eq!(count::writes(), before, "no loan or growth took the registry lock");
+    assert_eq!(publisher.waiting_slots(), Vec::<usize>::new(), "the subscriber was admitted");
+    drop(subscriber);
 }
 
 /// A pool that has no free slot refuses a loan below the publisher's loan limit, without
@@ -100,10 +156,8 @@ fn an_exhausted_pool_refuses_loans_and_a_lasting_refusal_is_reported() {
     let publisher =
         transport.publish(&TopicSpec::new(&topic).with_type("hypha_test/Data")).expect("publisher");
     let shared = publisher.shared();
-    let port = std::sync::Arc::clone(&locked(&shared.ports).current);
-    let masks = port.segment.masks().expect("masks");
-    let held: Vec<usize> = (0..masks.slots()).filter(|slot| masks.claim(*slot)).collect();
-    assert_eq!(held.len(), masks.slots(), "every slot is claimed");
+    let held = locked(&shared.port).claim_all();
+    assert_eq!(publisher.pool().0, 0, "every slot is claimed");
 
     // A refusal that began two seconds ago: the next one shows the run has lasted.
     let began = Instant::now().checked_sub(Duration::from_secs(2)).expect("an instant");
@@ -113,53 +167,15 @@ fn an_exhausted_pool_refuses_loans_and_a_lasting_refusal_is_reported() {
     let line = format!("topic '{topic}' refuses loans although this publisher is below");
     assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
 
-    for slot in held {
-        masks.unloan(slot);
-    }
+    locked(&shared.port).unloan_all(&held);
     assert!(publisher.loan(1).is_ok(), "a free slot ends the refusals");
     assert!(!shared.pool_refusing.load(std::sync::atomic::Ordering::Relaxed));
-}
-
-/// A loan sent after its port retired moves to the current port. When that port has no free
-/// slot the send is refused, and the loan's old slot is free again: the retired port drains.
-#[test]
-fn a_loan_of_a_retired_port_that_cannot_move_frees_its_slot() {
-    let transport = Transport::with_name(&unique_name("rehome")).expect("transport");
-    let topic = format!("/{}", unique_name("rehome"));
-    let spec = TopicSpec::new(&topic)
-        .with_type("hypha_test/Data")
-        .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
-        .with_initial_payload(64);
-    let publisher = transport.publish(&spec).expect("publisher");
-    let early = publisher.loan(8).expect("a loan of the first port");
-    let grown = publisher.loan(1000).expect("a loan that grows the pool");
-    let shared = publisher.shared();
-    let current = std::sync::Arc::clone(&locked(&shared.ports).current);
-    let masks = current.segment.masks().expect("masks");
-    let taken: Vec<usize> = (0..masks.slots()).filter(|slot| masks.claim(*slot)).collect();
-
-    let metadata = hypha_wire::frame::FrameMetadata {
-        schema_hash: 1,
-        publisher_id: 1,
-        sequence: 1,
-        transport_sent_nanos: 1,
-        framework_sent_nanos: 1,
-    };
-    assert_eq!(early.send_frame(metadata, 0).err(), Some(PortError::PoolExhausted));
-    let old = locked(&shared.ports).retired.first().cloned().expect("a retired port");
-    assert!(old.is_drained(shared), "the slot of the refused loan is free");
-
-    for slot in taken {
-        masks.unloan(slot);
-    }
-    drop(grown);
-    assert_eq!(shared.loans.load(std::sync::atomic::Ordering::Relaxed), 0, "no loan is counted");
 }
 
 /// A stream that its last port left is removed, and another endpoint may create it again at
 /// the same path while a publisher that opened the old one waits for the registry lock. The
 /// waiting publisher must not add its entry to the old table, which nobody lists: its port
-/// would be unseen, and the stream removed again with its segment inside (#743).
+/// would be unseen, and the stream removed again with its chunks inside (#743).
 #[test]
 fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
     let transport = Transport::with_name(&unique_name("remade")).expect("transport");
@@ -175,20 +191,107 @@ fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
 
     let second = transport.publish(&spec).expect("a publisher of the stream made again");
     let shared = second.shared();
-    assert!(shared.control.is_current());
     assert!(!stale.is_current(), "the old segment is another file at the same path");
-    let context = super::PortContext {
-        session: &shared.session,
-        control: &stale,
-        topic: &shared.topic,
-        policy: &shared.policy,
-        max_loans: shared.max_loans,
-    };
-    let prepared = Port::prepare(&context, 64).expect("prepare").expect("a stream");
-    let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
     let entries = shared.control.publishers().count();
-    let placed = Port::place(prepared, &held, &context, None).expect("place");
+    let settings = PublisherSettings {
+        session: std::sync::Arc::clone(&shared.session),
+        control: std::sync::Arc::clone(&stale),
+        topic: topic.clone(),
+        latched: false,
+        max_payload: Some(8),
+        initial_payload: 8,
+        max_loans: 2,
+    };
+    let release = crate::schema::SchemaRelease::new(&hypha_core::port::stream::Stream {
+        topic: topic.clone(),
+        schema_hash: 0,
+    });
+    let placed = Publisher::create(settings, release, None).expect("create");
     assert!(placed.is_none(), "no port is placed in the old table");
     assert_eq!(stale.publishers().count(), 0, "the old table gained no entry");
     assert_eq!(shared.control.publishers().count(), entries, "the new table is as it was");
+}
+
+/// A base chunk that cannot be made refuses the publisher with a resource limit and a
+/// line, and leaves no entry in the table; the next publisher is made.
+#[test]
+fn a_base_chunk_that_cannot_be_made_refuses_the_publisher_and_leaves_no_entry() {
+    install();
+    let transport = Transport::with_name(&unique_name("base_refused")).expect("transport");
+    let topic = format!("/{}", unique_name("base_refused"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
+    let keeper = transport.subscribe(&spec).expect("a subscriber keeps the stream");
+    let made = crate::chunk::refuse_makes(0, 1);
+    assert_eq!(transport.publish(&spec).err(), Some(PortError::ResourceLimit));
+    assert_eq!(made.get(), 1, "the base chunk was refused");
+    let table = keeper.with_entry(|control, _| control.publishers().count()).expect("a stream");
+    assert_eq!(table, 0, "the refused publisher left no entry");
+    let line = format!("topic '{topic}': the publisher is refused: its base chunk of");
+    assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+    assert!(transport.publish(&spec).is_ok(), "the next publisher is made");
+}
+
+impl Port {
+    /// The free slots and all slots of every chunk.
+    fn pool(&self) -> (usize, usize) {
+        self.chunk_masks().fold((0, 0), |(free, slots), masks| {
+            (free.saturating_add(masks.free_slots()), slots.saturating_add(masks.slots()))
+        })
+    }
+
+    /// Claim every free slot of every chunk; the claims, to give back.
+    fn claim_all(&self) -> Vec<(usize, usize)> {
+        self.chunk_masks()
+            .enumerate()
+            .flat_map(|(at, masks)| {
+                (0..masks.slots())
+                    .filter(move |slot| masks.claim(*slot))
+                    .map(move |slot| (at, slot))
+            })
+            .collect()
+    }
+
+    /// Give back claims of [`Self::claim_all`].
+    fn unloan_all(&self, claims: &[(usize, usize)]) {
+        let masks: Vec<_> = self.chunk_masks().collect();
+        for (at, slot) in claims {
+            masks[*at].unloan(*slot);
+        }
+    }
+}
+
+/// An endpoint whose stream was removed under it (its entry reclaimed) and made again at the
+/// same path by another endpoint does not remove the new stream when it drops (review 5).
+#[test]
+fn an_endpoint_does_not_remove_a_stream_made_again_at_its_path() {
+    let transport = Transport::with_name(&unique_name("remade_drop")).expect("transport");
+    let topic = format!("/{}", unique_name("remade_drop"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
+    let reclaim = |control: &crate::control::Control, publisher: Option<usize>, index: usize| {
+        let registry = crate::registry::Registry::lock(
+            crate::domain::directory().expect("the domain"),
+            crate::registry::Access::Write,
+        )
+        .expect("the lock");
+        match publisher {
+            Some(entry) => {
+                control.set_publisher_state(&registry, entry, crate::layout::PortState::Free);
+            }
+            None => control.remove_subscriber(&registry, index),
+        }
+        std::fs::remove_dir_all(control.directory()).expect("the stream goes");
+    };
+    let subscriber = transport.subscribe(&spec).expect("a subscriber");
+    subscriber.with_entry(|control, index| reclaim(control, None, index)).expect("an entry");
+    let publisher = transport.publish(&spec).expect("a publisher makes the stream again");
+    let directory = publisher.shared().control.directory().to_path_buf();
+    drop(subscriber);
+    assert!(directory.join("ctl").exists(), "the subscriber left the new stream");
+    let shared = std::sync::Arc::clone(publisher.shared());
+    reclaim(&shared.control, Some(shared.entry), 0);
+    drop(shared);
+    let again = transport.subscribe(&spec).expect("a subscriber makes it again");
+    drop(publisher);
+    assert!(directory.join("ctl").exists(), "the publisher left the new stream");
+    drop(again);
 }

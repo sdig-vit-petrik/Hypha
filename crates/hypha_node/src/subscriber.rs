@@ -20,7 +20,7 @@ pub(crate) use framework::create_framework_subscriber;
 use crate::node::HyphaNode;
 use crate::sample::HyphaReceivedSample;
 use hypha_core::frame_validation::FrameValidator;
-use hypha_core::port::{QosRequest, TopicSpec};
+use hypha_core::port::TopicSpec;
 use loan_budget::LoanBudget;
 
 use crate::status::Error;
@@ -283,12 +283,11 @@ pub struct SubscriberIdentity<'a> {
 /// The endpoint and resource options of a subscriber.
 #[derive(Debug, Clone)]
 pub struct SubscriberSettings {
-    /// Pending samples retained. Zero selects the service's maximum depth.
+    /// Pending samples retained: 1 to 256 (`hypha_core::port::qos::MAX_QUEUE`). Zero
+    /// selects the default queue of 32; a deeper one is `InvalidArgument`.
     pub depth: usize,
     /// Warn once after this many nanoseconds without a publisher. Zero disables it.
     pub no_publisher_warning_after_nanos: u64,
-    /// The service policy the subscriber declares, or none.
-    pub request: QosRequest,
 }
 
 /// Subscribe on `node` to `topic` (a literal topic or a wildcard pattern). See
@@ -310,7 +309,7 @@ pub fn subscribe_typed(
     };
     let resolved = node.resolve_name(topic)?;
     let name = resolved.as_str();
-    let mut spec = TopicSpec::new(name).with_qos(settings.request.clone());
+    let mut spec = TopicSpec::new(name);
     if !data_type.is_empty() {
         spec = spec.with_type(data_type);
     }
@@ -347,9 +346,7 @@ pub fn subscribe_stream(
     if resolved.contains('*') {
         return Err(Error::InvalidTopic);
     }
-    let spec = TopicSpec::new(resolved.as_str())
-        .with_qos(settings.request.clone())
-        .reading_stream(schema_hash);
+    let spec = TopicSpec::new(resolved.as_str()).reading_stream(schema_hash);
     open(node, spec, &settings, Own { data_type: "", md5: "", schema_hash: Some(schema_hash) })
 }
 
@@ -370,6 +367,15 @@ fn open(
     own: Own<'_>,
 ) -> Result<Arc<HyphaSubscriber>, Error> {
     let Own { data_type, md5, schema_hash: expected_schema_hash } = own;
+    if hypha_core::port::qos::queue_depth(settings.depth).is_err() {
+        let reason = format!(
+            "topic '{}': a queue of {} samples is refused; a subscriber's queue holds 1 to {} samples",
+            spec.name,
+            settings.depth,
+            hypha_core::port::qos::MAX_QUEUE
+        );
+        return Err(crate::last_error::refuse(Error::InvalidArgument, &reason));
+    }
     if settings.depth > 0 {
         spec = spec.keeping(settings.depth);
     }
@@ -514,6 +520,9 @@ pub struct Transport {
     pub loan_held: u64,
     /// `loan_refused`: owning receives refused because the budget was full.
     pub loan_refused: u64,
+    /// `waiting_publishers`: the live publishers of the subscriber's streams that have not
+    /// admitted it yet; a state, not a counter. Its stream from each starts at admission.
+    pub waiting_publishers: u64,
 }
 
 impl Transport {
@@ -524,7 +533,7 @@ impl Transport {
     }
 }
 
-/// The counters of `endpoint`. Each counter is read atomically, the seven not at one instant.
+/// The counters of `endpoint`. Each counter is read atomically, the eight not at one instant.
 #[must_use]
 pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
     let validation = endpoint.validator.stats();
@@ -537,6 +546,7 @@ pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
         loan_budget: u64::try_from(endpoint.budget.budget.load(Ordering::Acquire)).unwrap_or(0),
         loan_held: u64::try_from(endpoint.budget.held.load(Ordering::Acquire)).unwrap_or(0),
         loan_refused: endpoint.budget.refused.load(Ordering::Acquire),
+        waiting_publishers: u64::try_from(endpoint.port.waiting_publishers()).unwrap_or(u64::MAX),
     }
 }
 

@@ -14,9 +14,9 @@ use hypha_node::cycle::{
     HyphaSupervisionLimits, InputState,
 };
 use hypha_node::safe::{
-    self, CallbackAction, CycleId, CycleSnapshots, Declaration, Error, HyphaInputSource, HyphaNode,
+    self, CallbackAction, CycleId, CycleSnapshots, Error, HyphaInputSource, HyphaNode,
     HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
-    PublisherSettings, QosPolicy, QosRequest, SubscriberIdentity, SubscriberSettings, WaitSetLease,
+    PublisherSettings, SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
 use hypha_node::timeline::TimelineSource;
 
@@ -160,28 +160,24 @@ impl Bus {
         safe::waitset_turns(&self.node)
     }
 
-    /// A publisher of `topic` under the test policy, with a payload bound of `bound`
-    /// bytes (zero: growable) and `loans` loans (zero: the default).
+    /// A publisher of `topic`, with a payload bound of `bound` bytes (zero: growable) and
+    /// `loans` loans (zero: the default).
     pub(crate) fn publisher(&self, topic: &str, bound: usize, loans: u32) -> HyphaPublisher {
         let payload =
             if bound == 0 { PayloadCapacity::Growable } else { PayloadCapacity::Bounded(bound) };
-        let policy = QosPolicy::new("test_deep", 32, 32, 32);
-        let declaration =
-            Declaration { request: QosRequest::Declared(policy), payload, initial_payload: 0 };
-        let settings = PublisherSettings { latch: false, loaned_samples: loans, declaration };
-        safe::publish_with_qos(&self.node, topic, TYPE, MD5, "", settings).expect("a publisher")
+        let settings =
+            PublisherSettings { loaned_samples: loans, ..PublisherSettings::bounded_by(payload) };
+        safe::publish(&self.node, topic, TYPE, MD5, "", settings).expect("a publisher")
     }
 
-    /// A publisher of the framework topic `topic` of the message `(type, md5, definition)`,
-    /// which declares no policy.
+    /// A publisher of the framework topic `topic` of the message `(type, md5, definition)`.
     pub(crate) fn framework_publisher(
         &self,
         topic: &str,
         (data_type, md5, definition): (&str, &str, &str),
     ) -> HyphaPublisher {
-        let declaration = Declaration::undeclared(PayloadCapacity::Growable);
-        let settings = PublisherSettings { latch: false, loaned_samples: 0, declaration };
-        safe::publish_with_qos(&self.node, topic, data_type, md5, definition, settings)
+        let settings = PublisherSettings::bounded_by(PayloadCapacity::Growable);
+        safe::publish(&self.node, topic, data_type, md5, definition, settings)
             .expect("a framework publisher")
     }
 
@@ -194,11 +190,7 @@ impl Bus {
     pub(crate) fn reader(&self, topic: &str, md5: &str, depth: usize) -> Arc<HyphaSubscriber> {
         let identity =
             SubscriberIdentity { data_type: TYPE, expected_md5: Some(md5), definition: "" };
-        let settings = SubscriberSettings {
-            depth,
-            no_publisher_warning_after_nanos: 0,
-            request: QosRequest::Undeclared,
-        };
+        let settings = SubscriberSettings { depth, no_publisher_warning_after_nanos: 0 };
         safe::subscribe_typed(&self.node, topic, &identity, settings).expect("a subscriber")
     }
 

@@ -65,12 +65,12 @@ fn repeated_concurrent_advertise_rounds_all_succeed() {
 
 #[test]
 fn a_setting_the_service_does_not_admit_is_refused_at_once() {
-    // A depth above the domain limit is a resource limit, not contention: never retried.
+    // A depth above the deepest queue is an invalid argument, not contention: never retried.
     let transport = Transport::with_name(&unique("mismatch")).expect("transport creation succeeds");
     let topic = format!("/concurrent/{}", unique("mismatch_topic"));
     let _publisher =
         transport.publish(&topic_spec(&topic)).expect("the publisher creates the service");
-    let spec = topic_spec(&topic).keeping(33);
+    let spec = topic_spec(&topic).keeping(257);
 
     let started = Instant::now();
     let refusal = transport.subscribe(&spec).err();
@@ -78,7 +78,7 @@ fn a_setting_the_service_does_not_admit_is_refused_at_once() {
 
     assert_eq!(
         refusal,
-        Some(hypha_core::port::PortError::ResourceLimit),
+        Some(hypha_core::port::PortError::InvalidArgument),
         "a depth above the limit must keep reporting itself"
     );
     assert!(

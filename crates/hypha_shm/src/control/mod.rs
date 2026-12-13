@@ -1,4 +1,4 @@
-//! A stream's control segment: its policy stamp and its port tables
+//! A stream's control segment: its name and its port tables
 //! (`docs/architecture/shm-transport.md` §5.2).
 //!
 //! The segment lives in `streams/<key>/ctl`, `<key>` the hex MD5 of the stream name. It is
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosPolicy, QosRequest, qos};
+use hypha_core::port::{PortError, qos};
 use hypha_sys::shm::AtomicMapping;
 
 use crate::layout::{ControlShape, PortState, WORD, control, publisher_entry, subscriber_entry};
@@ -62,7 +62,6 @@ pub(crate) struct PublisherEntry {
     pub(crate) state: PortState,
     pub(crate) node: u64,
     pub(crate) port: u64,
-    pub(crate) publisher: u64,
 }
 
 /// One subscriber entry, as read.
@@ -73,7 +72,6 @@ pub(crate) struct SubscriberEntry {
     pub(crate) node: u64,
     pub(crate) port: u64,
     pub(crate) depth: usize,
-    pub(crate) observer: bool,
 }
 
 /// An open control segment.
@@ -85,24 +83,19 @@ pub(crate) struct Control {
     shape: ControlShape,
     directory: PathBuf,
     name: String,
-    policy: QosPolicy,
-    creator: String,
-    max_depth: usize,
 }
 
 impl Control {
     /// Open the stream of `stream` under the locked `registry`, or create it when
-    /// `may_create`, stamping the policy of `request` and `creator`. An endpoint that
-    /// declares another policy than the stamp is refused.
+    /// `may_create`, naming `creator` in its text. Every stream has the one shape of
+    /// [`qos`], so any endpoint may open what another created.
     ///
     /// # Errors
     /// [`PortError::NotAvailable`] for a stream that does not exist and may not be
-    /// created, [`PortError::QosMismatch`] for another policy, [`PortError::Backend`] for
-    /// a segment that cannot be written or read.
+    /// created, [`PortError::Backend`] for a segment that cannot be written or read.
     pub(crate) fn open_or_create(
         registry: &Registry,
         stream: &Stream,
-        request: &QosRequest,
         may_create: bool,
         creator: &str,
     ) -> Result<Self, PortError> {
@@ -113,33 +106,14 @@ impl Control {
             if !may_create {
                 return Err(PortError::NotAvailable);
             }
-            let policy = qos::creation_policy(&stream.topic, request);
-            write_segment(&directory, &name, stream, &policy, creator)?;
+            write_segment(&directory, &name, stream, creator)?;
         }
-        let mut control = Self::open(&directory)?.ok_or(PortError::NotAvailable)?;
+        let control = Self::open(&directory)?.ok_or(PortError::NotAvailable)?;
         if control.name != name {
             return Err(corrupted(
                 &path,
                 &format!("holds the stream '{}', not '{name}'", control.name),
             ));
-        }
-        if let Some(reason) =
-            qos::stamp_mismatch(&stream.topic, request, &control.policy, Some(&control.creator))
-        {
-            // A dead node's sole stream must not block a live node with a new policy (#773).
-            if may_create {
-                control.reclaim_dead(registry);
-                if !control.has_ports() {
-                    let _ = std::fs::remove_dir_all(&directory);
-                    let _ = crate::schema::remove_record_locked(registry, stream);
-                    let policy = qos::creation_policy(&stream.topic, request);
-                    write_segment(&directory, &name, stream, &policy, creator)?;
-                    control = Self::open(&directory)?.ok_or(PortError::NotAvailable)?;
-                    return Ok(control);
-                }
-            }
-            log::error!(target: "hypha/transport", "hypha_shm: {reason}");
-            return Err(PortError::QosMismatch);
         }
         Ok(control)
     }
@@ -195,30 +169,14 @@ impl Control {
             .map_err(|_| corrupted(path, "has no readable text"))?;
         let text = core::str::from_utf8(&text_bytes)
             .map_err(|_| corrupted(path, "has no readable text"))?;
-        let mut lines = text.split('\n');
-        let (Some(name), Some(stamp), Some(creator)) = (lines.next(), lines.next(), lines.next())
-        else {
-            return Err(corrupted(path, "has no stamp"));
+        let Some((name, _creator)) = text.split_once('\n') else {
+            return Err(corrupted(path, "has no stream name"));
         };
-        let policy = qos::parse_stamp(stamp)
-            .ok_or_else(|| corrupted(path, "names no policy of this build"))?;
-        // The header sizes every ring and table: only the stamp's policy may state it. The
-        // stamp is bounded by `QosPolicy::validate`, so this caps the depth as well.
-        let topic = Stream::of_service(name).map_or_else(String::new, |stream| stream.topic);
-        if (shape_of(&topic, &policy), policy.max_depth) != (shape, max_depth) {
-            return Err(corrupted(path, "has a header that disagrees with its stamp"));
+        // The header sizes every ring and table: it must state the one stream shape.
+        if (shape, max_depth) != (STREAM_SHAPE, qos::MAX_QUEUE) {
+            return Err(corrupted(path, "has a header that is not the stream shape of this build"));
         }
-        let (name, creator) = (name.to_owned(), creator.to_owned());
-        Ok(Self {
-            map,
-            identity,
-            shape,
-            directory: directory.to_path_buf(),
-            name,
-            policy,
-            creator,
-            max_depth,
-        })
+        Ok(Self { map, identity, shape, directory: directory.to_path_buf(), name: name.to_owned() })
     }
 
     /// Every word of the header and the tables, for the fault tests to write into.
@@ -237,19 +195,16 @@ impl Control {
         &self.directory
     }
 
-    /// The stamped policy.
-    pub(crate) const fn policy(&self) -> &QosPolicy {
-        &self.policy
-    }
-
-    /// The subscriber slots of the stream, observers included.
+    /// The subscriber slots of the stream: [`qos::MAX_SUBSCRIBERS`].
+    #[cfg(test)]
     pub(crate) const fn subscriber_slots(&self) -> usize {
         self.shape.subscribers
     }
 
-    /// The deepest queue of the stream: every ring's capacity.
+    /// The deepest queue of the stream, every ring's capacity: [`qos::MAX_QUEUE`].
+    #[expect(clippy::unused_self, reason = "read like the stream's other limits")]
     pub(crate) const fn max_depth(&self) -> usize {
-        self.max_depth
+        qos::MAX_QUEUE
     }
 
     fn header_word(&self, index: usize) -> Option<&AtomicU64> {
@@ -300,9 +255,8 @@ impl Control {
     /// The publisher entries that are not free.
     pub(crate) fn publishers(&self) -> impl Iterator<Item = PublisherEntry> + '_ {
         (0..self.shape.max_publishers).filter_map(|index| {
-            let (state, node, port, publisher) =
-                publisher_entry::read(self.publisher_words(index)?)?;
-            Some(PublisherEntry { index, state, node, port, publisher })
+            let (state, node, port) = publisher_entry::read(self.publisher_words(index)?)?;
+            Some(PublisherEntry { index, state, node, port })
         })
     }
 
@@ -320,17 +274,19 @@ impl Control {
             node: entry.node,
             port: entry.port,
             depth: usize::try_from(entry.depth).unwrap_or(1),
-            observer: entry.observer,
         })
     }
 
-    /// Free the entries of every node of this stream that is not alive, and unlink the
-    /// segments of its publisher ports (#678). Liveness is the node file's lock (SHM-C1).
+    /// Free the entries of every node of this stream that is dead, and unlink the segments
+    /// of its publisher ports (#678). Liveness is the node file's lock (SHM-C1): only a node
+    /// file whose lock can be taken says the node is dead. A node file that is gone (removed
+    /// by hand, or by a cleaner of `/tmp`) gives no pid to check, so its entries stay until
+    /// `hypha clean`: they may be a live node's.
     /// A subscriber's slots are cleared from every mask by the publishers at their next
     /// send (SHM-P4); a sample of a dead publisher's segment that a subscriber still holds
     /// stays readable (SHM-D1). Called before an entry is added, so a node that died never
     /// holds the table against a live one.
-    fn reclaim_dead(&self, registry: &Registry) {
+    pub(crate) fn reclaim_dead(&self, registry: &Registry) {
         let mut nodes: Vec<u64> = self
             .publishers()
             .map(|entry| entry.node)
@@ -339,42 +295,35 @@ impl Control {
         nodes.sort_unstable();
         nodes.dedup();
         for node in nodes {
-            if crate::registry::probe(registry.directory(), node) == Liveness::Alive {
+            if crate::registry::probe(registry.directory(), node) != Liveness::Dead {
                 continue;
             }
             log::info!(target: "hypha/transport",
                 "hypha_shm: stream '{}': the ports of node {node} are reclaimed: it is dead", self.name);
-            for port in self.remove_node(registry, node) {
-                let segment = crate::segment::segment_path(&self.directory, port);
-                crate::registry::step();
-                match std::fs::remove_file(&segment) {
-                    Ok(()) => {}
-                    Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(cause) => log::warn!(target: "hypha/transport",
-                        "hypha_shm: cannot remove {}: {cause}; it stays until `hypha clean`", segment.display()),
+            let ports = self.remove_node(registry, node);
+            for &port in &ports {
+                if let Err(cause) = crate::chunk::remove_port_files(&self.directory, port) {
+                    log::warn!(target: "hypha/transport",
+                        "hypha_shm: {cause}; it stays until `hypha clean`");
                 }
             }
         }
     }
 
-    /// Add a publisher port under the locked registry; its entry's index. A port
-    /// `replacing` an older port of its publisher (growth) is not counted against the
-    /// policy's active publishers and carries the same logical `publisher` id (#761, #762).
+    /// Add a publisher port under the locked registry; its entry's index. A publisher has
+    /// one port for life.
     ///
     /// # Errors
-    /// [`PortError::ResourceLimit`] when the stream holds its policy's publishers or all
-    /// retired-port headroom slots are full.
+    /// [`PortError::ResourceLimit`] when the stream holds [`qos::MAX_PUBLISHERS`] publishers.
     pub(crate) fn add_publisher(
         &self,
         registry: &Registry,
         node: u64,
         port: u64,
-        publisher: u64,
-        replacing: bool,
     ) -> Result<usize, PortError> {
         crate::registry::step();
         self.reclaim_dead(registry);
-        self.place_publisher(registry, node, port, publisher, replacing)
+        self.place_publisher(registry, node, port)
     }
 
     /// [`Self::add_publisher`] without the reclaim of dead nodes' entries.
@@ -383,13 +332,7 @@ impl Control {
         _registry: &Registry,
         node: u64,
         port: u64,
-        publisher: u64,
-        replacing: bool,
     ) -> Result<usize, PortError> {
-        let active = self.publishers().filter(|entry| entry.state == PortState::Active).count();
-        if !replacing && active >= self.policy.max_publishers {
-            return Err(PortError::ResourceLimit);
-        }
         let index = (0..self.shape.max_publishers)
             .find(|index| {
                 self.publisher_words(*index)
@@ -400,9 +343,52 @@ impl Control {
             })
             .ok_or(PortError::ResourceLimit)?;
         let words = self.publisher_words(index).ok_or(PortError::ResourceLimit)?;
-        publisher_entry::take(words, node, port, publisher);
+        publisher_entry::take(words, node, port);
         self.bump(control::PUBLISHER_EPOCH);
         Ok(index)
+    }
+
+    /// The `ADMITTED` word of publisher entry `index`: bit `j` set while subscriber slot `j`
+    /// is admitted (`SHM-K3`).
+    pub(crate) fn admitted(&self, index: usize) -> u64 {
+        self.publisher_word(index, publisher_entry::ADMITTED)
+            .map_or(0, |word| word.load(Ordering::Acquire))
+    }
+
+    /// Publisher: store `bits` in the `ADMITTED` word of its entry `index`, without the
+    /// registry lock: it changes no entry that exists (SHM-C2).
+    pub(crate) fn set_admitted(&self, index: usize, bits: u64) {
+        if let Some(word) = self.publisher_word(index, publisher_entry::ADMITTED) {
+            word.store(bits, Ordering::Release);
+        }
+    }
+
+    fn publisher_word(&self, index: usize, field: usize) -> Option<&AtomicU64> {
+        self.publisher_words(index)?.get(field)
+    }
+
+    /// The chunk hint of subscriber entry `index` (`SHM-K4`).
+    pub(crate) fn chunks_hint(&self, index: usize) -> u64 {
+        self.subscriber_words(index)
+            .and_then(|words| words.get(subscriber_entry::CHUNKS))
+            .map_or(0, |word| word.load(Ordering::Acquire))
+    }
+
+    /// Publisher: bump the chunk hint of every active subscriber entry (`SHM-K4`), without
+    /// the registry lock.
+    pub(crate) fn bump_chunks(&self) {
+        for entry in self.subscribers() {
+            self.bump_chunks_of(entry.index);
+        }
+    }
+
+    /// Bump the chunk hint of subscriber entry `index` alone: its region was made.
+    pub(crate) fn bump_chunks_of(&self, index: usize) {
+        if let Some(word) =
+            self.subscriber_words(index).and_then(|words| words.get(subscriber_entry::CHUNKS))
+        {
+            word.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// Set publisher entry `index`'s state under the locked registry (`Free` removes it).
@@ -417,19 +403,18 @@ impl Control {
     /// Add a subscriber port under the locked registry: its entry's index and generation.
     ///
     /// # Errors
-    /// [`PortError::ResourceLimit`] when the slots of its kind (`slots`) are full.
+    /// [`PortError::ResourceLimit`] when the stream holds [`qos::MAX_SUBSCRIBERS`].
     pub(crate) fn add_subscriber(
         &self,
         registry: &Registry,
         node: u64,
         port: u64,
         depth: usize,
-        slots: qos::SubscriberSlots,
         topic: &str,
     ) -> Result<(usize, u64), PortError> {
         crate::registry::step();
         self.reclaim_dead(registry);
-        self.place_subscriber(registry, node, port, depth, slots, topic)
+        self.place_subscriber(registry, node, port, depth, topic)
     }
 
     /// [`Self::add_subscriber`] without the reclaim of dead nodes' entries.
@@ -439,29 +424,18 @@ impl Control {
         node: u64,
         port: u64,
         depth: usize,
-        slots: qos::SubscriberSlots,
         topic: &str,
     ) -> Result<(usize, u64), PortError> {
-        let observers = self.subscribers().filter(|entry| entry.observer).count();
-        let all = self.subscribers().count();
-        let (limit, held, kind, observer) = match slots {
-            qos::SubscriberSlots::Unsplit => (self.shape.subscribers, all, "", false),
-            qos::SubscriberSlots::Declared { limit } => {
-                (limit, all.saturating_sub(observers), "declared ", false)
-            }
-            qos::SubscriberSlots::Observer { limit } => (limit, observers, "undeclared ", true),
-        };
         let free = (0..self.shape.subscribers).find(|index| self.subscriber(*index).is_none());
-        let (true, Some(index)) = (held < limit, free) else {
+        let Some(index) = free else {
             log::error!(target: "hypha/transport",
-                "hypha_shm: topic '{topic}': all {limit} {kind}subscriber slots of the stream are in use; this \
-                 {kind}subscriber is refused. Undeclared subscribers (tools) may hold only their reserved \
-                 slots, so a declared subscriber is refused only when its own slots are full");
+                "hypha_shm: topic '{topic}' holds the {} subscribers a topic admits; this subscriber \
+                 is refused", self.shape.subscribers);
             return Err(PortError::ResourceLimit);
         };
         let words = self.subscriber_words(index).ok_or(PortError::ResourceLimit)?;
         let depth = u64::try_from(depth).unwrap_or(1);
-        let generation = subscriber_entry::take(words, node, port, depth, observer);
+        let generation = subscriber_entry::take(words, node, port, depth);
         self.bump(control::SUBSCRIBER_EPOCH);
         Ok((index, generation))
     }
@@ -510,18 +484,14 @@ impl Control {
     }
 }
 
-/// Minimum extra publisher table entries kept for draining retired ports (#762).
-const MIN_RETIRED_HEADROOM: usize = 16;
+/// The tables of every control segment: one entry per publisher a stream admits, one per
+/// subscriber.
+const STREAM_SHAPE: ControlShape =
+    ControlShape { max_publishers: qos::MAX_PUBLISHERS, subscribers: qos::MAX_SUBSCRIBERS };
 
-/// The tables of `topic`'s control segment under `policy`. Extra entries hold retired ports
-/// of growable publishers while slow subscribers drain their rings (#762).
-fn shape_of(topic: &str, policy: &QosPolicy) -> ControlShape {
-    ControlShape {
-        max_publishers: policy
-            .max_publishers
-            .saturating_add(policy.max_publishers.max(MIN_RETIRED_HEADROOM)),
-        subscribers: qos::subscriber_capacity(topic, policy),
-    }
+/// The bytes of every control segment.
+pub(crate) const fn control_bytes() -> usize {
+    STREAM_SHAPE.words().saturating_mul(WORD)
 }
 
 /// Write the control segment of `stream` in `directory`, whole, then rename it into place.
@@ -529,21 +499,20 @@ fn write_segment(
     directory: &Path,
     name: &str,
     stream: &Stream,
-    policy: &QosPolicy,
     creator: &str,
 ) -> Result<(), PortError> {
-    let shape = shape_of(&stream.topic, policy);
-    let text = format!("{name}\n{}\n{creator}", qos::stamp_text(policy));
+    let shape = STREAM_SHAPE;
+    let text = format!("{name}\n{creator}");
     let text_bytes = control::TEXT_WORDS.saturating_mul(WORD);
     if text.len() > text_bytes {
-        return Err(failed("cannot stamp a stream", "its name and stamp exceed the text area"));
+        return Err(failed("cannot name a stream", "its name and creator exceed the text area"));
     }
     let mut bytes = vec![0_u8; shape.words().saturating_mul(WORD)];
     let header = [
         (control::MAGIC, crate::layout::CONTROL_MAGIC),
         (control::MAX_PUBLISHERS, u64::try_from(shape.max_publishers).unwrap_or(0)),
         (control::SUBSCRIBERS, u64::try_from(shape.subscribers).unwrap_or(0)),
-        (control::MAX_DEPTH, u64::try_from(policy.max_depth).unwrap_or(0)),
+        (control::MAX_DEPTH, u64::try_from(qos::MAX_QUEUE).unwrap_or(0)),
         (control::SCHEMA_HASH, stream.schema_hash),
         (control::TEXT_LEN, u64::try_from(text.len()).unwrap_or(0)),
     ];

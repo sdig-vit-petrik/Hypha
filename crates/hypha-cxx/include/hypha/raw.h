@@ -167,7 +167,8 @@ struct InputLoss
 };
 
 /// @brief What the transport of one input counted, read one by one and not at one instant.
-///        Each counter but `loanBudget` and `loanHeld` only grows, and wraps.
+///        Each counter but `loanBudget`, `loanHeld` and `waitingPublishers` only grows, and
+///        wraps.
 struct InputTransport
 {
     /// Frames refused because their sequence was not newer than the last accepted one of
@@ -186,6 +187,10 @@ struct InputTransport
     uint64_t loanHeld{0};
     /// Owning receives refused because the budget was full.
     uint64_t loanRefused{0};
+    /// The live publishers of the subscriber's streams that have not admitted it yet: each
+    /// waits for the memory its admission needs. A state, not a counter; the stream from
+    /// such a publisher starts at its admission.
+    uint64_t waitingPublishers{0};
 
     bool operator==(const InputTransport&) const = default;
 };

@@ -333,6 +333,7 @@ if(HYPHA_BUILD_TESTS)
     test/wall_clock_listener.cpp
     test/test_publisher.cpp
     test/test_typed_loan.cpp
+    test/test_typed_loan_contract.cpp
     test/test_typed_view.cpp
     test/test_cycle_view.cpp
     test/test_subscriber.cpp
@@ -387,8 +388,7 @@ if(HYPHA_BUILD_TESTS)
     test/test_step_harness.cpp
     test/test_raw_endpoints.cpp
     test/test_fieldbus.cpp
-    test/test_qos.cpp
-    test/test_qos_map.cpp
+    test/test_endpoint_options.cpp
     test/test_topic_overloading.cpp
   )
   # A service and a message of the application's own, added to the SDK's package
@@ -446,14 +446,6 @@ if(HYPHA_BUILD_TESTS)
       ENVIRONMENT "GTEST_TOTAL_SHARDS=${HYPHA_TEST_SHARDS};GTEST_SHARD_INDEX=${shard}")
     hypha_gtest_report(test_hypha_${shard})
   endforeach()
-  # The typed loan's contract over every loanable standard type, in its own program: it
-  # publishes std_msgs/UInt8MultiArray under the default policy, which test_qos.cpp maps to
-  # a policy of its own (QosOf), and one program must see one QosOf per type.
-  add_executable(test_typed_loan_contract test/test_main.cpp test/test_typed_loan_contract.cpp)
-  target_link_libraries(test_typed_loan_contract PRIVATE hypha GTest::gtest)
-  target_compile_definitions(test_typed_loan_contract PRIVATE HYPHA_NO_LOGGING)
-  add_test(NAME test_typed_loan_contract COMMAND test_typed_loan_contract)
-  hypha_gtest_report(test_typed_loan_contract)
   # The MCAP replay of the testing component, in its own program: test_hypha links
   # nothing of hypha::testing_mcap, as an application that does not replay links nothing.
   if(HYPHA_BUILD_TESTING_MCAP)

@@ -2,14 +2,13 @@
 //! item 4). The first test runs one schedule on one thread, so every count is exact: for
 //! each publisher and subscriber that were alive together, the frames pushed to the
 //! subscriber's queue equal those it received, plus those the queue evicted and counted
-//! (SHM-R4), plus those still queued when the publisher left before the subscriber mapped
-//! its port. A subscriber maps a port at its first receive after the port joined, so a
+//! (SHM-R4), plus those still queued when the publisher left in a chunk the subscriber had
+//! not mapped. A subscriber maps a chunk at the first receive that finds it named, so a
 //! publisher that leaves first takes those frames with it (`docs/failure-analysis.md` FM-15, #616). The
 //! second runs the endpoints on threads of their own; it checks what holds under any
 //! interleaving: order, whole frames, and no slot held at the end.
 
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 use hypha_core::port::PortError;
 
@@ -42,7 +41,7 @@ struct Pair {
     pushed: u64,
     received: u64,
     dropped: u64,
-    /// Queued when the publisher left, its port never mapped by the subscriber.
+    /// Queued when the publisher left, in a chunk the subscriber never mapped.
     unmapped: u64,
 }
 
@@ -66,10 +65,10 @@ impl Ledger {
         pair.received = pair.received.saturating_add(1);
     }
 
-    /// Record the evictions of `receiver`'s queue in `sender`'s segment: they stop growing
+    /// Record the evictions of `receiver`'s queue in `sender`'s port: they stop growing
     /// once either leaves, so this is called just before one does. A queue the sender never
-    /// set up for this receiver's generation (it sent nothing since) evicted nothing. When
-    /// the sender leaves, what the queue holds is lost to a receiver that never mapped it.
+    /// admitted this receiver to evicted nothing. When the sender leaves, what the queue
+    /// holds in a chunk the receiver never mapped is lost with the chunk's file.
     fn close(&mut self, sender: &Sender, receiver: &Receiver, sender_leaves: bool) {
         let (index, generation) = receiver
             .subscriber
@@ -77,24 +76,27 @@ impl Ledger {
                 (index, table.subscriber(index).map(|entry| entry.generation))
             })
             .expect("an entry");
-        let (dropped, queued) = sender.publisher.with_segment(|segment| {
-            let Some(ring) =
-                segment.ring(index).filter(|ring| Some(ring.generation()) == generation)
-            else {
-                return (0, 0);
-            };
-            let shape = segment.shape();
-            let at = shape.sub_ring_word(index).expect("ring offset");
-            let words = segment.control_words();
-            let word = |field: usize| words[at.saturating_add(field)].load(Ordering::Acquire);
-            (ring.drops(), word(2).wrapping_sub(word(1)))
-        });
-        let mapped = receiver.subscriber.maps_port(sender.publisher.port_id());
+        let Some(generation) = generation else { return };
+        let port = sender.publisher.port_id();
+        let mapped = receiver.subscriber.mapped_chunks(port);
+        let (dropped, unmapped) = sender
+            .publisher
+            .with_ring(index, |ring| {
+                if ring.generation() != generation {
+                    return (0, 0);
+                }
+                let unmapped = ring
+                    .entries()
+                    .iter()
+                    .filter(|entry| !mapped.contains(&crate::layout::decode(**entry).0))
+                    .count();
+                (ring.drops(), u64::try_from(unmapped).expect("a count"))
+            })
+            .unwrap_or((0, 0));
         let pair = self.pair(sender.instance, receiver.instance);
         pair.dropped = dropped;
-        if sender_leaves && !mapped {
-            assert_eq!(pair.received, 0, "a subscriber reads only a port it mapped");
-            pair.unmapped = queued;
+        if sender_leaves {
+            pair.unmapped = unmapped;
         }
     }
 }
@@ -284,8 +286,9 @@ fn stream_left() -> bool {
     crate::control::stream_directory(directory, &service).exists()
 }
 
-/// A subscriber keeps a departed publisher's port mapped until it has read what the port
-/// queued for it, then lets the mapping go; the table then names no publisher port.
+/// A subscriber keeps a departed publisher's port read until it has read what the port
+/// queued for it in the chunks it mapped, then lets the port go; the table then names no
+/// publisher port.
 #[test]
 fn a_departed_publisher_s_port_is_read_out_then_unmapped() {
     let transport = Transport::with_name("churn_departed").expect("a transport");
@@ -300,7 +303,7 @@ fn a_departed_publisher_s_port_is_read_out_then_unmapped() {
     send(&publisher, 1, 2).expect("a send");
     drop(publisher);
     assert!(!subscriber.has_publisher_ports(), "the port left the table with its publisher");
-    assert!(subscriber.maps_port(port), "frame 2 is still queued on the mapped port");
+    assert!(subscriber.maps_port(port), "frame 2 is still queued in a mapped chunk");
     assert_eq!(super::drain(&subscriber), [2]);
     assert!(!subscriber.maps_port(port), "a read-out port of a departed publisher is unmapped");
 }

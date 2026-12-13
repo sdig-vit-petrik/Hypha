@@ -220,9 +220,13 @@ class Output final : public Port
         }
         // One loan per message of a step: each is held until the step ends.
         const HyphaPublisherOptions options =
-            backend::typedPublisherOptions<M>(this->settings_, this->settings_.perStep);
+            backend::typedPublisherOptions(this->settings_, this->settings_.perStep);
         backend::PublisherHandle<M> publisher(*resolved, options);
-        HyphaPublisher*             endpoint = publisher.transfer();
+        const Status                created = publisher.creationStatus();
+        if (created != Status::Ok) {
+            return static_cast<::HyphaStatus>(created);
+        }
+        HyphaPublisher* endpoint = publisher.transfer();
         if (endpoint == nullptr) {
             return HYPHA_STATUS_INVALID_STATE;
         }
@@ -233,7 +237,7 @@ class Output final : public Port
         }
         this->endpoint_ = endpoint;
         this->boundTopic_ = *resolved;
-        this->payloadBound_ = options.qos.max_payload_dynamic;
+        this->payloadBound_ = options.max_payload;
         this->enabled_ = true;
         return HYPHA_STATUS_OK;
     }

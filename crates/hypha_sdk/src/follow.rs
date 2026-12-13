@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::{
-    AttachmentId, BusNode, GraphWatch, QosPolicy, RawSubscriber, ReceivedSample, ResolvedSchema,
+    AttachmentId, BusNode, GraphWatch, RawSubscriber, ReceivedSample, ResolvedSchema,
     SampleIdentity, StreamSubscribeError, SubscriberOptions, TopicInfo, WaitSet,
     topic_matches_pattern,
 };
@@ -327,8 +327,6 @@ struct Followed {
     /// From which of those counts a publisher is known to have come after the follower: `None`
     /// while every publisher was there before it.
     counted_from: Option<u64>,
-    /// The service policy of the stream, as the listing that first showed it carried it.
-    policy: Option<QosPolicy>,
     /// Whether a sample of the stream ends [`StreamFollower::wait`].
     woken: bool,
 }
@@ -469,7 +467,6 @@ impl StreamFollower {
                             publishers: info.publishers,
                             counted_at_listing: 0,
                             counted_from: came_after.then_some(0),
-                            policy: info.policy.clone(),
                             woken: false,
                         },
                     );
@@ -604,13 +601,6 @@ impl StreamFollower {
             }
         }
         Ok(lost)
-    }
-
-    /// The service policy of a followed stream, as the listing that showed it carried it;
-    /// `None` when the stream is not followed or its policy could not be read.
-    #[must_use]
-    pub fn policy(&self, stream: &StreamKey) -> Option<&QosPolicy> {
-        self.followed.get(stream).and_then(|followed| followed.policy.as_ref())
     }
 
     /// Followed streams of which frames were sent before the follower followed them, in follow

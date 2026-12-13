@@ -126,12 +126,11 @@ report is written; if the report cannot be written, it prints `hypha load: RUN F
 | `[[topic]] name`, `bytes`, `rate_hz`, `publisher`, `subscribers` | yes | One topic: message size (at least 20 bytes, the probe header), rate (messages per second, or `"max"` for back to back), publishing process, subscribers |
 | `[[topic]] burst = { count, every_s }` | no (none) | `count` extra messages back to back every `every_s` seconds |
 | subscriber `process` | yes | The process it runs in |
-| subscriber `depth`, `work_us` | no (0, 0) | Queue depth (0: the deepest the topic's service admits, 32 under the `default` policy a load publisher creates), and busy work per sample, to make a slow reader |
+| subscriber `depth`, `work_us` | no (0, 0) | Queue depth (0: the default, 32; at most 256), and busy work per sample, to make a slow reader |
 | subscriber `limits` | no (the run's) | Its own limits, replacing those of `[limits]` |
 
 - Refused: an unknown key, a process with nothing to do, a topic with two subscribers in one process, and
-  a topic with more than three subscribers counting the recorder (a topic admits three subscribers that
-  declare no policy, as workers and recorder do).
+  a topic with more than 64 subscribers counting the recorder (a topic admits 64 subscribers).
 - A process is refused when its subscribers' full queues times their `work_us` reach the heartbeat bound:
   one `WaitSet` turn would hold its heartbeat, and the message names both numbers. A slow reader shares
   its process's `WaitSet` and holds up every other callback there, so give it a process of its own.

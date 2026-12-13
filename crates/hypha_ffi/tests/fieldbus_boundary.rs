@@ -151,10 +151,10 @@ fn advertise_door_status(node: *mut HyphaNode) -> *mut HyphaPublisher {
         "time stamp\n",
         "string frame_id\n",
     );
-    let options = HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: common::test_qos() };
+    let options = HyphaPublisherOptions { latch: 0, loaned_samples: 0, ..Default::default() };
     let mut peer = null_mut();
     let opened = unsafe {
-        hypha_publish_with_qos(
+        hypha_publish(
             node,
             topic.as_ptr().cast(),
             topic.len(),
