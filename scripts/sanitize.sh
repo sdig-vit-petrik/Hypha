@@ -5,7 +5,7 @@
 # UndefinedBehaviorSanitizer, the default) into build-asan/, thread (ThreadSanitizer)
 # into build-tsan/. Any report fails the run. The Rust core in libhypha_ffi is not
 # instrumented; its own sanitizer runs need a nightly toolchain. The gateway's adapter
-# tests then run the sanitized example and fault adapter: a report ends such a process
+# tests then run the sanitized example and probe adapter: a report ends such a process
 # with another exit code than the test expects.
 set -euo pipefail
 

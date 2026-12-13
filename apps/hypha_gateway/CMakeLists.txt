@@ -39,8 +39,10 @@ install(EXPORT hyphaGatewayTargets
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hypha)
 
 if(HYPHA_BUILD_TESTS)
-  # An adapter that throws on request. The Rust test tests/adapter.rs runs it.
-  add_executable(gateway_fault_adapter test/fault_adapter.cpp)
-  target_link_libraries(gateway_fault_adapter PRIVATE hypha::gateway)
-  target_compile_options(gateway_fault_adapter PRIVATE -Wall -Wextra -Wpedantic)
+  # The adapter of the Rust test tests/adapter.rs: every function of the plugin headers.
+  # plugin.h is a C header; test/plugin_header.c compiles it as C.
+  enable_language(C)
+  add_executable(gateway_probe_adapter test/probe_adapter.cpp test/plugin_header.c)
+  target_link_libraries(gateway_probe_adapter PRIVATE hypha::gateway)
+  target_compile_options(gateway_probe_adapter PRIVATE -Wall -Wextra -Wpedantic)
 endif()
