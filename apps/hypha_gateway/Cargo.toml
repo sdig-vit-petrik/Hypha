@@ -1,0 +1,19 @@
+[package]
+name = "hypha_gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "The fieldbus gateway core: routes bound to bus endpoints and translated by the plans of hypha_fieldbus."
+
+[dependencies]
+hypha_sdk = { path = "../../crates/hypha_sdk" }
+hypha_fieldbus = { path = "../../crates/hypha_fieldbus" }
+
+[dev-dependencies]
+hypha_testkit = { path = "../../crates/hypha_testkit" }
+
+[lints]
+workspace = true

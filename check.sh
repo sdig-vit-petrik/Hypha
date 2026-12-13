@@ -139,6 +139,13 @@ if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -
   echo "scripts/check-deps.sh accepted a tool that depends on hypha_node" >&2
   exit 1
 fi
+# ... and a tool other than the gateway that reads the fieldbus core.
+forbidden_fieldbus_edge="${forbidden_edge//hypha_shm/hypha_fieldbus}"
+if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_fieldbus_edge" \
+    | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
+  echo "scripts/check-deps.sh accepted a tool that depends on hypha_fieldbus" >&2
+  exit 1
+fi
 
 result_step deny
 cargo deny --locked check

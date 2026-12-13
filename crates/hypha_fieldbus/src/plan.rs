@@ -97,6 +97,18 @@ pub struct Health {
     pub late: bool,
 }
 
+impl Health {
+    /// No message was accepted yet.
+    pub const WAITING: Self =
+        Self { verdict: InputVerdict::NeverArrived, stagnant: false, late: false };
+
+    /// Every check holds: the verdict is `Usable` and the alive field moves.
+    #[must_use]
+    pub const fn usable(&self) -> bool {
+        matches!(self.verdict, InputVerdict::Usable) && !self.stagnant
+    }
+}
+
 /// The range of a supervision limit, as a refusal says it.
 pub const LIMIT_RANGE: &str = "a supervision limit is 0 (no check) or 1 ms to one hour";
 
@@ -129,7 +141,7 @@ impl InputSupervision {
     /// The health at `now`.
     fn health(&self, now: i64) -> Health {
         let Some(arrival) = self.last_arrival else {
-            return Health { verdict: InputVerdict::NeverArrived, stagnant: false, late: false };
+            return Health::WAITING;
         };
         let silence = self.supervision.limits().silence_nanos;
         let silent =
