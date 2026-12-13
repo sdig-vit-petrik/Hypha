@@ -181,7 +181,7 @@ unsafe fn update_crc_scalar(mut state: u32, bytes: &[u8]) -> u32 {
 /// # Safety
 /// `ptr` must be valid for a 16-byte read. It need not be aligned.
 /// The CPU must support `sse2`, the feature in this function's
-/// `#[target_feature]`. Every x86_64 CPU has it.
+/// `#[target_feature]`. Every `x86_64` CPU has it.
 /// `update_fused` calls it only at offsets below its `consumed` count. Its length
 /// check keeps every such read inside `bytes`.
 #[expect(unsafe_code, reason = "x86_64 unaligned 16-byte SIMD load")]
@@ -197,7 +197,7 @@ unsafe fn load_128(ptr: *const u8) -> __m128i {
 ///
 /// # Safety
 /// The CPU must support `sse2`, the feature in this function's
-/// `#[target_feature]`. Every x86_64 CPU has it.
+/// `#[target_feature]`. Every `x86_64` CPU has it.
 /// It takes no pointer.
 #[expect(unsafe_code, reason = "x86_64 SIMD constant register packing")]
 #[target_feature(enable = "sse2")]
