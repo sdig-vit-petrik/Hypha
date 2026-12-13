@@ -43,6 +43,16 @@ FAILURE_ANALYSIS = """\
 | FM-02 | Insertion | Peer | Accepted. | — | U | AoU-01 |
 """
 
+UNIT_TESTS = """\
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unit() {}
+
+    fn helper() {}
+}
+"""
+
 GTEST_FILE = """\
 TEST(Send, DeliversOneSample) {}
 TEST_F(SendFixture, RefusesAFullPool) {}
@@ -51,7 +61,7 @@ TEST_F(SendFixture, RefusesAFullPool) {}
 NEXTEST_JUNIT = """\
 <testsuites>
   <testsuite name="alpha">
-    <testcase name="unit"/>
+    <testcase name="send::tests::unit"/>
   </testsuite>
   <testsuite name="alpha::sends">
     <testcase name="one"/>
@@ -105,6 +115,7 @@ class Tree:
         self.write("docs/failure-analysis.md", FAILURE_ANALYSIS)
         self.write("crates/alpha/Cargo.toml", "")
         self.write("crates/alpha/tests/sends.rs", "")
+        self.write("crates/alpha/src/send.rs", UNIT_TESTS)
         self.write("crates/hypha-cxx/test/test_send.cpp", GTEST_FILE)
         self.write("crates/hypha-cxx/test/send_peer.cpp", "int main() {}\n")
         (self.root / "crates/hypha-cxx/base/test").mkdir(parents=True)
@@ -211,6 +222,20 @@ class SourceChecks(unittest.TestCase):
         message = self.refused(SOURCE.replace("cxx:test_send", "cxx:send_peer"))
         self.assertIn("declares no gtest suite", message)
 
+    def test_a_unit_reference_names_a_test_function_of_its_module(self) -> None:
+        tree = Tree(self, SOURCE.replace("cxx:test_send", "unit:alpha::send::tests::unit"))
+        self.assertEqual(len(traceability.load_checked(tree.root)), 2)
+        for reference, error in (
+            ("unit:alpha::send::tests::gone", "no #[test] fn 'gone' in module 'send::tests'"),
+            ("unit:alpha::send::tests::helper", "no #[test] fn 'helper'"),
+            ("unit:alpha::other::tests::unit", "no #[test] fn 'unit' in module 'other::tests'"),
+            ("unit:alpha::send::inner::unit", "no #[test] fn 'unit'"),
+            ("unit:beta::send::tests::unit", "no crate 'beta'"),
+            ("unit:alpha", "not of the form unit:<crate>::<module path>::<test>"),
+        ):
+            with self.subTest(reference):
+                self.assertIn(error, self.refused(SOURCE.replace("cxx:test_send", reference)))
+
     def test_an_unknown_run_is_refused(self) -> None:
         message = self.refused(SOURCE.replace("cxx:test_send", "run:lint"))
         self.assertIn("unknown run 'lint'", message)
@@ -249,6 +274,10 @@ class ReferenceResults(unittest.TestCase):
 
     def test_a_pattern_counts_the_binaries_it_matches(self) -> None:
         self.assertEqual(self.count("alpha/sends*"), traceability.Count(3, 0))
+
+    def test_a_unit_reference_counts_its_one_test(self) -> None:
+        self.assertEqual(self.count("unit:alpha::send::tests::unit"), traceability.Count(1, 0))
+        self.assertEqual(self.count("unit:alpha::send::tests::other"), traceability.Count(0, 0))
 
     def test_a_gtest_reference_counts_the_suites_of_its_file_that_ran(self) -> None:
         self.assertEqual(self.count("cxx:test_send"), traceability.Count(2, 0))
