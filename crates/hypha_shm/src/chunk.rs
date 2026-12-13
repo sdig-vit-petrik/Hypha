@@ -78,6 +78,9 @@ pub(crate) struct Refused {
     pub(crate) reason: String,
     /// True when the file can never fit: it is larger than the volume or the memory limit.
     pub(crate) never: bool,
+    /// True when another reservation held the domain's reservation lock: a release of
+    /// cached files would not help.
+    pub(crate) busy: bool,
 }
 
 impl Refused {
@@ -99,78 +102,8 @@ impl Refused {
             GrowthStatus::Backend => PortError::Backend(crate::registry::BACKEND_REGISTRY),
             _ => PortError::ResourceLimit,
         };
-        Self { status, error, reason, never: false }
+        Self { status, error, reason, never: false, busy: false }
     }
-}
-
-/// The memory a reservation leaves free under a memory limit of `limit` bytes: an eighth of
-/// it, at most 16 MiB, for the process's own pages.
-pub(crate) const fn memory_margin(limit: u64) -> u64 {
-    let eighth = limit / 8;
-    if eighth < 16 << 20 { eighth } else { 16 << 20 }
-}
-
-/// Refuse a reservation of `len` bytes in `stream` that its volume or the memory limit of
-/// this process cannot hold: a tmpfs page counts against the memory control group of the
-/// process that reserves it, and the kernel answers a reservation past that limit with the
-/// OOM killer, not an error. `limit` is that limit, if any. A file larger than the whole
-/// volume, or than the limit less its margin, can never fit.
-fn check_room(
-    stream: &Path,
-    len: usize,
-    limit: Option<hypha_sys::MemoryLimit>,
-) -> Result<(), Refused> {
-    let bytes = u64::try_from(len).unwrap_or(u64::MAX);
-    let volume = hypha_sys::filesystem_space(stream).map_or(u64::MAX, |space| space.total);
-    if bytes > volume {
-        let reason = format!(
-            "a file of {bytes} bytes can never fit {}, whose volume holds {volume} bytes in all",
-            stream.display()
-        );
-        return Err(Refused { never: true, ..Refused::with(GrowthStatus::NoSpace, reason) });
-    }
-    let Some(limit) = limit else { return Ok(()) };
-    let margin = memory_margin(limit.limit);
-    let never = bytes.saturating_add(margin) > limit.limit;
-    if !never && bytes.saturating_add(margin) <= limit.headroom {
-        return Ok(());
-    }
-    let reason = format!(
-        "a file of {bytes} bytes {} the memory limit of {} bytes of control group {} ({} bytes \
-         free, {margin} kept free): a page of {} counts against it, and the kernel would kill \
-         the process past it",
-        if never { "can never fit" } else { "does not fit" },
-        limit.limit,
-        limit.group.display(),
-        limit.headroom,
-        crate::domain::SHARED_MEMORY_ROOT
-    );
-    Err(Refused { never, ..Refused::with(GrowthStatus::NoSpace, reason) })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The `/proc/self/cgroup` text and the control group root this thread's reservations
-    /// read in place of the process's own ([`fake_cgroup`]).
-    static CGROUP: std::cell::RefCell<Option<(String, PathBuf)>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Read the memory limit of this thread's reservations from `groups` and the tree at
-/// `root`, a fake control group; `None` reads the process's own again.
-#[cfg(test)]
-pub(crate) fn fake_cgroup(fake: Option<(String, PathBuf)>) {
-    CGROUP.set(fake);
-}
-
-/// The memory limit a reservation of this thread is charged to.
-fn memory_limit() -> Option<hypha_sys::MemoryLimit> {
-    #[cfg(test)]
-    if let Some(limit) = CGROUP.with_borrow(|fake| {
-        fake.as_ref().map(|(groups, root)| hypha_sys::memory_limit_in(groups, root))
-    }) {
-        return limit;
-    }
-    hypha_sys::memory_limit()
 }
 
 impl From<Refused> for PortError {
@@ -260,10 +193,6 @@ thread_local! {
     pub(crate) static PLACED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Reservations refused for the volume or the memory limit, a test's count.
-#[cfg(test)]
-pub(crate) static ROOM_REFUSALS: AtomicU64 = AtomicU64::new(0);
-
 /// Port files made by this process, a test's count of file creations.
 #[cfg(test)]
 pub(crate) static CREATED: AtomicU64 = AtomicU64::new(0);
@@ -309,13 +238,15 @@ fn prepare<T>(
     if let Some(refused) = refuse_injected(len) {
         return Err(refused);
     }
-    #[cfg(test)]
-    if let Err(refused) = check_room(stream, len, memory_limit()) {
+    // The check and the reservation hold the domain's reservation lock: two processes of a
+    // control group never both pass the check for the room only one of them fits in.
+    let Some(reserving) = reserve_lock(stream)? else { return Ok(None) };
+    check_room(stream, len, memory_limit()).inspect_err(|_| {
+        #[cfg(test)]
         ROOM_REFUSALS.fetch_add(1, Ordering::Relaxed);
-        return Err(refused);
-    }
-    #[cfg(not(test))]
-    check_room(stream, len, memory_limit())?;
+    })?;
+    #[cfg(test)]
+    after_check(len);
     let path = stream.join(format!("t{port}-{}.new", NEXT.fetch_add(1, Ordering::Relaxed)));
     let file = match create_private(&path) {
         Ok(file) => file,
@@ -357,6 +288,7 @@ fn prepare<T>(
             &cause,
         )
     })?;
+    drop(reserving);
     for &(index, value) in header {
         let at = u64::try_from(index.saturating_mul(WORD)).unwrap_or(u64::MAX);
         file.write_all_at(&value.to_le_bytes(), at)
@@ -755,5 +687,12 @@ pub(crate) fn remove_port_files(stream: &Path, port: u64) -> Result<(), String> 
     Ok(())
 }
 
+mod room;
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+pub(crate) use room::{AFTER_CHECK, ROOM_REFUSALS, fake_cgroup};
+#[cfg(test)]
+use room::{after_check, memory_margin};
+use room::{check_room, memory_limit, reserve_lock};

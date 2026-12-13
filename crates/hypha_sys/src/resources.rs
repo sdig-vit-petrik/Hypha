@@ -10,12 +10,15 @@ pub fn effective_uid() -> u32 {
 /// The memory limit of a control group of this process and what is left under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryLimit {
-    /// The limit, in bytes.
+    /// The limit of the group with the least headroom, in bytes.
     pub limit: u64,
-    /// The limit less the group's charged memory, in bytes; zero at or past the limit.
+    /// That limit less the group's working set (its charged memory less its reclaimable file
+    /// cache), in bytes; zero at or past the limit.
     pub headroom: u64,
-    /// The group's directory.
+    /// That group's directory.
     pub group: std::path::PathBuf,
+    /// The smallest limit of the groups on the walk: no file larger than it can ever fit.
+    pub smallest: u64,
 }
 
 /// The tightest memory limit of this process's control group and its ancestors: the one with
@@ -34,9 +37,16 @@ pub fn memory_limit() -> Option<MemoryLimit> {
 
 /// [`memory_limit`] for the text `groups` of `/proc/self/cgroup` and the control group
 /// file systems mounted at `root`. Version 1 when a `memory` controller line names its
-/// group and `root/memory` exists (`memory.limit_in_bytes`, `memory.usage_in_bytes`), else
-/// version 2 at `root` (`memory.max`, `memory.current`). Each group from the process's own
-/// up to the root is read; one whose files are missing or say `max` has no limit.
+/// group and `root/memory` exists, else version 2 at `root` (the `0::` line). Each group from
+/// the process's own up to the root is read; one whose files are missing or say `max` has no
+/// limit. A group path with a `..` component is refused: it would read outside `root`.
+///
+/// The headroom is the limit less the working set: the charged memory (v1
+/// `memory.usage_in_bytes`, v2 `memory.current`) less the reclaimable file cache of
+/// `memory.stat` (v1 `total_inactive_file` and `total_active_file`, v2 `inactive_file` and
+/// `active_file`), as the kubelet counts it. The page cache of a container that writes to
+/// disk is reclaimed under the limit, not counted against a reservation. A tmpfs page is
+/// `shmem` on the anonymous LRU lists: those file fields never hold it, so it stays counted.
 #[must_use]
 pub fn memory_limit_in(groups: &str, root: &std::path::Path) -> Option<MemoryLimit> {
     let line = |wanted: &dyn Fn(&str) -> bool| {
@@ -47,36 +57,64 @@ pub fn memory_limit_in(groups: &str, root: &std::path::Path) -> Option<MemoryLim
         })
     };
     let v1 = root.join("memory");
-    let (base, path, files) = match line(&|controllers| {
-        controllers.split(',').any(|c| c == "memory")
-    }) {
-        Some(path) if v1.is_dir() => (v1, path, ("memory.limit_in_bytes", "memory.usage_in_bytes")),
-        _ => (root.to_path_buf(), line(&str::is_empty)?, ("memory.max", "memory.current")),
+    let memory = line(&|controllers| controllers.split(',').any(|c| c == "memory"));
+    let (base, path, files) = match memory {
+        Some(path) if v1.is_dir() => (
+            v1,
+            path,
+            [
+                "memory.limit_in_bytes",
+                "memory.usage_in_bytes",
+                "total_inactive_file",
+                "total_active_file",
+            ],
+        ),
+        _ => (
+            root.to_path_buf(),
+            line(&str::is_empty)?,
+            ["memory.max", "memory.current", "inactive_file", "active_file"],
+        ),
     };
+    if path.split('/').any(|part| part == "..") {
+        return None;
+    }
     let read = |dir: &std::path::Path, name: &str| -> Option<u64> {
         std::fs::read_to_string(dir.join(name)).ok()?.trim().parse().ok()
     };
+    let cache = |dir: &std::path::Path| -> u64 {
+        let Ok(stat) = std::fs::read_to_string(dir.join("memory.stat")) else { return 0 };
+        stat.lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(name, _)| *name == files[2] || *name == files[3])
+            .filter_map(|(_, value)| value.trim().parse::<u64>().ok())
+            .fold(0, u64::saturating_add)
+    };
     let mut group = base.join(path);
     let mut tightest: Option<MemoryLimit> = None;
+    let mut smallest = u64::MAX;
     loop {
         // A version 1 group without a limit reads a page-rounded `i64::MAX`.
-        if let (Some(limit), Some(used)) = (read(&group, files.0), read(&group, files.1))
+        if let (Some(limit), Some(used)) = (read(&group, files[0]), read(&group, files[1]))
             && limit < 1 << 62
         {
-            let headroom = limit.saturating_sub(used);
+            smallest = smallest.min(limit);
+            let headroom = limit.saturating_sub(used.saturating_sub(cache(&group)));
             if tightest.as_ref().is_none_or(|tight| headroom < tight.headroom) {
-                tightest = Some(MemoryLimit { limit, headroom, group: group.clone() });
+                tightest = Some(MemoryLimit { limit, headroom, group: group.clone(), smallest });
             }
         }
-        if group == base || !group.pop() || !group.starts_with(&base) {
-            return tightest;
+        if group == base || !group.pop() {
+            return tightest.map(|tight| MemoryLimit { smallest, ..tight });
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MemoryLimit, memory_limit_in};
+    use super::memory_limit_in;
+
+    /// The limit found, its headroom, its group and the smallest limit.
+    type Found<'a> = Option<(u64, u64, &'a str, u64)>;
 
     /// A fake control group tree: `files` are (group, file, text) under a fresh root.
     fn tree(label: &str, files: &[(&str, &str, &str)]) -> std::path::PathBuf {
@@ -93,8 +131,9 @@ mod tests {
     }
 
     /// The limit with the least headroom of the process's group and its ancestors is the one
-    /// a reservation must fit, in version 1 and version 2 alike; a group with no limit, or no
-    /// group at all, gives none.
+    /// a reservation must fit, in version 1 and version 2 alike; its headroom counts the
+    /// working set, not the reclaimable file cache; the smallest limit of the walk is kept;
+    /// a group with no limit, a path out of the root, or no group at all gives none.
     #[test]
     fn the_tightest_limit_of_the_group_and_its_ancestors_is_found() {
         let v2 = tree(
@@ -106,26 +145,40 @@ mod tests {
                 ("a/b", "memory.current", "50\n"),
                 ("a/b/c", "memory.max", "5000\n"),
                 ("a/b/c", "memory.current", "4800\n"),
+                ("k/d", "memory.max", "800\n"),
+                ("k/d", "memory.current", "700\n"),
+                ("k/d", "memory.stat", "anon 10\ninactive_file 300\nactive_file 200\nshmem 90\n"),
+                ("t", "memory.max", "500\n"),
+                ("t", "memory.current", "400\n"),
+                ("t/u", "memory.max", "300\n"),
+                ("t/u", "memory.current", "200\n"),
+                ("outside", "memory.max", "10\n"),
+                ("outside", "memory.current", "10\n"),
             ],
         );
-        let found = memory_limit_in("0::/a/b/c\n", &v2).expect("a limit");
-        assert_eq!((found.limit, found.headroom), (5000, 200), "c is tighter than a");
-        assert_eq!(found.group, v2.join("a/b/c"));
-        let found = memory_limit_in("0::/a/b\n", &v2).expect("a limit");
-        assert_eq!((found.limit, found.headroom), (1000, 900), "b has none; a has one");
-        let ancestor = tree(
-            "ancestor",
-            &[
-                ("a", "memory.max", "1000\n"),
-                ("a", "memory.current", "950\n"),
-                ("a/b", "memory.max", "5000\n"),
-                ("a/b", "memory.current", "100\n"),
-            ],
-        );
-        let found = memory_limit_in("0::/a/b\n", &ancestor).expect("a limit");
-        assert_eq!((found.limit, found.headroom), (1000, 50), "the ancestor is tighter");
-        std::fs::remove_dir_all(ancestor).expect("remove");
-        assert_eq!(memory_limit_in("0::/x\n", &v2), None, "no readable group");
+        // The text of /proc/self/cgroup, and what it finds.
+        let rows: [(&str, Found<'_>); 8] = [
+            ("0::/a/b/c\n", Some((5000, 200, "a/b/c", 1000))),
+            ("0::/a/b\n", Some((1000, 900, "a", 1000))),
+            // 700 charged, 500 of it file cache: a working set of 200 under 800.
+            ("0::/k/d\n", Some((800, 600, "k/d", 800))),
+            // A tie keeps the group nearest the process.
+            ("0::/t/u\n", Some((300, 100, "t/u", 300))),
+            // The `0::` line is version 2's, wherever it stands.
+            ("9:cpu:/x\n4:pids:/x\n0::/a/b\n", Some((1000, 900, "a", 1000))),
+            // A memory line with no version 1 tree falls back to version 2.
+            ("4:memory:/x\n0::/a/b\n", Some((1000, 900, "a", 1000))),
+            ("0::/a/../outside\n", None),
+            ("0::/x\n", None),
+        ];
+        for (groups, expected) in rows {
+            let found = memory_limit_in(groups, &v2)
+                .map(|found| (found.limit, found.headroom, found.group, found.smallest));
+            let expected = expected.map(|(limit, headroom, group, smallest)| {
+                (limit, headroom, v2.join(group), smallest)
+            });
+            assert_eq!(found, expected, "{groups:?}");
+        }
         assert_eq!(memory_limit_in("", &v2), None, "no line");
         let v1 = tree(
             "v1",
@@ -134,11 +187,20 @@ mod tests {
                 ("memory/p", "memory.usage_in_bytes", "10\n"),
                 ("memory/p/q", "memory.limit_in_bytes", "64\n"),
                 ("memory/p/q", "memory.usage_in_bytes", "80\n"),
+                ("memory/p/r", "memory.limit_in_bytes", "64\n"),
+                ("memory/p/r", "memory.usage_in_bytes", "80\n"),
+                (
+                    "memory/p/r",
+                    "memory.stat",
+                    "cache 70\nshmem 20\ntotal_shmem 20\ntotal_inactive_file 30\ntotal_active_file 20\ninactive_file 1\n",
+                ),
             ],
         );
         let groups = "9:name=systemd:/\n4:cpu,memory:/p/q\n0::/\n";
-        let expected = MemoryLimit { limit: 64, headroom: 0, group: v1.join("memory/p/q") };
-        assert_eq!(memory_limit_in(groups, &v1), Some(expected), "past its limit: no headroom");
+        let found = memory_limit_in(groups, &v1).map(|found| (found.limit, found.headroom));
+        assert_eq!(found, Some((64, 0)), "past its limit: no headroom");
+        let found = memory_limit_in("4:memory:/p/r\n", &v1).map(|found| found.headroom);
+        assert_eq!(found, Some(34), "80 charged less 50 of file cache: a working set of 30");
         assert_eq!(memory_limit_in("4:memory:/p\n", &v1), None, "an unlimited group");
         for root in [v1, v2] {
             std::fs::remove_dir_all(root).expect("remove");

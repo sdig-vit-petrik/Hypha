@@ -110,8 +110,9 @@ impl Follow {
         let Ok(created_nanos) = self.session.steady_nanos() else { return };
         #[cfg(test)]
         super::tests::before_join_lock();
+        // The write lock moves the epoch: the next poll lists once more, finds nothing fresh
+        // and marks the epoch seen then.
         let Ok(registry) = Registry::lock(directory, Access::Write) else { return };
-        self.seen = Some(epoch);
         let mut joined = Vec::new();
         for stream in fresh {
             let key = (stream.topic.clone(), stream.schema_hash);

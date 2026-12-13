@@ -39,7 +39,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   pool`, which prints what each port maps and reserves.
 - **A queue of large messages is held to 64 MiB.** A subscriber's queue in a port is
   `min(depth, max(1, 64 MiB / sample))` (`qos::effective_queue`); a deeper queue is not reserved
-  and a full one drops, counted. The publisher warns once per subscriber and port.
+  and a full one drops, counted. The publisher warns once per depth and slot size of each port.
 - **A subscriber that names no MD5 never creates a stream.** A publisher, or a subscriber of a
   literal topic with an MD5, creates the stream when none exists. A subscriber that names no
   MD5, or a wildcard, is refused with `NotAvailable` until a stream exists, so a tool that

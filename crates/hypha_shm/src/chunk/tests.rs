@@ -16,6 +16,19 @@ fn stream_directory(label: &str) -> PathBuf {
     directory
 }
 
+/// The names of the files in `directory` but the reservation lock, which a stream directory
+/// outside a domain holds (in a domain it is the domain's).
+fn files_in(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(directory)
+        .expect("list")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "reserve.lock")
+        .collect();
+    names.sort();
+    names
+}
+
 fn shape(slots: usize, slot_size: usize) -> ChunkShape {
     ChunkShape { serial: 4, base: 8, slots, slot_size, max_payload: 8 }
 }
@@ -29,12 +42,7 @@ fn a_chunk_is_placed_whole_and_its_slots_follow_the_header() {
     let chunk = made.expect("a stream");
     let path = slot_chunk_path(&directory, 7, 4);
     assert_eq!(std::fs::metadata(&path).expect("placed").len(), 64 + 3 * 64);
-    let names: Vec<String> = std::fs::read_dir(&directory)
-        .expect("list")
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(names, ["p7.s4"], "the chunk alone, no temporary");
+    assert_eq!(files_in(&directory), ["p7.s4"], "the chunk alone, no temporary");
     let mut slot = chunk.pool.slot_mut(0).expect("slot 0");
     slot.as_mut_bytes().fill(0xAB);
     drop(slot);
@@ -54,7 +62,7 @@ fn a_chunk_of_an_impossible_size_is_refused_and_leaves_no_file() {
     assert_eq!((refused.error, refused.status), (PortError::ResourceLimit, GrowthStatus::NoSpace));
     assert!(refused.never);
     assert!(refused.reason.contains(&directory.display().to_string()), "{}", refused.reason);
-    assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0);
+    assert!(files_in(&directory).is_empty());
     let _logged: PortError = refused.into();
     assert!(logged(log::Level::Error, "can never fit"));
     std::fs::remove_dir_all(directory).expect("remove");
@@ -91,7 +99,7 @@ fn a_refused_rename_leaves_no_file_of_the_unit() {
     assert!(placement.place(region).expect("the region is placed").is_some());
     assert!(placement.place(chunk).is_err(), "the chunk's rename is refused");
     drop(placement);
-    assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0, "no file stays");
+    assert!(files_in(&directory).is_empty(), "no file stays");
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
@@ -163,7 +171,7 @@ fn a_reservation_past_the_memory_limit_and_its_margin_is_refused() {
         refused.reason
     );
     super::fake_cgroup(None);
-    assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0, "no file was made");
+    assert!(files_in(&directory).is_empty(), "no file was made");
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
@@ -208,5 +216,56 @@ fn a_chunk_may_end_at_the_last_index_and_not_past_it() {
         let opened = super::ChunkView::open(&directory, 9, serial);
         assert_eq!(opened.is_ok(), opens, "base {base}");
     }
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A reservation takes the domain's reservation lock across its room check and its
+/// `posix_fallocate`: while another holds it, the reservation waits at most
+/// [`super::room::RESERVE_WAIT`] and is refused as a full volume that is busy, with no file made;
+/// once the lock is free it is made.
+#[test]
+fn a_reservation_waits_a_bounded_time_for_another_one() {
+    let domain = stream_directory("reserve");
+    let stream = domain.join("streams").join("key");
+    std::fs::create_dir_all(&stream).expect("a stream");
+    let other = crate::registry::open_private(&domain.join("reserve.lock"), true).expect("open");
+    other.lock().expect("another reservation holds it");
+    let refused = SlotChunk::make(&stream, 3, shape(1, 64)).expect_err("busy");
+    assert_eq!((refused.status, refused.busy), (GrowthStatus::NoSpace, true));
+    assert!(refused.reason.contains("another reservation of the domain"), "{}", refused.reason);
+    assert!(files_in(&stream).is_empty(), "no file was made");
+    other.unlock().expect("unlock");
+    assert!(SlotChunk::make(&stream, 3, shape(1, 64)).expect("made").is_some());
+    std::fs::remove_dir_all(domain).expect("remove");
+}
+
+/// The bounds of the room check: a file the size of the whole volume fits it, one byte more
+/// never does; a file that with its margin reaches the smallest limit exactly fits, one byte
+/// more can never fit, and that margin counts, not the bare limit.
+#[test]
+fn the_room_check_holds_at_its_bounds() {
+    let directory = stream_directory("bounds");
+    let volume = hypha_sys::filesystem_space(&directory).expect("statvfs").total;
+    let size = |bytes: u64| usize::try_from(bytes).expect("a size");
+    assert!(super::check_room(&directory, size(volume), None).is_ok(), "the whole volume");
+    let past = super::check_room(&directory, size(volume + 1), None).expect_err("past it");
+    assert!(past.never);
+    let limit: u64 = 64 << 20;
+    let margin = super::memory_margin(limit);
+    let group = |headroom| hypha_sys::MemoryLimit {
+        limit,
+        headroom,
+        group: directory.clone(),
+        smallest: limit,
+    };
+    let exact = size(limit - margin);
+    assert!(super::check_room(&directory, exact, Some(group(limit))).is_ok(), "exactly the limit");
+    let over = super::check_room(&directory, exact + 1, Some(group(limit))).expect_err("past it");
+    assert!(over.never, "a byte past the limit less its margin can never fit");
+    // The smallest limit of the walk decides, not the limit of the group with least headroom.
+    let wide = hypha_sys::MemoryLimit { limit: 1 << 30, headroom: 1 << 30, ..group(limit) };
+    let never =
+        super::check_room(&directory, exact + 1, Some(wide)).expect_err("past the smallest");
+    assert!(never.never);
     std::fs::remove_dir_all(directory).expect("remove");
 }

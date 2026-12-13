@@ -201,7 +201,6 @@ pub(crate) mod count {
         HELD.with(Cell::get)
     }
 
-    /// How many times this thread has taken the write lock.
     /// Note a wait of this thread for a lock another holder has.
     pub(super) fn note_wait() {
         WAITS.set(WAITS.get().saturating_add(1));
@@ -212,6 +211,7 @@ pub(crate) mod count {
         WAITS.get()
     }
 
+    /// How many times this thread has taken the write lock.
     pub(crate) fn writes() -> u64 {
         WRITES.with(Cell::get)
     }

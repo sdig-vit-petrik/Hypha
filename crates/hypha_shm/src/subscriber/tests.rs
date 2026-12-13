@@ -325,3 +325,27 @@ fn a_wildcard_whose_clock_fails_joins_at_the_next_poll() {
     assert!(subscriber.try_receive().expect("receive").is_none());
     assert_eq!(subscriber.topics_buffer_size(), 2, "joined at the next poll");
 }
+
+/// A wildcard whose listing of the streams failed marks the epoch seen: it lists again when
+/// the registry changes, not at every poll.
+#[test]
+fn a_failed_listing_is_tried_again_at_the_next_change_alone() {
+    let transport = Transport::with_name(&unique_name("unlisted")).expect("transport");
+    let prefix = format!("/{}", unique_name("unlisted"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    let directory = crate::domain::directory().expect("the domain").to_path_buf();
+    let (streams, aside) = (directory.join("streams"), directory.join("streams.aside"));
+    std::fs::rename(&streams, &aside).expect("the streams set aside");
+    crate::fault_tests::write_private(&streams, b"not a directory");
+    drop(Registry::lock(&directory, Access::Write).expect("a change moves the epoch"));
+    let matches = || MATCHES.with(std::cell::Cell::get);
+    let before = matches();
+    for _ in 0..10 {
+        assert!(subscriber.try_receive().expect("receive").is_none());
+    }
+    std::fs::remove_file(&streams).expect("the file goes");
+    std::fs::rename(&aside, &streams).expect("the streams back");
+    assert_eq!(matches(), before + 1, "one listing, which failed, for the change");
+}

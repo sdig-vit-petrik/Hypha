@@ -34,6 +34,9 @@ thread_local! {
     pub(crate) static HINT_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// The steady nanoseconds before a probe that found the registry busy is tried again.
+const PROBE_RETRY_NANOS: u64 = 1_000_000_000;
+
 /// The steady nanoseconds between two probes of the publishers' nodes (`SHM-K7`).
 const PROBE_INTERVAL_NANOS: u64 = 5_000_000_000;
 
@@ -427,7 +430,8 @@ impl Ports {
         }
         match crate::registry::Registry::try_lock(directory, crate::registry::Access::Write) {
             Ok(Some(registry)) => entry.control.reclaim_dead(&registry),
-            Ok(None) => self.probe_at = 0,
+            // Busy: tried again a second later, not at every receive.
+            Ok(None) => self.probe_at = now.saturating_add(PROBE_RETRY_NANOS),
             Err(_) => {}
         }
     }

@@ -420,6 +420,8 @@ fn a_region_shorter_than_a_region_is_refused() {
     assert!(subscriber.try_receive().expect("a receive").is_none());
     let named = format!("{}: is shorter than a region", path.display());
     assert_eq!(logged_count(log::Level::Error, &named), 1);
+    let refused = format!("its region of publisher port {} of node '{name}'", shared.port_id);
+    assert!(crate::test_log::logged(log::Level::Error, &refused), "the line names the node");
 }
 
 /// §6.5 Retries: the first refusal of each kind warns, an admission's and a class growth's
@@ -494,42 +496,9 @@ fn a_unit_past_the_memory_limit_waits_and_one_that_never_fits_waits_for_a_change
     drop((huge, other));
 }
 
-/// §6.5 Release, the cache: a port keeps at most one unowned unit chunk beyond those a waiting
-/// subscriber can adopt; the others go at the next tick, not 10 s later (review 5 measured
-/// 18 times the live bytes under churn).
-#[test]
-fn the_cache_keeps_one_unit_beyond_those_a_waiting_slot_can_adopt() {
-    let clock = clock();
-    let name = unique_name("units_cache");
-    let transport = clocked(&name, &clock);
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
-    let readers: Vec<Subscriber> = (2..=5)
-        .map(|depth| transport.subscribe(&spec(&topic, depth)).expect("a subscriber"))
-        .collect();
-    send(&publisher, 1, 1).expect("a send admits them");
-    drop(readers);
-    let unowned = |publisher: &Publisher| {
-        let chunks = publisher.chunks();
-        let mut slots: Vec<usize> =
-            chunks.iter().filter(|c| c.owners == 0 && !c.base_chunk).map(|c| c.slots).collect();
-        slots.sort_unstable();
-        slots
-    };
-    // A subscriber of depth 3 waits, its tries refused: the chunk of 5 slots is kept for it.
-    inject_refusals(u32::MAX, GrowthStatus::Backend);
-    let waiting = transport.subscribe(&spec(&topic, 3)).expect("a waiting subscriber");
-    publisher.housekeep();
-    assert_eq!(unowned(&publisher), [5, 7], "its chunk and the one unowned last");
-    inject_refusals(0, GrowthStatus::Backend);
-    drop(waiting);
-    publisher.housekeep();
-    assert_eq!(unowned(&publisher).len(), 1, "one unit beyond the waiting ones");
-}
-
 /// Place a subscriber entry of a node that is dead (its node file holds no lock) in the stream
 /// of `publisher`, as a reader killed after it joined leaves it.
-fn dead_reader(publisher: &Publisher, node: u64) {
+pub(super) fn dead_reader(publisher: &Publisher, node: u64) {
     let directory = publisher.shared().session.directory().to_path_buf();
     let nodes = directory.join("nodes");
     super::write_private(&nodes.join(format!("{node}.node")), b"dead\n4242\nexe\n");
@@ -540,40 +509,6 @@ fn dead_reader(publisher: &Publisher, node: u64) {
         .control
         .place_subscriber(&registry, node, node, 4, "/dead")
         .expect("an entry");
-}
-
-/// `SHM-K7` and Release on the loan path: a publisher whose node runs no `WaitSet` (a publish
-/// and sleep loop) probes a dead reader and releases its unit at its loans, at most once a
-/// second of steady time, and never waits for the registry: while another holder has it, the
-/// probe is skipped and due again at the next loan.
-#[test]
-fn a_publisher_with_no_waitset_reclaims_a_dead_reader_at_its_loans_without_waiting() {
-    let clock = clock();
-    let name = unique_name("units_loans");
-    let transport = clocked(&name, &clock);
-    let topic = format!("/{name}");
-    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
-    dead_reader(&publisher, 1 << 40);
-    send(&publisher, 1, 1).expect("a send admits it");
-    assert_eq!(publisher.admitted(), 0b1, "the dead reader was admitted");
-    let directory = publisher.shared().session.directory().to_path_buf();
-    let held = crate::registry::Registry::lock(&directory, crate::registry::Access::Write)
-        .expect("another holder");
-    advance(&clock, 5 * SECOND);
-    let waits = crate::registry::count::waits();
-    send(&publisher, 1, 2).expect("a send while the registry is held");
-    assert_eq!(crate::registry::count::waits(), waits, "the loan did not wait for it");
-    assert_eq!(publisher.admitted(), 0b1, "the probe was skipped");
-    drop(held);
-    advance(&clock, SECOND);
-    send(&publisher, 1, 3).expect("a send");
-    assert_eq!(publisher.admitted(), 0, "the next loan's probe reclaimed it");
-    assert!(publisher.regions().is_empty(), "and released its region");
-    for sequence in 4..=13 {
-        advance(&clock, SECOND);
-        send(&publisher, 1, sequence).expect("a send");
-    }
-    assert_eq!(publisher.chunks().len(), 1, "a loan released its chunk 10 s later");
 }
 
 /// A queue held below its depth by the 64 MiB a queue holds is warned of once per depth and
@@ -705,4 +640,29 @@ fn each_chunk_of_another_build_is_named_once() {
         let named = format!("{}: has no slot chunk magic", path.display());
         assert_eq!(logged_count(log::Level::Error, &named), 1, "{named}");
     }
+}
+
+/// A class growth that can never fit refuses, until the subscriber table changes, the loans
+/// of its size and larger with no new try; a smaller loan still grows the class.
+#[test]
+fn a_class_that_never_fits_refuses_only_loans_of_its_size_and_larger() {
+    let name = unique_name("units_never_class");
+    let transport = crate::Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let growable =
+        spec(&topic, 4).with_payload_capacity(PayloadCapacity::Growable).with_initial_payload(64);
+    let publisher = transport.publish(&growable).expect("a publisher");
+    // 8 MiB, 1 MiB kept free: a base of 3 slots of 4 MiB can never fit.
+    crate::chunk::fake_cgroup(Some(crate::chunk::tests::fake_limit("never_class", 8 << 20, 0)));
+    let refusals = || crate::chunk::ROOM_REFUSALS.load(Ordering::Relaxed);
+    let before = refusals();
+    assert!(publisher.loan(3 << 20).is_err(), "a class of 4 MiB can never fit");
+    assert_eq!(refusals(), before + 1);
+    assert!(publisher.loan((7 << 19) + 1).is_err(), "nor a loan of the same class");
+    assert!(publisher.loan(5 << 20).is_err(), "nor a larger one");
+    assert_eq!(refusals(), before + 1, "with no new try");
+    drop(publisher.loan(1000).expect("a smaller loan grows the class"));
+    crate::chunk::fake_cgroup(None);
+    let _joined = transport.subscribe(&spec(&topic, 1)).expect("a change of the table");
+    drop(publisher.loan(3 << 20).expect("tried again after the change"));
 }

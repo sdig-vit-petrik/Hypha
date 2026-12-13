@@ -175,15 +175,24 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
   the publisher's control group, has no room: …`, at most once a minute, with the bytes each waiting
   queue needs, and tries again after 1, 2, 4, 8, 16, then every 32 s. A queue larger than the whole
   volume or the memory limit can never fit: the line says so, and it is tried again only when a
-  subscriber joins or leaves.
+  subscriber joins or leaves. The subscriber logs once after 2 s and reports it in
+  `waitingPublishers`; `hypha topic list -v` shows `(n waiting)`.
 - **A memory limit counts the volume's pages.** A tmpfs page counts against the memory control
-  group (`mem_limit`, cgroup v1 or v2) of the process that reserves it, and past the limit the
-  kernel kills that process instead of refusing the reservation. Before each reservation a
-  publisher reads its own group and every ancestor with a limit, and refuses a file that does not
-  fit under the tightest one with a margin of an eighth of the limit, at most 16 MiB, as a full
-  volume (`NoSpace`): `a file of <n> bytes does not fit the memory limit of <m> bytes of control
-  group <dir> …`. A process with no limit, or no readable group, is not checked. The subscriber logs once after 2 s and reports it in `waitingPublishers`; `hypha topic list
-  -v` shows `(n waiting)`.
+  group (`mem_limit`, cgroup v1 or v2) of the process that reserves it. Past the limit the kernel
+  does not refuse the reservation: the group's OOM killer ends a process of the group, which need
+  not be the one that reserved. Before each reservation a publisher reads its own group and every
+  ancestor with a limit, and refuses a file that does not fit under the tightest one with a margin
+  of an eighth of the limit, at most 16 MiB, as a full volume (`NoSpace`): `a file of <n> bytes
+  does not fit the memory limit of <m> bytes of control group <dir> …`. The headroom is the limit
+  less the group's working set: its charged memory less its reclaimable file cache, so a
+  container that logs or records to disk is not refused for its page cache. A process with no
+  limit, or no readable group, is not checked.
+- **Reservations of one domain take turns.** The check and the reservation hold the domain's
+  reservation lock (`reserve.lock` in the domain directory), so two processes of one group never
+  both pass the check for room only one of them has. A reservation waits at most 100 ms for it,
+  then is refused as a full volume and tried again on the usual retries. Processes of different
+  domains in one container are not serialized: give each domain its own volume and limit, or
+  leave room for both.
 - At creation a publisher whose port for its current subscribers exceeds the free space logs `a
   full publisher pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the
   volume, or lower the topic's payload limit (`hypha::maxPayloadDynamic(bytes)`) or its

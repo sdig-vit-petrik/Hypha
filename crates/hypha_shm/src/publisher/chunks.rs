@@ -184,6 +184,9 @@ pub(crate) struct Port {
     base_slots: usize,
     /// The tries of a slot class growth, apart from those of each waiting slot.
     class_retry: Retry,
+    /// The payload of a class that can never fit, until the subscriber table changes: a
+    /// loan that needs it or a larger one is refused with no try; a smaller one is tried.
+    never_class: Option<usize>,
     /// The steady time of the next probe of the admitted subscribers' nodes.
     probe_at: u64,
     /// The steady time before which a loan does not probe or release.
@@ -228,6 +231,7 @@ impl Port {
             admitted: 0,
             base_slots: shape.slots,
             class_retry: Retry::default(),
+            never_class: None,
             probe_at: 0,
             housekeep_at: 0,
             held: Vec::new(),
@@ -282,7 +286,7 @@ impl Port {
         }
         self.epoch = epoch;
         // A change of the table may make room: a try that could never fit is due again.
-        self.class_retry.parked = false;
+        self.never_class = None;
         for reader in &mut self.readers {
             if let Reader::Waiting { retry, .. } = reader {
                 retry.parked = false;
@@ -371,6 +375,11 @@ impl Port {
                 && chunk.file.shape.slot_size == self.slot_size
                 && chunk.file.shape.slots == slots
         })
+    }
+
+    /// The serial of the chunk at `at`.
+    fn serial_at(&self, at: usize) -> Option<u64> {
+        self.chunks.get(at).map(Chunk::serial)
     }
 
     /// The shape of a new chunk of `slots` slots in the current class, beside the chunks
@@ -647,7 +656,12 @@ impl Port {
     /// and each free unowned chunk of an older class, or unowned 10 s, or past the cache
     /// ([`Self::cache`]), or at once under `pressure`. An unowned time not read yet is stamped
     /// with `now`.
-    fn releasable(&mut self, now: Option<u64>, pressure: bool) -> (Vec<Chunk>, Vec<RegionFile>) {
+    fn releasable(
+        &mut self,
+        now: Option<u64>,
+        pressure: bool,
+        keep: Option<u64>,
+    ) -> (Vec<Chunk>, Vec<RegionFile>) {
         let kept = self.cache();
         let mut released = Vec::new();
         let mut at = 0;
@@ -662,7 +676,8 @@ impl Port {
                 .zip(now)
                 .is_some_and(|(since, now)| now.saturating_sub(since) >= SHRINK_AFTER_NANOS);
             let capped = !kept.contains(&chunk.serial());
-            if (older || expired || capped || pressure) && self.is_free(chunk) {
+            let wanted = keep == Some(chunk.serial());
+            if (older || expired || capped || pressure) && !wanted && self.is_free(chunk) {
                 released.push(self.chunks.remove(at));
                 continue;
             }

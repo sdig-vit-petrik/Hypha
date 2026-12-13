@@ -138,13 +138,14 @@ pub(in crate::publisher) fn grow(shared: &Shared, wait: Wait, run: Run) {
         admit(shared, due, now);
     }
     if run == Run::Tick {
-        release(shared, false);
+        release(shared, false, None);
     }
 }
 
-/// True for a refusal that a release of cached files may lift.
-const fn yields(status: GrowthStatus) -> bool {
-    !matches!(status, GrowthStatus::Backend)
+/// True for a refusal that a release of cached files may lift: not a backend error, and not
+/// a reservation lock another process held.
+const fn yields(refused: &Refused) -> bool {
+    !matches!(refused.status, GrowthStatus::Backend) && !refused.busy
 }
 
 /// Admit `due` (`SHM-K3`): make its region and, unless it adopts an unowned chunk of its
@@ -152,7 +153,7 @@ const fn yields(status: GrowthStatus) -> bool {
 /// refusal that a release may lift releases under pressure and tries once more.
 fn admit(shared: &Shared, due: Due, now: Option<u64>) {
     for attempt in 0..2 {
-        let planned = {
+        let (planned, adopted) = {
             let mut port = locked(&shared.port);
             port.sync(shared);
             if port.due_slot(due.slot, now).is_none_or(|still| still.generation != due.generation) {
@@ -160,8 +161,8 @@ fn admit(shared: &Shared, due: Due, now: Option<u64>) {
             }
             let (slot_size, max_payload) = (port.slot_size, port.max_payload);
             match port.adoptable(due.slots) {
-                Some(_) => Ok(None),
-                None => port.shape(&[], due.slots, slot_size, max_payload).map(Some),
+                Some(at) => (Ok(None), port.serial_at(at)),
+                None => (port.shape(&[], due.slots, slot_size, max_payload).map(Some), None),
             }
         };
         let made = planned.and_then(|shape| make_unit(shared, due, shape));
@@ -180,7 +181,8 @@ fn admit(shared: &Shared, due: Due, now: Option<u64>) {
             }
             Err(refused) => refused,
         };
-        if attempt == 0 && yields(refused.status) && release(shared, true) {
+        // The chunk this admission adopts is kept out of the release it asks for.
+        if attempt == 0 && yields(&refused) && release(shared, true, adopted) {
             continue;
         }
         let mut port = locked(&shared.port);
@@ -234,6 +236,7 @@ fn grow_class(shared: &Shared, size: usize) -> Result<(), PortError> {
     }
     let _growth = locked(&shared.growth);
     let now = shared.now();
+    let payload = size.checked_next_power_of_two().unwrap_or(size);
     for attempt in 0..2 {
         let planned = {
             let mut port = locked(&shared.port);
@@ -241,6 +244,9 @@ fn grow_class(shared: &Shared, size: usize) -> Result<(), PortError> {
                 return Ok(());
             }
             port.sync(shared);
+            if port.never_class.is_some_and(|never| payload >= never) {
+                return Err(PortError::ResourceLimit);
+            }
             if !port.class_retry.due(now) {
                 return Err(port.class_retry.cause.unwrap_or(PortError::ResourceLimit));
             }
@@ -258,11 +264,15 @@ fn grow_class(shared: &Shared, size: usize) -> Result<(), PortError> {
             Ok(None) => return Err(PortError::Backend(crate::registry::BACKEND_REGISTRY)),
             Err(refused) => refused,
         };
-        if attempt == 0 && yields(refused.status) && release(shared, true) {
+        if attempt == 0 && yields(&refused) && release(shared, true, None) {
             continue;
         }
         let error = refused.error;
-        fail(shared, &mut locked(&shared.port), refused, now, None);
+        let mut port = locked(&shared.port);
+        if refused.never {
+            port.never_class = Some(payload);
+        }
+        fail(shared, &mut port, refused, now, None);
         return Err(error);
     }
     Err(PortError::ResourceLimit)
@@ -365,8 +375,12 @@ fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: Option<u64>, sl
     }) else {
         return;
     };
-    retry.failed(now, refused.error);
-    retry.parked = refused.never;
+    // A class that can never fit refuses the loans of its size and larger alone
+    // (`never_class`): the smaller ones keep their tries.
+    if slot.is_some() || !refused.never {
+        retry.failed(now, refused.error);
+        retry.parked = refused.never;
+    }
     let wait = if refused.never {
         "when a subscriber joins or leaves".to_owned()
     } else {
@@ -422,15 +436,15 @@ fn succeed(shared: &Shared, port: &Port, retry: &Retry, what: &str) {
 pub(crate) static SHRINK_RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Release what the release rule lets go (§6.5 Release), or under `pressure` every free
-/// unowned chunk: unlink each file with no port lock held, then bump `CHUNKS` (`SHM-K4`).
-/// True when a file went. The caller holds the growth mutex.
-fn release(shared: &Shared, pressure: bool) -> bool {
+/// unowned chunk but the one of serial `keep`: unlink each file with no port lock held, then
+/// bump `CHUNKS` (`SHM-K4`). True when a file went. The caller holds the growth mutex.
+fn release(shared: &Shared, pressure: bool, keep: Option<u64>) -> bool {
     #[cfg(test)]
     SHRINK_RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (chunks, regions): (Vec<Chunk>, Vec<RegionFile>) = {
         let mut port = locked(&shared.port);
         port.sync(shared);
-        port.releasable(shared.now(), pressure)
+        port.releasable(shared.now(), pressure, keep)
     };
     let stream = shared.control.directory();
     for chunk in &chunks {

@@ -288,7 +288,8 @@ of their own.
 - `SHM-K4` hint: after a release, and after an admission for its own entry, the publisher bumps
   `CHUNKS` (`Release`). A receive loads its hint once (`Acquire`). On a change it opens its region
   `g<j>-<g>` if it has none, and drops each chunk mapping of a listed port that holds no sample and
-  whose file is gone. A port whose publisher left keeps its mappings until its ring is read out.
+  whose file is gone. A port whose publisher left keeps the mappings it has until its ring is read
+  out; an entry of a chunk it had not mapped is popped and dropped, uncounted.
 - `SHM-K5` lookup: a subscriber finds a chunk by the entry's serial, maps it once read-only, and
   checks `base <= index < base + n`. It peeks at the head entry and maps its chunk before it pops.
   An open or a mapping refused for memory, descriptors or `RLIMIT_MEMLOCK` pops nothing: the receive
@@ -308,7 +309,10 @@ of their own.
   publisher it reads. For a dead one it tries the registry write lock without waiting and, when it
   gets it, frees the dead node's entries and files, temporaries included, as a reclaim does
   (§5.3); `sync` then sees the leave (`SHM-K6`), and a subscriber lets go of a dead publisher's
-  mappings once it has read its ring out. While another holder has the lock the probe is due again
+  mappings once it has read its ring out. Within about 5 s of a publisher's death its frames that
+  are still queued in chunks a subscriber had not mapped are dropped, uncounted: the reclaim
+  unlinks those chunks, also under another subscriber. The no-publisher warning and the input's
+  silence limit report the source's loss. While another holder has the lock the probe is due again
   at the next housekeeping. The probe holds neither the growth mutex nor the port lock.
 
 #### When each runs
@@ -369,14 +373,27 @@ A growth is refused for a refused `posix_fallocate` (full `/dev/shm`), `EMFILE`,
 address space or `RLIMIT_AS`), `EAGAIN` (`RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`), no free index range
 or a full chunk table (128). It is also refused, as `NoSpace`, before any file is made, for a file
 that does not fit the memory limit of the publisher's control group: a tmpfs page counts against
-that group, and past its limit the kernel kills the process rather than refuse the reservation.
-Before each reservation (base chunk, unit, class growth) the publisher reads its group in
-`/proc/self/cgroup` and every ancestor with a limit (v1 `memory.limit_in_bytes` less
-`memory.usage_in_bytes`, v2 `memory.max` less `memory.current`), and refuses a file that does not
-fit the tightest headroom with a margin of an eighth of that limit, at most 16 MiB. No limit, or no
-readable group (macOS), means no check. A file larger than the whole volume or than a limit less its
-margin can never fit: its warning says so, and the slot (or the class) is tried again only when the
-subscriber table changes. Existing units keep serving every admitted subscriber; nothing mapped is
+that group, and past its limit the kernel does not refuse the reservation; the group's OOM killer
+ends a process of the group, not necessarily the one that reserved. Before each reservation (base
+chunk, unit, class growth) the publisher reads its group in `/proc/self/cgroup` and every ancestor
+with a limit, and refuses a file that does not fit the tightest headroom with a margin of an eighth
+of that limit, at most 16 MiB. The headroom is the limit (v1 `memory.limit_in_bytes`, v2
+`memory.max`) less the working set: the charged memory (v1 `memory.usage_in_bytes`, v2
+`memory.current`) less the reclaimable file cache of `memory.stat` (v1 `total_inactive_file` and
+`total_active_file`, v2 `inactive_file` and `active_file`), as the kubelet counts it. A tmpfs page is
+`shmem` on the anonymous LRU lists, never in those file fields, so it stays counted. A path with a
+`..` component is not read. No limit, or no readable group (macOS), means no check. A file larger
+than the whole volume, or than the smallest limit of the walk less its margin, can never fit: its
+warning says so, and the slot is tried again only when the subscriber table changes; a class growth
+that can never fit refuses, until then, the loans of its size and larger, and a smaller loan is
+still tried.
+
+The check and the reservation hold the domain's reservation lock (`reserve.lock` in the domain
+directory, `flock`), so the processes of one group never both pass the check for room only one of
+them has; the rename that follows needs no lock. A reservation waits at most 100 ms
+(`chunk::room::RESERVE_WAIT`; a 65 MiB reservation takes about 8 ms) and is then refused as `NoSpace`,
+tried again on its usual retries, with no release of cached chunks. Processes of different domains
+in one group are not serialized. Existing units keep serving every admitted subscriber; nothing mapped is
 touched. A subscriber that has waited for a live publisher for 2 s warns once, naming the topic, the
 publisher's node and the `STATUS` cause; one info line once admitted. A subscriber that cannot open
 or map a chunk or its region names the error text (`errno`) and the publisher's node once, and one

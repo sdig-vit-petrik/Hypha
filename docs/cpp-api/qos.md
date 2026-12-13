@@ -36,7 +36,9 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
 - Shared topics: each port that reads a topic opens its own subscriber, with its own queue and
   its own chunk in each publisher's port (`cycles.md`, "Ports on one topic").
 - Subscriber state: `sub.state()` returns a `hypha::InputState`. `loss.sequence` counts frames lost
-  before they were read. A queue overflow adds to it. A loss before a publisher's first accepted
+  before they were read, but not those of a publisher that died and was reclaimed (within about
+  5 s) while they were queued in chunks the subscriber had not mapped: those are dropped
+  uncounted, and the no-publisher warning and the input's silence limit report the loss. A queue overflow adds to it. A loss before a publisher's first accepted
   frame counts only when the publisher came after the subscriber (`communication-integrity.md` §3).
   `sub.missingSequences()` reads it. `transport.notNewer` counts frames that arrived and were refused
   as not newer (a lost frame raises `loss.sequence`, not `notNewer`). `invalidFrame`,

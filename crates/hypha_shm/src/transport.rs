@@ -74,7 +74,16 @@ impl Session {
 
     /// Tend `reader` at the session's housekeeping tick while it lives.
     pub(crate) fn watch_reader(&self, reader: &Arc<crate::subscriber::StreamReader>) {
-        locked(&self.readers).push(Arc::downgrade(reader));
+        let mut readers = locked(&self.readers);
+        // The list stays as long as the live readers in a session that runs no tick.
+        readers.retain(|weak| weak.strong_count() > 0);
+        readers.push(Arc::downgrade(reader));
+    }
+
+    /// The readers the session tends, a test's count.
+    #[cfg(test)]
+    pub(crate) fn watched_readers(&self) -> usize {
+        locked(&self.readers).len()
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -126,6 +135,13 @@ pub struct Transport {
 }
 
 impl Transport {
+    /// The publishers and the stream readers the session keeps for its housekeeping, a
+    /// test's count.
+    #[cfg(test)]
+    pub(crate) fn watched(&self) -> (usize, usize) {
+        (locked(&self.publishers).len(), self.session.watched_readers())
+    }
+
     /// Open a session under a generated node name.
     ///
     /// # Errors
@@ -356,7 +372,12 @@ impl Transport {
         if let Some((hash, frame)) = schema_record {
             crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
         }
-        locked(&self.publishers).push(Arc::downgrade(publisher.shared()));
+        {
+            // The list stays as long as the live publishers in a session that runs no tick.
+            let mut publishers = locked(&self.publishers);
+            publishers.retain(|weak| weak.strong_count() > 0);
+            publishers.push(Arc::downgrade(publisher.shared()));
+        }
         self.session.notify_graph();
         Ok(publisher)
     }
