@@ -83,6 +83,7 @@ is an open item (§7).
 | [dependency-assessment.md](dependency-assessment.md) | Pre-existing software |
 | [tool-qualification.md](tool-qualification.md) | The tools |
 | [release-policy.md](release-policy.md) | Versions, branches, releases |
+| [isa-checklist.md](isa-checklist.md) | The clauses of the pre-assessment audit, and the format of its findings |
 
 ## 7. Open items
 
