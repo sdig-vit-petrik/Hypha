@@ -32,7 +32,7 @@ No such assessment exists.
 
 | | |
 |---|---|
-| In scope | Every crate of hypha linked into `libhypha_ffi` on Linux. The checks are in `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision). The rest carries them: `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_ffi`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, `hypha_fieldbus` (linked through `hypha_node` until #847 removes it) and `hypha_replay` outside the vehicle build. The parameter-file parser (`toml` and the crates it pulls in) while it is linked. The C++ SDK of §1 |
+| In scope | Every crate of hypha linked into `libhypha_ffi` on Linux. The checks are in `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision). The rest carries them: `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_ffi`, `hypha_log`, `hypha_msgdef`, `hypha_msgs` and `hypha_replay` outside the vehicle build. The parameter-file parser (`toml` and the crates it pulls in) while it is linked. The C++ SDK of §1 |
 | Pre-existing, not assessed by this project | The Linux kernel ([failure-analysis.md](failure-analysis.md) §3.7, AoU-23); the Rust `std` and the compiler; the `libc` crate; the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4) |
 
 The argument is fail-stop:
@@ -111,7 +111,6 @@ when a function has no mark or two, or when a marked function no longer exists.
 | Exit classes | not needed | `hypha_lifecycle_end` |
 | Log engine | not needed | `hypha_log_module_register` `hypha_log_enabled` `hypha_log_write` |
 | Headless step cycle (test harness) | not needed | `hypha_step_cycle_create` `hypha_step_cycle_destroy` `hypha_step_cycle_bind_input` `hypha_step_cycle_bind_output` `hypha_step_cycle_begin` `hypha_step_cycle_end` `hypha_step_cycle_sent_count` `hypha_step_cycle_sent_message` `hypha_step_cycle_deadline` `hypha_step_cycle_input_silence` `hypha_step_cycle_deliver_input` `hypha_step_cycle_set_input` |
-| Fieldbus gateway | not needed | `hypha_fieldbus_manifest_load` `hypha_fieldbus_manifest_destroy` `hypha_fieldbus_manifest_info` `hypha_fieldbus_route_info` `hypha_fieldbus_endpoint_param_info` `hypha_fieldbus_field_info` `hypha_fieldbus_plan_compile` `hypha_fieldbus_plan_destroy` `hypha_fieldbus_plan_info` `hypha_fieldbus_execute_rx` `hypha_fieldbus_execute_tx` `hypha_fieldbus_plan_health` |
 
 Notes on the marks:
 

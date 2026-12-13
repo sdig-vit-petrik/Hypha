@@ -3,7 +3,8 @@
 /// @file
 /// A minimal custom hypha::gateway::Bridge showing how an application plugs a proprietary
 /// or domain-specific fieldbus (MVB, VDV 300, EtherCAT, Modbus, serial, ...) into
-/// hypha::gateway without modifying Hypha.
+/// hypha::gateway without modifying Hypha. It includes no SDK header: the gateway's static
+/// library holds the node.
 
 #include <hypha_gateway/bridge.h>
 
@@ -24,26 +25,19 @@ namespace demo_gateway {
 class DemoBusBridge final : public hypha::gateway::Bridge
 {
   public:
-    explicit DemoBusBridge(hypha::gateway::EndpointManager& manager) : endpoints(manager)
-    {
-    }
+    static constexpr std::string_view KIND = "demo_bus";
 
-    std::string_view kind() const override
-    {
-        return "demo_bus";
-    }
-
-    std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
-    add(const hypha::fieldbus::Route& route) override
+    std::expected<hypha::gateway::RouteId, hypha::gateway::Error>
+    add(hypha::gateway::Endpoints& endpoints, const hypha::gateway::Route& route) override
     {
         // The reader keeps the first refusal; finish() returns it, or names an unknown key.
-        hypha::gateway::EndpointParams params(route, this->kind());
+        hypha::gateway::EndpointParams params(route, KIND);
         const int64_t                  channel = params.requiredInt("channel", 0, 255);
         const std::optional<bool>      loopback = params.optionalBool("loopback");
         if (auto done = params.finish(); !done.has_value()) {
             return std::unexpected(std::move(done.error()));
         }
-        auto id = this->endpoints.add(route);
+        auto id = endpoints.add(route);
         if (!id.has_value()) {
             return id;
         }
@@ -51,36 +45,20 @@ class DemoBusBridge final : public hypha::gateway::Bridge
             *id,
             Slot{
                 .channel = static_cast<uint8_t>(channel),
-                .incoming = route.direction == hypha::fieldbus::Direction::In,
+                .incoming = route.direction == hypha::gateway::Direction::In,
                 .loopback = loopback.value_or(false),
             }
         );
         return id;
     }
 
-    bool remove(hypha::gateway::RouteId id) override
+    bool remove(hypha::gateway::Endpoints& endpoints, hypha::gateway::RouteId id) override
     {
         this->routes.erase(id);
-        return this->endpoints.remove(id);
+        return endpoints.remove(id);
     }
 
-    /// Feed a raw frame into @p channel (representing a frame received from hardware).
-    void inject(uint8_t channel, std::vector<uint8_t> frame)
-    {
-        this->rxFrames[channel] = std::move(frame);
-    }
-
-    /// Last raw frame transmitted on @p channel (empty if none sent yet).
-    std::span<const uint8_t> lastSent(uint8_t channel) const
-    {
-        const auto found = this->txFrames.find(channel);
-        if (found == this->txFrames.end()) {
-            return {};
-        }
-        return found->second;
-    }
-
-    void cycle() override
+    void cycle(hypha::gateway::Endpoints& endpoints) override
     {
         for (const auto& [id, slot] : this->routes) {
             if (slot.incoming) {
@@ -88,11 +66,11 @@ class DemoBusBridge final : public hypha::gateway::Bridge
                 if (found == this->rxFrames.end()) {
                     continue;
                 }
-                static_cast<void>(this->endpoints.publish(id, found->second));
+                static_cast<void>(endpoints.publish(id, found->second));
                 this->rxFrames.erase(found);
                 continue;
             }
-            auto dataset = this->endpoints.output(id);
+            auto dataset = endpoints.output(id);
             if (!dataset.has_value()) {
                 continue;
             }
@@ -101,11 +79,11 @@ class DemoBusBridge final : public hypha::gateway::Bridge
                 this->rxFrames[slot.channel] = frame;
             }
             this->txFrames[slot.channel] = std::move(frame);
-            this->endpoints.countForwarded(id);
+            endpoints.countForwarded(id);
         }
     }
 
-    hypha::HealthCheck health() const override
+    hypha::gateway::HealthCheck health() const override
     {
         return hypha::gateway::makeHealthCheck(
             "bridge/demo_bus",
@@ -122,7 +100,6 @@ class DemoBusBridge final : public hypha::gateway::Bridge
         bool    loopback{false};
     };
 
-    hypha::gateway::EndpointManager&        endpoints;
     std::map<hypha::gateway::RouteId, Slot> routes;
     std::map<uint8_t, std::vector<uint8_t>> rxFrames;
     std::map<uint8_t, std::vector<uint8_t>> txFrames;
@@ -131,11 +108,12 @@ class DemoBusBridge final : public hypha::gateway::Bridge
 /// @brief Factory for hypha::gateway::runGateway().
 inline hypha::gateway::BridgeFactory demoBusBridge()
 {
-    return [](
-               hypha::gateway::EndpointManager& endpoints
-           ) -> std::expected<std::unique_ptr<hypha::gateway::Bridge>, hypha::fieldbus::Error> {
-        return std::make_unique<DemoBusBridge>(endpoints);
-    };
+    return hypha::gateway::customBridge(
+        std::string{DemoBusBridge::KIND},
+        []() -> std::expected<std::unique_ptr<hypha::gateway::Bridge>, hypha::gateway::Error> {
+            return std::make_unique<DemoBusBridge>();
+        }
+    );
 }
 
 }  // namespace demo_gateway

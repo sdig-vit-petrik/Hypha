@@ -1,66 +1,39 @@
-# The fieldbus gateway library (`hypha::gateway`) and `bus_udp_bridge`, C++ over the SDK
-# (docs/gateway.md). An application with a proprietary TRDP or CANopen stack links
-# `hypha::gateway` against the installed SDK, implements `trdp_driver.h` or `can_driver.h`,
-# and runs its own gateway node with `runGateway()`.
+# The fieldbus gateway (docs/gateway.md): the Rust static library `hypha_gateway` with its
+# plugin headers as `hypha::gateway`. An application with a proprietary transport, TRDP
+# stack or CANopen stack links `hypha::gateway` against the installed SDK and calls
+# `runGateway()`. Such a process must not link the C++ SDK: the static library holds the
+# node runtime. `bus_udp_bridge` is the crate's own binary (apps/CMakeLists.txt).
 
-option(HYPHA_GATEWAY_SANITIZE "Build test_hypha_gateway with ASan and UBSan" ON)
+add_library(hypha_gateway_archive STATIC IMPORTED GLOBAL)
+add_dependencies(hypha_gateway_archive hypha_ffi_cargo)
+set_target_properties(hypha_gateway_archive PROPERTIES IMPORTED_LOCATION "${HYPHA_GATEWAY_LIB}")
+get_filename_component(HYPHA_GATEWAY_ARCHIVE_NAME "${HYPHA_GATEWAY_LIB}" NAME)
 
-set(HYPHA_GATEWAY_SOURCES
-  src/bridge.cpp
-  src/can.cpp
-  src/endpoint_manager.cpp
-  src/trdp.cpp
-  src/udp.cpp)
-
-add_library(hypha_gateway STATIC ${HYPHA_GATEWAY_SOURCES})
+add_library(hypha_gateway INTERFACE)
 add_library(hypha::gateway ALIAS hypha_gateway)
-set_target_properties(hypha_gateway PROPERTIES
-  EXPORT_NAME gateway
-  POSITION_INDEPENDENT_CODE ON)
-target_include_directories(hypha_gateway PUBLIC
+set_target_properties(hypha_gateway PROPERTIES EXPORT_NAME gateway)
+target_include_directories(hypha_gateway INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_link_libraries(hypha_gateway PUBLIC hypha::sdk)
-if(TARGET hypha_strict_warnings)
-  target_link_libraries(hypha_gateway PRIVATE $<BUILD_INTERFACE:hypha_strict_warnings>)
+target_compile_features(hypha_gateway INTERFACE cxx_std_23)
+# The native libraries a Rust static library needs, as `cargo rustc -p hypha_gateway --lib
+# --crate-type staticlib -- --print native-static-libs` prints them on Linux. The macOS
+# list is rustc's usual one, not checked here.
+if(APPLE)
+  set(HYPHA_GATEWAY_NATIVE_LIBS iconv System c m)
+else()
+  set(HYPHA_GATEWAY_NATIVE_LIBS gcc_s util rt pthread m dl c)
 endif()
+target_link_libraries(hypha_gateway INTERFACE
+  $<BUILD_INTERFACE:hypha_gateway_archive>
+  $<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/${HYPHA_GATEWAY_ARCHIVE_NAME}>
+  ${HYPHA_GATEWAY_NATIVE_LIBS})
 
-add_executable(bus_udp_bridge src/bus_udp_bridge.cpp)
-target_link_libraries(bus_udp_bridge PRIVATE hypha_gateway)
-if(TARGET hypha_strict_warnings)
-  target_link_libraries(bus_udp_bridge PRIVATE hypha_strict_warnings)
-endif()
-
-# The gateway library and its headers install with the SDK so an external adapter repo can
+# The archive and its headers install with the SDK so an adapter repository can
 # `find_package(hypha)` and link `hypha::gateway` without rebuilding Hypha.
-install(TARGETS hypha_gateway EXPORT hyphaGatewayTargets
-  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(FILES "${HYPHA_GATEWAY_LIB}" DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/hypha_gateway DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(TARGETS hypha_gateway EXPORT hyphaGatewayTargets)
 install(EXPORT hyphaGatewayTargets
   NAMESPACE hypha::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hypha)
-
-install(TARGETS bus_udp_bridge RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT apps)
-
-if(HYPHA_BUILD_TESTS)
-  find_package(GTest REQUIRED)
-  # The gateway's sources again, so the sanitizers instrument them.
-  add_executable(test_hypha_gateway
-    ${HYPHA_GATEWAY_SOURCES}
-    "${PROJECT_SOURCE_DIR}/crates/hypha-cxx/test/test_main.cpp"
-    test/test_endpoints.cpp
-    test/test_udp.cpp
-    test/test_trdp.cpp
-    test/test_can.cpp)
-  target_include_directories(test_hypha_gateway PRIVATE include test)
-  target_link_libraries(test_hypha_gateway PRIVATE hypha::sdk GTest::gtest)
-  if(TARGET hypha_strict_warnings)
-    target_link_libraries(test_hypha_gateway PRIVATE hypha_strict_warnings)
-  endif()
-  if(HYPHA_GATEWAY_SANITIZE AND NOT MSVC)
-    target_compile_options(test_hypha_gateway PRIVATE
-      -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
-    target_link_options(test_hypha_gateway PRIVATE -fsanitize=address,undefined)
-  endif()
-  add_test(NAME test_hypha_gateway COMMAND test_hypha_gateway)
-endif()

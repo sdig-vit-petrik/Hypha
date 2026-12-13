@@ -59,6 +59,50 @@ pub struct TopicInfo {
     pub waiting_subscribers: usize,
 }
 
+/// One health check of a node, as `~/state` carries it (`hypha_msgs/NodeCheck`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthCheck {
+    /// The name, such as `gateway/routes`.
+    pub name: String,
+    /// The severity: [`Self::OK`], [`Self::WARN`], [`Self::ERROR`] or [`Self::STALE`].
+    pub level: u8,
+    /// The message. The node bounds its length.
+    pub message: String,
+}
+
+impl HealthCheck {
+    /// The check holds.
+    pub const OK: u8 = 0;
+    /// The check holds, with a remark.
+    pub const WARN: u8 = 1;
+    /// The check failed.
+    pub const ERROR: u8 = 2;
+    /// The checked input is silent or stagnant.
+    pub const STALE: u8 = 3;
+}
+
+/// The largest `~/state` report, in serialized bytes, as the C++ SDK bounds it.
+const STATE_PAYLOAD_BOUND: usize = 65_536;
+
+/// The publisher of a node's own report on `~/state` (`hypha_msgs/NodeState`): its health
+/// checks and the log engine's losses. An application publishes it about once a second.
+pub struct StateReport {
+    publisher: RawPublisher,
+    buffer: Vec<u8>,
+}
+
+impl StateReport {
+    /// Publish the state of `node` now. False when the report is above its bound or the
+    /// transport refuses it.
+    #[must_use]
+    pub fn publish(&mut self, node: &BusNode) -> bool {
+        use crate::message::EncodeInto;
+        let state = ffi::node_state(&node.node);
+        self.buffer.resize(state.encoded_len(), 0);
+        state.encode_into(&mut self.buffer).is_ok() && self.publisher.publish(&self.buffer)
+    }
+}
+
 /// A session on the bus: the handle every endpoint is made from.
 pub struct BusNode {
     pub(crate) node: Arc<ffi::HyphaNode>,
@@ -201,6 +245,41 @@ impl BusNode {
         ffi::publish(&self.node, topic, data_type, md5, definition, settings)
             .map(|publisher| RawPublisher { publisher })
             .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
+    }
+
+    /// Report the health checks of `owner`, replacing what `owner` reported before; an empty
+    /// slice removes them. `~/state` carries them from its next reading. A check of level
+    /// [`HealthCheck::ERROR`] or [`HealthCheck::STALE`] marks the node degraded.
+    ///
+    /// # Errors
+    /// Returns a message for an empty or too long name, an unknown level, or more checks
+    /// than a node holds. A refusal leaves the checks of `owner` as they were.
+    pub fn set_checks(&self, owner: u64, checks: &[HealthCheck]) -> Result<(), String> {
+        let rows = checks
+            .iter()
+            .map(|check| ffi::check_row(&check.name, check.level, &check.message))
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|rows| ffi::node_set_checks(&self.node, owner, rows));
+        rows.map_err(|error| named_error("cannot report the checks", error))
+    }
+
+    /// Open the node's own report on `~/state`. A CLI tool node has none.
+    ///
+    /// # Errors
+    /// Returns a message when the library refuses the publication.
+    pub fn state_report(&self) -> Result<StateReport, String> {
+        use crate::msgs::hypha_msgs::NodeState;
+        let definition = ffi::node_state_definition()
+            .map_err(|error| named_error("cannot publish '~/state'", error))?;
+        let options = PublisherOptions::default().bounded(STATE_PAYLOAD_BOUND);
+        self.publish_raw_configured(
+            "~/state",
+            NodeState::TYPE_NAME,
+            NodeState::SCHEMA_HASH,
+            &definition,
+            options,
+        )
+        .map(|publisher| StateReport { publisher, buffer: Vec::new() })
     }
 
     /// Whether this session has not been asked to stop.

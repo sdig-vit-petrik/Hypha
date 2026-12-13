@@ -59,9 +59,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   `HYPHA_CYCLE_VERDICT_NEVER_ARRIVED` (1) and `HYPHA_CYCLE_VERDICT_STALE` (2), the values of
   `hypha_msgs/RequiredInput`. Stagnation is not a verdict: it is the `stagnant` flag of `HyphaInputCapture`, beside the
   `late` flag (no sample within the silence limit, an input that never arrived and has passed
-  its limit included). `hypha_fieldbus_plan_health(plan, verdict, stagnant, late)` reports a
-  route's bus input the same way, with `late` set exactly for a stale verdict; a null output
-  is `InvalidArgument` and nothing is written.
+  its limit included).
   The C++ SDK refuses a code it does not know with `InvalidState`.
 - Strings are pointer plus length, UTF-8, not NUL-terminated, and borrowed for
   the duration of the call only. A null pointer or text that is not UTF-8 is

@@ -9,9 +9,10 @@ target `hypha::gateway` installs with the SDK so an application can link a propr
 CANopen stack, or add a `Bridge` for any custom fieldbus (MVB, EtherCAT, Modbus, serial),
 without changing or rebuilding hypha.
 
-The logic is in the Rust crate `hypha_fieldbus`: the manifest, the schema, the translation
-plan, the integrity check and the supervision. `<hypha/fieldbus.h>` is its C++ facade.
-`apps/hypha_gateway` holds the bridges, the sockets and no translation rule.
+The translation is in the Rust crate `hypha_fieldbus`: the manifest, the schema, the
+translation plan, the integrity check and the supervision. The gateway is the Rust crate
+`apps/hypha_gateway` over the Rust SDK: the endpoints, the run loop, and the UDP, TRDP and
+CANopen bridges. It holds no translation rule. Neither is part of the C ABI or the C++ SDK.
 
 ## 1. Running a bridge
 
@@ -28,11 +29,11 @@ or SIGTERM.
 |---|---|
 | 0 | Stopped normally. |
 | 2 | Wrong arguments. |
-| 70 | The run failed, the node could not start, or the OS refused a route's socket or driver (`Status::Backend`). A supervisor restarts it. |
+| 70 | The run failed, the node could not start, or the bus, the OS or a driver refused a route (the cause `Backend`). A supervisor restarts it. |
 | 78 | The manifest, a bridge or a route was refused, for any other reason. A supervisor does not restart it. |
 
 These are the exit classes of every node ([running.md](tools/running.md)). The gateway asks the
-library for each code, as `runNode` does: `hypha::endLifecycle` ([cycles.md](cpp-api/cycles.md)).
+SDK for each code (`hypha_sdk::lifecycle`).
 A refused manifest ends *configuration loading*, a refused bridge or route ends *setup*, and a
 run that ended is *run*. A line `node failed in <phase>: <reason>` on stderr names the cause. A
 route that is refused after the run has started (a late binding) is a failed run: 70. A backward
@@ -42,19 +43,36 @@ as `runNode` does.
 ## 2. Linking proprietary stacks and custom transports
 
 No vendor fieldbus stack enters hypha. Install the SDK and link `hypha::gateway` via
-`find_package(hypha CONFIG REQUIRED)`:
+`find_package(hypha CONFIG REQUIRED)`. `hypha::gateway` is the static library
+`libhypha_gateway.a` and its plugin headers. The library holds the gateway and the node
+runtime.
 
-- **TRDP or CANopen**: implement `hypha::gateway::trdp::ITrdpDriver` (`hypha_gateway/trdp_driver.h`)
-  or `hypha::gateway::canopen::ICanOdDriver` (`hypha_gateway/can_driver.h`) and pass its factory
-  to `trdpBridge(...)` or `canBridge(...)`.
-- **Any custom transport**: subclass `hypha::gateway::Bridge` (`hypha_gateway/bridge.h`), return
-  your `endpoint.kind` string from `kind()` (e.g. `"mvb"`), validate your route parameters with
-  `hypha::gateway::EndpointParams`, and pass your bridge factory to `runGateway()`.
+An adapter process must not load the C++ SDK. One process uses one SDK, and the gateway's
+library already holds one. Link `hypha::gateway` alone: not `hypha::sdk`, and not through
+`hypha_add_node`. The plugin headers hold no SDK type.
+
+The plugin headers, under `hypha_gateway/`:
+
+| Header | Holds |
+|---|---|
+| `plugin.h` | The C interface: the tables an adapter fills, the functions a table function calls, and `hypha_gateway_run()`. Its revision is `HYPHA_GATEWAY_PLUGIN_REVISION`, now 1. |
+| `bridge.h` | The C++ wrapper: `Bridge`, `Endpoints`, `Route`, `EndpointParams`, `customBridge()`, `udpBridge()`, `runGateway()`. |
+| `trdp_driver.h` | `trdp::ITrdpDriver` and `trdpBridge()`. |
+| `can_driver.h` | `canopen::ICanOdDriver` and `canBridge()`. |
+
+For TRDP or CANopen, implement `hypha::gateway::trdp::ITrdpDriver` or
+`hypha::gateway::canopen::ICanOdDriver` and pass its factory to `trdpBridge(...)` or
+`canBridge(...)`. The bridge itself is in the gateway's library.
+
+For any other transport, subclass `hypha::gateway::Bridge` and register it with
+`customBridge("<kind>", factory)`. The kind is the `endpoint.kind` of its routes, such as
+`"mvb"`. In `add()`, read the route's parameters with `EndpointParams`, open the fieldbus
+side, then call `endpoints.add(route)`. Return an error of `finish()` or `endpoints.add()`
+as it is: its reason is empty because the gateway already holds it.
 
 ```cpp
 #include <hypha_gateway/bridge.h>
-#include <hypha_gateway/trdp.h>
-#include <hypha_gateway/udp.h>
+#include <hypha_gateway/trdp_driver.h>
 #include "my_mvb_bridge.h"
 #include "my_trdp_driver.h"
 
@@ -63,19 +81,28 @@ int main(int argc, char** argv)
     return hypha::gateway::runGateway(argc, argv, "my_gateway", {
         hypha::gateway::udpBridge(),
         hypha::gateway::trdpBridge([] { return createMyTrdpDriver(); }),
-        myMvbBridge(),
+        hypha::gateway::customBridge("mvb", [] { return createMyMvbBridge(); }),
     });
 }
 ```
 
 ```cmake
 find_package(hypha CONFIG REQUIRED)
-hypha_add_node(my_gateway src/main.cpp src/my_trdp_driver.cpp src/my_mvb_bridge.cpp)
+add_executable(my_gateway src/main.cpp src/my_trdp_driver.cpp src/my_mvb_bridge.cpp)
 target_link_libraries(my_gateway PRIVATE hypha::gateway my_vendor_trdp my_vendor_mvb)
 ```
 
+The gateway calls every function of a bridge or a driver from one thread. The `Endpoints`
+and the `Route` a bridge function receives are valid only inside that call. A function of
+the C++ wrapper that lets an exception escape ends the process. A table of another plugin
+revision, or with a null function, is refused at start with exit code 78.
+
+An adapter in C, or in any language with a C interface, fills the tables of `plugin.h`
+itself and calls `hypha_gateway_run()`.
+
 Updating hypha requires only installing the newer SDK and relinking your gateway binary; you do
-not build hypha from source.
+not build hypha from source. A change of `HYPHA_GATEWAY_PLUGIN_REVISION` needs the adapter
+rebuilt against the new headers.
 
 ## 3. Schema of a route
 
@@ -115,7 +142,8 @@ Each `[[routes]]` entry:
 `[[routes.fields]]` is optional. When omitted, the gateway derives the byte-packed dataset
 layout from the ROS 1 `.msg` schema in declaration order (fixed-size messages only, including
 nested messages, fixed arrays, `time` and `duration`). Such a route has no fields and a
-dataset size of 0 in `hypha::fieldbus::Route`; `Plan::datasetSize()` gives its size. Add `[[routes.fields]]` when a fieldbus protocol needs explicit offsets,
+dataset size of 0 in `hypha::gateway::Route`; `Endpoints::datasetSize()` gives its size
+once the route is added. Add `[[routes.fields]]` when a fieldbus protocol needs explicit offsets,
 bit fields, scaling, a subset of fields, or transport-specific `address` entries:
 
 | Key | Meaning |
@@ -123,7 +151,7 @@ bit fields, scaling, a subset of fields, or transport-specific `address` entries
 | `msg` | The message field: a dotted path, `name[i]` for an element of a fixed array, `.secs` or `.nsecs` of a `time` or `duration`. Not inside a variable array. Required. |
 | `type` | The dataset container: `bool`, `u8` to `u64`, `i8` to `i64`, `f32`, `f64`. Required. |
 | `offset` | The container's first byte. Required when `dataset_size` is set; forbidden on a packed route. |
-| `address` | Optional transport-specific address string (e.g. `"0x2000:01"` for CANopen OD entries, required by `CanBridge`). |
+| `address` | Optional transport-specific address string (e.g. `"0x2000:01"` for CANopen OD entries, required by the CANopen bridge). |
 | `bit`, `bits` | A bit field inside an integer container (`bits = 1` for `bool`): first bit and width. Requires `dataset_size`. Refused on a CANopen route: an Object Dictionary entry is a whole value. |
 | `scale` | The dataset holds `value / scale`, rounded. Default 1. |
 
@@ -157,7 +185,8 @@ is not published again. A TRDP sink that timed out publishes nothing, so the sub
 own input supervision sees the silence.
 
 Incoming UDP routes may share a local address and port only when no datagram length fits
-two of them; `add()` refuses the second route otherwise. A datagram goes to the one route
+two of them; `add()` refuses the second route otherwise. The bridge does not set
+`SO_REUSEADDR`: a port another process holds refuses the route. A datagram goes to the one route
 that takes its length. A datagram that no route of the port takes counts as refused on each
 of them. A multicast `ip` binds the port on every interface and joins the group on the
 kernel's default interface.
@@ -176,10 +205,10 @@ recovery it writes again once a new bus message arrives.
 
 ## 6. Health, diagnostics and deployment
 
-Every `Bridge` implements `health()`, which returns a `hypha::HealthCheck` with a
-`HealthLevel` (`Ok`, `Warn`, `Error`, `Stale`) and a short status message. `runGateway()`
-collects these checks at 1 Hz off the packet path and publishes them to the node's `~/state`
-topic via `hypha::reportChecks()`. Any check at `Error` or `Stale` marks the gateway node
+Every `Bridge` implements `health()`, which returns a `hypha::gateway::HealthCheck` with a
+`HealthLevel` (`Ok`, `Warn`, `Error`, `Stale`) and a short status message. The gateway
+collects these checks at 1 Hz off the packet path and publishes them on the node's `~/state`
+topic. Any check at `Error` or `Stale` marks the gateway node
 `DEGRADED`, which `hypha top`, `hypha inspect` and external supervisors read directly.
 
 | Check name | Meaning |
@@ -199,7 +228,7 @@ other buses and each process can run at its own `rate_hz`, CPU affinity and RT p
 `Bridge::cycle()` runs on the node event loop and must not block. When wrapping a blocking
 vendor stack (such as serial I/O or a synchronous fieldbus SDK), run the blocking calls on a
 private thread owned by the `Bridge` and exchange latest frames with `cycle()` via a lock-free
-or short-locked buffer. Call `EndpointManager` only from `cycle()` on the node thread.
+or short-locked buffer. Call `Endpoints` only inside the bridge function that received it.
 
 The example manifests and a standalone C++ starter node (`hypha_custom_gateway`) are in
 `examples/gateway/`.

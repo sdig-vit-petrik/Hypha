@@ -22,7 +22,7 @@ RULES=(
     "hypha_node     hypha_replay hypha_ffi hypha_sdk hypha_tools"
     "hypha_sdk      hypha_tools hypha_ros_bridge hypha_gateway"
     "hypha_cycle    hypha_node hypha_replay hypha_ffi hypha_fieldbus"
-    "hypha_fieldbus hypha_node hypha_gateway"
+    "hypha_fieldbus hypha_gateway"
     "hypha_testing_mcap -"
     "hypha_replay   hypha_ffi hypha_sdk hypha_node"
 )

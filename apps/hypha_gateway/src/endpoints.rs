@@ -12,7 +12,9 @@ use crate::{Cause, Refused};
 /// A route's place in an [`EndpointManager`]. Never reused.
 pub type RouteId = usize;
 
-/// The counters of one route. Each only grows.
+/// The counters of one route. Each only grows. The plugin interface reads it as
+/// `HyphaGatewayCounters`.
+#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RouteCounters {
     /// Bus messages an outgoing route translated.

@@ -7,7 +7,7 @@
 # place this matters carries a narrow `#[allow]` with the reason written beside it.
 
 # Words the documentation writes as names, beside clippy's own list ("..").
-doc-valid-idents = ["SQLite", ".."]
+doc-valid-idents = ["SQLite", "CANopen", ".."]
 
 # Tests stop with a panic message when setup or an assertion fails.
 allow-expect-in-tests = true

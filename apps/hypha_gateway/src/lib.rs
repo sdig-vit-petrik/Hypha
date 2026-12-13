@@ -8,11 +8,22 @@
 //! - `endpoints`: one bus endpoint and one plan per route, with its counters
 //! - `params`: the strict reader of a route's `[routes.endpoint]` parameters
 //! - `health`: one check of the gateway's health report
+//! - `bridge`: the `Bridge` trait, the routes that wait for a schema, the health report
+//! - `run`: a gateway node's life, `run_gateway`
+//! - `plugin`: the C boundary, `include/hypha_gateway/plugin.h`
+//! - `udp`, `trdp`, `can`: the built-in bridges; TRDP and CANopen run over a driver trait
 
+pub mod bridge;
+pub mod can;
 pub mod endpoints;
 pub mod health;
 pub mod params;
+#[expect(unsafe_code, reason = "the C boundary turns raw pointers from C into Rust values")]
+pub mod plugin;
 pub mod route;
+pub mod run;
+pub mod trdp;
+pub mod udp;
 
 use std::fmt;
 

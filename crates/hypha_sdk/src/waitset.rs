@@ -97,6 +97,25 @@ impl RunResult {
         Some(status_error("the run failed", self.status))
     }
 
+    /// What the process does after the run that gave this result: the exit of a clean stop
+    /// or of a failed run, or a restart when simulated time went back (#703).
+    #[must_use]
+    pub fn ended(&self) -> crate::lifecycle::Outcome {
+        let failed =
+            if self.call_status == ffi::HYPHA_STATUS_OK { self.status } else { self.call_status };
+        let status = if self.ok() {
+            Ok(())
+        } else {
+            Err(ffi::Error::from_status_code(failed).unwrap_or(ffi::Error::Backend))
+        };
+        crate::lifecycle::end(
+            crate::lifecycle::Phase::Run,
+            crate::lifecycle::Failure::RunEnded,
+            status,
+            "",
+        )
+    }
+
     fn api_failure(status: i32) -> Self {
         Self {
             call_status: status,
@@ -242,6 +261,19 @@ impl<'node> WaitSet<'node> {
         attached.map(AttachmentId).map_err(|status| status_error("cannot attach the wake", status))
     }
 
+    /// Attach a timer of `period` on framework time. Its calls come out of
+    /// [`WaitSet::run_timers`] only; another run steps the timer and calls nothing. The first
+    /// period ends one period after the attach.
+    ///
+    /// # Errors
+    /// Returns a message when the library refuses the attachment, as for a zero period.
+    pub fn attach_timer(&mut self, period: Duration) -> Result<AttachmentId, String> {
+        let attached = self
+            .set()
+            .and_then(|set| ffi::waitset_attach_timer(set, period).map_err(ffi::status_code));
+        attached.map(AttachmentId).map_err(|status| status_error("cannot attach the timer", status))
+    }
+
     /// Remove an attachment and release what it owns. Refused for an id it does not hold.
     ///
     /// # Errors
@@ -270,7 +302,30 @@ impl<'node> WaitSet<'node> {
         self.run_bounded(Some(Duration::from_nanos(limit_nanos.max(1))))
     }
 
+    /// Run as [`WaitSet::run`] does, or as [`WaitSet::run_for`] with a `limit`, and call
+    /// `on_timer` for each due period of a timer of [`WaitSet::attach_timer`]: with the
+    /// timer and the periods missed since its previous call (0 on time). The callback
+    /// borrows what it needs for this run only. An `Err` from it stops the run as a failure.
+    pub fn run_timers(
+        &mut self,
+        limit: Option<Duration>,
+        on_timer: &mut dyn FnMut(AttachmentId, u64) -> Result<(), String>,
+    ) -> RunResult {
+        let limit = limit.map(|limit| {
+            Duration::from_nanos(u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX).max(1))
+        });
+        self.run_dispatch(limit, Some(on_timer))
+    }
+
     fn run_bounded(&mut self, limit: Option<Duration>) -> RunResult {
+        self.run_dispatch(limit, None)
+    }
+
+    fn run_dispatch(
+        &mut self,
+        limit: Option<Duration>,
+        mut on_timer: Option<&mut dyn FnMut(AttachmentId, u64) -> Result<(), String>>,
+    ) -> RunResult {
         let Self { lease, handlers } = self;
         let set = match lease.waitset() {
             Ok(set) => set,
@@ -317,6 +372,23 @@ impl<'node> WaitSet<'node> {
                         }
                     }
                 }
+                (None, ffi::WorkKind::Timer { missed_periods }) => match on_timer.as_mut() {
+                    Some(call) => {
+                        let id = AttachmentId(work.attachment());
+                        match catch_unwind(AssertUnwindSafe(|| call(id, missed_periods))) {
+                            Ok(Ok(())) => Ok(()),
+                            Ok(Err(message)) => {
+                                callback_error = Some(message);
+                                Err(ffi::Error::Backend)
+                            }
+                            Err(payload) => {
+                                panicked = Some(payload);
+                                Err(ffi::Error::Panic)
+                            }
+                        }
+                    }
+                    None => Ok(()),
+                },
                 _ => Ok(()),
             };
             if let Err(error) = ffi::waitset_done(set, work, answer) {

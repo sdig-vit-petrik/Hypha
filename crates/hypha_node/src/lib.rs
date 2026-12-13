@@ -23,7 +23,6 @@ pub mod clock;
 pub mod config;
 pub mod cycle;
 pub mod domain;
-pub mod fieldbus;
 pub mod last_error;
 pub mod lifecycle;
 pub mod loan;
@@ -53,7 +52,6 @@ pub use cycle::{
     InputVerdict, Loss, Transport,
 };
 
-pub use fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
 pub use loan::HyphaLoan;
 pub use node::HyphaNode;
 

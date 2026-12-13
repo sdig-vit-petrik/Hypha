@@ -15,7 +15,6 @@ testing = ["hypha_cycle/testing"]
 [dependencies]
 hypha_core = { path = "../hypha_core" }
 hypha_cycle = { path = "../hypha_cycle" }
-hypha_fieldbus = { path = "../hypha_fieldbus" }
 hypha_sys = { path = "../hypha_sys" }
 hypha_log = { path = "../hypha_log" }
 hypha_msgdef = { path = "../hypha_msgdef" }

@@ -25,11 +25,6 @@ pub use crate::cycle::{
 #[cfg(feature = "testing")]
 pub use crate::cycle::{HyphaStepCycle, step_cycle_create};
 pub use crate::domain::domain;
-pub use crate::fieldbus::{
-    HyphaFieldbusManifest, HyphaFieldbusPlan, fieldbus_endpoint_param_info, fieldbus_execute_rx,
-    fieldbus_execute_tx, fieldbus_field_info, fieldbus_manifest_info, fieldbus_manifest_load,
-    fieldbus_plan_compile, fieldbus_plan_health, fieldbus_plan_info, fieldbus_route_info,
-};
 pub use crate::last_error::last_error;
 pub use crate::lifecycle::{Exit, Failure, LifecyclePhase, Outcome, end as lifecycle_end};
 pub use crate::loan::{
@@ -40,7 +35,7 @@ pub use crate::node_checks::{check_row, node_set_checks};
 pub use crate::node_discovery::{
     GraphWatch, ListedNode, ListedServicePort, graph_watch, list_nodes, list_service_ports,
 };
-pub use crate::node_state::{NodeRecord, node_record, node_state};
+pub use crate::node_state::{NodeRecord, node_record, node_state, node_state_definition};
 pub use crate::param_topic::param_topic;
 pub use crate::parameter_parse::{ParamRead, config_list_len, config_list_value, config_value};
 pub use crate::publisher::{

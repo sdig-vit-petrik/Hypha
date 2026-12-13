@@ -1,12 +1,13 @@
 # The command line tools: the one `hypha` executable (hypha topic, hypha play, ...),
-# the ROS bridge and the boundary.
+# the ROS bridge and the fieldbus gateway.
 
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 
 # Named, not globbed: a dropped binary fails the build instead of the device.
 set(HYPHA_APP_BINARIES
     hypha
-    hypha_ros_bridge)
+    hypha_ros_bridge
+    bus_udp_bridge)
 
 # The tools of `hypha`. Each has the link hy<tool> to `hypha`, which runs the tool its
 # name names, and `hy` is a second name of `hypha` itself.
@@ -39,7 +40,7 @@ endif()
 set(HYPHA_APP_TARGET_DIR "${HYPHA_CARGO_ARTIFACT_DIR}/${HYPHA_APP_PROFILE_DIR}")
 
 # hypha::<tool> (hypha::topic for the link hytopic) names each tool's link, and
-# hypha::hypha and hypha::ros_bridge the executables, so an application runs
+# hypha::hypha, hypha::ros_bridge and hypha::bus_udp_bridge the executables, so an application runs
 # $<TARGET_FILE:hypha::topic> without knowing cargo's layout or the prefix.
 set(HYPHA_APP_OUTPUTS "")
 set(tools_file "${CMAKE_CURRENT_BINARY_DIR}/hyphaTools.cmake")
@@ -90,5 +91,5 @@ foreach(link IN LISTS HYPHA_TOOL_LINKS)
 endforeach()
 install(FILES "${tools_file}" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hypha COMPONENT apps)
 
-# The fieldbus bridges, C++ over the SDK.
+# hypha::gateway: the gateway's static library and its plugin headers.
 add_subdirectory(hypha_gateway)
