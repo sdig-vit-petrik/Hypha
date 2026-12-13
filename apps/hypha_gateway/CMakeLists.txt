@@ -37,3 +37,10 @@ install(TARGETS hypha_gateway EXPORT hyphaGatewayTargets)
 install(EXPORT hyphaGatewayTargets
   NAMESPACE hypha::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hypha)
+
+if(HYPHA_BUILD_TESTS)
+  # An adapter that throws on request. The Rust test tests/adapter.rs runs it.
+  add_executable(gateway_fault_adapter test/fault_adapter.cpp)
+  target_link_libraries(gateway_fault_adapter PRIVATE hypha::gateway)
+  target_compile_options(gateway_fault_adapter PRIVATE -Wall -Wextra -Wpedantic)
+endif()

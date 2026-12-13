@@ -93,9 +93,23 @@ target_link_libraries(my_gateway PRIVATE hypha::gateway my_vendor_trdp my_vendor
 ```
 
 The gateway calls every function of a bridge or a driver from one thread. The `Endpoints`
-and the `Route` a bridge function receives are valid only inside that call. A function of
-the C++ wrapper that lets an exception escape ends the process. A table of another plugin
+and the `Route` a bridge function receives are valid only inside that call. A table of another plugin
 revision, or with a null function, is refused at start with exit code 78.
+
+No exception crosses the plugin interface. The C++ wrappers catch one that escapes a bridge,
+a driver or a factory (`guarded.h`):
+
+- Thrown by a factory, by `Bridge::add()` or by a driver's open function, it refuses the
+  start. The gateway logs "`<function>` threw: `<what()>`" and exits with code 70.
+- Thrown during the run, it faults that bridge or driver. The wrapper writes the same text
+  to standard error once and calls no function of the object again but its destructor.
+- A faulted custom bridge reads as `ERROR` with the text in its health check.
+- A faulted TRDP driver refuses each put with the text, and each sink reads as corrupt.
+- A faulted CANopen driver refuses each read and write with the text, and the bus reads as
+  faulted.
+
+The process keeps running, and the other bridges keep their routes. Only a restart clears a
+fault. An adapter in C must not let an exception or a `longjmp` reach the gateway.
 
 An adapter in C, or in any language with a C interface, fills the tables of `plugin.h`
 itself and calls `hypha_gateway_run()`.

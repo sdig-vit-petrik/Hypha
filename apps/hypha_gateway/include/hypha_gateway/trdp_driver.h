@@ -40,8 +40,9 @@ struct PdReceive
     uint32_t sequence{0};  ///< The telegram's sequence counter.
 };
 
-/// A TRDP process-data stack. One thread calls it. A function that lets an exception
-/// escape ends the process.
+/// A TRDP process-data stack. One thread calls it. An exception that escapes a function
+/// faults the driver (`guarded.h`): each later open and put is refused with its text, and
+/// each sink reads as corrupt.
 class ITrdpDriver
 {
   public:
@@ -72,9 +73,9 @@ using DriverCreate = std::function<std::expected<std::unique_ptr<ITrdpDriver>, s
 
 namespace detail {
 
-inline ITrdpDriver& driver(void* self)
+inline gateway::detail::Guarded<ITrdpDriver>& guarded(void* self)
 {
-    return *static_cast<ITrdpDriver*>(self);
+    return *static_cast<gateway::detail::Guarded<ITrdpDriver>*>(self);
 }
 
 inline int32_t done(const std::expected<void, std::string>& result, HyphaGatewayReason* reason)
@@ -96,63 +97,102 @@ inline PdPort port(const HyphaGatewayPdPort* from)
 }
 
 inline int32_t
+openSink(void* self, const HyphaGatewayPdPort* from, HyphaGatewayReason* why) noexcept
+{
+    return guarded(self).status("ITrdpDriver::openSink", why, [&](ITrdpDriver& driver) {
+        return done(driver.openSink(port(from)), why);
+    });
+}
+
+inline int32_t
+openSource(void* self, const HyphaGatewayPdPort* from, HyphaGatewayReason* why) noexcept
+{
+    return guarded(self).status("ITrdpDriver::openSource", why, [&](ITrdpDriver& driver) {
+        return done(driver.openSource(port(from)), why);
+    });
+}
+
+inline void close(void* self, uint32_t comId) noexcept
+{
+    static_cast<void>(guarded(self).run("ITrdpDriver::close", false, [&](ITrdpDriver& driver) {
+        driver.close(comId);
+        return true;
+    }));
+}
+
+inline HyphaGatewayPdReceive get(void* self, uint32_t comId, uint8_t* buffer, size_t size) noexcept
+{
+    const HyphaGatewayPdReceive failed{.state = HYPHA_GATEWAY_PD_CORRUPT, .size = 0, .sequence = 0};
+    return guarded(self).run("ITrdpDriver::get", failed, [&](ITrdpDriver& driver) {
+        const PdReceive got = driver.get(comId, std::span<uint8_t>{buffer, size});
+        return HyphaGatewayPdReceive{
+            .state = static_cast<uint8_t>(got.state),
+            .size = got.size,
+            .sequence = got.sequence,
+        };
+    });
+}
+
+inline int32_t put(
+    void* self, uint32_t comId, const uint8_t* dataset, size_t size, HyphaGatewayReason* why
+) noexcept
+{
+    return guarded(self).status("ITrdpDriver::put", why, [&](ITrdpDriver& driver) {
+        return done(driver.put(comId, std::span<const uint8_t>{dataset, size}), why);
+    });
+}
+
+inline void stop(void* self, uint32_t comId) noexcept
+{
+    static_cast<void>(guarded(self).run("ITrdpDriver::stop", false, [&](ITrdpDriver& driver) {
+        driver.stop(comId);
+        return true;
+    }));
+}
+
+inline void process(void* self) noexcept
+{
+    static_cast<void>(guarded(self).run("ITrdpDriver::process", false, [](ITrdpDriver& driver) {
+        driver.process();
+        return true;
+    }));
+}
+
+inline void destroy(void* self) noexcept
+{
+    delete static_cast<gateway::detail::Guarded<ITrdpDriver>*>(self);
+}
+
+inline int32_t
 create(void* context, HyphaGatewayTrdpDriver* table, HyphaGatewayReason* reason) noexcept
 {
     const auto* make = static_cast<const DriverCreate*>(context);
     if (!*make) {
         return gateway::detail::refuse(reason, Status::Config, "driver factory is empty");
     }
-    auto created = (*make)();
-    if (!created.has_value()) {
-        return gateway::detail::refuse(reason, Status::Backend, created.error());
+    try {
+        auto created = (*make)();
+        if (!created.has_value()) {
+            return gateway::detail::refuse(reason, Status::Backend, created.error());
+        }
+        if (*created == nullptr) {
+            return gateway::detail::refuse(reason, Status::Backend, "driver factory returned null");
+        }
+        *table = HyphaGatewayTrdpDriver{
+            .self = new gateway::detail::Guarded<ITrdpDriver>(std::move(*created)),
+            .open_sink = openSink,
+            .open_source = openSource,
+            .close = close,
+            .get = get,
+            .put = put,
+            .stop = stop,
+            .process = process,
+            .destroy = destroy,
+        };
+    } catch (...) {
+        const std::string said = gateway::detail::thrown("the TRDP driver factory");
+        return gateway::detail::refuse(reason, Status::Backend, said);
     }
-    if (*created == nullptr) {
-        return gateway::detail::refuse(reason, Status::Backend, "driver factory returned null");
-    }
-    *table = HyphaGatewayTrdpDriver{
-        .self = created->release(),
-        .open_sink =
-            [](void* self, const HyphaGatewayPdPort* from, HyphaGatewayReason* why) noexcept {
-                return done(driver(self).openSink(port(from)), why);
-            },
-        .open_source =
-            [](void* self, const HyphaGatewayPdPort* from, HyphaGatewayReason* why) noexcept {
-                return done(driver(self).openSource(port(from)), why);
-            },
-        .close =
-            [](void* self, uint32_t comId) noexcept {
-                driver(self).close(comId);
-            },
-        .get =
-            [](void* self, uint32_t comId, uint8_t* buffer, size_t size) noexcept {
-                const PdReceive got = driver(self).get(comId, std::span<uint8_t>{buffer, size});
-                return HyphaGatewayPdReceive{
-                    .state = static_cast<uint8_t>(got.state),
-                    .size = got.size,
-                    .sequence = got.sequence,
-                };
-            },
-        .put =
-            [](void*               self,
-               uint32_t            comId,
-               const uint8_t*      dataset,
-               size_t              size,
-               HyphaGatewayReason* why) noexcept {
-                return done(driver(self).put(comId, std::span<const uint8_t>{dataset, size}), why);
-            },
-        .stop =
-            [](void* self, uint32_t comId) noexcept {
-                driver(self).stop(comId);
-            },
-        .process =
-            [](void* self) noexcept {
-                driver(self).process();
-            },
-        .destroy =
-            [](void* self) noexcept {
-                delete static_cast<ITrdpDriver*>(self);
-            },
-    };
     return HYPHA_GATEWAY_OK;
 }
 

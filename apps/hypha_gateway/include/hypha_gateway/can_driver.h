@@ -23,7 +23,8 @@ enum class BusState : uint8_t {
 };
 
 /// A CANopen stack: Object Dictionary access by index and subindex. One thread calls it.
-/// A function that lets an exception escape ends the process.
+/// An exception that escapes a function faults the driver (`guarded.h`): each later open,
+/// read and write is refused with its text, and the bus reads as faulted.
 class ICanOdDriver
 {
   public:
@@ -48,9 +49,9 @@ using DriverCreate = std::function<std::expected<std::unique_ptr<ICanOdDriver>, 
 
 namespace detail {
 
-inline ICanOdDriver& driver(void* self)
+inline gateway::detail::Guarded<ICanOdDriver>& guarded(void* self)
 {
-    return *static_cast<ICanOdDriver*>(self);
+    return *static_cast<gateway::detail::Guarded<ICanOdDriver>*>(self);
 }
 
 inline int32_t done(const std::expected<void, std::string>& result, HyphaGatewayReason* reason)
@@ -61,6 +62,65 @@ inline int32_t done(const std::expected<void, std::string>& result, HyphaGateway
     return gateway::detail::refuse(reason, Status::Backend, result.error());
 }
 
+inline int32_t open(void* self, uint8_t nodeId, HyphaGatewayReason* why) noexcept
+{
+    return guarded(self).status("ICanOdDriver::open", why, [&](ICanOdDriver& driver) {
+        return done(driver.open(nodeId), why);
+    });
+}
+
+inline void close(void* self, uint8_t nodeId) noexcept
+{
+    static_cast<void>(guarded(self).run("ICanOdDriver::close", false, [&](ICanOdDriver& driver) {
+        driver.close(nodeId);
+        return true;
+    }));
+}
+
+inline int32_t read(
+    void*               self,
+    uint8_t             nodeId,
+    uint16_t            index,
+    uint8_t             subindex,
+    uint8_t*            value,
+    size_t              size,
+    HyphaGatewayReason* why
+) noexcept
+{
+    return guarded(self).status("ICanOdDriver::read", why, [&](ICanOdDriver& driver) {
+        return done(driver.read(nodeId, index, subindex, std::span<uint8_t>{value, size}), why);
+    });
+}
+
+inline int32_t write(
+    void*               self,
+    uint8_t             nodeId,
+    uint16_t            index,
+    uint8_t             subindex,
+    const uint8_t*      value,
+    size_t              size,
+    HyphaGatewayReason* why
+) noexcept
+{
+    return guarded(self).status("ICanOdDriver::write", why, [&](ICanOdDriver& driver) {
+        const std::span<const uint8_t> bytes{value, size};
+        return done(driver.write(nodeId, index, subindex, bytes), why);
+    });
+}
+
+inline uint8_t state(void* self) noexcept
+{
+    const uint8_t failed = HYPHA_GATEWAY_CAN_FAULT;
+    return guarded(self).run("ICanOdDriver::state", failed, [](ICanOdDriver& driver) {
+        return static_cast<uint8_t>(driver.state());
+    });
+}
+
+inline void destroy(void* self) noexcept
+{
+    delete static_cast<gateway::detail::Guarded<ICanOdDriver>*>(self);
+}
+
 inline int32_t
 create(void* context, HyphaGatewayCanDriver* table, HyphaGatewayReason* reason) noexcept
 {
@@ -68,59 +128,27 @@ create(void* context, HyphaGatewayCanDriver* table, HyphaGatewayReason* reason) 
     if (!*make) {
         return gateway::detail::refuse(reason, Status::Config, "driver factory is empty");
     }
-    auto created = (*make)();
-    if (!created.has_value()) {
-        return gateway::detail::refuse(reason, Status::Backend, created.error());
+    try {
+        auto created = (*make)();
+        if (!created.has_value()) {
+            return gateway::detail::refuse(reason, Status::Backend, created.error());
+        }
+        if (*created == nullptr) {
+            return gateway::detail::refuse(reason, Status::Backend, "driver factory returned null");
+        }
+        *table = HyphaGatewayCanDriver{
+            .self = new gateway::detail::Guarded<ICanOdDriver>(std::move(*created)),
+            .open = open,
+            .close = close,
+            .read = read,
+            .write = write,
+            .state = state,
+            .destroy = destroy,
+        };
+    } catch (...) {
+        const std::string said = gateway::detail::thrown("the CANopen driver factory");
+        return gateway::detail::refuse(reason, Status::Backend, said);
     }
-    if (*created == nullptr) {
-        return gateway::detail::refuse(reason, Status::Backend, "driver factory returned null");
-    }
-    *table = HyphaGatewayCanDriver{
-        .self = created->release(),
-        .open =
-            [](void* self, uint8_t nodeId, HyphaGatewayReason* why) noexcept {
-                return done(driver(self).open(nodeId), why);
-            },
-        .close =
-            [](void* self, uint8_t nodeId) noexcept {
-                driver(self).close(nodeId);
-            },
-        .read =
-            [](void*               self,
-               uint8_t             nodeId,
-               uint16_t            index,
-               uint8_t             subindex,
-               uint8_t*            value,
-               size_t              size,
-               HyphaGatewayReason* why) noexcept {
-                return done(
-                    driver(self).read(nodeId, index, subindex, std::span<uint8_t>{value, size}), why
-                );
-            },
-        .write =
-            [](void*               self,
-               uint8_t             nodeId,
-               uint16_t            index,
-               uint8_t             subindex,
-               const uint8_t*      value,
-               size_t              size,
-               HyphaGatewayReason* why) noexcept {
-                return done(
-                    driver(self).write(
-                        nodeId, index, subindex, std::span<const uint8_t>{value, size}
-                    ),
-                    why
-                );
-            },
-        .state =
-            [](void* self) noexcept {
-                return static_cast<uint8_t>(driver(self).state());
-            },
-        .destroy =
-            [](void* self) noexcept {
-                delete static_cast<ICanOdDriver*>(self);
-            },
-    };
     return HYPHA_GATEWAY_OK;
 }
 

@@ -19,7 +19,8 @@ ctest --test-dir build --output-on-failure
 ```
 
 The test runs the gateway for each start that ends at once and checks its exit code
-(`test/exit_codes.cmake`).
+(`test/exit_codes.cmake`). The Rust test `apps/hypha_gateway/tests/adapter.rs` runs the
+built example and carries a message through `DemoBusBridge`.
 
 ## Run
 

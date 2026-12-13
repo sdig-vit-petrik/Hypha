@@ -5,9 +5,10 @@
 /// bridge as a class, and `runGateway()`. It holds no SDK type. A process that includes
 /// it links `hypha::gateway` and must not load the C++ SDK.
 ///
-/// The gateway calls a bridge from one thread. A bridge function that lets an exception
-/// escape ends the process.
+/// The gateway calls a bridge from one thread. No exception crosses to the gateway: one
+/// that escapes a bridge or a driver faults it (`guarded.h`, docs/gateway.md).
 
+#include "hypha_gateway/guarded.h"
 #include "hypha_gateway/plugin.h"
 
 #include <cstddef>
@@ -374,6 +375,11 @@ struct CustomState
     BridgeCreate create;
 };
 
+inline Guarded<Bridge>& guarded(void* self)
+{
+    return *static_cast<Guarded<Bridge>*>(self);
+}
+
 inline int32_t bridgeAdd(
     void*                    self,
     HyphaGatewayHost*        host,
@@ -382,44 +388,57 @@ inline int32_t bridgeAdd(
     HyphaGatewayReason*      reason
 ) noexcept
 {
-    Endpoints   endpoints(host);
-    const Route copy = readRoute(route, reason);
-    const auto  added = static_cast<Bridge*>(self)->add(endpoints, copy);
-    if (!added.has_value()) {
-        return refuse(reason, added.error());
-    }
-    *id = *added;
-    return HYPHA_GATEWAY_OK;
+    return guarded(self).status("Bridge::add", reason, [&](Bridge& bridge) -> int32_t {
+        Endpoints   endpoints(host);
+        const Route copy = readRoute(route, reason);
+        const auto  added = bridge.add(endpoints, copy);
+        if (!added.has_value()) {
+            return refuse(reason, added.error());
+        }
+        *id = *added;
+        return HYPHA_GATEWAY_OK;
+    });
 }
 
 inline bool bridgeRemove(void* self, HyphaGatewayHost* host, uint64_t id) noexcept
 {
-    Endpoints endpoints(host);
-    return static_cast<Bridge*>(self)->remove(endpoints, id);
+    return guarded(self).run("Bridge::remove", false, [&](Bridge& bridge) {
+        Endpoints endpoints(host);
+        return bridge.remove(endpoints, id);
+    });
 }
 
 inline void bridgeCycle(void* self, HyphaGatewayHost* host) noexcept
 {
-    Endpoints endpoints(host);
-    static_cast<Bridge*>(self)->cycle(endpoints);
+    static_cast<void>(guarded(self).run("Bridge::cycle", false, [&](Bridge& bridge) {
+        Endpoints endpoints(host);
+        bridge.cycle(endpoints);
+        return true;
+    }));
 }
 
+/// A faulted bridge reads as an error with the exception's text.
 inline void bridgeHealth(void* self, HyphaGatewayCheck* check) noexcept
 {
-    const HealthCheck health = static_cast<const Bridge*>(self)->health();
+    Guarded<Bridge>&   held = guarded(self);
+    HealthCheck        health = held.run("Bridge::health", HealthCheck{}, [](const Bridge& bridge) {
+        return bridge.health();
+    });
+    const std::string& fault = held.fault();
+    const std::string& message = fault.empty() ? health.message : fault;
     hypha_gateway_check_set(
         check,
-        static_cast<uint8_t>(health.level),
+        static_cast<uint8_t>(fault.empty() ? health.level : HealthLevel::Error),
         health.name.data(),
         health.name.size(),
-        health.message.data(),
-        health.message.size()
+        message.data(),
+        message.size()
     );
 }
 
 inline void bridgeDestroy(void* self) noexcept
 {
-    delete static_cast<Bridge*>(self);
+    delete static_cast<Guarded<Bridge>*>(self);
 }
 
 inline int32_t
@@ -429,21 +448,25 @@ bridgeCreate(void* context, HyphaGatewayBridge* bridge, HyphaGatewayReason* reas
     if (!state->create) {
         return refuse(reason, Status::Config, "bridge factory is empty");
     }
-    auto created = state->create();
-    if (!created.has_value()) {
-        return refuse(reason, created.error());
+    try {
+        auto created = state->create();
+        if (!created.has_value()) {
+            return refuse(reason, created.error());
+        }
+        if (*created == nullptr) {
+            return refuse(reason, Status::Backend, "bridge factory returned null");
+        }
+        *bridge = HyphaGatewayBridge{
+            .self = new Guarded<Bridge>(std::move(*created)),
+            .add = bridgeAdd,
+            .remove = bridgeRemove,
+            .cycle = bridgeCycle,
+            .health = bridgeHealth,
+            .destroy = bridgeDestroy,
+        };
+    } catch (...) {
+        return refuse(reason, Status::Backend, thrown("the bridge factory"));
     }
-    if (*created == nullptr) {
-        return refuse(reason, Status::Backend, "bridge factory returned null");
-    }
-    *bridge = HyphaGatewayBridge{
-        .self = created->release(),
-        .add = bridgeAdd,
-        .remove = bridgeRemove,
-        .cycle = bridgeCycle,
-        .health = bridgeHealth,
-        .destroy = bridgeDestroy,
-    };
     return HYPHA_GATEWAY_OK;
 }
 
