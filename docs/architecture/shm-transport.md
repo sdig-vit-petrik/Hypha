@@ -376,30 +376,57 @@ that does not fit the memory limit of the publisher's control group: a tmpfs pag
 that group, and past its limit the kernel does not refuse the reservation; the group's OOM killer
 ends a process of the group, not necessarily the one that reserved. Before each reservation (base
 chunk, unit, class growth) the publisher reads its group in `/proc/self/cgroup` and every ancestor
-with a limit, and refuses a file that does not fit the tightest headroom with a margin of an eighth
-of that limit, at most 16 MiB. The headroom is the limit (v1 `memory.limit_in_bytes`, v2
-`memory.max`) less the working set: the charged memory (v1 `memory.usage_in_bytes`, v2
-`memory.current`) less the reclaimable file cache of `memory.stat` (v1 `total_inactive_file` and
-`total_active_file`, v2 `inactive_file` and `active_file`), as the kubelet counts it. A tmpfs page is
-`shmem` on the anonymous LRU lists, never in those file fields, so it stays counted. A path with a
+with a limit, and refuses a file that does not fit each of them with that group's own margin, an
+eighth of its limit, at most 16 MiB. A group's headroom is its limit (v1 `memory.limit_in_bytes`,
+v2 `memory.max`) less its working set, as the kubelet counts it: the charged memory (v1
+`memory.usage_in_bytes`, v2 `memory.current`) less the inactive file cache of `memory.stat` (v1
+`total_inactive_file`, v2 `inactive_file`). A tmpfs page is `shmem` on the anonymous LRU lists,
+never in that file field, so it stays counted. A path with a
 `..` component is not read. No limit, or no readable group (macOS), means no check. A file larger
 than the whole volume, or than the smallest limit of the walk less its margin, can never fit: its
 warning says so, and the slot is tried again only when the subscriber table changes; a class growth
 that can never fit refuses, until then, the loans of its size and larger, and a smaller loan is
 still tried.
 
-The check and the reservation hold the domain's reservation lock (`reserve.lock` in the domain
-directory, `flock`), so the processes of one group never both pass the check for room only one of
-them has; the rename that follows needs no lock. A reservation waits at most 100 ms
-(`chunk::room::RESERVE_WAIT`; a 65 MiB reservation takes about 8 ms) and is then refused as `NoSpace`,
-tried again on its usual retries, with no release of cached chunks. Processes of different domains
-in one group are not serialized. Existing units keep serving every admitted subscriber; nothing mapped is
+The checks and the reservations of a unit (region and chunk), of a class growth or of a base chunk
+hold the domain's reservation lock (`reserve.lock` in the domain directory, `flock`) once, so the
+processes of one group never both pass the check for room only one of them has; the renames that
+follow need no lock. The lock is tried once, then once a millisecond while the tries last:
+
+| Who | Tries (`chunk::room`) | Busy |
+|---|---|---|
+| A loan, its admissions or its class growth | 1: it never waits | the due slots stay due, and loans try again after 10 ms of steady time; a class growth fails that loan with `ResourceLimit`, and the next loan tries again at once |
+| The tick or the graph event | 100, shared by all its admissions (about 100 ms) | the remaining slots stay due for the next tick, loan or graph event |
+| A publisher's creation (its base chunk) | 2000 (about 2 s), with no registry lock held | the publisher is refused with `ResourceLimit` and the busy cause |
+
+A lock another node holds is never a refused try: nothing backs off, nothing is parked, no cache is
+released. `STATUS` is `Busy` (7), and the publisher logs at most once a minute that another node of
+the domain is reserving shared memory and that it tries again; a waiting subscriber's warning names
+that cause, never "no room". Processes of different domains in one group are not serialized.
+
+The check sees one moment: a reservation is permanent, and a process of the group whose memory
+grows later can still pass the limit; the group's OOM killer then picks any process of the group
+(measured: the growing one, not the hypha node). Size the limit for the peak of every process. A
+refused join may wait for another port's cached unit to expire (about 10 s and its own back-off).
+Under over-demand, room goes to the port that reserves first: one topic can wait while others are
+admitted. Existing units keep serving every admitted subscriber; nothing mapped is
 touched. A subscriber that has waited for a live publisher for 2 s warns once, naming the topic, the
 publisher's node and the `STATUS` cause; one info line once admitted. A subscriber that cannot open
 or map a chunk or its region names the error text (`errno`) and the publisher's node once, and one
 line when it maps again. `Subscriber::waiting_publishers` (C `HyphaInputTransport.waiting_publishers`)
 counts the live publishers that have not admitted it; `Publisher::waiting_subscribers` and
 `hypha topic list -v` (`2 subscribers (1 waiting)`) count the other side.
+
+#### Where a subscriber's stream starts
+
+A subscriber's stream from a publisher starts at its admission. Frames the publisher sends before it
+admits the subscriber do not reach it, and they are not loss: `missing_sequences` does not count
+them. The publisher admits a waiting subscriber at its next loan (each send takes one), housekeeping
+tick or graph event. That is at once, unless another node of the domain is reserving shared memory
+at that moment (a loan never waits for the lock) or the memory does not fit. To receive the first
+frames, wait until the subscriber's `waiting_publishers` is 0 before the publisher starts sending:
+`InputState.transport.waitingPublishers` in C++, `InputState::transport.waiting_publishers` in Rust.
+Meanwhile the publisher's node runs its `WaitSet`, or takes loans, so that the admission happens.
 
 ### 6.6 Ordering evidence
 

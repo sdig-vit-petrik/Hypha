@@ -112,7 +112,15 @@ fn churn_step(
                 // follows the one that grew the port, under the publisher's own id.
                 let mut early = publisher.loan(8).expect("a loan");
                 *sequence = sequence.wrapping_add(1);
-                send_sized(&publisher, publisher_id, *sequence, LARGE).expect("a growth");
+                // A class growth on a loan never waits for the reservation lock: while
+                // another thread reserves it fails, retryable, and the next loan tries again.
+                let mut busy = 0_u32;
+                while let Err(cause) = send_sized(&publisher, publisher_id, *sequence, LARGE) {
+                    assert_eq!(cause, PortError::ResourceLimit, "a growth");
+                    busy = busy.saturating_add(1);
+                    assert!(busy < 1_000_000, "a growth never found the lock free");
+                    std::thread::yield_now();
+                }
                 *sequence = sequence.wrapping_add(1);
                 early.as_mut_bytes().copy_from_slice(&sequence.to_le_bytes());
                 let now = steady_nanos().expect("a steady time");

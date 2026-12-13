@@ -55,6 +55,8 @@ pub(crate) struct Shared {
     growth_warnings: hypha_time::Throttle,
     /// Lets one warning of a refused class growth through per minute.
     class_warnings: hypha_time::Throttle,
+    /// Lets one line of a reservation lock another node held through per minute.
+    busy_warnings: hypha_time::Throttle,
     pool_refusals: Mutex<hypha_core::port::RefusalEpisode>,
     pool_refusing: AtomicBool,
     /// After the port, so the record goes when the port is gone.
@@ -174,6 +176,7 @@ impl Publisher {
             growth: Mutex::new(()),
             growth_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
             class_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
+            busy_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
             pool_refusals: Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: AtomicBool::new(false),
             _schema_release: schema_release,

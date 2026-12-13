@@ -666,3 +666,47 @@ fn a_class_that_never_fits_refuses_only_loans_of_its_size_and_larger() {
     let _joined = transport.subscribe(&spec(&topic, 1)).expect("a change of the table");
     drop(publisher.loan(3 << 20).expect("tried again after the change"));
 }
+
+/// A publisher's creation, which is no send, waits for the reservation lock while its tries
+/// last, without holding the registry lock; it is made once the holder lets go, and refused
+/// past the tries with the busy cause. Counted in tries, not in time.
+#[test]
+fn a_publisher_waits_for_the_reservation_lock_at_its_creation() {
+    install();
+    let name = unique_name("units_create_busy");
+    let transport = crate::Transport::with_name(&name).expect("a transport");
+    let directory = crate::domain::directory().expect("the domain").to_path_buf();
+    let _first = transport.publish(&spec(&format!("/{name}_a"), 4)).expect("the domain exists");
+    let lock = Arc::new(
+        crate::registry::open_private(&directory.join("reserve.lock"), true).expect("open"),
+    );
+    lock.lock().expect("another node holds it");
+    let (holder, registry) = (Arc::clone(&lock), directory.clone());
+    let mut busy = 0_u32;
+    crate::chunk::BUSY.with_borrow_mut(|hook| {
+        *hook = Some(Box::new(move || {
+            busy = busy.saturating_add(1);
+            let free =
+                crate::registry::Registry::try_lock(&registry, crate::registry::Access::Write);
+            assert!(free.expect("the registry").is_some(), "no registry lock while it waits");
+            if busy == 3 {
+                holder.unlock().expect("the holder lets go");
+            }
+        }));
+    });
+    let tries = || crate::chunk::LOCK_TRIES.with(std::cell::Cell::get);
+    let before = tries();
+    let made = transport.publish(&spec(&format!("/{name}_b"), 4));
+    crate::chunk::BUSY.with_borrow_mut(Option::take);
+    assert!(made.is_ok(), "made once the holder let go");
+    assert_eq!(tries() - before, 4);
+    lock.lock().expect("held again");
+    let before = tries();
+    let refused = transport.publish(&spec(&format!("/{name}_c"), 4));
+    assert_eq!(refused.err(), Some(hypha_core::port::PortError::ResourceLimit));
+    assert_eq!(tries() - before, u64::from(crate::chunk::RESERVE_TRIES_CREATE) + 1);
+    assert!(crate::test_log::logged(
+        log::Level::Error,
+        "another node of the domain holds the reservation lock"
+    ));
+}

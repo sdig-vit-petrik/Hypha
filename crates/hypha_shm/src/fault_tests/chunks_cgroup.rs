@@ -1,6 +1,6 @@
 //! The chunked port in a real memory control group (`docs/architecture/shm-transport.md`
 //! §6.5 Failure): a reservation is checked against the limit's headroom, which counts the
-//! working set and not the reclaimable page cache, under the domain's reservation lock. Each
+//! working set and not the inactive page cache, under the domain's reservation lock. Each
 //! test makes a child group under this process's own and runs this binary again in it; it
 //! needs the right to make one (root), and is ignored (qualification).
 
@@ -75,7 +75,7 @@ fn cgroup_a_unit_past_the_memory_limit_is_refused_not_killed() {
     assert!(status.success(), "the child in a 64 MiB group: {status}");
 }
 
-/// §6.5 Failure: the page cache of a group that writes to disk is reclaimable and is not
+/// §6.5 Failure: the inactive page cache of a group that writes to disk is not
 /// counted against a reservation. In a group of 256 MiB that holds about that much page
 /// cache, a publisher starts and admits a subscriber.
 #[test]
@@ -91,7 +91,7 @@ fn cgroup_the_page_cache_does_not_count_against_a_reservation() {
 #[test]
 #[ignore = "the child of a cgroup test: it runs in a group of 256 MiB"]
 fn cache_child() {
-    if hypha_sys::memory_limit().is_none_or(|limit| limit.limit > 256 << 20) {
+    if hypha_sys::memory_limit().is_none_or(|limit| limit.smallest > 256 << 20) {
         return;
     }
     let path = std::env::temp_dir().join(format!("hypha_t_cache_{}", std::process::id()));
@@ -184,7 +184,7 @@ fn cgroup_concurrent_reservations_never_pass_the_limit_together() {
 #[test]
 #[ignore = "the child of a cgroup test: it runs in a group of 160 MiB"]
 fn race_child() {
-    if hypha_sys::memory_limit().is_none_or(|limit| limit.limit > 160 << 20) {
+    if hypha_sys::memory_limit().is_none_or(|limit| limit.smallest > 160 << 20) {
         return;
     }
     let clock = Arc::new(AtomicU64::new(SECOND));
@@ -216,7 +216,7 @@ fn race_child() {
 #[ignore = "the child of the cgroup test: it runs in a group of 64 MiB"]
 fn cgroup_child() {
     crate::test_log::install();
-    if hypha_sys::memory_limit().is_none_or(|limit| limit.limit > 64 << 20) {
+    if hypha_sys::memory_limit().is_none_or(|limit| limit.smallest > 64 << 20) {
         return;
     }
     let clock = Arc::new(AtomicU64::new(SECOND));

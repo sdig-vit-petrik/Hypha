@@ -295,3 +295,100 @@ fn a_subscriber_probes_every_5_s_and_a_second_after_a_busy_registry() {
     receive(SECOND);
     assert_eq!(listed(), 0, "and then reclaims the dead publisher");
 }
+
+/// The reservation lock of `publisher`'s domain, held as another node holds it.
+fn hold_reserve_lock(publisher: &Publisher) -> std::fs::File {
+    let directory = publisher.shared().session.directory().to_path_buf();
+    let lock = crate::registry::open_private(&directory.join("reserve.lock"), true).expect("open");
+    lock.lock().expect("another node holds it");
+    lock
+}
+
+/// This thread's tries of the reservation lock.
+fn lock_tries() -> u64 {
+    crate::chunk::LOCK_TRIES.with(std::cell::Cell::get)
+}
+
+/// A loan never waits for the reservation lock: with it held and three subscribers due, the
+/// loan tries it once and admits nobody; loans within the next 10 ms of steady time do not
+/// try it again; the slots stay due with no refused try, so once the lock is free the next
+/// loan admits all three, with no back-off. `STATUS` says busy, never "no room".
+#[test]
+fn a_loan_tries_a_held_reservation_lock_once_and_the_slots_stay_due() {
+    let clock = clock();
+    let name = unique_name("cache_busy_loan");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let held = hold_reserve_lock(&publisher);
+    let joiners: Vec<Subscriber> = (2..5)
+        .map(|depth| transport.subscribe(&spec(&topic, depth)).expect("a subscriber"))
+        .collect();
+    let before = lock_tries();
+    send(&publisher, 1, 1).expect("a send that does not wait");
+    assert_eq!(lock_tries() - before, 1, "one try, no wait");
+    assert_eq!(publisher.waiting_slots(), [0, 1, 2]);
+    let shared = publisher.shared();
+    assert_eq!(shared.control.status(shared.entry), Some(GrowthStatus::Busy));
+    send(&publisher, 1, 2).expect("a send within 10 ms");
+    assert_eq!(lock_tries() - before, 1, "no second try within 10 ms");
+    drop(held);
+    advance(&clock, 10_000_000);
+    send(&publisher, 1, 3).expect("a send");
+    assert!(publisher.waiting_slots().is_empty(), "all admitted, with no back-off");
+    assert_eq!(shared.control.status(shared.entry), None);
+    for joiner in &joiners {
+        assert_eq!(super::drain(joiner), [3]);
+    }
+}
+
+/// A class growth on a loan never waits for the reservation lock: held, that loan fails
+/// with a retryable resource limit and nothing backs off; the next loan once it is free
+/// grows the class at once.
+#[test]
+fn a_class_growth_with_the_lock_held_fails_that_loan_alone() {
+    let name = unique_name("cache_busy_class");
+    let transport = crate::Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let growable = spec(&topic, 4)
+        .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
+        .with_initial_payload(64);
+    let publisher = transport.publish(&growable).expect("a publisher");
+    let held = hold_reserve_lock(&publisher);
+    let before = lock_tries();
+    assert_eq!(publisher.loan(1000).err(), Some(hypha_core::port::PortError::ResourceLimit));
+    assert_eq!(lock_tries() - before, 1, "one try, no wait");
+    drop(held);
+    drop(publisher.loan(1000).expect("the next loan grows the class at once"));
+}
+
+/// The graph event and the tick may wait for the reservation lock, with one budget of tries
+/// for all the admissions of the tick, not one per slot; a subscriber left waiting is told
+/// that another node reserves, not that there is no room.
+#[test]
+fn a_tick_shares_one_budget_of_tries_and_the_waiting_warning_names_it() {
+    crate::test_log::install();
+    let clock = clock();
+    let name = unique_name("cache_busy_tick");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let held = hold_reserve_lock(&publisher);
+    let joiners: Vec<Subscriber> = (2..5)
+        .map(|depth| transport.subscribe(&spec(&topic, depth)).expect("a subscriber"))
+        .collect();
+    let before = lock_tries();
+    publisher.housekeep();
+    let budget = u64::from(crate::chunk::RESERVE_TRIES_TICK);
+    assert_eq!(lock_tries() - before, budget + 1, "one budget for the tick");
+    // Receives at 1, 2 and 3 s: the subscriber warns after waiting 2 s.
+    for _ in 0..3 {
+        assert!(joiners[0].try_receive().expect("a receive").is_none());
+        advance(&clock, SECOND);
+    }
+    let line = "another node of the domain is reserving shared memory; trying again";
+    assert!(crate::test_log::logged(log::Level::Warn, line), "the waiting warning names it");
+    drop(held);
+    publisher.housekeep();
+    assert!(publisher.waiting_slots().is_empty());
+}

@@ -181,18 +181,26 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
   group (`mem_limit`, cgroup v1 or v2) of the process that reserves it. Past the limit the kernel
   does not refuse the reservation: the group's OOM killer ends a process of the group, which need
   not be the one that reserved. Before each reservation a publisher reads its own group and every
-  ancestor with a limit, and refuses a file that does not fit under the tightest one with a margin
-  of an eighth of the limit, at most 16 MiB, as a full volume (`NoSpace`): `a file of <n> bytes
-  does not fit the memory limit of <m> bytes of control group <dir> …`. The headroom is the limit
-  less the group's working set: its charged memory less its reclaimable file cache, so a
-  container that logs or records to disk is not refused for its page cache. A process with no
-  limit, or no readable group, is not checked.
+  ancestor with a limit, and refuses a file that does not fit each of them with that group's
+  margin, an eighth of its limit, at most 16 MiB, as a full volume (`NoSpace`): `a file of <n>
+  bytes does not fit the memory limit of <m> bytes of control group <dir> …`. A group's headroom
+  is its limit less its working set as the kubelet counts it: the charged memory less the inactive
+  file cache, so a container that logs or records to disk is not refused for that cache. A
+  process with no limit, or no readable group, is not checked.
+- **The check sees one moment.** A reservation is permanent; a process of the group whose memory
+  grows later can still pass the limit, and the group's OOM killer then picks a process of the
+  group (measured: the growing process, not the hypha node). Size the limit for the peak of every
+  process in the container. Under over-demand the room goes to the port that reserves first, so a
+  topic can wait while others are admitted, and a refused join may wait for another port's cached
+  queue to expire (about 10 s and its back-off).
 - **Reservations of one domain take turns.** The check and the reservation hold the domain's
   reservation lock (`reserve.lock` in the domain directory), so two processes of one group never
-  both pass the check for room only one of them has. A reservation waits at most 100 ms for it,
-  then is refused as a full volume and tried again on the usual retries. Processes of different
-  domains in one container are not serialized: give each domain its own volume and limit, or
-  leave room for both.
+  both pass the check for room only one of them has. A send never waits for it: a loan tries it
+  once and leaves its joins due; the node's housekeeping waits at most about 100 ms, a publisher's
+  creation about 2 s. While another node holds it the publisher logs `another node of the domain
+  is reserving shared memory; trying again`, never "no room", and nothing backs off. Processes
+  of different domains in one container are not serialized: give each domain its own volume and
+  limit, or leave room for both.
 - At creation a publisher whose port for its current subscribers exceeds the free space logs `a
   full publisher pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the
   volume, or lower the topic's payload limit (`hypha::maxPayloadDynamic(bytes)`) or its

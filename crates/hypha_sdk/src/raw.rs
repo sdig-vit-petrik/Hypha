@@ -96,6 +96,13 @@ impl BusNode {
     /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps the
     /// default queue, [`crate::DEFAULT_QUEUE`] samples; a depth above [`crate::MAX_QUEUE`]
     /// is refused.
+    ///
+    /// The subscriber reads a publisher's frames from its admission on: frames sent before
+    /// do not reach it and are not counted as loss. The admission is at once, unless another
+    /// node of the domain is reserving shared memory at that moment or the memory does not
+    /// fit. To receive the first frames, wait until `state().read().transport.waiting_publishers`
+    /// is 0 before the publisher starts (`docs/architecture/shm-transport.md` §6.5). Every
+    /// other subscribe call of a `BusNode` follows the same rule.
     /// # Errors
     /// Returns a message when the library refuses the subscription.
     pub fn subscribe_raw(

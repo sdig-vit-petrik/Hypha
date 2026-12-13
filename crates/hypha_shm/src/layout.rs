@@ -247,6 +247,8 @@ pub(crate) enum GrowthStatus {
     TableFull = 5,
     /// Another failure of a file of the domain.
     Backend = 6,
+    /// Another node of the domain held the reservation lock: no room was looked at.
+    Busy = 7,
 }
 
 impl GrowthStatus {
@@ -259,6 +261,7 @@ impl GrowthStatus {
             Self::NoIndexRange => 4,
             Self::TableFull => 5,
             Self::Backend => 6,
+            Self::Busy => 7,
         }
     }
 
@@ -271,6 +274,7 @@ impl GrowthStatus {
             4 => Some(Self::NoIndexRange),
             5 => Some(Self::TableFull),
             6 => Some(Self::Backend),
+            7 => Some(Self::Busy),
             _ => None,
         }
     }
@@ -290,6 +294,7 @@ impl GrowthStatus {
             Self::NoIndexRange => "the port's index space has no free range",
             Self::TableFull => "the port holds the most chunks it may",
             Self::Backend => "a file of the domain cannot be written",
+            Self::Busy => "another node of the domain is reserving shared memory; trying again",
         }
     }
 }

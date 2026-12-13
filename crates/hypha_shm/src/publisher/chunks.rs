@@ -14,7 +14,7 @@ use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, MAX_QUEUE, MAX_QUEUE_BYTES, ef
 
 use super::{Claimed, PublisherSettings, Shared};
 use crate::atomic::AtomicU64;
-use crate::chunk::{ChunkShape, Refused, RegionFile, SlotChunk};
+use crate::chunk::{ChunkShape, RESERVE_TRIES_CREATE, Refused, RegionFile, SlotChunk};
 use crate::layout::{GrowthStatus, INDEX_SPACE, MAX_CHUNKS, MAX_SERIAL, decode, entry, slot_size};
 use crate::masks::{HOLDERS, Holds, Masks, clear_hold};
 use crate::ring::Ring;
@@ -31,6 +31,10 @@ pub(crate) const SHRINK_AFTER_NANOS: u64 = 10 * SECOND;
 
 /// The longest wait between two tries of a refused growth.
 const MAX_RETRY_NANOS: u64 = 32 * SECOND;
+
+/// The steady nanoseconds a loan waits before it tries the reservation lock again after it
+/// found it held: it never waits for the lock itself.
+pub(crate) const BUSY_DELAY_NANOS: u64 = 10_000_000;
 
 /// The steady nanoseconds between two probes of the admitted subscribers' nodes (`SHM-K7`).
 const PROBE_INTERVAL_NANOS: u64 = 5 * SECOND;
@@ -193,6 +197,8 @@ pub(crate) struct Port {
     housekeep_at: u64,
     /// The depths and slot sizes whose held queue was warned of.
     held: Vec<(usize, usize)>,
+    /// The steady time before which a loan does not try the reservation lock again.
+    busy_until: u64,
 }
 
 impl Port {
@@ -210,7 +216,8 @@ impl Port {
             slot_size: slot_size(payload),
             max_payload: payload,
         };
-        let made = SlotChunk::make(settings.control.directory(), id, shape).map_err(|refused| {
+        let stream = settings.control.directory();
+        let made = SlotChunk::make(stream, id, shape, RESERVE_TRIES_CREATE).map_err(|refused| {
             log::error!(target: "hypha/transport",
                 "hypha_shm: topic '{}': the publisher is refused: its base chunk of {} bytes \
                  cannot be made: {}", settings.topic, shape.bytes(), refused.reason);
@@ -235,6 +242,7 @@ impl Port {
             probe_at: 0,
             housekeep_at: 0,
             held: Vec::new(),
+            busy_until: 0,
         }))
     }
 
@@ -357,6 +365,18 @@ impl Port {
     /// True while a waiting slot's try is due at `now`.
     pub(super) fn has_due(&self, now: Option<u64>) -> bool {
         (0..HOLDERS).any(|slot| self.due_slot(slot, now).is_some())
+    }
+
+    /// [`Self::has_due`] for a loan: not within [`BUSY_DELAY_NANOS`] of a loan that found the
+    /// reservation lock held, so a stream of loans tries it once in that time.
+    pub(super) fn has_due_at_loan(&self, now: Option<u64>) -> bool {
+        now.is_none_or(|now| now >= self.busy_until) && self.has_due(now)
+    }
+
+    /// Another node held the reservation lock at `now`: a loan tries again after
+    /// [`BUSY_DELAY_NANOS`].
+    pub(super) fn reserve_busy(&mut self, now: Option<u64>) {
+        self.busy_until = now.map_or(0, |now| now.saturating_add(BUSY_DELAY_NANOS));
     }
 
     /// The retry of waiting slot `slot`.

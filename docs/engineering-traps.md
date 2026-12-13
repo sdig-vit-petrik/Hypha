@@ -37,6 +37,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   An idle subscriber therefore costs its whole queue in `/dev/shm`. A join that finds no room
   waits (`waiting_publishers`); it never stops a send. Check a deployment with `hypha topic
   pool`, which prints what each port maps and reserves.
+- **A subscriber misses the frames sent before its admission.** A test that publishes right after
+  it subscribes can miss the first frames while another node reserves shared memory. Wait until
+  `waiting_publishers` is 0 before the publisher starts (shm-transport §6.5).
 - **A queue of large messages is held to 64 MiB.** A subscriber's queue in a port is
   `min(depth, max(1, 64 MiB / sample))` (`qos::effective_queue`); a deeper queue is not reserved
   and a full one drops, counted. The publisher warns once per depth and slot size of each port.

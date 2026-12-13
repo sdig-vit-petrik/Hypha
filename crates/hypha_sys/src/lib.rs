@@ -42,4 +42,4 @@ pub use liveness::process_lives;
 #[cfg(target_os = "linux")]
 pub use process::set_parent_death_signal;
 pub use process::{Policy, Scheduling, fail_stop, lock_memory, set_scheduling};
-pub use resources::{MemoryLimit, effective_uid, memory_limit, memory_limit_in};
+pub use resources::{GroupLimit, MemoryLimit, effective_uid, memory_limit, memory_limit_in};

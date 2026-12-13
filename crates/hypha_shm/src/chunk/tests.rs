@@ -38,7 +38,7 @@ fn shape(slots: usize, slot_size: usize) -> ChunkShape {
 #[test]
 fn a_chunk_is_placed_whole_and_its_slots_follow_the_header() {
     let directory = stream_directory("placed");
-    let made = SlotChunk::make(&directory, 7, shape(3, slot_size(8))).expect("make");
+    let made = SlotChunk::make(&directory, 7, shape(3, slot_size(8)), 0).expect("make");
     let chunk = made.expect("a stream");
     let path = slot_chunk_path(&directory, 7, 4);
     assert_eq!(std::fs::metadata(&path).expect("placed").len(), 64 + 3 * 64);
@@ -58,7 +58,8 @@ fn a_chunk_is_placed_whole_and_its_slots_follow_the_header() {
 fn a_chunk_of_an_impossible_size_is_refused_and_leaves_no_file() {
     install();
     let directory = stream_directory("impossible");
-    let refused = SlotChunk::make(&directory, 5, shape(usize::MAX / 128, 64)).expect_err("too big");
+    let refused =
+        SlotChunk::make(&directory, 5, shape(usize::MAX / 128, 64), 0).expect_err("too big");
     assert_eq!((refused.error, refused.status), (PortError::ResourceLimit, GrowthStatus::NoSpace));
     assert!(refused.never);
     assert!(refused.reason.contains(&directory.display().to_string()), "{}", refused.reason);
@@ -73,7 +74,7 @@ fn a_chunk_of_an_impossible_size_is_refused_and_leaves_no_file() {
 fn a_chunk_of_a_removed_stream_is_none() {
     let directory = stream_directory("removed");
     std::fs::remove_dir_all(&directory).expect("remove");
-    assert!(SlotChunk::make(&directory, 1, shape(1, 64)).expect("no refusal").is_none());
+    assert!(SlotChunk::make(&directory, 1, shape(1, 64), 0).expect("no refusal").is_none());
 }
 
 /// The names a reclaim reads: the port of a slot chunk, a region and a temporary.
@@ -92,8 +93,11 @@ fn each_file_of_a_port_names_its_port() {
 #[test]
 fn a_refused_rename_leaves_no_file_of_the_unit() {
     let directory = stream_directory("unit");
-    let region = RegionFile::prepare(&directory, 3, 0, 1).expect("region").expect("stream");
-    let chunk = SlotChunk::prepare(&directory, 3, shape(2, 64)).expect("chunk").expect("stream");
+    let held = super::reserve(&directory, &mut 0).expect("the lock").expect("a stream");
+    let region = RegionFile::prepare(&directory, 3, 0, 1, &held).expect("region").expect("stream");
+    let chunk =
+        SlotChunk::prepare(&directory, 3, shape(2, 64), &held).expect("chunk").expect("stream");
+    drop(held);
     super::refuse_place_after(1);
     let mut placement = Placement::default();
     assert!(placement.place(region).expect("the region is placed").is_some());
@@ -109,7 +113,7 @@ fn a_chunk_of_no_slot_is_refused_as_corrupt() {
     use std::os::unix::fs::FileExt as _;
     install();
     let directory = stream_directory("empty");
-    let chunk = SlotChunk::make(&directory, 7, shape(3, 64)).expect("make").expect("stream");
+    let chunk = SlotChunk::make(&directory, 7, shape(3, 64), 0).expect("make").expect("stream");
     let path = slot_chunk_path(&directory, 7, 4);
     let file = std::fs::OpenOptions::new().write(true).open(&path).expect("open");
     let at = u64::try_from(8 * crate::layout::chunk::SLOTS).expect("an offset");
@@ -148,7 +152,7 @@ fn a_reservation_past_the_memory_limit_and_its_margin_is_refused() {
         [(limit - (8 << 20) - file, None), (limit - (8 << 20) - file + 1, Some(false)), (0, None)];
     for (used, never) in rows {
         super::fake_cgroup(Some(fake_limit("fit", limit, used)));
-        let made = SlotChunk::make(&directory, 3, shape(1, 4 << 20));
+        let made = SlotChunk::make(&directory, 3, shape(1, 4 << 20), 0);
         match (made, never) {
             (Ok(chunk), None) => assert!(chunk.is_some(), "{used}"),
             (Err(refused), Some(never)) => {
@@ -164,7 +168,7 @@ fn a_reservation_past_the_memory_limit_and_its_margin_is_refused() {
         let _ = std::fs::remove_file(slot_chunk_path(&directory, 3, 4));
     }
     super::fake_cgroup(Some(fake_limit("never", 8 << 20, 0)));
-    let refused = SlotChunk::make(&directory, 3, shape(2, 4 << 20)).expect_err("larger than it");
+    let refused = SlotChunk::make(&directory, 3, shape(2, 4 << 20), 0).expect_err("larger than it");
     assert!(
         refused.never && refused.reason.contains("can never fit the memory limit"),
         "{}",
@@ -212,30 +216,46 @@ fn a_chunk_may_end_at_the_last_index_and_not_past_it() {
     let directory = stream_directory("edge");
     for (serial, base, opens) in [(5, INDEX_SPACE - 2, true), (6, INDEX_SPACE - 1, false)] {
         let shape = ChunkShape { serial, base, slots: 2, slot_size: 64, max_payload: 8 };
-        let _chunk = SlotChunk::make(&directory, 9, shape).expect("make").expect("a stream");
+        let _chunk = SlotChunk::make(&directory, 9, shape, 0).expect("make").expect("a stream");
         let opened = super::ChunkView::open(&directory, 9, serial);
         assert_eq!(opened.is_ok(), opens, "base {base}");
     }
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
-/// A reservation takes the domain's reservation lock across its room check and its
-/// `posix_fallocate`: while another holds it, the reservation waits at most
-/// [`super::room::RESERVE_WAIT`] and is refused as a full volume that is busy, with no file made;
-/// once the lock is free it is made.
+/// The reservation lock is tried once, then once more each millisecond while the tries last:
+/// held past them, the reservation is refused as busy (`GrowthStatus::Busy`, never "no room")
+/// with no file made; freed while they last, it is made. Counted in tries, not in time.
 #[test]
-fn a_reservation_waits_a_bounded_time_for_another_one() {
+fn a_reservation_tries_the_lock_as_often_as_it_may() {
     let domain = stream_directory("reserve");
     let stream = domain.join("streams").join("key");
     std::fs::create_dir_all(&stream).expect("a stream");
-    let other = crate::registry::open_private(&domain.join("reserve.lock"), true).expect("open");
-    other.lock().expect("another reservation holds it");
-    let refused = SlotChunk::make(&stream, 3, shape(1, 64)).expect_err("busy");
-    assert_eq!((refused.status, refused.busy), (GrowthStatus::NoSpace, true));
-    assert!(refused.reason.contains("another reservation of the domain"), "{}", refused.reason);
+    let other = std::sync::Arc::new(
+        crate::registry::open_private(&domain.join("reserve.lock"), true).expect("open"),
+    );
+    other.lock().expect("another node holds it");
+    let tries = || super::LOCK_TRIES.with(std::cell::Cell::get);
+    let before = tries();
+    let refused = SlotChunk::make(&stream, 3, shape(1, 64), 5).expect_err("busy");
+    assert_eq!(tries().wrapping_sub(before), 6, "one try and five more");
+    assert_eq!(refused.status, GrowthStatus::Busy);
+    assert!(refused.reason.contains("another node of the domain"), "{}", refused.reason);
     assert!(files_in(&stream).is_empty(), "no file was made");
-    other.unlock().expect("unlock");
-    assert!(SlotChunk::make(&stream, 3, shape(1, 64)).expect("made").is_some());
+    let holder = std::sync::Arc::clone(&other);
+    let mut busy = 0_u32;
+    super::BUSY.with_borrow_mut(|hook| {
+        *hook = Some(Box::new(move || {
+            busy = busy.saturating_add(1);
+            if busy == 3 {
+                holder.unlock().expect("the holder lets go");
+            }
+        }));
+    });
+    let before = tries();
+    assert!(SlotChunk::make(&stream, 3, shape(1, 64), 5).expect("made").is_some());
+    super::BUSY.with_borrow_mut(Option::take);
+    assert_eq!(tries().wrapping_sub(before), 4, "three busy tries, then the lock");
     std::fs::remove_dir_all(domain).expect("remove");
 }
 
@@ -252,20 +272,23 @@ fn the_room_check_holds_at_its_bounds() {
     assert!(past.never);
     let limit: u64 = 64 << 20;
     let margin = super::memory_margin(limit);
-    let group = |headroom| hypha_sys::MemoryLimit {
-        limit,
-        headroom,
-        group: directory.clone(),
-        smallest: limit,
+    let one = |limit, headroom| hypha_sys::GroupLimit { limit, headroom, group: directory.clone() };
+    let groups = |groups: Vec<hypha_sys::GroupLimit>| {
+        let smallest = groups.iter().map(|group| group.limit).min().expect("a group");
+        Some(hypha_sys::MemoryLimit { groups, smallest })
     };
     let exact = size(limit - margin);
-    assert!(super::check_room(&directory, exact, Some(group(limit))).is_ok(), "exactly the limit");
-    let over = super::check_room(&directory, exact + 1, Some(group(limit))).expect_err("past it");
-    assert!(over.never, "a byte past the limit less its margin can never fit");
-    // The smallest limit of the walk decides, not the limit of the group with least headroom.
-    let wide = hypha_sys::MemoryLimit { limit: 1 << 30, headroom: 1 << 30, ..group(limit) };
-    let never =
-        super::check_room(&directory, exact + 1, Some(wide)).expect_err("past the smallest");
-    assert!(never.never);
+    let fits = super::check_room(&directory, exact, groups(vec![one(limit, limit)]));
+    assert!(fits.is_ok(), "exactly the limit");
+    let over = super::check_room(&directory, exact + 1, groups(vec![one(limit, limit)]));
+    assert!(over.expect_err("past it").never, "a byte past the limit less its margin");
+    // The smallest limit of the walk decides `never`, not the group with least headroom.
+    let wide = groups(vec![one(1 << 30, 1 << 20), one(limit, 1 << 30)]);
+    assert!(super::check_room(&directory, exact + 1, wide).expect_err("past it").never);
+    // Each group keeps its own margin: the child has the least headroom and the file fits it
+    // with the child's margin of 8 MiB, but not the parent with its margin of 16 MiB.
+    let parent = groups(vec![one(64 << 20, 30 << 20), one(1 << 30, 31 << 20)]);
+    let refused = super::check_room(&directory, 20 << 20, parent).expect_err("the parent's margin");
+    assert!(!refused.never && refused.reason.contains("of 1073741824 bytes"), "{}", refused.reason);
     std::fs::remove_dir_all(directory).expect("remove");
 }

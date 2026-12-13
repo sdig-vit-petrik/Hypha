@@ -78,9 +78,6 @@ pub(crate) struct Refused {
     pub(crate) reason: String,
     /// True when the file can never fit: it is larger than the volume or the memory limit.
     pub(crate) never: bool,
-    /// True when another reservation held the domain's reservation lock: a release of
-    /// cached files would not help.
-    pub(crate) busy: bool,
 }
 
 impl Refused {
@@ -102,7 +99,7 @@ impl Refused {
             GrowthStatus::Backend => PortError::Backend(crate::registry::BACKEND_REGISTRY),
             _ => PortError::ResourceLimit,
         };
-        Self { status, error, reason, never: false, busy: false }
+        Self { status, error, reason, never: false }
     }
 }
 
@@ -224,7 +221,10 @@ pub(crate) struct Prepared<T> {
 
 /// Make the file `target` of port `port` in the stream directory `stream` under a
 /// temporary name: `len` bytes, reserved whole, the words `header` written, then mapped by
-/// `map`. `None` when the stream is gone. The file is closed when this returns.
+/// `map`. `None` when the stream is gone. The file is closed when this returns. The caller
+/// holds the domain's reservation lock (`_held`) across the room check and the reservation
+/// of every file of its unit: two processes of a control group never both pass the check for
+/// room only one of them has.
 fn prepare<T>(
     stream: &Path,
     port: u64,
@@ -232,15 +232,13 @@ fn prepare<T>(
     len: usize,
     header: &[(usize, u64)],
     map: impl FnOnce(&File) -> std::io::Result<T>,
+    _held: &Reservation,
 ) -> Result<Option<Prepared<T>>, Refused> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     #[cfg(test)]
     if let Some(refused) = refuse_injected(len) {
         return Err(refused);
     }
-    // The check and the reservation hold the domain's reservation lock: two processes of a
-    // control group never both pass the check for the room only one of them fits in.
-    let Some(reserving) = reserve_lock(stream)? else { return Ok(None) };
     check_room(stream, len, memory_limit()).inspect_err(|_| {
         #[cfg(test)]
         ROOM_REFUSALS.fetch_add(1, Ordering::Relaxed);
@@ -288,7 +286,6 @@ fn prepare<T>(
             &cause,
         )
     })?;
-    drop(reserving);
     for &(index, value) in header {
         let at = u64::try_from(index.saturating_mul(WORD)).unwrap_or(u64::MAX);
         file.write_all_at(&value.to_le_bytes(), at)
@@ -382,7 +379,7 @@ pub(crate) struct SlotChunk {
 
 impl SlotChunk {
     /// Prepare slot chunk `shape` of port `port` in the stream directory `stream`, reserved
-    /// whole. `None` when the stream is gone.
+    /// whole under the reservation lock `held`. `None` when the stream is gone.
     ///
     /// # Errors
     /// The [`Refused`] of the step that failed; the temporary is unlinked.
@@ -390,6 +387,7 @@ impl SlotChunk {
         stream: &Path,
         port: u64,
         shape: ChunkShape,
+        held: &Reservation,
     ) -> Result<Option<Prepared<Self>>, Refused> {
         let len = shape.bytes();
         let header = [
@@ -402,17 +400,26 @@ impl SlotChunk {
             (chunk::MAX_PAYLOAD, u64::try_from(shape.max_payload).unwrap_or(u64::MAX)),
         ];
         let target = slot_chunk_path(stream, port, shape.serial);
-        prepare(stream, port, target, len, &header, |file| {
-            let pool = SlotPool::map(file, 0, len, chunk::HEADER_BYTES, shape.slot_size)?;
-            Ok(Self {
-                shape,
-                pool: Arc::new(pool),
-                flags: (0..pub_flag_words(shape.slots)).map(|_| AtomicU64::new(0)).collect(),
-            })
-        })
+        prepare(
+            stream,
+            port,
+            target,
+            len,
+            &header,
+            |file| {
+                let pool = SlotPool::map(file, 0, len, chunk::HEADER_BYTES, shape.slot_size)?;
+                Ok(Self {
+                    shape,
+                    pool: Arc::new(pool),
+                    flags: (0..pub_flag_words(shape.slots)).map(|_| AtomicU64::new(0)).collect(),
+                })
+            },
+            held,
+        )
     }
 
-    /// Make and place slot chunk `shape`, as [`Self::prepare`] then a [`Placement`].
+    /// Make and place slot chunk `shape`, as [`Self::prepare`] then a [`Placement`], under the
+    /// reservation lock taken with `tries` ([`reserve`]).
     ///
     /// # Errors
     /// The [`Refused`] of the step that failed; no file stays.
@@ -420,8 +427,11 @@ impl SlotChunk {
         stream: &Path,
         port: u64,
         shape: ChunkShape,
+        mut tries: u32,
     ) -> Result<Option<Self>, Refused> {
-        let Some(prepared) = Self::prepare(stream, port, shape)? else { return Ok(None) };
+        let Some(held) = reserve(stream, &mut tries)? else { return Ok(None) };
+        let Some(prepared) = Self::prepare(stream, port, shape, &held)? else { return Ok(None) };
+        drop(held);
         let mut placement = Placement::default();
         let made = placement.place(prepared)?;
         placement.commit();
@@ -440,7 +450,8 @@ pub(crate) struct RegionFile {
 
 impl RegionFile {
     /// Prepare the region of subscriber slot `slot` at `generation` of port `port` in the
-    /// stream directory `stream`, reserved whole. `None` when the stream is gone.
+    /// stream directory `stream`, reserved whole under the reservation lock `held`. `None`
+    /// when the stream is gone.
     ///
     /// # Errors
     /// The [`Refused`] of the step that failed; the temporary is unlinked.
@@ -449,12 +460,19 @@ impl RegionFile {
         port: u64,
         slot: usize,
         generation: u64,
+        held: &Reservation,
     ) -> Result<Option<Prepared<Self>>, Refused> {
         let len = region_bytes(page());
         let target = region_path(stream, port, slot, generation);
-        prepare(stream, port, target, len, &[], |file| {
-            Ok(Self { slot, generation, map: AtomicMapping::map(file, 0, len)? })
-        })
+        prepare(
+            stream,
+            port,
+            target,
+            len,
+            &[],
+            |file| Ok(Self { slot, generation, map: AtomicMapping::map(file, 0, len)? }),
+            held,
+        )
     }
 
     /// The path of the file.
@@ -692,7 +710,8 @@ mod room;
 pub(crate) mod tests;
 
 #[cfg(test)]
-pub(crate) use room::{AFTER_CHECK, ROOM_REFUSALS, fake_cgroup};
+pub(crate) use room::{AFTER_CHECK, BUSY, LOCK_TRIES, ROOM_REFUSALS, fake_cgroup};
+pub(crate) use room::{RESERVE_TRIES_CREATE, RESERVE_TRIES_TICK, Reservation, reserve};
 #[cfg(test)]
 use room::{after_check, memory_margin};
-use room::{check_room, memory_limit, reserve_lock};
+use room::{check_room, memory_limit};

@@ -24,7 +24,7 @@ use hypha_node::cycle::{
     InputVerdict,
 };
 use hypha_node::safe;
-use hypha_sdk::{BusNode, RawPublisher, RawSubscriber};
+use hypha_sdk::{BusNode, RawPublisher, RawSubscriber, WaitSet};
 use hypha_testkit::unique_name;
 use pulled_run::run_pulled;
 
@@ -34,6 +34,9 @@ const DEADLINE: Duration = Duration::from_secs(10);
 /// More frames than a publisher's segment has slots (37 for a first port of one default queue), so
 /// a slot that a killed reader kept for ever would show as a refused publish.
 const FRAMES_AFTER_THE_KILL: u64 = 2000;
+/// The short runs of the housekeeping a new subscriber may wait for its admission.
+const ADMISSION_RUNS: u32 = 2000;
+const ADMISSION_RUN: Duration = Duration::from_millis(5);
 
 /// A running peer and the pipe it reports on.
 struct Peer {
@@ -83,6 +86,15 @@ impl Survivors {
     fn new(bus: &BusNode, topic: &str) -> Self {
         let publisher = bus.publish_raw(topic, "test/Bytes", MD5, "").expect("publisher");
         let subscriber = bus.subscribe_raw(topic, 0).expect("subscriber");
+        // A subscriber reads from its admission on (shm-transport §6.5): the node's
+        // housekeeping admits it before the first frame is sent.
+        let mut housekeeping = WaitSet::new(bus).expect("the node's WaitSet");
+        let admitted = (0..ADMISSION_RUNS).any(|_| {
+            assert!(housekeeping.run_for(ADMISSION_RUN).ok(), "a run of the housekeeping");
+            subscriber.state().read().transport.waiting_publishers == 0
+        });
+        assert!(admitted, "the publisher admitted the subscriber in {ADMISSION_RUNS} runs");
+        drop(housekeeping);
         Self {
             publisher,
             subscriber,

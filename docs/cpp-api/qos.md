@@ -77,6 +77,12 @@ whose node runs no `WaitSet` does the same at its loans, at most once a second, 
 for the registry. A reservation must fit the memory limit of the publisher's control group
 (containerized-deployment.md §3).
 
+Frames a publisher sends before it admits a subscriber do not reach that subscriber, and they are
+not counted as loss. The admission is at once, unless another node of the domain is reserving
+shared memory at that moment or the memory does not fit. To receive the first frames, wait until the
+subscriber's `InputState.transport.waitingPublishers` is 0 before the publisher starts
+(`docs/architecture/shm-transport.md` §6.5).
+
 When `/dev/shm` is full, or the system refuses a mapping, a join waits; it never stops a send to a
 subscriber the publisher admitted. The subscriber's `InputState.transport.waitingPublishers` counts
 the publishers that have not admitted it, and it logs one warning after 2 s naming the publisher's

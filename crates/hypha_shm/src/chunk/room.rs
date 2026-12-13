@@ -39,40 +39,53 @@ pub(crate) fn check_room(
         return Err(Refused { never: true, ..Refused::with(GrowthStatus::NoSpace, reason) });
     }
     let Some(limit) = limit else { return Ok(()) };
-    // The margin of the group with the least headroom; a file that passes the smallest limit
-    // of the walk, less its own margin, can never fit.
-    let margin = memory_margin(limit.limit);
+    // A file that passes the smallest limit of the walk, less its margin, can never fit; any
+    // other must fit each group with its own margin.
     let never = bytes.saturating_add(memory_margin(limit.smallest)) > limit.smallest;
-    if !never && bytes.saturating_add(margin) <= limit.headroom {
-        return Ok(());
-    }
+    let refusing = limit
+        .groups
+        .iter()
+        .find(|group| never || bytes.saturating_add(memory_margin(group.limit)) > group.headroom);
+    let Some(group) = refusing else { return Ok(()) };
     let reason = format!(
         "a file of {bytes} bytes {} the memory limit of {} bytes of control group {} ({} bytes \
-         free, {margin} kept free): a page of {} counts against it, and past it the kernel's OOM \
+         free, {} kept free): a page of {} counts against it, and past it the kernel's OOM \
          killer ends a process of the group",
         if never { "can never fit" } else { "does not fit" },
-        if never { limit.smallest } else { limit.limit },
-        limit.group.display(),
-        limit.headroom,
+        if never { limit.smallest } else { group.limit },
+        group.group.display(),
+        group.headroom,
+        memory_margin(group.limit),
         crate::domain::SHARED_MEMORY_ROOT
     );
     Err(Refused { never, ..Refused::with(GrowthStatus::NoSpace, reason) })
 }
 
-/// The longest wait for another reservation of the domain: a reservation of 65 MiB takes about
-/// 8 ms. Past it the reservation is refused as `NoSpace`, tried again on the usual retries.
-pub(crate) const RESERVE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+/// The tries for the reservation lock of the graph event and the housekeeping tick, shared by
+/// all the admissions of one: about 100 ms (a reservation of 65 MiB takes about 8 ms). A loan
+/// tries once and never waits.
+pub(crate) const RESERVE_TRIES_TICK: u32 = 100;
 
-/// The domain's reservation lock, held from the room check to the end of the reservation
-/// (`reserve.lock` in the domain directory of `stream`; in `stream` itself for a stream
-/// directory outside a domain, as unit tests make).
-///
-/// `None` when the directory is gone, with its stream.
+/// The tries for the reservation lock of a publisher's creation, which is no send: about 2 s.
+pub(crate) const RESERVE_TRIES_CREATE: u32 = 2000;
+
+/// The reservation lock of a domain, held: the room checks and the reservations of a unit,
+/// a class growth or a base chunk happen under it, and no other node's in between.
+#[derive(Debug)]
+pub(crate) struct Reservation {
+    _file: File,
+}
+
+/// Take the domain's reservation lock (`reserve.lock` in the domain directory of `stream`;
+/// in `stream` itself for a stream directory outside a domain, as unit tests make). One try,
+/// then one more each millisecond while `tries` lasts, which this spends: a loan passes 0
+/// and never waits; the admissions of one tick share their budget. `None` when the
+/// directory is gone, with its stream.
 ///
 /// # Errors
-/// A [`Refused`] of `NoSpace`, `busy`, after [`RESERVE_WAIT`] while another process or thread
-/// reserves; the refusal of a lock file that cannot be opened.
-pub(crate) fn reserve_lock(stream: &Path) -> Result<Option<File>, Refused> {
+/// A [`Refused`] of [`GrowthStatus::Busy`] while another holder keeps it past the tries;
+/// the refusal of a lock file that cannot be opened.
+pub(crate) fn reserve(stream: &Path, tries: &mut u32) -> Result<Option<Reservation>, Refused> {
     let domain = stream
         .parent()
         .filter(|streams| streams.file_name().is_some_and(|name| name == "streams"))
@@ -83,24 +96,46 @@ pub(crate) fn reserve_lock(stream: &Path) -> Result<Option<File>, Refused> {
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(cause) => return Err(Refused::of("cannot open the reservation lock", &cause)),
     };
-    let started = std::time::Instant::now();
     loop {
+        #[cfg(test)]
+        LOCK_TRIES.with(|count| count.set(count.get().saturating_add(1)));
         match file.try_lock() {
-            Ok(()) => return Ok(Some(file)),
-            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < RESERVE_WAIT => {
+            Ok(()) => return Ok(Some(Reservation { _file: file })),
+            Err(std::fs::TryLockError::WouldBlock) if *tries > 0 => {
+                *tries = tries.saturating_sub(1);
+                #[cfg(test)]
+                busy_hook();
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
             Err(std::fs::TryLockError::WouldBlock) => {
-                let reason = format!(
-                    "another reservation of the domain held its lock for {} ms",
-                    RESERVE_WAIT.as_millis()
-                );
-                return Err(Refused { busy: true, ..Refused::with(GrowthStatus::NoSpace, reason) });
+                let reason = "another node of the domain holds the reservation lock".to_owned();
+                return Err(Refused::with(GrowthStatus::Busy, reason));
             }
             Err(std::fs::TryLockError::Error(cause)) => {
                 return Err(Refused::of("cannot lock the reservation lock", &cause));
             }
         }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The tries of this thread for the reservation lock, a test's count.
+    pub(crate) static LOCK_TRIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Run on this thread at each busy try that will be tried again ([`BUSY`]).
+    pub(crate) static BUSY: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn busy_hook() {
+    if let Some(mut hook) = BUSY.with_borrow_mut(Option::take) {
+        hook();
+        BUSY.with_borrow_mut(|slot| {
+            if slot.is_none() {
+                *slot = Some(hook);
+            }
+        });
     }
 }
 
