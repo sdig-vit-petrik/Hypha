@@ -377,8 +377,9 @@ A growth is refused for a refused `posix_fallocate` (full `/dev/shm`), `EMFILE`,
 address space or `RLIMIT_AS`), `EAGAIN` (`RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`), no free index range
 or a full chunk table (128). Existing units keep serving every admitted subscriber; nothing mapped is
 touched. A subscriber that has waited for a live publisher for 2 s warns once, naming the topic and
-the publisher's node and saying that the cause is in that publisher's log; one info line once
-admitted. A subscriber that cannot open or map a chunk or its region names the error text (`errno`)
+the publisher's node. The warning says that the publisher tries at its next loan or its node's
+`WaitSet` tick, and that a refused try is named in that node's log. One info line follows once
+admitted. A subscriber that cannot open its own region names that refusal and does not warn. A subscriber that cannot open or map a chunk or its region names the error text (`errno`)
 and the publisher's node once, and one line when it maps again. `Subscriber::waiting_publishers`
 (C `HyphaInputTransport.waiting_publishers`) counts the live publishers that have not admitted it;
 `Publisher::waiting_subscribers` and `hypha topic list -v` (`2 subscribers (1 waiting)`) count the

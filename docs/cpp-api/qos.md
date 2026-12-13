@@ -108,9 +108,9 @@ of the next power of two that fits, for the latch, the loans and every admitted 
 chunks go once drained. A growth `/dev/shm` refuses fails that loan (`ResourceLimit`). Name the bound.
 
 Every bounded publisher whose port is a megabyte or more logs it at start: `topic '/image'
-publisher port: <n> slots of <b> bytes, <t> bytes of shared memory for <k> subscribers (one of the
-default queue while it has none); each subscriber's queue is reserved when it is admitted; 2
-loans`.
+publisher port: <n> slots of <b> bytes, <t> bytes of shared memory for <k> subscribers; each
+subscriber's queue is reserved when it is admitted; 2 loans`. With no subscriber yet, `<k>
+subscribers` reads `one subscriber of the default queue (it has none yet)`.
 
 `/dev/shm`: a domain's ports are files in `/dev/shm`, each chunk reserved whole when it is made. A
 publisher whose base chunk finds no room is refused with `ResourceLimit`; a subscriber whose queue

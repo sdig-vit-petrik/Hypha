@@ -516,9 +516,10 @@ fn a_departed_region_goes_at_the_next_tick_and_a_new_generation_has_its_own() {
 /// `SHM-K7` and Release on the loan path: a publisher whose node runs no `WaitSet` (a publish
 /// and sleep loop) probes a dead reader and releases its unit at its loans, at most once a
 /// second of steady time, and never waits for the registry: while another holder has it, the
-/// probe is skipped and due again a second later.
+/// probe is skipped and due again a second later. The reclaim names the topic and the node.
 #[test]
 fn a_publisher_with_no_waitset_reclaims_a_dead_reader_at_its_loans_without_waiting() {
+    install();
     let clock = clock();
     let name = unique_name("units_loans");
     let transport = clocked(&name, &clock);
@@ -542,6 +543,8 @@ fn a_publisher_with_no_waitset_reclaims_a_dead_reader_at_its_loans_without_waiti
     assert_eq!(publisher.admitted(), 0, "the next loan's probe reclaimed it");
     assert!(publisher.regions().is_empty(), "and released its region");
     assert_eq!(publisher.chunks().len(), 1, "and its chunk");
+    let line = format!("topic '{topic}': the ports of node 'dead' are reclaimed: it is dead");
+    assert_eq!(logged_count(log::Level::Info, &line), 1);
 }
 
 /// A session that runs no housekeeping tick keeps no list of the endpoints that went: the

@@ -306,7 +306,7 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 
 | Code | Severity | Means |
 |---|---|---|
-| `NODE_DEAD` | error | the registry lists a node whose process is gone; the line says what keeps its ports' shared memory (until an endpoint of their topics probes it within 5 s, a node of its name starts, or `hypha clean` runs with the domain stopped) and the bytes the domain holds |
+| `NODE_DEAD` | error or warning | the registry lists a node whose process is gone. While the listing names it on a topic, it is an error: the line names those topics, says what frees their shared memory and gives the bytes the domain holds. Once its ports are reclaimed, it is a warning: only its node file is left, until a node of its name starts or `hypha clean` runs with the domain stopped |
 | `NODE_MISSING` | error | a named node is not in the registry |
 | `STATE_SILENT` | error | the node publishes a `~/state` topic, and no state arrived within the window |
 | `STATE_UNDECODABLE` | error | a state arrived that does not decode |
@@ -320,6 +320,7 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 | `NO_STATE` | warning | a live node publishes no `~/state`: Rust nodes and the tools do not |
 | `SCHEMA_CONFLICT` | warning | one topic is published under several schemas |
 | `NO_PUBLISHER` | warning | a topic is subscribed and nothing publishes it |
+| `SUBSCRIBER_WAITING` | warning | a publisher has not admitted a subscriber of the topic yet (`hypha topic list -v` shows `(n waiting)`) |
 
 The last line names the domain, its shared memory, the nodes checked and the verdict. The rules that make
 a finding are the ones `hypha top` shows on a node card (`apps/hypha_tools/src/health.rs`).

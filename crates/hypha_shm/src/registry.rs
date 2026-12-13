@@ -457,6 +457,15 @@ pub(crate) fn node_path(directory: &Path, id: u64) -> PathBuf {
     directory.join("nodes").join(format!("{id}.node"))
 }
 
+/// Node `id` as a log line names it: `node 'name'` from its file, or `node <id>` when the
+/// file cannot be read now (gone, or no descriptor left).
+pub(crate) fn node_label(directory: &Path, id: u64) -> String {
+    std::fs::read_to_string(node_path(directory, id))
+        .ok()
+        .and_then(|text| text.lines().next().map(str::to_owned))
+        .map_or_else(|| format!("node {id}"), |name| format!("node '{name}'"))
+}
+
 /// Whether a node's process lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Liveness {

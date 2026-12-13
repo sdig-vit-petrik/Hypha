@@ -159,6 +159,16 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
 | 1 MiB | 574 MB |
 
 `hypha topic pool` prints the exact bytes a port maps and reserves, page rounding included.
+To size from it, run it once per topic with the topic's payload limit, its subscribers at most
+and their queue, for example `hypha topic pool --payload 65536 --subscribers 16`:
+
+- The `/dev/shm of the port` row is what one publisher of the topic reserves. Take the row that
+  starts `/dev/shm of the port while a growable publisher grows` for a growable publisher.
+- The volume's `size=` is the sum of these rows over every publisher of every project that
+  mounts the volume, plus one control segment (the `control segment` figure) per topic.
+- A container's memory limit is the sum of these rows over the publishers that run in that
+  container, plus the peak of its processes (`architecture/shm-transport.md` §6.5, Sizing a
+  container).
 
 - **Each chunk is reserved whole when it is made.** The base chunk at the publisher's creation;
   a subscriber's queue when the publisher admits it, at its next loan or the next housekeeping of
@@ -172,8 +182,6 @@ frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 giv
   once a minute, with the bytes each waiting queue needs, and tries again after 1, 2, 4, 8, 16, then
   every 32 s. The subscriber logs once after 2 s and reports it in `waitingPublishers`; `hypha
   topic list -v` shows `(n waiting)`.
-- **A memory limit counts the volume's pages.** Size a container's memory limit by the rule of
-  `architecture/shm-transport.md` §6.5 (Sizing a container): hypha does not check the limit.
 - At creation a publisher whose port for its current subscribers exceeds the free space logs `a
   full publisher pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the
   volume, or lower the topic's payload limit (`hypha::maxPayloadDynamic(bytes)`) or its
