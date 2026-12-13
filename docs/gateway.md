@@ -22,7 +22,7 @@ bus_udp_bridge examples/gateway/udp.toml [node name]
 
 The gateway joins the bus as `bus_udp_bridge`, or the name given. It opens every route matching
 its registered bridges and skips the others, so one manifest may serve separate bridges or one
-combined node. Each skipped route is named on stderr, because a misspelt `kind` looks the same. It runs one cycle each `1 / rate_hz` on the framework clock and stops on SIGINT
+combined node. Each skipped route is named in the log, because a misspelt `kind` looks the same. It runs one cycle each `1 / rate_hz` on the framework clock and stops on SIGINT
 or SIGTERM.
 
 | Exit code | Meaning |
@@ -220,6 +220,48 @@ topic. Any check at `Error` or `Stale` marks the gateway node
 | `bridge/trdp` | `Error` on a source `put()` failure; `Stale` on a timed-out sink; `Warn` on corrupt or awaiting data. |
 | `bridge/canopen` | `Error` on `BusState::Fault`; `Warn` on an Object Dictionary read or write error in the last cycle. |
 
+### 6.1 Diagnostics topic
+
+The gateway publishes `diagnostic_msgs/DiagnosticArray` on its `~/diagnostics` topic, once a
+second. It builds and sends an array only while the topic has a subscriber. The counters are
+always kept, so a subscriber that joins later reads the totals since the start.
+
+The array holds one status for each check of the table above, named `<node>: <check>`, and
+one status for each open route, named `<node>: route <name>`. A route's `hardware_id` is its
+endpoint: the kind and its parameters, such as `udp ip=127.0.0.1 port=5001`.
+
+| Level of a route | Meaning |
+|---|---|
+| `OK` | Nothing was refused since the last report. |
+| `WARN` | The route refused an input since the last report, or an outgoing route waits for its first bus message. The message names the count and the last cause. |
+| `STALE` | An outgoing route's bus input is silent or its alive field does not change. |
+
+| Key of a route | Meaning |
+|---|---|
+| `direction`, `topic` | As the manifest names them. |
+| `forwarded`, `received`, `stale`, `refused` | The route's counters. `refused` is the sum of the six below. |
+| `refused_size` | Inputs of the wrong size. |
+| `refused_crc` | Datasets whose CRC did not match. |
+| `refused_range` | Inputs with a value its target cannot hold. |
+| `refused_malformed` | Inputs that end inside a field or have bytes after the message. |
+| `refused_bus` | Bus messages that could not be read. |
+| `refused_fieldbus` | Refusals the bridge counted on its fieldbus side, such as a UDP datagram of no route's length. |
+| `last_refusal`, `last_refusal_age_ms` | The newest refusal in words, and its age. Present after the first refusal. |
+| `crc_computed`, `crc_received` | The two CRC values, when the newest refusal is a CRC mismatch. |
+
+### 6.2 Log
+
+The gateway writes to the node's log under the module `gateway`. A route that refused an
+input logs one warning per report, so a faulty peer at any rate gives one line a second:
+
+```text
+[WARN] [gateway] route `door_status`: refused 20 since the last report (size=0 crc=20 range=0 malformed=0 bus=0 fieldbus=0 in all); last: CRC mismatch: computed 0xa0735b7d, received 0x00000000
+```
+
+A skipped route and a report that was not sent are warnings of the same module.
+
+### 6.3 Deployment
+
 For fault and scheduling isolation in production, run one gateway process per fieldbus under
 `hypha launch` against the same manifest. Each binary registers only its own bridge and skips
 routes of other kinds, so a segfault, bus stall or restart in one vendor stack never disrupts
@@ -241,4 +283,4 @@ The example manifests and a standalone C++ starter node (`hypha_custom_gateway`)
   no schema is invented from a dataset, and no field is bound by name alone.
 - Raw CAN, CAN-FD and DBC files.
 - A `direction = "bidirectional"` route: write one `in` and one `out` route.
-- Route counters on a topic, a `--check` mode and an `emit-msgs` tool.
+- A `--check` mode and an `emit-msgs` tool.

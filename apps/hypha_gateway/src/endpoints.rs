@@ -2,7 +2,7 @@
 //! uses it.
 
 use hypha_fieldbus::manifest::Direction;
-use hypha_fieldbus::{Health, InputVerdict, Manifest, Plan, Route, TranslateError};
+use hypha_fieldbus::{CrcMismatch, Health, InputVerdict, Manifest, Plan, Route, TranslateError};
 use hypha_sdk::{BusNode, MAX_QUEUE, RawPublisher, RawSubscriber, SubscriberOptions};
 
 use crate::health::{Check, Level};
@@ -25,6 +25,77 @@ pub struct RouteCounters {
     pub refused: u64,
     /// Cycles a route held back: its input was silent or stagnant.
     pub stale: u64,
+}
+
+/// One refused input of a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The plan refused a fieldbus dataset.
+    Dataset(TranslateError),
+    /// The CRC of a fieldbus dataset did not match.
+    Crc(CrcMismatch),
+    /// The plan refused a bus message.
+    Message(TranslateError),
+    /// The bus gave a message that could not be read.
+    Receive,
+    /// The bridge refused an input of its fieldbus side.
+    Fieldbus,
+}
+
+/// The refused inputs of one route by cause. Each count only grows, and their sum is
+/// [`RouteCounters::refused`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Refusals {
+    /// Inputs of the wrong size.
+    pub size: u64,
+    /// Datasets whose CRC did not match.
+    pub crc: u64,
+    /// Inputs with a value its target cannot hold.
+    pub range: u64,
+    /// Inputs that end inside a field, or have bytes after the message.
+    pub malformed: u64,
+    /// Bus messages that could not be read.
+    pub bus: u64,
+    /// Refusals the bridge counted on its fieldbus side.
+    pub fieldbus: u64,
+    /// The newest refusal and the framework time of it, in nanoseconds.
+    pub last: Option<(Refusal, i64)>,
+}
+
+impl Refusals {
+    fn count(&mut self, refusal: Refusal) {
+        let counter = match refusal {
+            Refusal::Crc(_) => &mut self.crc,
+            Refusal::Receive => &mut self.bus,
+            Refusal::Fieldbus => &mut self.fieldbus,
+            Refusal::Dataset(error) | Refusal::Message(error) => match error {
+                TranslateError::SizeMismatch { .. } => &mut self.size,
+                TranslateError::Integrity => &mut self.crc,
+                TranslateError::OutOfRange { .. } => &mut self.range,
+                TranslateError::Truncated
+                | TranslateError::TrailingBytes
+                | TranslateError::OutputTooSmall { .. } => &mut self.malformed,
+            },
+        };
+        *counter = counter.saturating_add(1);
+        self.last = Some((refusal, hypha_sdk::clock::now_nanos()));
+    }
+}
+
+/// What one open route reports: its counters, its refusals, and the health of its bus
+/// input.
+#[derive(Debug, Clone, Copy)]
+pub struct RouteReport<'route> {
+    /// The route's id.
+    pub id: RouteId,
+    /// The route.
+    pub route: &'route Route,
+    /// Its counters.
+    pub counters: RouteCounters,
+    /// Its refusals by cause.
+    pub refusals: Refusals,
+    /// The health of an outgoing route's bus input; `None` for an incoming route.
+    pub input: Option<Health>,
 }
 
 /// Why [`EndpointManager::publish`] passed nothing on.
@@ -56,9 +127,16 @@ struct Endpoint {
     scratch: Vec<u8>,
     dataset_valid: bool,
     counters: RouteCounters,
+    refusals: Refusals,
 }
 
 impl Endpoint {
+    /// Count one refused input and keep it as the newest.
+    fn refuse(&mut self, refusal: Refusal) {
+        self.counters.refused = self.counters.refused.saturating_add(1);
+        self.refusals.count(refusal);
+    }
+
     /// The health of an outgoing route's bus input: waiting while it holds no valid dataset.
     fn health(&self) -> Health {
         if self.dataset_valid {
@@ -86,7 +164,7 @@ impl Endpoint {
                 }
                 Ok(None) => return,
                 Err(_) => {
-                    self.counters.refused = self.counters.refused.saturating_add(1);
+                    self.refuse(Refusal::Receive);
                     return;
                 }
             }
@@ -157,6 +235,7 @@ impl<'bus> EndpointManager<'bus> {
             scratch,
             dataset_valid: false,
             counters: RouteCounters::default(),
+            refusals: Refusals::default(),
         }));
         Ok(id)
     }
@@ -222,7 +301,11 @@ impl<'bus> EndpointManager<'bus> {
         let message = match translated {
             Ok(message) => message,
             Err(error) => {
-                endpoint.counters.refused = endpoint.counters.refused.saturating_add(1);
+                // The plan names a failed CRC only; a diagnostic wants its two values.
+                let mismatch = (error == TranslateError::Integrity)
+                    .then(|| endpoint.plan.crc_mismatch(dataset))
+                    .flatten();
+                endpoint.refuse(mismatch.map_or(Refusal::Dataset(error), Refusal::Crc));
                 return Err(PublishError::Dataset(error));
             }
         };
@@ -248,15 +331,18 @@ impl<'bus> EndpointManager<'bus> {
         };
         if std::mem::take(fresh) {
             let now = hypha_sdk::clock::now_nanos();
-            if endpoint.plan.execute_tx(inbox, &mut endpoint.scratch, now).is_ok() {
-                std::mem::swap(&mut endpoint.dataset, &mut endpoint.scratch);
-                endpoint.dataset_valid = true;
-                endpoint.counters.received = endpoint.counters.received.saturating_add(1);
-            } else {
-                // The newest message is not sendable, so the older dataset no longer stands
-                // for the topic: the route waits for the next accepted message.
-                endpoint.dataset_valid = false;
-                endpoint.counters.refused = endpoint.counters.refused.saturating_add(1);
+            match endpoint.plan.execute_tx(inbox, &mut endpoint.scratch, now) {
+                Ok(_) => {
+                    std::mem::swap(&mut endpoint.dataset, &mut endpoint.scratch);
+                    endpoint.dataset_valid = true;
+                    endpoint.counters.received = endpoint.counters.received.saturating_add(1);
+                }
+                Err(error) => {
+                    // The newest message is not sendable, so the older dataset no longer
+                    // stands for the topic: the route waits for the next accepted message.
+                    endpoint.dataset_valid = false;
+                    endpoint.refuse(Refusal::Message(error));
+                }
             }
         }
         let health = endpoint.health();
@@ -295,7 +381,9 @@ impl<'bus> EndpointManager<'bus> {
 
     /// Count one refusal of the route's fieldbus side.
     pub fn count_refused(&mut self, id: RouteId) {
-        self.count(id, |counters| &mut counters.refused);
+        if let Some(endpoint) = self.find_mut(id) {
+            endpoint.refuse(Refusal::Fieldbus);
+        }
     }
 
     /// Count one cycle the route's fieldbus input was silent or timed out.
@@ -307,6 +395,27 @@ impl<'bus> EndpointManager<'bus> {
     #[must_use]
     pub fn counters(&self, id: RouteId) -> RouteCounters {
         self.find(id).map_or_else(RouteCounters::default, |endpoint| endpoint.counters)
+    }
+
+    /// The refusals of `id` by cause; all zero for an unknown id.
+    #[must_use]
+    pub fn refusals(&self, id: RouteId) -> Refusals {
+        self.find(id).map_or_else(Refusals::default, |endpoint| endpoint.refusals)
+    }
+
+    /// What each open route reports, in the order of their ids.
+    pub fn reports(&self) -> impl Iterator<Item = RouteReport<'_>> {
+        self.endpoints.iter().enumerate().filter_map(|(id, endpoint)| {
+            let endpoint = endpoint.as_ref()?;
+            let outgoing = matches!(endpoint.port, Port::Subscriber { .. });
+            Some(RouteReport {
+                id,
+                route: &endpoint.route,
+                counters: endpoint.counters,
+                refusals: endpoint.refusals,
+                input: outgoing.then(|| endpoint.health()),
+            })
+        })
     }
 
     /// The health of all open routes as one check, `gateway/routes`: the supervision of

@@ -6,7 +6,7 @@
 mod common;
 
 use hypha_cycle::InputVerdict;
-use hypha_fieldbus::plan::Plan;
+use hypha_fieldbus::plan::{CrcMismatch, Plan};
 use hypha_fieldbus::{Health, TranslateError};
 use hypha_wire::crc32::crc32_parts;
 use proptest::prelude::*;
@@ -170,11 +170,19 @@ fn each_coverage_and_byte_order_places_and_checks_its_crc() {
                 let mut decoded = [0_u8; 7];
                 assert_eq!(plan.execute_rx(&dataset, &mut decoded), Ok(7));
                 assert_eq!(decoded, message);
+                assert_eq!(plan.crc_mismatch(&dataset), None, "the CRC holds");
                 let mut corrupt = dataset;
                 if let Some(byte) = corrupt.get_mut(4) {
                     *byte ^= 0x80;
                 }
                 assert_eq!(plan.execute_rx(&corrupt, &mut decoded), Err(TranslateError::Integrity));
+                // Byte 4 is the CRC's lowest byte in `le` and its highest in `be`.
+                let flipped = if byte_order == "le" { 0x80 } else { 0x8000_0000 };
+                assert_eq!(
+                    plan.crc_mismatch(&corrupt),
+                    Some(CrcMismatch { computed: crc, received: crc ^ flipped }),
+                    "{endianness} {coverage} {byte_order}"
+                );
             }
         }
     }

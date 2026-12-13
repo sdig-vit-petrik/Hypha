@@ -35,7 +35,9 @@ pub use crate::node_checks::{check_row, node_set_checks};
 pub use crate::node_discovery::{
     GraphWatch, ListedNode, ListedServicePort, graph_watch, list_nodes, list_service_ports,
 };
-pub use crate::node_state::{NodeRecord, node_record, node_state, node_state_definition};
+pub use crate::node_state::{
+    NodeRecord, diagnostics_definition, node_record, node_state, node_state_definition,
+};
 pub use crate::param_topic::param_topic;
 pub use crate::parameter_parse::{ParamRead, config_list_len, config_list_value, config_value};
 pub use crate::publisher::{
@@ -58,6 +60,8 @@ pub use crate::waitset::{
     waitset_attach_timer, waitset_detach, waitset_done, waitset_native_waits, waitset_next,
     waitset_next_wake, waitset_request_stop, waitset_turns,
 };
+/// The log engine's level and its one-line report, for the Rust SDK.
+pub use hypha_log::{Level as LogLevel, report as log_report};
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.

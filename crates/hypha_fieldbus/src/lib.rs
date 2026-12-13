@@ -23,5 +23,5 @@ pub use error::{ConfigError, TranslateError};
 /// The freshness verdict of [`Health`]: the cycle's own.
 pub use hypha_cycle::InputVerdict;
 pub use manifest::{Manifest, Route, parse_manifest};
-pub use plan::{Health, Plan};
+pub use plan::{CrcMismatch, Health, Plan};
 pub use schema::RosSchema;

@@ -10,11 +10,13 @@
 //! - `health`: one check of the gateway's health report
 //! - `bridge`: the `Bridge` trait, the routes that wait for a schema, the health report
 //! - `run`: a gateway node's life, `run_gateway`
+//! - `diagnostics`: the route statuses on `~/diagnostics` and the log of refused inputs
 //! - `plugin`: the C boundary, `include/hypha_gateway/plugin.h`
 //! - `udp`, `trdp`, `can`: the built-in bridges; TRDP and CANopen run over a driver trait
 
 pub mod bridge;
 pub mod can;
+pub mod diagnostics;
 pub mod endpoints;
 pub mod health;
 pub mod params;

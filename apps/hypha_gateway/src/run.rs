@@ -8,6 +8,7 @@ use hypha_sdk::lifecycle::{self, Exit, Failure, Outcome, Phase};
 use hypha_sdk::{BusNode, HealthCheck, StateReport, WaitSet};
 
 use crate::bridge::{Bridge, BridgeFactory, Pending, bind_pending, collect_health};
+use crate::diagnostics::{Diagnostics, LOG_MODULE};
 use crate::endpoints::EndpointManager;
 use crate::{Cause, Refused};
 
@@ -18,8 +19,13 @@ const HEALTH_PERIOD: Duration = Duration::from_secs(1);
 /// How long a run lasts while a route waits for its schema, before the gateway asks again.
 const BIND_SLICE: Duration = Duration::from_millis(100);
 
+/// One warning of the gateway in the node's log.
 fn report(name: &str, reason: &str) {
-    eprintln!("{name}: {reason}");
+    hypha_sdk::log::report(
+        LOG_MODULE,
+        hypha_sdk::log::Level::Warn,
+        format_args!("{name}: {reason}"),
+    );
 }
 
 /// The exit code of `failure` in `phase`, logged with `what` when an error escaped.
@@ -58,8 +64,28 @@ fn build_bridges(factories: &[BridgeFactory]) -> Result<Vec<Box<dyn Bridge>>, Re
     Ok(bridges)
 }
 
+/// What a gateway node reports with: its state and its diagnostics.
+struct Reports {
+    state: StateReport,
+    diagnostics: Diagnostics,
+}
+
+/// One report of a running gateway: its checks to `~/state`, and its diagnostics.
+fn publish_report(
+    name: &str,
+    node: &BusNode,
+    reports: &mut Reports,
+    endpoints: &EndpointManager<'_>,
+    checks: Vec<crate::health::Check>,
+) {
+    if !reports.diagnostics.report(endpoints, &checks) {
+        report(name, "the diagnostics were not sent");
+    }
+    publish_health(name, node, &mut reports.state, checks);
+}
+
 /// Report the gateway's checks to the node and publish its state on `~/state`. A refused
-/// report is said on stderr.
+/// report is logged.
 fn publish_health(
     name: &str,
     node: &BusNode,
@@ -129,16 +155,19 @@ fn serve_once(
     let timers = WaitSet::new(&node).and_then(|mut waitset| {
         let cycle = waitset.attach_timer(period)?;
         let health = waitset.attach_timer(HEALTH_PERIOD)?;
-        Ok((waitset, cycle, health, node.state_report()?))
+        let reports =
+            Reports { state: node.state_report()?, diagnostics: Diagnostics::new(&node)? };
+        Ok((waitset, cycle, health, reports))
     });
-    let (mut waitset, cycle_timer, health_timer, mut state) = match timers {
+    let (mut waitset, cycle_timer, health_timer, mut reports) = match timers {
         Ok(timers) => timers,
         Err(error) => return Some(ended_by(phase, Failure::Exception, &error)),
     };
     let phase = Phase::Run;
     // The cycles missed since the last report, so one overrun does not warn for ever.
     let mut missed = 0_u64;
-    publish_health(name, &node, &mut state, collect_health(&endpoints, &mut bridges, 0, &pending));
+    let checks = collect_health(&endpoints, &mut bridges, 0, &pending);
+    publish_report(name, &node, &mut reports, &endpoints, checks);
     let outcome = loop {
         let slice = (!pending.is_empty()).then_some(BIND_SLICE);
         let result = waitset.run_timers(slice, &mut |timer, missed_periods| {
@@ -149,7 +178,7 @@ fn serve_once(
                 }
             } else if timer == health_timer {
                 let checks = collect_health(&endpoints, &mut bridges, missed, &pending);
-                publish_health(name, &node, &mut state, checks);
+                publish_report(name, &node, &mut reports, &endpoints, checks);
                 missed = 0;
             }
             Ok(())
@@ -164,16 +193,16 @@ fn serve_once(
             Ok(0) => {}
             Ok(_) => {
                 let checks = collect_health(&endpoints, &mut bridges, missed, &pending);
-                publish_health(name, &node, &mut state, checks);
+                publish_report(name, &node, &mut reports, &endpoints, checks);
                 missed = 0;
             }
             Err(refusal) => {
-                publish_health(name, &node, &mut state, Vec::new());
+                publish_health(name, &node, &mut reports.state, Vec::new());
                 return Some(refused(phase, &refusal));
             }
         }
     };
-    publish_health(name, &node, &mut state, Vec::new());
+    publish_health(name, &node, &mut reports.state, Vec::new());
     match outcome {
         Outcome::Exit(exit) => Some(exit.code()),
         Outcome::Restart => None,
@@ -187,7 +216,7 @@ fn serve_once(
 /// whose `endpoint.kind` a bridge handles, and runs one cycle per `1 / rate_hz` on the
 /// framework clock until the node stops. A route whose live schema is not on the bus yet
 /// waits until a peer joins. A route of a kind no bridge handles is skipped with one line
-/// on stderr. Simulated time that goes back ends no process: the node and the bridges are
+/// in the log. Simulated time that goes back ends no process: the node and the bridges are
 /// built again from the same manifest.
 ///
 /// Returns the exit code of a node (`hypha_sdk::lifecycle::Exit`): clean after a normal

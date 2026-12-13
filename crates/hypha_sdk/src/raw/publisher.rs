@@ -45,6 +45,13 @@ impl RawPublisher {
         ffi::loan_send(loan, stamp).is_ok()
     }
 
+    /// The subscribers this publisher reaches now, or `None` when the transport cannot
+    /// tell. A node skips work that only a subscriber would read.
+    #[must_use]
+    pub fn subscriber_count(&self) -> Option<usize> {
+        ffi::publisher_subscriber_count(&self.publisher)
+    }
+
     /// The smallest queue size among the subscribers connected to this topic, or `None`.
     ///
     /// # Errors

@@ -103,6 +103,59 @@ impl StateReport {
     }
 }
 
+/// `nanos` of the framework clock as a ROS time, or `None` outside its range.
+fn ros_stamp(nanos: i64) -> Option<crate::RosTime> {
+    const SECOND: u64 = 1_000_000_000;
+    let nanos = u64::try_from(nanos).ok()?;
+    let secs = u32::try_from(nanos.checked_div(SECOND)?).ok()?;
+    let nsecs = u32::try_from(nanos.checked_rem(SECOND)?).ok()?;
+    Some(crate::RosTime::new(secs, nsecs))
+}
+
+/// The largest diagnostics array, in bytes.
+const DIAGNOSTICS_PAYLOAD_BOUND: usize = 262_144;
+
+/// The publisher of a node's diagnostics on `~/diagnostics`
+/// (`diagnostic_msgs/DiagnosticArray`). The detail is for a person or a recorder, so a
+/// node builds and sends an array only while [`DiagnosticsReport::wanted`] holds.
+pub struct DiagnosticsReport {
+    publisher: RawPublisher,
+    buffer: Vec<u8>,
+    sequence: u32,
+}
+
+impl DiagnosticsReport {
+    /// Whether a subscriber would receive an array now. True when the transport cannot
+    /// tell.
+    #[must_use]
+    pub fn wanted(&self) -> bool {
+        self.publisher.subscriber_count() != Some(0)
+    }
+
+    /// Publish `status` as one array, stamped with the framework clock. False when the
+    /// array is above its bound of 256 KiB, the clock is outside the range of a ROS time, or
+    /// the transport refuses it.
+    #[must_use]
+    pub fn publish(&mut self, status: Vec<crate::msgs::diagnostic_msgs::DiagnosticStatus>) -> bool {
+        use crate::message::EncodeInto;
+        use crate::msgs::diagnostic_msgs::DiagnosticArray;
+        use crate::msgs::std_msgs::Header;
+        // A clock outside the range of a ROS time stamps nothing: the array is not sent.
+        let Some(stamp) = ros_stamp(crate::clock::now_nanos()) else {
+            return false;
+        };
+        let header = Header { seq: self.sequence, stamp, frame_id: String::new() };
+        let array = DiagnosticArray { header, status };
+        self.buffer.resize(array.encoded_len(), 0);
+        let sent =
+            array.encode_into(&mut self.buffer).is_ok() && self.publisher.publish(&self.buffer);
+        if sent {
+            self.sequence = self.sequence.wrapping_add(1);
+        }
+        sent
+    }
+}
+
 /// A session on the bus: the handle every endpoint is made from.
 pub struct BusNode {
     pub(crate) node: Arc<ffi::HyphaNode>,
@@ -280,6 +333,25 @@ impl BusNode {
             options,
         )
         .map(|publisher| StateReport { publisher, buffer: Vec::new() })
+    }
+
+    /// The publisher of this node's diagnostics on `~/diagnostics`.
+    ///
+    /// # Errors
+    /// Returns a message when the library refuses the publication.
+    pub fn diagnostics_report(&self) -> Result<DiagnosticsReport, String> {
+        use crate::msgs::diagnostic_msgs::DiagnosticArray;
+        let definition = ffi::diagnostics_definition()
+            .map_err(|error| named_error("cannot publish '~/diagnostics'", error))?;
+        let options = PublisherOptions::default().bounded(DIAGNOSTICS_PAYLOAD_BOUND);
+        self.publish_raw_configured(
+            "~/diagnostics",
+            DiagnosticArray::TYPE_NAME,
+            DiagnosticArray::SCHEMA_HASH,
+            &definition,
+            options,
+        )
+        .map(|publisher| DiagnosticsReport { publisher, buffer: Vec::new(), sequence: 0 })
     }
 
     /// Whether this session has not been asked to stop.
