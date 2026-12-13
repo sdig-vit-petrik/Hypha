@@ -11,7 +11,9 @@ usage: scripts/traceability.py render [--verify]
 render writes docs/traceability.md from docs/traceability.toml; with --verify it
 writes nothing and fails when the file differs. Both refuse a requirement of
 docs/requirements-specification.md without an entry, an entry without a requirement,
-and a test reference that names no test in the tree. They also refuse a safety
+and a test reference that names no test in the tree. A unit-test reference
+`unit:<crate>::<module path>::<test>` names one `#[test]` function of the crate's
+`src`, by the path nextest gives it. They also refuse a safety
 requirement (class SR) without failure modes, failure modes on another class, a
 failure mode that docs/failure-analysis.md does not list, and a failure mode of class
 C, R or F there that no safety requirement names, and a failure mode of class U there
@@ -154,6 +156,8 @@ class Results:
     """Test results by name: nextest suites, gtest suites, whole runs."""
 
     rust: dict[str, Count] = field(default_factory=dict)
+    # Each unit test by '<crate>::<module path>::<test>', the name a unit reference gives.
+    unit: dict[str, Count] = field(default_factory=dict)
     gtest: dict[str, Count] = field(default_factory=dict)
     runs: dict[str, bool] = field(default_factory=dict)
     measurements: dict[str, str] = field(default_factory=dict)
@@ -329,8 +333,46 @@ def cxx_suites(files: list[Path]) -> list[str]:
     return suites
 
 
+def module_path(source: Path, src: Path) -> list[str]:
+    """The module path of a source file under src: src/a/mod.rs and src/a.rs are ['a']."""
+    parts = list(source.relative_to(src).with_suffix("").parts)
+    if parts and parts[-1] in ("lib", "main", "mod"):
+        parts.pop()
+    return parts
+
+
+def unit_test_error(repo: Path, reference: str) -> str | None:
+    """Why 'unit:<crate>::<path>::<test>' names no #[test] function, or None."""
+    crate, _, path = reference.removeprefix("unit:").partition("::")
+    segments = path.split("::")
+    if not crate or not path or not all(segments):
+        return "not of the form unit:<crate>::<module path>::<test>"
+    crate_dir = rust_crate_dir(repo, crate)
+    if crate_dir is None:
+        return f"no crate '{crate}'"
+    *modules, name = segments
+    test_fn = re.compile(
+        r"#\[test\][^\n]*\n(?:\s*(?:#\[|//)[^\n]*\n)*\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+"
+        + re.escape(name)
+        + r"\s*\("
+    )
+    src = crate_dir / "src"
+    for source in sorted(src.rglob("*.rs")):
+        prefix = module_path(source, src)
+        if modules[: len(prefix)] != prefix:
+            continue
+        text = source.read_text(encoding="utf-8")
+        inline = modules[len(prefix) :]
+        has_modules = all(re.search(rf"\bmod\s+{re.escape(m)}\s*\{{", text) for m in inline)
+        if has_modules and test_fn.search(text):
+            return None
+    return f"no #[test] fn '{name}' in module '{'::'.join(modules)}' of {crate_dir.relative_to(repo)}/src"
+
+
 def reference_error(repo: Path, reference: str) -> str | None:
     """Why the reference names no test in the tree, or None when it names one."""
+    if reference.startswith("unit:"):
+        return unit_test_error(repo, reference)
     if reference.startswith("run:"):
         name = reference.removeprefix("run:")
         if name in MEASUREMENT_RUNS:
@@ -351,7 +393,7 @@ def reference_error(repo: Path, reference: str) -> str | None:
 
     parts = rust_reference_parts(reference)
     if parts is None:
-        return "not of the form <crate>/<binary>, cxx:<file> or run:<name>"
+        return "not of the form <crate>/<binary>, unit:<crate>::<path>, cxx:<file> or run:<name>"
     crate, pattern = parts
     crate_dir = rust_crate_dir(repo, crate)
     if crate_dir is None:
@@ -397,7 +439,8 @@ def render(requirements: list[Requirement]) -> str:
         "",
         "Each requirement of [requirements-specification.md](requirements-specification.md)",
         "and the evidence that verifies it. A test reference is `<crate>/<binary>` (a Rust",
-        "test binary under `<crate>/tests/`), `cxx:<file>` (a gtest source file of",
+        "test binary under `<crate>/tests/`), `unit:<crate>::<path>` (one unit test of the",
+        "crate, by its module path), `cxx:<file>` (a gtest source file of",
         "`crates/hypha-cxx`) or `run:<name>` (a whole run: `check.sh`, coverage, Miri,",
         "fuzzing, a sanitizer); `*` stands for any name. The gap column says what the stated",
         "method still lacks. `scripts/traceability.py report` writes the result of every",
@@ -445,6 +488,9 @@ def read_nextest_junit(path: Path, results: Results) -> None:
                 continue
             failed = case.find("failure") is not None or case.find("error") is not None
             count.add(Count(1, 1 if failed else 0))
+            if "::" not in name:
+                unit = results.unit.setdefault(f"{name}::{case.get('name', '')}", Count())
+                unit.add(Count(1, 1 if failed else 0))
 
 
 def read_gtest_xml(directory: Path, results: Results) -> None:
@@ -689,6 +735,10 @@ def reference_count(repo: Path, reference: str, results: Results) -> Count:
         name = reference.removeprefix("run:")
         if name in results.runs:
             total.add(Count(1, 0 if results.runs[name] else 1))
+        return total
+
+    if reference.startswith("unit:"):
+        total.add(results.unit.get(reference.removeprefix("unit:"), Count()))
         return total
 
     if reference.startswith("cxx:"):
