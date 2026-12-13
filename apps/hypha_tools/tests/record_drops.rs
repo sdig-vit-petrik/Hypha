@@ -69,6 +69,13 @@ fn publisher(bus: &BusNode) -> hypha_sdk::RawPublisher {
     bus.publish_raw(TOPIC, DATA_TYPE, &md5, "").expect("a publisher")
 }
 
+/// Send `signal` (`-STOP`, `-CONT`) to `child`.
+fn signal(child: &Child, signal: &str) {
+    let status =
+        Command::new("kill").arg(signal).arg(child.id().to_string()).status().expect("kill runs");
+    assert!(status.success(), "kill {signal} {}", child.id());
+}
+
 fn stderr_text(child: &mut Child) -> String {
     let mut text = String::new();
     child.stderr.take().expect("stderr").read_to_string(&mut text).expect("stderr text");
@@ -154,12 +161,17 @@ fn an_observer_that_loses_samples_reports_them_once_and_exits_one() {
     let path = output_path("loss");
     let (mut recorder, mut stdout) = spawn_recorder(&path, &[]);
 
+    // The first sample admits the recorder; then the recorder is stopped while the flood
+    // fills its queue of 32, so it loses samples whatever the speed of either side.
+    assert!(output.publish(&FLOOD_PAYLOAD), "the first sample");
+    signal(&recorder, "-STOP");
     let mut accepted = 0_usize;
     for _ in 0..FLOOD_MESSAGES {
         if output.publish(&FLOOD_PAYLOAD) {
             accepted = accepted.saturating_add(1);
         }
     }
+    signal(&recorder, "-CONT");
     assert!(accepted > FLOOD_MESSAGES / 2, "the flood reached {TOPIC}: {accepted} accepted");
     std::thread::sleep(OBSERVE_AFTER_FLOOD);
     let status = stop(&mut recorder);

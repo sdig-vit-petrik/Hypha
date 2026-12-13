@@ -25,7 +25,7 @@ Every call that can fail returns `HyphaStatus`:
 | 14 | — | Retired. No function returns it. |
 | 15 | `CorruptPayload` | The frame CRC-32C does not match the sample's header fields, payload and topic. |
 | 16 | `SequenceGap` | The frame sequence was not newer than the last one from its publisher. |
-| 17 | `QosMismatch` | The transport refused to open the stream for this endpoint: its declared `HyphaQos` policy (name, `max_publishers`, `max_subscribers` or `max_depth`) differs from the stream's stamp. An endpoint that declares no policy adopts the service's policy and is never refused for it. A control segment that another hypha build or a stale domain made is `Backend`, not this status. |
+| 17 | — | Retired (`QosMismatch`, unused since endpoint QoS policies were removed, #650). No function returns it. |
 | 18 | `Timeout` | A wait did not finish within its caller-supplied timeout. |
 | 19 | — | Retired (`ServerUnavailable`, unused since application RPC was removed). No function returns it. |
 | 20 | `InvalidState` | The call is not valid in the current state: a configuration call during a run, a nested run, a cycle call after its commit, an emission reservation left open. |
@@ -71,10 +71,17 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   length. A `capacity` that is too small returns `TooLarge` and writes no byte, so the
   caller retries with `out_len` bytes; `out` may be null only with `capacity` 0. The
   output carries no terminating NUL. The caller owns the buffer.
-- Handles are opaque and owned by the caller. Every `_create`/`hypha_publish_with_qos`
+- Handles are opaque and owned by the caller. Every `_create`/`hypha_publish`
   /`hypha_subscribe_typed` has exactly one matching `_destroy`. Destroying twice, or
   using a handle afterwards, is a caller fault the library cannot detect. The node's
   `WaitSet` and a cycle are borrowed handles that their owner destroys.
+- Endpoint options. `hypha_publish` takes `HyphaPublisherOptions { size, latch,
+  loaned_samples, max_payload, initial_payload }`. `hypha_subscribe_typed` takes
+  `HyphaSubscriberOptions { size, depth, no_publisher_warning_after_nanos }`. `size` must equal
+  the library's `sizeof` of the struct, or the call is `InvalidArgument`. A topic's service is
+  not configured: every stream admits 64 publishers and 64 subscribers, and a 65th is
+  `ResourceLimit`. A `depth` of 0 is the default 32; one above 256 is `InvalidArgument`
+  ([runtime.md](runtime.md#service-limits-and-wildcards)).
 - A loan must be released. `hypha_publisher_loan_frame` hands
   out a buffer that is returned by either `hypha_loan_send` or
   `hypha_loan_drop`. Losing the pointer holds a transport buffer until the

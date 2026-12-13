@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import SectionMark from './SectionMark.vue'
 import MetricRow from './MetricRow.vue'
 import VibeSticker from './VibeSticker.vue'
-import { equalWork, layouts, metrics, repeatability, series } from '../data/autoware.js'
+import { equalWork, layouts, metrics, objectMatch, repeatability, series } from '../data/autoware.js'
 
 const chart = ref(null)
 const shown = ref(false)
@@ -33,10 +33,10 @@ const format = new Intl.NumberFormat('en-US')
 // The margin notes of the chart, by metric name. Decoration only: the facts are in the data.
 const stickers = {
   'CPU time': 'ate. left no crumbs.',
-  Memory: 'lives rent-free in 102 MiB',
+  Memory: 'lives rent-free in 101 MiB',
   'Context switches': '6–7× vs multiprocess 🤲',
   Threads: 'one thread per node, no cap',
-  'Time to ready': 'ready before the intro ends',
+  'Time to ready': 'up fast, lasts the whole drive 😮‍💨',
 }
 </script>
 
@@ -63,6 +63,10 @@ const stickers = {
           ROS 2 runs twice: once with every perception node in one container and intra-process
           transport, its strongest setup, and once with a process per node, as Hypha does.
         </p>
+        <p>
+          Hypha keeps every node in a process of its own, isolated from the others. It still uses
+          less than ROS 2 with six nodes shared in one process.
+        </p>
       </div>
 
       <!-- The chart -->
@@ -79,6 +83,9 @@ const stickers = {
           Equal work on every side: {{ equalWork.trackingFrames }} tracking frames with a median of
           {{ equalWork.tracksPerFrame }} tracks each. The fused poses of Hypha and ROS 2 agree to
           {{ equalWork.ekfAgreementMedianCm }} cm at the median and {{ equalWork.ekfAgreementP95Cm }} cm at the 95th percentile.
+          Each of the about {{ format.format(objectMatch.objectsPerRun) }} tracked objects of a run was compared too:
+          {{ objectMatch.hyphaVsRos2Pct }} % of Hypha's objects have a ROS 2 object within 1 m in the same frame,
+          as many as between two runs of ROS 2 ({{ objectMatch.ros2VsRos2Pct }} %).
         </p>
       </div>
 
@@ -108,10 +115,22 @@ const stickers = {
         <ol class="col-span-12 list-decimal space-y-3 pl-5 text-[0.95rem] leading-relaxed text-ink-quiet marker:font-mono marker:text-muted md:col-span-7 md:col-start-5">
           <li>{{ series.host }}; {{ series.stackCpus }}. The page cache is dropped before every run.</li>
           <li>
-            {{ series.runs }} runs in alternating order; {{ series.invalid }} are invalid and left out of the medians
-            but listed in the report. On Hypha the EKF once dropped one twist message; on ROS 2 a run ended with no
-            tracking output or with too few messages. {{ series.validPerLayout }} valid runs per setup remain.
+            Busy loops on {{ series.holdCpus }} of the VM keep macOS running it on performance cores. Without them
+            the stack's short bursts land on efficiency cores and every figure rises, Hypha's the most.
           </li>
+          <li>
+            {{ series.runs }} runs in alternating order; {{ series.invalid }} are invalid and left out of the medians
+            but listed in the report. All {{ series.valid.hypha }} Hypha runs are valid. The invalid runs are ROS 2
+            runs whose EKF lost its pose at the start and which then gave no tracking output. The cause is not found
+            yet; the first suspect is the comparison's own node that gives the EKF its first pose, not ROS 2.
+            {{ series.valid.composable }} and {{ series.valid.multiprocess }} valid ROS 2 runs remain.
+          </li>
+          <li>
+            The stack is light: about a fifth of one core. Hypha saves on passing messages between the nodes, not on
+            the algorithms. In a stack where heavy computation such as camera detection dominates, the same saving
+            is a smaller share of the whole.
+          </li>
+          <li>ROS 2 runs Cyclone DDS without its shared-memory transport. Latency is not measured.</li>
           <li>CPU and memory cover the nodes only. The launcher, the player and the recorder are reported apart.</li>
           <li>These are numbers of a laptop, not of the target, an aarch64 Linux computer. <VibeSticker class="ml-1" :tilt="1" tone="sky">fr, we checked</VibeSticker></li>
           <li>

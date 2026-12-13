@@ -92,21 +92,21 @@ or on its triggers from `CycleNode`.
 - Wake-up: on host time a rate step starts when the run wakes at its deadline: on Linux within
   the kernel's wake-up latency, on macOS late by up to half the wait and at most about 10 ms
   (execution-model.md §11). `CycleTime::now` is the wall time at the step's start, not the deadline.
-- Queues: a `Latest` subscriber queues the policy's `maxDepth`, an `Arrivals` its `perStep`
+- Queues: a `Latest` subscriber queues the default 32 samples, an `Arrivals` its `perStep`
   (section 7). The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
   `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes.
 
 #### Ports on one topic
 
-Two ports may read one topic. Each port has its own subscriber, limit keys and cursor. The
-default policy allows 16 subscribers on a topic.
+Two ports may read one topic. Each port has its own subscriber, limit keys and cursor. A topic
+admits 64 subscribers (section 7).
 
 #### Queued work, budget and overflow
 
 An `Arrivals` port examines at most `perStep()` samples per step (default 8) and queues that many,
-so `perStep()` is at most the `maxDepth` of the port's policy: 32 for `default`, at most 1024 with
-a policy of your own (section 7). A larger one throws `std::invalid_argument` naming the policy at
-construction, and `runNode` exits 70: a `perStep` fixed in code is a programming error.
+so `perStep()` is at most 256, the deepest subscriber queue (section 7). A larger one fails
+`start()` with `InvalidArgument`, and `runNode` exits 70: a `perStep` fixed in code is a
+programming error. Zero throws `std::invalid_argument` at construction.
 
 A cycle port names one topic: a pattern (`/*/state`) in its table or in code fails `start()`
 with `InvalidTopic`. A watchdog of several nodes names each node's `~/state` port. The
@@ -187,7 +187,7 @@ newest pending sample and passes the older ones, as twist_mux's subscribers do.
 - A passed sample is counted, never silent: `state()->capture.workLimitDrops` of the step,
   `state()->loss.workLimit`, and `dropped` of a required input's `~/state` row. The
   queue keeps its `perStep()` depth, so a burst between two turns is not a transport loss, and the
-  publishers and topic policy are untouched.
+  publishers are untouched.
 - A plain `subscribe` callback has no counterpart: port a `queue_size` 1 callback as a triggered
   cycle. C ABI: `HYPHA_CYCLE_INPUT_MODE_NEWEST`.
 

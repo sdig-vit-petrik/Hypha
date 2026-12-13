@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use hypha_core::port::{QosPolicy, QosRequest, SchemaSelector, TopicSpec};
+use hypha_core::port::{SchemaSelector, TopicSpec};
 use hypha_shm::Transport;
 use hypha_testkit::unique_name as unique;
 use hypha_wire::schema_hash_from_md5;
@@ -130,7 +130,6 @@ fn every_identity_on_a_crowded_topic_stays_resolvable() {
         let md5 = hypha_msgdef::md5::md5_from_definition("std_msgs/String", &definition)
             .expect("a complete definition");
         let spec = TopicSpec::new(&topic)
-            .with_qos(QosRequest::Declared(QosPolicy::new("crowded", IDENTITY_COUNT, 8, 8)))
             .with_type("std_msgs/String")
             .with_md5(&md5)
             .with_definition(&definition);

@@ -6,7 +6,7 @@ use support::sealed_send;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hypha_core::port::{QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::TopicSpec;
 use hypha_shm::Transport;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -56,14 +56,7 @@ fn start_order_matrix_all_orders_succeed_and_communicate() {
                 }
                 EndpointKind::Subscriber => {
                     let sub = transport
-                        .subscribe(
-                            &TopicSpec::new(&topic)
-                                .with_type("std_msgs/String")
-                                .keeping(2)
-                                .with_qos(QosRequest::Declared(QosPolicy::new(
-                                    "default", 8, 16, 32,
-                                ))),
-                        )
+                        .subscribe(&TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2))
                         .expect("subscriber starts in this order");
                     subscriber = Some(sub);
                 }

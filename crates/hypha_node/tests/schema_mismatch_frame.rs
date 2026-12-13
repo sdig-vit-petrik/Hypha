@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
 use hypha_node::safe::{
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, QosRequest, SubscriberIdentity,
+    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
     SubscriberSettings, node_create, subscribe_typed, subscriber_counters, subscriber_receive,
 };
 use hypha_shm::Transport as BackendTransport;
@@ -58,7 +58,6 @@ fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
     let settings = SubscriberSettings {
         depth: 16,
         no_publisher_warning_after_nanos: HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
-        request: QosRequest::Undeclared,
     };
     let v1_in = subscribe_typed(&node, &topic, &identity, settings).expect("typed subscriber");
 

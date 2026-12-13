@@ -144,7 +144,7 @@ pub(crate) unsafe fn cycle_with_input_mode(
         let qos = HyphaSubscriberOptions {
             depth: 4,
             no_publisher_warning_after_nanos: 0,
-            qos: super::test_qos(),
+            ..Default::default()
         };
         let mut subscriber = ptr::null_mut();
         assert_eq!(

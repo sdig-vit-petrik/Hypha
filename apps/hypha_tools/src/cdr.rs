@@ -249,7 +249,6 @@ fn value(
 }
 
 #[cfg(test)]
-#[expect(clippy::arithmetic_side_effects, reason = "test sizes are small and fixed")]
 mod tests {
     use hypha_sdk::message::EncodeInto;
     use hypha_sdk::msgdef::spec::TypeName;

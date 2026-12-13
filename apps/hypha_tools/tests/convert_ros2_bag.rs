@@ -1,7 +1,6 @@
 //! `hypha convert`: a rosbag2 SQLite bag becomes a recording that the player opens, with
 //! each message in ROS 1 serialization; what cannot be converted is left out or refused.
 #![cfg(test)]
-#![expect(clippy::arithmetic_side_effects, reason = "test sizes are small and fixed")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

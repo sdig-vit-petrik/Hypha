@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::domain::is_domain_name;
 use hypha_shm::{Transport, list_nodes};
 use hypha_testkit::unique_name;
@@ -81,11 +81,7 @@ fn publish_until_deadline(topic: &str, node: &str) {
 fn received_within(topic: &str, node: &str, window: Duration) -> bool {
     let transport = Transport::with_name(node).expect("transport");
     let subscriber = transport
-        .subscribe(
-            &TopicSpec::new(topic)
-                .with_type("hypha_test/Data")
-                .with_qos(QosRequest::Declared(QosPolicy::new("default", 8, 16, 32))),
-        )
+        .subscribe(&TopicSpec::new(topic).with_type("hypha_test/Data"))
         .expect("subscriber");
     hypha_testkit::wait_until(window, || subscriber.try_receive().expect("receive").is_some())
 }

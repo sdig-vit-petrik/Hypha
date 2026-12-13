@@ -151,7 +151,7 @@ The library detects; the application decides what a detected fault means.
 3. Declare a life sign with `setAlive()` only for data that reaches hypha through a
    relay (a device driver, the ROS bridge, a gateway). Between hypha cycles the
    frame sequence and `silence_ms` already show a sender that stopped.
-4. Size the queue for the traffic (`maxDepth` of the topic's policy). A queue that
+4. Size the queue for the traffic (`hypha::queueSize(n)` or `perStep(n)`, 1 to 256). A queue that
    overflows loses frames; the loss is counted, not prevented.
 5. Watch the counters in operation: `~/state` of each node, and the subscriber
    counters. A counter that grows is a finding even while the outputs look right.

@@ -4,7 +4,7 @@
 mod support;
 use support::sealed_send;
 
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::{MAX_BORROWED_SAMPLES, Publisher, Transport, list_nodes};
 use hypha_testkit::unique_name;
 
@@ -298,36 +298,29 @@ fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
     assert!(subscriber.try_receive().expect("empty").is_none());
 }
 
-/// A growable publisher whose retired ports fill every retired-port table entry with unread
-/// rings has no entry left for another growth: the loan is refused, keeps nothing of the loan
-/// limit, and succeeds once a retired port's ring drains (#762).
+/// The 64 growable publishers a topic admits each grow their slot class twice while the
+/// subscriber reads nothing: a growth adds a chunk and moves nothing, so every frame each
+/// queued before and after its growths arrives, and no publisher is refused (§6.5).
 #[test]
-fn growth_past_undrained_retired_headroom_is_refused_and_recovers() {
+fn growth_of_every_publisher_with_unread_frames_loses_nothing() {
     let transport = Transport::with_name(&unique_name("growth_full")).expect("transport");
     let topic = format!("/{}", unique_name("growth_full"));
-    let policy = QosRequest::Declared(QosPolicy::new("one_publisher", 1, 2, 2));
-    let spec = TopicSpec::new(&topic)
-        .with_type("std_msgs/String")
-        .with_qos(policy)
-        .with_initial_payload(32)
-        .keeping(2);
-    let mut publisher = transport.publish(&spec).expect("publisher");
+    let spec =
+        TopicSpec::new(&topic).with_type("std_msgs/String").with_initial_payload(32).keeping(4);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-
-    // Fill all 16 retired-port headroom entries with unread rings (never calling receive).
-    let mut size = 32_usize;
-    for _ in 0..16 {
-        send(&mut publisher, &vec![1_u8; size]);
-        size *= 2;
+    let mut publishers: Vec<Publisher> = (0..hypha_shm::qos::MAX_PUBLISHERS)
+        .map(|_| transport.publish(&spec).expect("publisher"))
+        .collect();
+    for publisher in &mut publishers {
+        send(publisher, &[1_u8; 32]);
+        send(publisher, &[2_u8; 64]);
+        send(publisher, &[3_u8; 128]);
     }
-    // One more growth replaces the 16th port; all 17 entries (1 active + 16 retired) are now
-    // occupied by ports with unread rings.
-    drop(publisher.loan(size).expect("16th growth fills last retired entry"));
-    let refused = publisher.loan(size * 2).err();
-    assert!(matches!(refused, Some(PortError::ResourceLimit)), "{refused:?}");
-    assert!(publisher.loan(8).is_ok(), "the refused loan kept none of the loan limit");
-
-    // Draining a single retired port's ring frees its table entry even while the sample stays held.
-    let _held = subscriber.try_receive().expect("receive").expect("sample");
-    assert!(publisher.loan(size * 2).is_ok(), "the drained retired port makes room");
+    let held: Vec<_> = std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
+        .map(|sample| sample.payload()[0])
+        .collect();
+    assert_eq!(held.len(), 3 * hypha_shm::qos::MAX_PUBLISHERS, "every frame arrives");
+    for frames in held.chunks(3) {
+        assert_eq!(frames, [1, 2, 3], "each publisher's frames in order");
+    }
 }

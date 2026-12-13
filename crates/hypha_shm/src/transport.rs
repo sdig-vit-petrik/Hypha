@@ -13,13 +13,13 @@ use hypha_core::port::{
 use crate::control::Control;
 use crate::locked;
 use crate::publisher::{Publisher, PublisherSettings, Shared};
-use crate::registry::{Access, NodeFile, Registry};
+use crate::registry::{Access, Liveness, NodeFile, Registry};
 use crate::subscriber::Subscriber;
 use crate::waitset::{Listener, Pace, WaitSet};
 use crate::wake::{Doorbell, Graph, Waker, open_bell_table};
 
 /// The longest node name accepted by [`Transport::with_name`] (#776): leaves room in a
-/// control segment's 1 KiB text area for a maximum-length stream name and policy stamp.
+/// control segment's 1 KiB text area for a maximum-length stream name.
 const MAX_NODE_NAME_BYTES: usize = 256;
 
 /// The first buffer size of a growable publisher that names none.
@@ -32,6 +32,13 @@ const UNLOCKED_ATTEMPTS: usize = 3;
 
 /// The size of a pool from which its line is an info message at start, not a debug one.
 const NOTEWORTHY_POOL_BYTES: u64 = 1 << 20;
+
+/// The steady nanoseconds of a second: what a probe that found the registry busy, or a
+/// mapping the system refused, waits before it is tried again.
+pub(crate) const SECOND: u64 = 1_000_000_000;
+
+/// The steady nanoseconds between two probes of the nodes of a session's streams (`SHM-K7`).
+const PROBE_INTERVAL_NANOS: u64 = 5 * SECOND;
 
 /// Where a session reads the steady time that stamps take: a subscriber's creation.
 #[derive(Clone)]
@@ -63,11 +70,74 @@ pub(crate) struct Session {
     pace: Pace,
     /// The native waits of the session's `WaitSet`s that were entered.
     native_waits: AtomicU64,
+    /// The session's publishers, for the housekeeping and the probe.
+    publishers: Mutex<Vec<Weak<Shared>>>,
+    /// The streams the session's subscribers read, for the housekeeping and the probe.
+    readers: Mutex<Vec<Weak<crate::subscriber::StreamReader>>>,
+    /// The steady time of the next probe of the nodes of the session's streams (`SHM-K7`).
+    probe_at: AtomicU64,
 }
 
 impl Session {
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
+    }
+
+    /// Tend `reader` at the session's housekeeping tick while it lives.
+    pub(crate) fn watch_reader(&self, reader: &Arc<crate::subscriber::StreamReader>) {
+        watch(&self.readers, reader);
+    }
+
+    /// The publishers and the stream readers the session tends, a test's count.
+    #[cfg(test)]
+    pub(crate) fn watched(&self) -> (usize, usize) {
+        (locked(&self.publishers).len(), locked(&self.readers).len())
+    }
+
+    /// True when the probe of the session's streams is due at `now`.
+    pub(crate) fn probe_due(&self, now: u64) -> bool {
+        now >= self.probe_at.load(Ordering::Acquire)
+    }
+
+    /// Probe the nodes of every stream the session publishes or reads, every 5 s of steady
+    /// time (`SHM-K7`): when one is dead, each stream frees its dead nodes' entries and files
+    /// under the registry write lock, and its next `sync` or refresh sees them leave. It never
+    /// waits for the registry: while another holder has it, the probe is due again a second
+    /// later. The tick, a loan's housekeeping and a receive call it.
+    pub(crate) fn probe(&self, now: u64) {
+        let due = self.probe_at.load(Ordering::Acquire);
+        let next = now.saturating_add(PROBE_INTERVAL_NANOS);
+        if now < due
+            || self
+                .probe_at
+                .compare_exchange(due, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return;
+        }
+        // The endpoints are let go before the registry is locked: a last one's drop locks it.
+        let mut controls: Vec<Arc<Control>> = Vec::new();
+        each(&self.publishers, |shared| controls.push(Arc::clone(&shared.control)));
+        each(&self.readers, |reader| controls.push(Arc::clone(reader.control())));
+        controls.sort_unstable_by_key(Arc::as_ptr);
+        controls.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        let dead = |node: u64| crate::registry::probe(&self.directory, node) == Liveness::Dead;
+        let any_dead = controls.iter().any(|control| {
+            control.publishers().any(|entry| dead(entry.node))
+                || control.subscribers().any(|entry| dead(entry.node))
+        });
+        if !any_dead {
+            return;
+        }
+        match Registry::try_lock(&self.directory, Access::Write) {
+            Ok(Some(registry)) => {
+                for control in &controls {
+                    control.reclaim_dead(&registry);
+                }
+            }
+            Ok(None) => self.probe_at.store(now.saturating_add(SECOND), Ordering::Release),
+            Err(_) => {}
+        }
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -114,11 +184,16 @@ impl Session {
 #[derive(Debug)]
 pub struct Transport {
     session: Arc<Session>,
-    /// The latched publishers of this session.
-    latched: Mutex<Vec<Weak<Shared>>>,
 }
 
 impl Transport {
+    /// The publishers and the stream readers the session keeps for its housekeeping, a
+    /// test's count.
+    #[cfg(test)]
+    pub(crate) fn watched(&self) -> (usize, usize) {
+        self.session.watched()
+    }
+
     /// Open a session under a generated node name.
     ///
     /// # Errors
@@ -172,8 +247,16 @@ impl Transport {
             steady,
             pace,
             native_waits: AtomicU64::new(0),
+            publishers: Mutex::new(Vec::new()),
+            readers: Mutex::new(Vec::new()),
+            probe_at: AtomicU64::new(0),
         };
-        Ok(Self { session: Arc::new(session), latched: Mutex::new(Vec::new()) })
+        // The first probe is due 5 s after the session starts: the endpoints it makes now
+        // live, and a peer that died is reclaimed by the node that joins it.
+        if let Ok(now) = session.steady_nanos() {
+            session.probe_at.store(now.saturating_add(PROBE_INTERVAL_NANOS), Ordering::Release);
+        }
+        Ok(Self { session: Arc::new(session) })
     }
 
     /// How many native waits the `WaitSet`s of this session entered: a run under
@@ -224,14 +307,17 @@ impl Transport {
         self.session.graph_epoch()
     }
 
-    /// Hand the last sample of each latched topic to the subscribers that joined since the
-    /// last call, and wake them.
+    /// The housekeeping tick and the graph event of this session (shm-transport §6.5): the
+    /// probe of its streams' nodes when due, then the housekeeping of each publisher (release,
+    /// then the admissions that are due) and of each stream a subscriber reads (let go of the
+    /// ports of publishers that left, once read out). The graph event of a session calls it,
+    /// and the node's `WaitSet` each second, so an idle endpoint tends its ports too.
     pub fn replay_latched(&self) {
-        locked(&self.latched).retain(|weak| {
-            let Some(shared) = weak.upgrade() else { return false };
-            Publisher::replay(&shared);
-            true
-        });
+        if let Ok(now) = self.session.steady_nanos() {
+            self.session.probe(now);
+        }
+        each(&self.session.publishers, |shared| crate::publisher::on_graph_event(shared));
+        each(&self.session.readers, |reader| reader.housekeep());
     }
 
     /// Lists the streams of the domain with their endpoint counts, without this session's
@@ -280,33 +366,29 @@ impl Transport {
     /// Create a publisher for `spec`.
     ///
     /// # Errors
-    /// [`PortError::InvalidTopic`] when the name is empty or refused, and the other
-    /// [`PortError`] values that refuse a policy or a stream.
+    /// [`PortError::InvalidTopic`] when the name is empty or refused,
+    /// [`PortError::ResourceLimit`] when the topic holds its publishers, and the other
+    /// [`PortError`] values that refuse a stream.
     pub fn publish(&self, spec: &TopicSpec) -> Result<Publisher, PortError> {
         refuse_overlong(spec)?;
         if !spec.has_valid_public_name() {
             refuse_reserved(&spec.name);
             return Err(PortError::InvalidTopic);
         }
-        if spec.loaned_samples == 0 {
+        if spec.loaned_samples == 0 || spec.loaned_samples > crate::qos::MAX_LOANED_SAMPLES {
+            log::error!(target: "hypha/transport",
+                "hypha_shm: topic '{}': {} loans are refused; a publisher holds 1 to {} loans",
+                spec.name, spec.loaned_samples, crate::qos::MAX_LOANED_SAMPLES);
             return Err(PortError::ResourceLimit);
         }
         if !spec.definition.is_empty() && !spec.has_valid_schema_identity() {
             return Err(PortError::InvalidTopic);
         }
         let stream = Stream::of(spec)?;
-        crate::qos::check_request(&spec.name, &spec.qos)?;
         // Resolved before the stream exists, so a refused publisher creates none.
         let capacity = crate::qos::resolve_payload(spec)?;
         // Validate and build the schema record before creating any stream or port (#778).
         let schema_record = crate::schema::prepare_schema_record(spec)?;
-        let bounded_deployment = crate::domain::bounded_memory()?;
-        if bounded_deployment && capacity == PayloadCapacity::Growable {
-            log::error!(target: "hypha/transport",
-                "hypha_shm: topic '{}': a growable publisher is refused in a bounded deployment; set \
-                 maxPayloadDynamic or a policy limit", spec.name);
-            return Err(PortError::ResourceLimit);
-        }
         let (max_payload, initial_payload) = match capacity {
             PayloadCapacity::Bounded(limit) => (Some(limit), limit),
             PayloadCapacity::Growable => (
@@ -317,14 +399,11 @@ impl Transport {
                 },
             ),
         };
-        let publisher =
-            self.create_publisher(spec, &stream, max_payload, initial_payload, bounded_deployment)?;
+        let publisher = self.create_publisher(spec, &stream, max_payload, initial_payload)?;
         if let Some((hash, frame)) = schema_record {
             crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
         }
-        if spec.latch {
-            locked(&self.latched).push(Arc::downgrade(publisher.shared()));
-        }
+        watch(&self.session.publishers, publisher.shared());
         self.session.notify_graph();
         Ok(publisher)
     }
@@ -340,17 +419,14 @@ impl Transport {
         stream: &Stream,
         max_payload: Option<usize>,
         initial_payload: usize,
-        bounded_deployment: bool,
     ) -> Result<Publisher, PortError> {
         for attempt in 0..=UNLOCKED_ATTEMPTS {
             // Declared before the lock, so on an early return it drops after it.
             let schema_release = crate::schema::SchemaRelease::new(stream);
             let registry = Registry::lock(self.session.directory(), Access::Write)?;
-            let control =
-                Control::open_or_create(&registry, stream, &spec.qos, true, self.session.name())?;
+            let control = Control::open_or_create(&registry, stream, true, self.session.name())?;
             let held = (attempt == UNLOCKED_ATTEMPTS).then_some(registry);
-            let policy = control.policy().clone();
-            announce_pool(spec, &policy, max_payload, initial_payload, bounded_deployment);
+            announce_pool(spec, &control, max_payload, initial_payload);
             let settings = PublisherSettings {
                 session: Arc::clone(&self.session),
                 control: Arc::new(control),
@@ -359,7 +435,6 @@ impl Transport {
                 max_payload,
                 initial_payload,
                 max_loans: spec.loaned_samples,
-                preallocate_all: bounded_deployment,
             };
             if let Some(publisher) = Publisher::create(settings, schema_release, held)? {
                 return Ok(publisher);
@@ -380,8 +455,10 @@ impl Transport {
     /// every schema, follows every matching stream that exists now, not later ones.
     ///
     /// # Errors
-    /// [`PortError::InvalidTopic`] when the name is empty or refused. The other
-    /// [`PortError`] values refuse a policy or a stream.
+    /// [`PortError::InvalidTopic`] when the name is empty or refused,
+    /// [`PortError::InvalidArgument`] for a queue deeper than [`crate::qos::MAX_QUEUE`],
+    /// [`PortError::ResourceLimit`] when the topic holds its subscribers. The other
+    /// [`PortError`] values refuse a stream.
     pub fn subscribe(&self, spec: &TopicSpec) -> Result<Subscriber, PortError> {
         if !spec.is_valid() {
             return Err(PortError::InvalidTopic);
@@ -397,7 +474,6 @@ impl Transport {
             if !is_valid_name {
                 return Err(PortError::InvalidTopic);
             }
-            crate::qos::check_request(&spec.name, &spec.qos)?;
             let subscriber = Subscriber::set(&self.session, spec)?;
             self.session.notify_graph();
             return Ok(subscriber);
@@ -409,7 +485,6 @@ impl Transport {
         if !spec.definition.is_empty() && !spec.has_valid_schema_identity() {
             return Err(PortError::InvalidTopic);
         }
-        crate::qos::check_request(&spec.name, &spec.qos)?;
         let schema_record = crate::schema::prepare_schema_record(spec)?;
         let stream = Stream::of(spec)?;
         let subscriber = Subscriber::single(&self.session, spec, stream)?;
@@ -423,6 +498,29 @@ impl Transport {
 }
 
 /// Refuses, and logs, a topic name of `spec` too long for its stream.
+/// Keep `member` in `list` while it lives. The list stays as long as the live members in a
+/// session that runs no tick.
+fn watch<T>(list: &Mutex<Vec<Weak<T>>>, member: &Arc<T>) {
+    let mut members = locked(list);
+    members.retain(|weak| weak.strong_count() > 0);
+    members.push(Arc::downgrade(member));
+}
+
+/// Run `tend` on each live member of `list`, one at a time with the list let go (a member's
+/// housekeeping makes files and endpoints are made meanwhile), then drop the dead ones.
+fn each<T>(list: &Mutex<Vec<Weak<T>>>, mut tend: impl FnMut(&Arc<T>)) {
+    let mut at = 0_usize;
+    loop {
+        let member = locked(list).get(at).map(Weak::upgrade);
+        let Some(member) = member else { break };
+        if let Some(member) = member {
+            tend(&member);
+        }
+        at = at.saturating_add(1);
+    }
+    locked(list).retain(|weak| weak.strong_count() > 0);
+}
+
 fn refuse_overlong(spec: &TopicSpec) -> Result<(), PortError> {
     match hypha_core::port::stream::overlong_reason(spec) {
         None => Ok(()),
@@ -442,32 +540,42 @@ fn refuse_reserved(topic: &str) {
     }
 }
 
-/// Log the pool a publisher of `spec` may reserve, and warn of a bounded one that `/dev/shm`
-/// cannot hold whole.
+/// Log what a publisher of `spec` takes for the subscribers of `control` now, and warn of a
+/// bounded one whose port `/dev/shm` cannot hold for them. Each subscriber's queue is
+/// reserved when it is admitted.
 fn announce_pool(
     spec: &TopicSpec,
-    policy: &hypha_core::port::QosPolicy,
+    control: &Control,
     max_payload: Option<usize>,
     initial_payload: usize,
-    preallocate_all: bool,
 ) {
-    let pool = crate::qos::pool_size(&spec.name, policy, spec.loaned_samples, initial_payload);
+    let mut depths: Vec<usize> =
+        control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
+    let subscribers = match depths.len() {
+        0 => "one subscriber of the default queue (it has none yet)".to_owned(),
+        1 => "1 subscriber".to_owned(),
+        count => format!("{count} subscribers"),
+    };
+    // With no subscriber yet, what the first of the default queue costs.
+    if depths.is_empty() {
+        depths.push(crate::qos::DEFAULT_QUEUE);
+    }
+    let port =
+        crate::qos::port_bytes(&depths, spec.loaned_samples, initial_payload, crate::chunk::page());
     if let Some(payload) = max_payload {
         let level =
-            if pool.bytes >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
-        let mode = if preallocate_all { "reserved up front" } else { "reserved as slots are used" };
+            if port.shm >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
         log::log!(target: "hypha/transport", level,
-            "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory \
-             at most, {mode}; policy {policy}, {} loans",
-            spec.name, pool.samples, pool.sample_bytes, pool.bytes, spec.loaned_samples);
-        if !preallocate_all {
-            crate::shm_capacity::check(&spec.name, pool.samples, payload);
-        }
+            "hypha_shm: topic '{}' publisher port: {} slots of {} bytes, {} bytes of shared memory for \
+             {subscribers}; each subscriber's queue is reserved when it is admitted; {} loans",
+            spec.name, port.slots, port.slot_bytes, port.shm, spec.loaned_samples);
+        crate::shm_capacity::check(&spec.name, port.slots, payload);
     } else {
         log::info!(target: "hypha/transport",
-            "hypha_shm: topic '{}' has a growable payload: its first port is {} samples of {} bytes ({} bytes); \
-             a larger loan replaces the port with one of twice the slot size. Name a payload bound to size the pool",
-            spec.name, pool.samples, pool.sample_bytes, pool.bytes);
+            "hypha_shm: topic '{}' has a growable payload: its slots start at {} bytes ({} bytes of \
+             shared memory for {subscribers}); a larger loan adds a chunk of slots of the next \
+             power of two. Name a payload bound to size the port",
+            spec.name, port.slot_bytes, port.shm);
     }
 }
 

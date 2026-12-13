@@ -139,4 +139,11 @@ if shutil.which("gh"):
         n_prs = len(json.loads(res.stdout))
         wip_note = "  [WARN: >5 WIP PRs]" if n_prs > 5 else ""
         print(f"Open PR WIP:  {n_prs} open against develop{wip_note}")
+    res = subprocess.run(
+        ["gh", "api", "repos/{owner}/{repo}/actions/workflows/memory-models.yml/runs?per_page=1",
+         "--jq", '.workflow_runs[0] | "\\(.conclusion // .status) \\(.created_at[:10])"'],
+        capture_output=True, text=True, check=False,
+    )
+    last = res.stdout.strip() if res.returncode == 0 and res.stdout.strip() != "null" else "no run"
+    print(f"Miri & loom:  {last}  [weekly, .github/workflows/memory-models.yml]")
 PY

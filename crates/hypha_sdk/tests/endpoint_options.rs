@@ -20,9 +20,11 @@ fn each_publisher_setter_changes_only_its_own_field() {
     assert_eq!(base.clone().latched().max_payload, base.max_payload);
 }
 
+/// The default depth is 0, which the transport reads as the default queue of 32, as in C
+/// and C++.
 #[test]
-fn subscriber_defaults_are_the_restrictive_shape() {
-    assert_eq!(SubscriberOptions::default().depth, 1);
+fn a_default_subscriber_keeps_the_default_queue() {
+    assert_eq!(SubscriberOptions::default().depth, 0);
 }
 
 #[test]

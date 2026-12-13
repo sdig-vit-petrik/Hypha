@@ -1,5 +1,6 @@
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/raw_publisher.h"
 #include "hypha/testing.h"
 
 #include "test_types.h"
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -841,6 +843,32 @@ TEST_F(CycleNodeFixture, SharedSourceAcceptsArrivalsPerStepBound)
     cycle.setRate(hypha::Hz(100.0));
     const auto started = cycle.start(nodeRef, NoStep{});
     ASSERT_TRUE(started.has_value()) << started.error();
+}
+
+TEST_F(CycleNodeFixture, AnOutputOnATopicWithSixtyFourPublishersFailsStartWithResourceLimit)
+{
+    hypha::Node& nodeRef = *this->node;
+    // out_6 of the parameter file: an output reads its topic from its port table.
+    const std::string    topic = topicFor("out_6");
+    const hypha::RawType type{
+        .dataType = hypha::codec::dataType<Float64>(),
+        .md5 = hypha::codec::md5Sum<Float64>(),
+        .definition = hypha::codec::definition<Float64>()
+    };
+    std::vector<hypha::RawPublisher> publishers;
+    for (int index = 0; index < 64; ++index) {
+        std::expected<hypha::RawPublisher, hypha::Status> opened = hypha::rawPublisher(topic, type);
+        ASSERT_TRUE(opened.has_value()) << "publisher " << index;
+        publishers.push_back(std::move(*opened));
+    }
+
+    hypha::Cycle           cycle("full_of_publishers");
+    hypha::Output<Float64> output{cycle, "out_6"};
+    cycle.setRate(hypha::Hz(100.0));
+    const auto started = cycle.start(nodeRef, NoStep{});
+
+    ASSERT_FALSE(started.has_value());
+    EXPECT_NE(started.error().find("ResourceLimit"), std::string::npos) << started.error();
 }
 
 TEST(CycleStamp, AnInvalidStampFailsTheIterationBeforeTheStep)

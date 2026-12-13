@@ -1,0 +1,38 @@
+# Weekly memory-safety and concurrency evidence (#695): Miri on hypha_wire, hypha_shm (the
+# ring, the slot masks and the layout) and hypha_sys, and the loom models of hypha_shm.
+# The full qualification job of ci.yml stays on manual dispatch. scripts/repo-health.sh
+# prints the result of the last run.
+name: memory-models
+
+on:
+  schedule:
+    - cron: "41 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: memory-models
+  cancel-in-progress: true
+
+jobs:
+  miri-and-loom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The builder image
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "HYPHA_BUILDER_IMAGE=$(./docker/build.sh --pull --push builder)" >> "$GITHUB_ENV"
+
+      - name: Miri
+        run: scripts/in-image.sh env HYPHA_MIRI_PACKAGES="hypha_wire hypha_shm hypha_sys" scripts/miri.sh
+
+      - name: loom
+        run: scripts/in-image.sh scripts/loom.sh

@@ -41,8 +41,7 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
     write_fixture(&path, start, [first, second, end]);
 
     let bus = BusNode::new(PARTICIPANT).expect("observer");
-    // The replay opens its topics when it starts; the observer opens this one first,
-    // because a subscriber that declares no policy never creates its topic.
+    // The replay opens its topics when it starts; the observer opens this one first.
     let incident_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("data MD5");
     let _incident_opener = bus

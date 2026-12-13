@@ -16,7 +16,7 @@ fn subscribe(node: *mut HyphaNode, topic: &str, md5: &str) -> HyphaStatus {
     let options = HyphaSubscriberOptions {
         depth: 1,
         no_publisher_warning_after_nanos: 0,
-        qos: crate::common::test_qos(),
+        ..Default::default()
     };
     let data_type = "test/Bytes";
     let mut subscriber = ptr::null_mut();
@@ -42,13 +42,12 @@ fn subscribe(node: *mut HyphaNode, topic: &str, md5: &str) -> HyphaStatus {
 }
 
 fn publish(node: *mut HyphaNode, topic: &str, md5: &str) -> HyphaStatus {
-    let options =
-        HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: crate::common::test_qos() };
+    let options = HyphaPublisherOptions { latch: 0, loaned_samples: 0, ..Default::default() };
     let data_type = "test/Bytes";
     let definition = "";
     let mut publisher = ptr::null_mut();
     let status = unsafe {
-        hypha_publish_with_qos(
+        hypha_publish(
             node,
             topic.as_ptr().cast(),
             topic.len(),

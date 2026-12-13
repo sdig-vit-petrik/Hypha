@@ -556,10 +556,10 @@ static ROWS: &[Row] = rows! {
             "a null output"
         );
     }
-    hypha_publish_with_qos => |_live| {
+    hypha_publish => |_live| {
         assert_eq!(
             unsafe {
-                hypha_publish_with_qos(
+                hypha_publish(
                     null_mut(), null(), 0, null(), 0, null(), 0, null(), 0, null(), &mut null_mut(),
                 )
             },

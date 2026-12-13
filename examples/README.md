@@ -11,7 +11,7 @@ measures the framework; it is not a template for an application node.
 | Example | Copy it for | What it is |
 |---|---|---|
 | [scan_cycle](scan_cycle/README.md) | a cycle node (`hypha::CycleNode`) | The reference cycle node: a `runNode` entry point, parameters checked in the constructor, the contract of each input stated, the stamp from `CycleTime`, and tests at three levels (logic, `StepHarness`, bus). |
-| [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, shared QoS policies, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
+| [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, payload bounds, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
 | `large_payload` | nothing | A measurement of large samples and loans, driven by scripts that read 0 or 1; the evidence of NFR-12. |
 | `load` | a workload file of `hypha load` | `smoke.toml`: three processes, a slow reader and the recorder; `hypha load examples/load/smoke.toml --report smoke.json` ([tools.md](../docs/tools.md)). |
 

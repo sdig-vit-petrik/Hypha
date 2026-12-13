@@ -15,39 +15,38 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   guard against a hang, in whole seconds; nextest ends a test after 180 s. A latency
   figure is a measurement (`hypha load`, `cargo bench`), not a pass/fail test, and a flaky timing
   test is rewritten, never given a wider window or a per-platform one (#64).
-- Every limit has one source: the stream's policy (`hypha_core::port::qos`). The creator
-  stamps it, with its node's name, in the stream's control segment, and every opener is
-  checked against the stamp, so every creator creates the same stream whatever the start
-  order. A publisher's allocation strategy and payload capacity are its own, not part of
-  the policy. A subscriber sets only `buffer_size` (unset: the policy's `max_depth`, 32 for
-  `default`), and a larger one is refused with `ResourceLimit`. A stale segment keeps old
-  limits and fails the open; run `hypha clean` with the domain stopped (`./clean-shm.sh`
-  for every domain of the host) after changing a value or upgrading hypha.
-- **A growable publisher reserves its pool at its first slot size.** It creates one segment
-  at its initial slot size and replaces it on growth. The publisher's pool size is `subscribers × (max_depth + 2) + 1 + loans`
-  (`qos::pool_samples`), where `subscribers` is `max_subscribers` plus the 3 reserved observer
-  slots (`qos::subscriber_capacity`). For the `default` policy that is 649 samples; for the
-  framework topics 1,091 samples. The initial slot size is 4096 B unless the endpoint names
-  `initial_payload` (C ABI `HyphaQos::initial_payload`, C++ `Qos::initialPayload`), so a topic
-  of 200 B messages reserves 20 times what it uses. A past-the-limit growth fails the loan
-  (`OutOfMemory`). A variable-size endpoint is growable unless it names a byte limit
-  (`max_payload_dynamic`, or `PayloadCapacity::Bounded` in Rust); a bounded one reserves
-  address space of samples × limit (sparse by default, or preallocated up front under
-  `HYPHA_BOUNDED_MEMORY=1`). A fixed-size type is bounded to its exact size from its
-  definition whatever is asked. Measure before naming a limit on a publisher that does not need
-  one, and before making a large-payload publisher growable.
-  A growable publisher's growth is not checked against the free space of the shared-memory directory.
-- **An undeclared publisher creates the stream with the `default` policy, and a subscriber that
-  declares nothing never creates one.** A publisher with no declared policy adopts whatever
-  stream exists, and creates `default` (depth 32, 16 subscribers, 8 publishers) when none does.
-  A framework topic (`/clock`, `/clock_progress`) is created with the framework's
-  limits (32 / 32 / 32) by whichever process opens it first, because `qos::FRAMEWORK_TOPICS`
-  names it: the `/clock_progress` input of a node asks for depth 32 (one report per node), and a
-  tool that created that topic with `default` would refuse it. A subscriber that declares nothing
-  is refused with `NotAvailable` on any other topic until a publisher opens it, so a tool that
-  subscribes first waits until `BusNode::list_topics` lists the topic. The creator's policy then
-  binds every later endpoint: an endpoint that declares a different policy is refused with
-  `QosMismatch`.
+- Every limit has one source: the one stream shape of `hypha_core::port::qos`, the same
+  for every topic: 64 publishers, 64 subscribers, a queue of 1 to 256 (32 by default). No
+  endpoint configures it, so any endpoint may create a stream and the start order does
+  not matter. A publisher's allocation strategy and payload capacity are its own. A
+  subscriber sets only `buffer_size` (unset: 32), and one above 256 is refused with
+  `InvalidArgument`. The 65th publisher or subscriber is refused with `ResourceLimit`. A
+  stale control segment or chunk of another build fails the open (`Backend`, with a line that names the file); run `hypha clean` with the domain
+  stopped (`./clean-shm.sh` for every domain of the host) after upgrading hypha.
+- **A growable publisher starts at its first slot size.** Its port starts with slots of its
+  initial payload, 4096 B unless a C ABI publisher names `initial_payload`, so a topic of 200 B
+  messages reserves 20 times what it uses. A loan above the slots adds one chunk of the next
+  power of two; a refused one fails only that loan (`ResourceLimit`), never a send that fits
+  (shm-transport §6.5). A variable-size endpoint is growable unless it names a byte limit (C ABI
+  `max_payload`, C++ `maxPayloadDynamic`, or `PayloadCapacity::Bounded` in Rust). A fixed-size
+  type is bounded to its exact size from its definition whatever is asked. Measure before naming
+  a limit on a publisher that does not need one, and before making a large-payload publisher
+  growable.
+- **A subscriber's queue is reserved when it is admitted.** A publisher makes a chunk of each
+  subscriber's queue plus 2, reserved whole, at the first loan or graph event after the join.
+  An idle subscriber therefore costs its whole queue in `/dev/shm`. A join that finds no room
+  waits (`waiting_publishers`); it never stops a send. Check a deployment with `hypha topic
+  pool`, which prints what each port maps and reserves.
+- **A subscriber misses the frames sent before its admission.** A test that publishes right after
+  it subscribes can miss the first frames sent before the publisher admits it. Wait until
+  `waiting_publishers` is 0 before the publisher starts (shm-transport §6.5).
+- **A queue of large messages is held to 64 MiB.** A subscriber's queue in a port is
+  `min(depth, max(1, 64 MiB / sample))` (`qos::effective_queue`); a deeper queue is not reserved
+  and a full one drops, counted. The publisher warns at each admission of such a queue.
+- **A subscriber that names no MD5 never creates a stream.** A publisher, or a subscriber of a
+  literal topic with an MD5, creates the stream when none exists. A subscriber that names no
+  MD5, or a wildcard, is refused with `NotAvailable` until a stream exists, so a tool that
+  subscribes first waits until `BusNode::list_topics` lists the topic.
 - macOS has no `/dev/shm`, and the transport still works. `hypha_shm` keeps a domain under
   `/tmp/hypha[-<domain>]` there, as plain files mapped shared. Do not read the absent
   `/dev/shm` as a broken environment: bus-backed tests run normally. Look for stale
@@ -78,9 +77,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   epoch stood still does no discovery, not on a timer either: repeated at 50 ms it took
   most of a core in a node with 40 publishers and in `hypha top`. The epoch moves with
   every change of the registry, so a burst of node starts costs a match for each change.
-  A matching stream joins as at creation: same QoS, same observer slots for an undeclared
-  subscriber. One that refuses the subscriber (full slots, a depth above its policy) is
-  logged once and skipped for the life of the subscription: a retry takes the registry
+  A matching stream joins as at creation. One that refuses the subscriber (all 64 slots
+  taken) is logged once and skipped for the life of the subscription: a retry takes the registry
   lock, which moves the epoch, so it would run at every poll. A failed enumeration, or a
   registry lock that times out, keeps the streams read so far and is tried again when the
   epoch moves next. The creation itself still fails on a refusal, because a partial
@@ -99,16 +97,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   (`Backend`, code 41), because the run still holds the name's ports. A dead CLI tool
   node's failed reclaim is logged at `Error` with its name and pid, and the new node still
   starts. Reclaims run under the registry lock, one at a time.
-- An undeclared subscriber takes only the reserved observer slots. A monitoring
-  tool that opens `**` cannot take the policy's slots of a declared subscriber:
-  observers carry the observer flag of their table entry, and a declared
-  subscriber is refused only when the declared ones fill the policy.
+- Every subscriber is equal. A monitoring tool that opens `**` takes one of the 64
+  subscriber slots of each stream it matches, as a node does.
   A crashed publisher is not counted: the publisher count drops the ports of nodes whose
   node file shows them dead.
-- Contention is not a `QosMismatch`. Reporting a busy registry as a settings
-  mismatch sends the operator to inspect a `QoS` that was never wrong. A registry lock
-  held by another process past 2 s is `Backend(20)`; `QosMismatch` is for a stream whose
-  stamp differs from the declared policy.
+- Contention is not a limit. A registry lock held by another process past 2 s is
+  `Backend(20)`, not `ResourceLimit`.
 - Isolated containers share one mount, `/dev/shm`, and use the same numeric UID/GID.
   The deployment recipe is `docs/containerized-deployment.md`.
   Shared PID, IPC, and network namespaces are not required.
@@ -129,16 +123,14 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   accessed, changed or modified for 3 days, so a domain left idle that long loses its files. Freed slots are reused last-in first-out, so
   only the samples held at one moment are resident; a full pool is every subscriber
   queue full. A bounded publisher whose full pool exceeds the free space at creation
-  logs `may need <n> bytes of shared memory`: slots × (104 B of headers + payload,
-  aligned to 8), with slots = subscribers × (depth + 2 borrowed) + history + loans of
-  the topic's stream policy (`qos::pool_samples`): 649 for `default` (a 64 KiB topic about
-  43 MB), and 1,091 for the framework topics (a 64 KiB topic about 71 MB).
+  logs `needs <n> bytes of shared memory`: slots × (56 B of frame header + payload,
+  aligned to 8), with slots = the sum over its subscribers of (depth + 2 borrowed) + history
+  + loans (`qos::pool_samples_for`), each depth held to 64 MiB of samples. A port adds a chunk
+  as each subscriber joins.
   Budget for the whole pool: with subscribers that drain at different rates every slot was
   written, so a large-message topic needs the whole pool resident. Give a variable-size
-  topic of known size a byte limit on its endpoints. Growable publishers are not checked.
-  A bounded deployment (`HYPHA_BOUNDED_MEMORY=1`) refuses them, so every framework-owned
-  variable-size publisher names a bound (`reportQos` 64 KiB, `tfQos` 16 KiB); one without
-  it stops every node there. Do not raise a bound without its pool: `tfQos` is 1193 slots.
+  topic of known size a byte limit on its endpoints.
+  Every framework-owned variable-size publisher names a bound (`~/state` 64 KiB).
   A bounded publisher whose full pool takes more than half of the whole `/dev/shm` logs a
   warning too, though it fits what is free: the topics of a domain share it. A bounded
   publisher whose pool is a megabyte or more logs it at start (`publisher pool: <n> samples
@@ -315,7 +307,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   - The output's publisher must hold one loan per message of the step. Its loan
     count is the output's `perStep()`, set at bind. A publisher with fewer loans is refused
     with `ResourceLimit`, because its shortfall would look like a full pool.
-  - The loan count is part of the pool size of each publisher's segment (`qos::pool_samples`), so
+  - The loan count is part of the pool size of each publisher's segment (`qos::pool_samples_for`), so
     raising it changes the segment size. Run `hypha clean` with the domain stopped after changing it.
   - The sequence number is assigned at dispatch, not at reserve. A reserved message
     that is never sent therefore leaves no gap. A message dropped for lack of a loan
@@ -396,9 +388,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   cycle on another `WaitSet` has not run yet. A callback that waits on simulated
   time stalls every replay until `hypha play --timeout` stops it. Limits in
   `replay-flow-control.md`, section 6.7.
-- `/clock_progress` limits are uniform domain-wide. Its limits are the framework's
-  (`qos::FRAMEWORK_TOPICS`), not the creator's, so whichever process starts
-  first (player, recorder, or application node) creates the stream with the same capacity.
+- `/clock_progress` limits are uniform domain-wide. Every topic has the one stream shape,
+  so whichever process starts first (player, recorder, or application node) creates the
+  stream with the same capacity.
   `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, recorder, and
   node start in any order without start-order refusals.
 - A node reads no report of another node. Only the scheduler reads `/clock_progress`: the
@@ -472,7 +464,11 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   wall-clock bound or scale test needs the same `ignore`. A second pass runs the
   `under_concurrency` tests of the `hypha_shm` ring and masks under many seeds
   (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and weak-load
-  values.
+  values. `HYPHA_MIRI_PACKAGES` narrows the crates.
+- Miri and loom run weekly in `.github/workflows/memory-models.yml`: Miri on
+  `hypha_wire`, `hypha_shm` and `hypha_sys`, then `scripts/loom.sh`. The full
+  `qualification` job stays on manual dispatch. `scripts/repo-health.sh` prints the
+  last result.
 - Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`
   builds with `--cfg loom` into `target-loom/` and runs `crates/hypha_shm/tests/loom.rs`,
   which compiles `ring.rs` and `masks.rs` again with loom's atomics (`crate::atomic`).

@@ -144,7 +144,10 @@ const format = new Intl.NumberFormat('en-US')
     </figure>
 
     <div v-reveal="220" class="col-span-12 self-center lg:col-span-4">
-      <h2 class="text-[clamp(1.9rem,3vw,2.6rem)] leading-[1.08] tracking-[-0.02em]">Sensors in, decisions out.</h2>
+      <h2 class="text-[clamp(1.9rem,3vw,2.6rem)] leading-[1.08] tracking-[-0.02em]">
+        Sensors in, decisions out.
+        <VibeSticker class="ml-1 align-middle text-base" :tilt="3" tone="amber">in. out. no third wheel 😏</VibeSticker>
+      </h2>
       <p class="prose-calm mt-6">
         A lidar spins and turns each revolution into a cloud of points. Hypha hands the cloud from
         node to node in shared memory, without a copy and without a broker in between.

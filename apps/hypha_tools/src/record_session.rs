@@ -8,7 +8,7 @@
 use crate::recorder::{RecordSample, Recorder};
 use crate::stream::{stream_label, stream_title};
 use hypha_sdk::SchemaIdentityCache;
-use hypha_sdk::{BusNode, QosPolicy, ResolvedSchema, SampleIdentity, StreamKey};
+use hypha_sdk::{BusNode, ResolvedSchema, SampleIdentity, StreamKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +24,6 @@ struct HeldFrame {
     transport_sent_nanos: u64,
     schema_hash: u64,
     bytes: Vec<u8>,
-    policy: Option<QosPolicy>,
 }
 
 impl HeldFrame {
@@ -99,21 +98,15 @@ impl<'bus> RecorderSession<'bus> {
         self.recorder
     }
 
-    /// Records one received bus sample, written straight from its payload. `policy` is the
-    /// service policy of the sample's stream, when it is known.
-    pub fn on_sample(
-        &mut self,
-        sample: &SampleIdentity<'_>,
-        bytes: &[u8],
-        policy: Option<&QosPolicy>,
-    ) {
+    /// Records one received bus sample, written straight from its payload.
+    pub fn on_sample(&mut self, sample: &SampleIdentity<'_>, bytes: &[u8]) {
         // A strict session that has failed writes nothing more: the recording is over.
         if self.strict && self.failure.is_some() {
             return;
         }
         self.note_stream(sample);
         if sample.framework_sent_nanos == 0 && !self.strict {
-            self.hold(sample, bytes, policy);
+            self.hold(sample, bytes);
             return;
         }
         // The first stamp is the recording's start on the framework timeline: the frames that
@@ -121,14 +114,14 @@ impl<'bus> RecorderSession<'bus> {
         if sample.framework_sent_nanos != 0 {
             self.write_held(sample.framework_sent_nanos);
         }
-        if let Err(cause) = self.record(sample, bytes, policy) {
+        if let Err(cause) = self.record(sample, bytes) {
             self.drop_sample(sample, &cause);
         }
     }
 
     /// Keeps a frame that has no framework send time until a stamp is known. A session that
     /// holds more than [`HELD_LIMIT_BYTES`] drops the frame instead.
-    fn hold(&mut self, sample: &SampleIdentity<'_>, bytes: &[u8], policy: Option<&QosPolicy>) {
+    fn hold(&mut self, sample: &SampleIdentity<'_>, bytes: &[u8]) {
         let total = self.held_bytes.saturating_add(bytes.len());
         if total > HELD_LIMIT_BYTES {
             let cause = format!(
@@ -144,7 +137,6 @@ impl<'bus> RecorderSession<'bus> {
             transport_sent_nanos: sample.transport_sent_nanos,
             schema_hash: sample.schema_hash,
             bytes: bytes.to_vec(),
-            policy: policy.cloned(),
         });
     }
 
@@ -153,9 +145,7 @@ impl<'bus> RecorderSession<'bus> {
         self.held_bytes = 0;
         for frame in std::mem::take(&mut self.held) {
             let identity = frame.identity();
-            if let Err(cause) =
-                self.record_at(&identity, &frame.bytes, frame.policy.as_ref(), stamp)
-            {
+            if let Err(cause) = self.record_at(&identity, &frame.bytes, stamp) {
                 self.drop_sample(&identity, &cause);
             }
         }
@@ -168,17 +158,12 @@ impl<'bus> RecorderSession<'bus> {
     }
 
     /// Writes one sample, or says why it cannot be written.
-    fn record(
-        &mut self,
-        sample: &SampleIdentity<'_>,
-        bytes: &[u8],
-        policy: Option<&QosPolicy>,
-    ) -> Result<(), String> {
+    fn record(&mut self, sample: &SampleIdentity<'_>, bytes: &[u8]) -> Result<(), String> {
         let stamp = sample.framework_sent_nanos;
         if stamp == 0 {
             return Err("the frame carries no framework send time".to_string());
         }
-        self.record_at(sample, bytes, policy, stamp)
+        self.record_at(sample, bytes, stamp)
     }
 
     /// Writes one sample with `stamp` as its MCAP times.
@@ -186,7 +171,6 @@ impl<'bus> RecorderSession<'bus> {
         &mut self,
         sample: &SampleIdentity<'_>,
         bytes: &[u8],
-        policy: Option<&QosPolicy>,
         stamp: u64,
     ) -> Result<(), String> {
         // A channel holds one stream: a frame of another schema is on a channel of its own.
@@ -199,7 +183,6 @@ impl<'bus> RecorderSession<'bus> {
             bytes,
             log_time_nanos: stamp,
             publish_time_nanos: stamp,
-            policy,
         };
         self.recorder.record(&record_sample)
     }

@@ -3,7 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypha_core::port::{QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::TopicSpec;
 use hypha_shm::{Pace, Publisher, Steady, Subscriber, Transport};
 use hypha_wire::frame::FrameMetadata;
 
@@ -101,10 +101,7 @@ fn a_subscriber_that_exists_first_receives_each_latched_sample_once() {
     let topic = unique_topic("latch_first");
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").latched();
     // This subscriber exists before the publisher, so it declares the service it creates.
-    let declared = TopicSpec::new(&topic)
-        .with_type("hypha_test/Data")
-        .latched()
-        .with_qos(QosRequest::Declared(QosPolicy::new("default", 8, 16, 32)));
+    let declared = TopicSpec::new(&topic).with_type("hypha_test/Data").latched();
     let mut subscriber = transport.subscribe(&declared).expect("subscribe");
     let mut publisher = transport.publish(&spec).expect("publish");
     send(&mut publisher, 1, 1);
@@ -165,16 +162,7 @@ fn an_unlatched_publisher_beside_a_latched_one_stays_unlatched() {
 #[test]
 fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     let transport = transport("latch_grow");
-    let policy = QosPolicy {
-        name: "one_pub".to_owned(),
-        max_depth: 4,
-        max_subscribers: 4,
-        max_publishers: 1,
-    };
-    let spec = TopicSpec::new(&unique_topic("latch_grow"))
-        .with_type("hypha_test/Data")
-        .with_qos(QosRequest::Declared(policy))
-        .latched();
+    let spec = TopicSpec::new(&unique_topic("latch_grow")).with_type("hypha_test/Data").latched();
     let publisher = transport.publish(&spec).expect("publish");
     let mut subscriber = transport.subscribe(&spec).expect("subscribe");
 
@@ -254,21 +242,14 @@ fn a_growable_latched_publisher_preserves_latched_sample_across_growth() {
     assert_eq!(sample.payload(), [42_u8; 16]);
 }
 
-/// A loan taken before a growth and sent after it follows the frame that caused the growth,
-/// as it was sent, and keeps no port: the retired port drains, and the next growth finds its
-/// table entry free (#743).
+/// A loan taken before a class growth and sent after it follows the frame that caused the
+/// growth, as it was sent, and keeps no chunk: the old class drains, and the next growth finds
+/// room for its chunks (#743).
 #[test]
-fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
+fn a_loan_sent_after_its_class_grew_does_not_keep_the_old_class() {
     let transport = transport("latch_late_send");
-    let policy = QosPolicy {
-        name: "one_pub".to_owned(),
-        max_depth: 4,
-        max_subscribers: 4,
-        max_publishers: 1,
-    };
     let spec = TopicSpec::new(&unique_topic("latch_late_send"))
         .with_type("hypha_test/Data")
-        .with_qos(QosRequest::Declared(policy))
         .with_loaned_samples(2)
         .latched();
     let publisher = transport.publish(&spec).expect("publish");
@@ -288,11 +269,10 @@ fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
 
     let early = tagged(64, 1);
     tagged(5_000, 2).send_frame(metadata(1), 0).expect("send on the grown port");
-    early.send_frame(metadata(2), 0).expect("send on the retired port");
+    early.send_frame(metadata(2), 0).expect("send in the old class");
     assert_eq!(drain(&mut subscriber), vec![2, 1], "the frames arrive in the order they were sent");
 
-    // The table holds two entries. A retired port that kept a latched slot would hold one
-    // for good, and this second growth would be refused.
+    // An old class that kept a latched slot would hold its chunks for good.
     tagged(12_000, 3).send_frame(metadata(3), 0).expect("a second growth");
     assert_eq!(drain(&mut subscriber), vec![3]);
 }

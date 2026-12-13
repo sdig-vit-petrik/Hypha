@@ -16,7 +16,6 @@ duration_s = 1.0
 warmup_s = 0.0
 cooldown_s = 0.0
 sample_interval_s = 1.0
-bounded_memory = false
 
 [[process]]
 name = "talker"

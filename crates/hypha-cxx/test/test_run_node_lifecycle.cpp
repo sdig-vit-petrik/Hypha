@@ -317,27 +317,6 @@ class RequiredKeyInConstructorApp final : public hypha::ApplicationNode
     }
 };
 
-/// A policy that no type of this file maps to.
-inline constexpr hypha::Qos K8_OTHER_QOS{
-    .name = "k8_other", .publishers = 3, .subscribers = 3, .maxDepth = 3
-};
-
-/// Opens one topic twice, with two policies: the second endpoint is refused.
-class QosMismatchApp final : public hypha::ApplicationNode
-{
-  public:
-    void setup(hypha::Node& node) override
-    {
-        this->first_ = node.advertise<std_msgs::Float64>(hypha::Topic{"/k8_qos_mismatch"});
-        this->second_ =
-            node.advertise<std_msgs::Float64>(hypha::Topic{"/k8_qos_mismatch"}, K8_OTHER_QOS);
-    }
-
-  private:
-    hypha::Publisher<std_msgs::Float64> first_;
-    hypha::Publisher<std_msgs::Float64> second_;
-};
-
 /// Subscribes to a port that has no table in the parameter file.
 class MissingPortTableApp final : public hypha::ApplicationNode
 {
@@ -349,27 +328,6 @@ class MissingPortTableApp final : public hypha::ApplicationNode
 
   private:
     hypha::Subscriber<std_msgs::Float64> input_;
-};
-
-/// A cycle port that declares another policy than the topic its setup() opened.
-class CyclePortQosMismatchApp final : public hypha::CycleNode
-{
-  public:
-    Latest<std_msgs::Float64> other{*this, hypha::Topic{"/k8_cycle_qos_mismatch"}, K8_OTHER_QOS};
-
-    void setup(hypha::Node& node) override
-    {
-        this->setRate(hypha::Hz(100.0));
-        this->publisher_ =
-            node.advertise<std_msgs::Float64>(hypha::Topic{"/k8_cycle_qos_mismatch"});
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-
-  private:
-    hypha::Publisher<std_msgs::Float64> publisher_;
 };
 
 /// Its step throws, which fails the run. The stop is a hang guard.
@@ -407,11 +365,11 @@ class MissingSilenceApp final : public hypha::CycleNode
     }
 };
 
-/// A queued input whose perStep, fixed in code, is above the maxDepth (32) of its policy.
+/// A queued input whose perStep, fixed in code, is above the deepest queue (256).
 class ConstantPerStepApp final : public hypha::CycleNode
 {
   public:
-    Arrivals<std_msgs::Float64> samples{*this, hypha::Topic{"/k8_per_step"}, perStep(33)};
+    Arrivals<std_msgs::Float64> samples{*this, hypha::Topic{"/k8_per_step"}, perStep(257)};
 
     void setup(hypha::Node&) override
     {
@@ -451,7 +409,7 @@ class CheckedFilePerStepApp final : public hypha::CycleNode
         "imu",
         perStep(
             hypha::config("ports.inputs.imu")
-                .required<uint32_t>("queue_size", hypha::constraints::range(1, 32))
+                .required<uint32_t>("queue_size", hypha::constraints::range(1, 256))
         )
     };
 
@@ -621,15 +579,6 @@ TEST(RunNodeLifecycle, AParameterErrorInTheConstructorReturnsTheConfigurationCod
     EXPECT_NE(output.find("node failed in application construction"), std::string::npos) << output;
 }
 
-TEST(RunNodeLifecycle, AQosMismatchReturnsTheConfigurationCode)
-{
-    ::testing::internal::CaptureStderr();
-    const int         exitCode = runWithoutArguments(&hypha::runNode<QosMismatchApp>);
-    const std::string output = ::testing::internal::GetCapturedStderr();
-    EXPECT_EQ(exitCode, hypha::kExitConfiguration);
-    EXPECT_NE(output.find("QosMismatch"), std::string::npos) << output;
-}
-
 TEST(RunNodeLifecycle, AMissingPortTableReturnsTheConfigurationCode)
 {
     ::testing::internal::CaptureStderr();
@@ -637,16 +586,6 @@ TEST(RunNodeLifecycle, AMissingPortTableReturnsTheConfigurationCode)
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
     EXPECT_NE(output.find("ports.inputs.k8_unwired"), std::string::npos) << output;
-}
-
-TEST(RunNodeLifecycle, AQosMismatchOfACyclePortReturnsTheConfigurationCode)
-{
-    ::testing::internal::CaptureStderr();
-    const int         exitCode = runWithoutArguments(&hypha::runNode<CyclePortQosMismatchApp>);
-    const std::string output = ::testing::internal::GetCapturedStderr();
-    EXPECT_EQ(exitCode, hypha::kExitConfiguration);
-    EXPECT_NE(output.find("node failed in cycle start"), std::string::npos) << output;
-    EXPECT_NE(output.find("QosMismatch"), std::string::npos) << output;
 }
 
 TEST(RunNodeLifecycle, AFailureInAStepReturnsTheRuntimeCode)
@@ -800,35 +739,29 @@ TEST(RunNodeLifecycle, APerStepAboveTheLimitFixedInCodeReturnsTheRuntimeCodeAndN
     const int         exitCode = runWithoutArguments(&hypha::runNode<ConstantPerStepApp>);
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitRuntime) << output;
-    EXPECT_NE(output.find("node failed in application construction"), std::string::npos) << output;
-    EXPECT_NE(
-        output.find(
-            "a queue of 33 samples per step (perStep) exceeds the maxDepth of its QoS policy "
-            "'default' (publishers 8, subscribers 16, maxDepth 32)"
-        ),
-        std::string::npos
-    ) << output;
+    EXPECT_NE(output.find("node failed in cycle start"), std::string::npos) << output;
+    EXPECT_NE(output.find("InvalidArgument"), std::string::npos) << output;
 }
 
 TEST(RunNodeLifecycle, APerStepAboveTheLimitPassedOnFromTheFileStillReturnsTheRuntimeCode)
 {
     const std::filesystem::path path = parameterFile(
         "hypha_run_node_per_step_file.toml",
-        "[ports.inputs.imu]\ntopic = '/k8_per_step_file'\nqueue_size = 33\nsilence_ms = 100\n"
+        "[ports.inputs.imu]\ntopic = '/k8_per_step_file'\nqueue_size = 257\nsilence_ms = 100\n"
     );
     ::testing::internal::CaptureStderr();
     const int         exitCode = runWithFile(&hypha::runNode<FilePerStepApp>, path);
     const std::string output = ::testing::internal::GetCapturedStderr();
     std::filesystem::remove(path);
     EXPECT_EQ(exitCode, hypha::kExitRuntime) << output;
-    EXPECT_NE(output.find("maxDepth 32"), std::string::npos) << output;
+    EXPECT_NE(output.find("InvalidArgument"), std::string::npos) << output;
 }
 
 TEST(RunNodeLifecycle, ARangeCheckOfAPerStepReadFromTheFileReturnsTheConfigurationCode)
 {
     const std::filesystem::path path = parameterFile(
         "hypha_run_node_per_step_checked.toml",
-        "[ports.inputs.imu]\ntopic = '/k8_per_step_checked'\nqueue_size = 33\nsilence_ms = 100\n"
+        "[ports.inputs.imu]\ntopic = '/k8_per_step_checked'\nqueue_size = 257\nsilence_ms = 100\n"
     );
     ::testing::internal::CaptureStderr();
     const int         exitCode = runWithFile(&hypha::runNode<CheckedFilePerStepApp>, path);

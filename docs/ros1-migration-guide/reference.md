@@ -34,7 +34,7 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | `header.seq` | The publisher writes it |
 | `nh.advertiseService`, `nh.serviceClient`, `client.call(srv)` | A request topic and a reply topic: the server reads `Arrivals<Srv::Request>` and sends `Output<Srv::Response>`, the client the reverse; the halves keep their ROS type names and MD5s. hypha has no request/response call (#552). The request topic is not latched and has a `silence_ms`, so a restarted server never runs an old request. The application matches a reply to its request, by an id it carries or one request at a time |
 | `std_srvs/*` | Shipped by the SDK: `Empty`, `Trigger`, `SetBool` |
-| `nav_msgs/GetMap`, `GetPlan`, `LoadMap`, `SetMap`, `sensor_msgs/SetCameraInfo`, `diagnostic_msgs/AddDiagnostics`, `SelfTest`, `tf2_msgs/FrameGraph` | Shipped by the SDK under their ROS names and with ROS's MD5: `nav_msgs::GetMap::Request` and `Response` are messages for the request and reply topics. Do not copy the `.srv` into a package of the node's own (`map_server_msgs/GetMap`): its type name and MD5 would no longer be ROS's. A map on a topic takes a policy that fits it (`hypha::mapQos`, cpp-api.md §7) |
+| `nav_msgs/GetMap`, `GetPlan`, `LoadMap`, `SetMap`, `sensor_msgs/SetCameraInfo`, `diagnostic_msgs/AddDiagnostics`, `SelfTest`, `tf2_msgs/FrameGraph` | Shipped by the SDK under their ROS names and with ROS's MD5: `nav_msgs::GetMap::Request` and `Response` are messages for the request and reply topics. Do not copy the `.srv` into a package of the node's own (`map_server_msgs/GetMap`): its type name and MD5 would no longer be ROS's. A map publisher names its largest map with `hypha::maxPayloadDynamic` (cpp-api.md §7) |
 | a service of a package the SDK ships that ROS 1 does not have (the node's own `sensor_msgs/Foo.srv`) | `hypha_generate_messages(PACKAGE sensor_msgs SRV_DIR ...)` adds it beside the SDK's (cpp-api.md §1.1, "Adding to a package of the SDK"); link `sensor_msgs_additions` |
 | `ROS_INFO("%f", x)` | `HYPHA_LOG_INFO("{}", x)`: a `std::format` string |
 | `ROS_WARN_THROTTLE(1, ...)` | `HYPHA_LOG_WARN_THROTTLE(1.0, ...)` |
@@ -83,34 +83,31 @@ Three kinds of diagnostic are not tasks:
 - A task that mirrors an output's rate is a `TopicDiagnostic` or `FrequencyStatus`, ticked where the node
   sends.
 
-Queue sizing: `queue_size` has no counterpart, since there are no transport depths, history samples or
-history byte limits to tune.
+Queue sizing: a subscriber's `queue_size` maps to its queue depth. There is no QoS, history or byte
+limit to tune: every topic has one shape (cpp-api.md §7).
 
 - `queue_size` 1, "only the newest", is the reader's choice alone: `newestOnly` on an `Arrivals<T>` port
   (trigger or not) keeps the queue of its `perStep()`, examines the newest pending sample and counts the
   older ones in `state()->loss.workLimit` and, for a required input, the `dropped` of its
-  `~/state` row. Publishers and the topic's policy do not change, and a replay steps the same on every run
+  `~/state` row. Publishers do not change, and a replay steps the same on every run
   (execution-model.md §6.6). A plain `subscribe` callback has no such option: port a `queue_size` 1
   callback as a triggered cycle.
-- A topic's service policy (`hypha::Qos`, cpp-api.md §7) sets the deepest queue a subscriber may ask
-  for, its `maxDepth`: 32 for the `default` policy of a type mapped to no other. A plain `Subscriber<T>`
-  queues that many samples, and so does a `Latest<T>` cycle input.
+- A plain `subscribe` takes `queue_size` as `hypha::queueSize(n)`: 1 to 256 samples, 32 without it.
+  A `Latest<T>` cycle input queues 32.
 - On an `Arrivals<T>` input, `perStep(n)` sets both the step's share and the queue: it is the ROS queue
-  size of a node that processed every message. A `perStep` above the policy's `maxDepth` is refused at
-  construction, so a queue deeper than 32 needs a policy with a deeper `maxDepth` (at most 1024), mapped
-  to the type with `hypha::QosOf<M>` in a header both ends of the topic include.
+  size of a node that processed every message. A `perStep` above 256 fails `start()` with
+  `InvalidArgument`.
 - Publishers set no queue size. A variable-size message is growable unless the publisher names its
-  largest message with `maxPayloadDynamic(bytes)` (on `advertise` or an `Output`) or its policy does
-  (`Qos::maxPayloadDynamic`), which bounds the publisher's shared memory. A fixed-size message is bounded
+  largest message with `maxPayloadDynamic(bytes)` (on `advertise` or an `Output`), which bounds the
+  publisher's shared memory. A fixed-size message is bounded
   to its own size whatever is named.
 
 An image or a point cloud is megabytes, and its publisher's pool holds a queue of it for every
-subscriber the policy admits. A ROS node that published one with `queue_size` 1 therefore needs two things
-the port names: a policy (the type's own `hypha::imageQos` or `hypha::cloudQos`, or one of your own as the
-port option on both ends) and the bound, `hypha::maxPayloadDynamic(hypha::serializedSize(head, maxPoints *
-pointStep))`. A cloud of varying size names the count it accepts, and a larger one is `TooLarge`. The
-`default` policy would reserve 649 slots of that bound: over a gigabyte for a 1.7 MB cloud. The pool
-formula, worked numbers and `hypha topic pool`: cpp-api.md §7.1.
+subscriber. A ROS node that used one with `queue_size` 1 therefore needs two things: the publisher's
+bound, `hypha::maxPayloadDynamic(hypha::serializedSize(head, maxPoints * pointStep))`, and a short
+queue at each reader (`hypha::queueSize(n)` or `perStep(n)`). A cloud of varying size names the count
+it accepts, and a larger one is `TooLarge`. The pool formula, worked numbers and `hypha topic pool`:
+cpp-api.md §7.1.
 
 A `Header` in a new message type: a ported ROS type keeps its `Header`; removing it changes the
 definition and its MD5. A type written for hypha carries a `Header` only when it needs the time the data
@@ -212,7 +209,7 @@ only 0 or 1.
      the mean rate.
   3. For a `Latest` port, or when `perStep` suffices, look for a second publisher of the topic, or one that
      stamps ahead of the clock: the player splits only its own chunks to fit the queue
-     ([replay-flow-control.md](../replay-flow-control.md) §6.7). Give the topic a deeper policy for them. A
+     ([replay-flow-control.md](../replay-flow-control.md) §6.7). Give the input a deeper queue for them. A
      publisher that keeps sending while the node drains its inputs can also leave samples queued after the
      node's report, and the next chunk then overflows the queue.
 

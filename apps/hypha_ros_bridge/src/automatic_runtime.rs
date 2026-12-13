@@ -32,8 +32,8 @@ const GRAPH_REFRESH: Duration = Duration::from_millis(500);
 const TOPIC_REFRESH: Duration = Duration::from_millis(500);
 /// Topics this bridge follows. Every hypha topic reaches ROS.
 const BRIDGED_TOPICS: &str = "**";
-/// Pending samples one followed stream may buffer: zero, the depth of the topic's `QoS`
-/// policy depth (8, the `default` policy), which a larger depth would exceed.
+/// Pending samples one followed stream may buffer: zero, the default queue of 32
+/// (`DEFAULT_QUEUE`); a queue of large messages is held to 64 MiB of samples.
 const SUBSCRIPTION_DEPTH: usize = 0;
 /// Samples taken from the bus per pass, so one busy stream cannot hold the loop open while
 /// others wait.

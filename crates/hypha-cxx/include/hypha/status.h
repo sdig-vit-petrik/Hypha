@@ -35,7 +35,6 @@ struct Status
         ResourceLimit = HYPHA_STATUS_RESOURCE_LIMIT,
         CorruptPayload = HYPHA_STATUS_CORRUPT_PAYLOAD,
         SequenceGap = HYPHA_STATUS_SEQUENCE_GAP,
-        QosMismatch = HYPHA_STATUS_QOS_MISMATCH,
         Timeout = HYPHA_STATUS_TIMEOUT,
         InvalidState = HYPHA_STATUS_INVALID_STATE,
         ClockRewound = HYPHA_STATUS_CLOCK_REWOUND,
@@ -124,8 +123,6 @@ struct Status
                 return "CorruptPayload";
             case SequenceGap:
                 return "SequenceGap";
-            case QosMismatch:
-                return "QosMismatch";
             case Timeout:
                 return "Timeout";
             case InvalidState:
@@ -173,7 +170,7 @@ class StatusError : public std::runtime_error
 
 /// @brief A refused configuration: a restart cannot fix it. Thrown before the run,
 ///        runNode() returns kExitConfiguration for it. Its status is InvalidArgument
-///        unless the failed call gave another (QosMismatch).
+///        unless the failed call gave another.
 class ConfigError : public StatusError
 {
   public:
@@ -198,14 +195,13 @@ std::string failureText(std::string_view context, Status status, std::string_vie
 /// @brief failureText() with the reason of the call that just failed (`hypha_last_error`).
 std::string currentFailureText(std::string_view context, Status status);
 
-/// @brief Throw the failure of @p context: ConfigError for QosMismatch, StatusError
-///        otherwise. Both carry the reason of the library (`hypha_last_error`).
+/// @brief Throw the failure of @p context as a StatusError that carries the reason of the
+///        library (`hypha_last_error`).
 [[noreturn]] void throwFailure(std::string_view context, Status status);
 
 }  // namespace detail
 
-/// @brief The value of @p result, or an exception naming @p context and the status:
-///        ConfigError for QosMismatch, StatusError otherwise.
+/// @brief The value of @p result, or a StatusError naming @p context and the status.
 template <typename T>
     requires(!std::is_void_v<T>)
 T require(std::expected<T, Status>&& result, std::string_view context = "setup")

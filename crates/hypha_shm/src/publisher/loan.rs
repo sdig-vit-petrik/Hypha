@@ -1,4 +1,4 @@
-//! Publisher loan handle: writable payload buffer and send / rehome path.
+//! Publisher loan handle: a writable payload buffer and its send.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -8,7 +8,7 @@ use hypha_sys::shm::SlotMut;
 use hypha_wire::crc32c::crc32c;
 use hypha_wire::frame::{FLAG_LATCHED, FrameHeader, FrameMetadata, seal_with_payload_crc};
 
-use super::{Port, Shared};
+use super::Shared;
 use crate::locked;
 
 /// A held loan has its slot until it is sent, which consumes it, and its size stays within
@@ -20,7 +20,8 @@ const LOAN_INVARIANT: &str = "a held loan has no slot, or a size past its slot";
 #[derive(Debug)]
 pub struct Loan {
     shared: Arc<Shared>,
-    port: Arc<Port>,
+    /// The serial of the slot's chunk: a chunk with a loaned slot is never released.
+    serial: u64,
     /// `None` once sent.
     slot: Option<SlotMut>,
     /// The bytes of the message: the loaned size, or less after [`Self::shrink`].
@@ -28,13 +29,8 @@ pub struct Loan {
 }
 
 impl Loan {
-    pub(super) const fn new(
-        shared: Arc<Shared>,
-        port: Arc<Port>,
-        slot: SlotMut,
-        used: usize,
-    ) -> Self {
-        Self { shared, port, slot: Some(slot), used }
+    pub(super) const fn new(shared: Arc<Shared>, serial: u64, slot: SlotMut, used: usize) -> Self {
+        Self { shared, serial, slot: Some(slot), used }
     }
 
     fn range(&self) -> core::ops::Range<usize> {
@@ -88,20 +84,18 @@ impl Loan {
     /// Dropping the loan without sending returns the slot to the publisher.
     ///
     /// # Errors
-    /// [`PortError::Disconnected`] for a loan already sent. [`PortError::PoolExhausted`] (or the
-    /// error of reserving a slot) for a loan taken before a growth of the pool when the
-    /// larger port has no slot to move it to; the frame is not sent.
+    /// [`PortError::Disconnected`] for a loan already sent.
     pub fn send_frame(self, metadata: FrameMetadata, flags: u32) -> Result<(), PortError> {
         self.send_frame_sequenced(metadata, flags, || metadata.sequence)
     }
 
     /// Seal and send the payload, assigning `metadata.sequence` via `next_sequence` at commit
-    /// time inside the port's delivery lock right before pushing to subscriber rings (#743).
+    /// time inside the port's lock right before pushing to subscriber rings (#743).
     ///
     /// The payload CRC-32C is computed once outside any lock and combined with the header CRC
     /// inside the lock (`seal_with_payload_crc`), so concurrent threads sending on one
     /// publisher always push frames in strict sequence order without serializing payload
-    /// checksumming. `next_sequence` is not called if the port retired and the rehome fails.
+    /// checksumming.
     ///
     /// # Errors
     /// As [`Self::send_frame`].
@@ -115,67 +109,25 @@ impl Loan {
         let payload_len = self.used;
         let payload_crc = crc32c(self.as_bytes());
         let mut slot = self.slot.take().ok_or(PortError::Disconnected)?;
-        let mut port = Arc::clone(&self.port);
-        loop {
-            let Err(refused) = port.deliver(&self.shared, slot, || {
-                let sequenced = FrameMetadata { sequence: next_sequence(), ..metadata };
-                seal_with_payload_crc(
-                    self.shared.topic_code,
-                    sequenced,
-                    flags,
-                    payload_len,
-                    payload_crc,
-                )
-            }) else {
-                return Ok(());
-            };
-            (port, slot) = self.rehome(&port, refused)?;
-        }
-    }
-
-    /// Move the payload bytes in `slot` of the retired `port` to a slot of the current port,
-    /// and free the old slot. A growth can retire the port of a loan that is out; the frame
-    /// goes out behind those sent on the current port, as it was sent. The pool of a port
-    /// holds every loan the publisher may have out, so a slot is free unless subscribers
-    /// hold more than they may borrow.
-    fn rehome(&self, port: &Port, old: SlotMut) -> Result<(Arc<Port>, SlotMut), PortError> {
-        let current = Arc::clone(&locked(&self.shared.ports).current);
-        let claimed = current.claim(&self.shared);
-        let payload_range = self.range();
-        let sealed = payload_range.end;
-        let moved = match claimed {
-            Ok(Some(mut new)) => {
-                let copied = old
-                    .as_bytes()
-                    .get(payload_range.clone())
-                    .zip(new.as_mut_bytes().get_mut(payload_range));
-                if let Some((from, to)) = copied {
-                    to.copy_from_slice(from);
-                    Ok(new)
-                } else {
-                    // A growth only enlarges the slots, so this is a slot that lost its size.
-                    let (limit, index) = (new.as_bytes().len(), new.index());
-                    drop(new);
-                    current.release(index);
-                    Err(PortError::TooLarge { requested: sealed, limit })
-                }
-            }
-            Ok(None) => Err(PortError::PoolExhausted),
-            Err(cause) => Err(cause),
-        };
-        let index = old.index();
-        drop(old);
-        port.release(index);
-        moved.map(|new| (current, new))
+        let local = slot.index();
+        let shared = &self.shared;
+        let mut port = locked(&shared.port);
+        let sequenced = FrameMetadata { sequence: next_sequence(), ..metadata };
+        seal_with_payload_crc(shared.topic_code, sequenced, flags, payload_len, payload_crc)
+            .write_to(slot.as_mut_bytes());
+        // The view goes first, so a loan of another thread can take the slot once it is free.
+        drop(slot);
+        port.deliver(shared, self.serial, local);
+        Ok(())
     }
 }
 
 impl Drop for Loan {
     fn drop(&mut self) {
         if let Some(slot) = self.slot.take() {
-            let index = slot.index();
+            let local = slot.index();
             drop(slot);
-            self.port.release(index);
+            locked(&self.shared.port).unloan(self.serial, local);
         }
         self.shared.loans.fetch_sub(1, Ordering::AcqRel);
     }

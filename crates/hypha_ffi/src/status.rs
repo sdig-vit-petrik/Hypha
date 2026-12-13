@@ -41,8 +41,7 @@ pub enum HyphaStatus {
     CorruptPayload = 15,
     /// The frame sequence was not newer than the last one from its publisher.
     SequenceGap = 16,
-    /// Static endpoint `QoS` does not match the topic service.
-    QosMismatch = 17,
+    // 17 is unused: it was `QosMismatch`, deleted with the endpoint policies (#650).
     /// Monotonic or simulation timeout elapsed.
     Timeout = 18,
     /// Operation invoked in invalid state.
@@ -85,7 +84,6 @@ impl HyphaStatus {
             13 => Self::ResourceLimit,
             15 => Self::CorruptPayload,
             16 => Self::SequenceGap,
-            17 => Self::QosMismatch,
             18 => Self::Timeout,
             20 => Self::InvalidState,
             22 => Self::ClockRewound,
@@ -132,7 +130,7 @@ mod tests {
 
     #[test]
     fn an_error_cast_to_a_number_is_the_code_of_its_status() {
-        let codes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 20, 22, 23, 24];
+        let codes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 18, 20, 22, 23, 24];
         for code in codes {
             let error = Error::from_status_code(code).expect("a code but 0 is an error");
             assert_eq!(HyphaStatus::from(error) as i32, error as i32, "{error:?}");
@@ -143,10 +141,10 @@ mod tests {
 
     #[test]
     fn a_code_is_a_status_only_when_it_reads_back_as_itself() {
-        for code in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 20, 22, 23, 24] {
+        for code in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 18, 20, 22, 23, 24] {
             assert!(HyphaStatus::is_status(code), "{code}");
         }
-        for code in [-1, 14, 19, 21, 25, 999, i32::MIN, i32::MAX] {
+        for code in [-1, 14, 17, 19, 21, 25, 999, i32::MIN, i32::MAX] {
             assert!(!HyphaStatus::is_status(code), "{code}");
         }
     }

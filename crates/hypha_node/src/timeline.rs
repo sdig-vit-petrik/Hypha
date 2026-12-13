@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 pub use framework::{
-    FrameworkInput, FrameworkOutput, FrameworkSample, FrameworkTopic, Received,
+    FrameWatch, FrameworkInput, FrameworkOutput, FrameworkSample, FrameworkTopic, Received,
     topic_has_live_publisher,
 };
 pub use hypha_core::port::dispatch::Progression;

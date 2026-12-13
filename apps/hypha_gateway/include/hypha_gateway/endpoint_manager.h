@@ -51,8 +51,8 @@ class EndpointManager
     EndpointManager& operator=(const EndpointManager&) = delete;
 
     /// Compile @p route and open its bus endpoint: a raw publisher for an incoming route,
-    /// a raw subscriber of depth qosDepth (or the stream's max depth when 0 or above it) for
-    /// an outgoing one. Both adopt the live stream's existing QoS policy.
+    /// a raw subscriber with a queue of qosDepth samples (0: the default of 32) for an
+    /// outgoing one. A depth above 256 is refused (InvalidArgument).
     [[nodiscard]] std::expected<RouteId, fieldbus::Error> add(const fieldbus::Route& route);
 
     /// Close the route's endpoint and release its plan. False for an unknown id.

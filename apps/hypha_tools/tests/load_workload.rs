@@ -12,7 +12,6 @@ duration_s = 1.0
 warmup_s = 0.5
 cooldown_s = 0.2
 sample_interval_s = 0.5
-bounded_memory = false
 
 [[process]]
 name = "pub_a"
@@ -86,7 +85,7 @@ fn a_missing_required_key_is_named() {
 #[test]
 fn an_unknown_key_is_refused() {
     let error =
-        refusal(&VALID.replace("bounded_memory = false", "bounded_memory = false\nspeed = 1"));
+        refusal(&VALID.replace("sample_interval_s = 0.5", "sample_interval_s = 0.5\nspeed = 1"));
     assert!(error.to_string().contains("speed"), "{error}");
     let error = refusal(&VALID.replace("max_loss = 0 }", "max_refused_publishes = 0 }"));
     assert!(
@@ -162,19 +161,24 @@ fn numbers_out_of_range_are_refused() {
 
 #[test]
 fn more_subscribers_than_a_topic_admits_are_refused_with_the_recorder_counted() {
-    let three = VALID.replace(
+    let count = hypha_tools::load::workload::MAX_SUBSCRIBERS;
+    let names: Vec<String> = (0..count).map(|index| format!("sub_{index}")).collect();
+    let subscribers: Vec<String> =
+        names.iter().map(|name| format!("{{ process = \"{name}\" }}")).collect();
+    let mut full = VALID.replace(
         "subscribers = [{ process = \"sub_b\" }]",
-        "subscribers = [{ process = \"sub_b\" }, { process = \"pub_a\" }, { process = \"sub_c\" }]",
-    ) + "\n[[process]]\nname = \"sub_c\"\n";
-    Workload::from_toml(&three).expect("three subscribers fit the three slots");
+        &format!("subscribers = [{}]", subscribers.join(", ")),
+    );
+    full.extend(names.iter().map(|name| format!("\n[[process]]\nname = \"{name}\"\n")));
+    Workload::from_toml(&full).expect("64 subscribers fit the 64 slots");
 
-    let recorded = three.clone() + "\n[recorder]\nenabled = true\n";
+    let recorded = full.clone() + "\n[recorder]\nenabled = true\n";
     let error = refusal(&recorded);
     assert_eq!(
         error,
         WorkloadError::TooManySubscribers {
             topic: "/load/flood".into(),
-            subscribers: 3,
+            subscribers: count,
             recorder: true
         }
     );
@@ -275,9 +279,8 @@ fn example(name: &str) -> Workload {
 }
 
 #[test]
-fn the_overload_workload_bounds_memory_counts_every_loss_and_isolates_the_control_topics() {
+fn the_overload_workload_counts_every_loss_and_isolates_the_control_topics() {
     let workload = example("overload.toml");
-    assert!(workload.run.bounded_memory, "a bounded deployment, the condition of NFR-05");
     assert!(!workload.recorder_enabled());
     let limits = workload.limits;
     assert_eq!(limits.max_refused_publishes, Some(0), "a slow reader refuses no publish");

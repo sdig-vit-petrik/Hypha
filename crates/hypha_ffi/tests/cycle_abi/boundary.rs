@@ -243,7 +243,7 @@ fn a_source_over_a_pattern_subscriber_is_refused_and_the_subscriber_stays_the_ca
     let options = HyphaSubscriberOptions {
         depth: 4,
         no_publisher_warning_after_nanos: 0,
-        qos: HyphaQos::default(),
+        ..Default::default()
     };
     // SAFETY: `node` is live until destroyed below; the text arguments are live C strings.
     unsafe {

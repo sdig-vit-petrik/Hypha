@@ -10,7 +10,6 @@
 #include "hypha/backend/subscriber_handle.h"
 #include "hypha/introspection.h"
 #include "hypha/options.h"
-#include "hypha/qos.h"
 #include "hypha/raw.h"
 #include "hypha/status.h"
 #include "hypha/topic.h"
@@ -69,29 +68,29 @@ class RawSubscriber
     std::shared_ptr<backend::RawSubscriberHandle> held;
 };
 
-/// @brief Subscribe to the stream of @p type on @p topic, as raw bytes. A depth of zero is
-///        the stream's maxDepth.
+/// @brief Subscribe to the stream of @p type on @p topic, as raw bytes, with a queue of
+///        @p depth samples: 1 to 256, zero for the library's default of 32.
 ///
 /// A topic carries one stream for each MD5, so the subscriber reads the messages of
-/// `type.md5` alone; `type.definition` may be empty. Without @p qos it is NotAvailable
-/// until the stream exists; with @p qos it can open it.
-/// @return The subscriber, or the refusal: InvalidState before a Node exists, NotAvailable
-///         for a stream nobody has opened yet, ResourceLimit for a depth above maxDepth,
-///         QosMismatch when the stream carries another policy than @p qos.
+/// `type.md5` alone; `type.definition` may be empty. The subscriber may come before the
+/// topic's publishers: it opens the stream.
+/// @return The subscriber, or the refusal: InvalidState before a Node exists,
+///         InvalidArgument for a depth above 256, ResourceLimit when the topic holds its 64
+///         subscribers.
 inline std::expected<RawSubscriber, Status> subscribeRawOfType(
     const std::string&                           topic,
     const RawType&                               type,
     std::function<void(const hypha::RawSample&)> callback,
-    size_t                                       depth = 0,
-    std::optional<Qos>                           qos = std::nullopt
+    size_t                                       depth = 0
 )
 {
-    HyphaSubscriberOptions options = backend::defaultSubscriberQos(depth);
-    if (qos.has_value()) {
-        options.qos = detail::declaredQos(*qos, 0);
-    }
-    std::expected<backend::SubscriberHandle, Status> attached = backend::subscribeTypedWithQos(
-        topic, type.dataType, std::move(callback), type.md5, type.definition, options
+    std::expected<backend::SubscriberHandle, Status> attached = backend::attachSubscription(
+        topic,
+        std::move(callback),
+        type.dataType,
+        type.md5,
+        type.definition,
+        backend::subscriberOptions(depth)
     );
     if (!attached) {
         return std::unexpected(attached.error());

@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use hypha_core::port::PortError;
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosPolicy};
 
 use crate::control::{BACKEND_CORRUPTED, Control, stream_directories, stream_directory};
 use crate::layout::PortState;
@@ -47,8 +47,9 @@ pub struct DiscoveredService {
     pub publisher_nodes: Vec<String>,
     /// The names of the nodes that hold the counted subscribers, one per port, sorted.
     pub subscriber_nodes: Vec<String>,
-    /// The policy the stream was created with; `None` when its stamp cannot be read.
-    pub policy: Option<QosPolicy>,
+    /// The counted subscribers that an active publisher of the stream has not admitted yet,
+    /// from the `ADMITTED` word of each publisher entry: each waits for a chunk or a region.
+    pub waiting_subscribers: usize,
 }
 
 /// Lists all nodes registered in the domain, alive or dead.
@@ -158,6 +159,15 @@ fn read_service_ports(
             .filter(|entry| others(entry.node))
             .map(|entry| name_of(entry.node))
             .collect();
+        let admitted_by_all = control
+            .publishers()
+            .filter(|entry| entry.state == PortState::Active)
+            .fold(u64::MAX, |bits, entry| bits & control.admitted(entry.index));
+        let waiting_subscribers = control
+            .subscribers()
+            .filter(|entry| others(entry.node))
+            .filter(|entry| admitted_by_all & crate::layout::slot_bit(entry.index) == 0)
+            .count();
         publisher_nodes.sort_unstable();
         subscriber_nodes.sort_unstable();
         services.push(DiscoveredService {
@@ -167,7 +177,7 @@ fn read_service_ports(
             subscribers: subscriber_nodes.len(),
             publisher_nodes,
             subscriber_nodes,
-            policy: Some(control.policy().clone()),
+            waiting_subscribers,
         });
     }
     Ok((services, foreign))
@@ -186,8 +196,8 @@ fn warn_of_another_build(foreign: usize) {
 
 /// The publishers of the stream of `schema_hash` on `topic` whose node is alive: a read of
 /// the stream's control segment without the registry lock and one probe per node of a
-/// publisher port. Nothing stays open. Only active ports count: a retired one is the
-/// same publisher, replaced by a larger port. `Ok(None)` when the stream does not exist.
+/// publisher port. Nothing stays open. Only active ports count. `Ok(None)` when the stream
+/// does not exist.
 /// The record of a stream that does not exist is removed: its endpoints died and a node
 /// start reclaimed their ports.
 ///
@@ -276,7 +286,7 @@ fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
         .map_err(|cause| format!("cannot list nodes: {cause:?}"))?;
     let reused = nodes.iter().any(|node| node.liveness == Liveness::Alive && node.pid == dead.pid);
     let pid = (!reused).then_some(dead.pid);
-    reclaim_ports(registry, dead, pid)?;
+    reclaim_ports(registry, dead)?;
     crate::wake::remove_dead_bells(directory)?;
     if let Some(pid) = pid {
         crate::schema::remove_temporaries_of(directory, pid)?;
@@ -298,15 +308,15 @@ fn remove_unplaced_node_files(directory: &Path) -> Result<(), String> {
 
 /// Remove the ports of the dead node `dead` from every stream, and the temporaries of the
 /// streams: `ctl.new`, which exists only inside a call that holds the registry write lock (the
-/// caller holds it now), and the segments the dead `pid` was reserving before it took it.
-fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Result<(), String> {
+/// caller holds it now). A port's temporaries `t<port>-<n>.new` go with its other files.
+fn reclaim_ports(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     let directory = registry.directory();
     let streams = stream_directories(directory)
         .map_err(|cause| format!("cannot list the streams: {cause}"))?;
     for path in streams {
         for temporary in entries_of(&path).unwrap_or_default() {
             let name = temporary.file_name().to_string_lossy().into_owned();
-            if name == "ctl.new" || pid.is_some() && crate::segment::temporary_pid(&name) == pid {
+            if name == "ctl.new" {
                 remove_file_if_present(&temporary.path())?;
             }
         }
@@ -333,13 +343,7 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
             Err(cause) => return Err(format!("{cause:?}")),
         };
         for port in control.remove_node(registry, dead.id) {
-            let segment = crate::segment::segment_path(&path, port);
-            crate::registry::step();
-            match std::fs::remove_file(&segment) {
-                Ok(()) => {}
-                Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
-                Err(cause) => return Err(format!("cannot remove {}: {cause}", segment.display())),
-            }
+            crate::chunk::remove_port_files(&path, port)?;
         }
         remove_unlisted_segments(&path, &control)?;
         if !control.has_ports() {
@@ -352,17 +356,17 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
     Ok(())
 }
 
-/// Remove the publisher segments of the stream in `path` that its table does not list.
+/// Remove the chunks of the stream in `path` whose port its table does not list.
 ///
-/// A segment is named and its table entry written under the registry write lock, and so
-/// are the freeing of the entry and the removal of the file. A process killed between the
-/// two steps leaves a segment no entry names, which a reclaim by entries never finds. The
-/// caller holds the lock, so no live publisher is between its two steps now.
+/// A port's entry is written under the registry write lock before its first chunk is made,
+/// and freed under it before its chunks are removed. A process killed between the two
+/// steps leaves chunks no entry names, which a reclaim by entries never finds. The caller
+/// holds the lock, so no live publisher is between its two steps now.
 fn remove_unlisted_segments(path: &Path, control: &Control) -> Result<(), String> {
     let listed: Vec<u64> = control.publishers().map(|entry| entry.port).collect();
     for entry in entries_of(path).unwrap_or_default() {
         let name = entry.file_name();
-        let port = name.to_str().and_then(crate::segment::port_of_name);
+        let port = name.to_str().and_then(crate::chunk::port_of_name);
         if port.is_some_and(|port| !listed.contains(&port)) {
             remove_file_if_present(&entry.path())?;
         }

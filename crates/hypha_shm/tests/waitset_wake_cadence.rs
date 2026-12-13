@@ -3,7 +3,7 @@
 
 use core::time::Duration;
 
-use hypha_core::port::{QosPolicy, QosRequest, TopicSpec, dispatch::AttachmentId};
+use hypha_core::port::{TopicSpec, dispatch::AttachmentId};
 use hypha_shm::Transport;
 use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
 use hypha_testkit::unique_name;
@@ -87,8 +87,7 @@ fn a_waitset_with_only_a_timer_wakes_at_the_timer_rate() {
 fn an_idle_subscription_adds_no_wake() {
     let transport = Transport::with_name(&unique_name("cadence_event")).expect("transport");
     let spec = TopicSpec::new(&format!("/{}", unique_name("cadence_event_topic")))
-        .with_type("hypha_test/Data")
-        .with_qos(QosRequest::Declared(QosPolicy::new("cadence", 8, 16, 8)));
+        .with_type("hypha_test/Data");
     let subscriber = transport.subscribe(&spec).expect("subscribe");
     let mut waitset = transport.waitset(&unique_name("cadence_event_ctl")).expect("waitset");
     let listener = subscriber.open_listeners().expect("open a listener");

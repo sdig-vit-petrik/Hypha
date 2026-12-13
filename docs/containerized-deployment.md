@@ -24,17 +24,12 @@ Every container of one system also has:
   `0600`, so a process of another UID cannot open them.
 - The same `HYPHA_DOMAIN`: a domain is one system. Processes in different
   domains do not see each other, even on the same volume.
-- `HYPHA_BOUNDED_MEMORY=1` for a fixed shared-memory budget. In a bounded
-  deployment a publisher without a payload limit is refused (`ResourceLimit`). `0` or
-  no variable leaves it off; any other value is refused. In every deployment a
-  publisher whose segment does not fit into the free space of `/dev/shm` is refused.
-- The same service policies. A topic's creator declares its policy (`HyphaQos`, from the
-  C ABI or the SDK that wraps it); an opener that declares a different policy is refused with
-  `QosMismatch`. A process that publishes a topic without declaring one gives it hypha's
-  `default` policy when no process has opened it. A subscriber that declares nothing never
-  creates a topic (a framework topic excepted): it waits until a publisher opens it.
-- The same hypha build. The first endpoint of a topic fixes the stream
-  layout, and a different build refuses to open it.
+- A publisher whose base chunk (its latch and loans) does not fit into the free space of
+  `/dev/shm` is refused; a subscriber whose queue does not fit waits (§3).
+- The same hypha build. Every topic has one stream shape, so containers start in any order.
+  A different build refuses the stream layout with `Backend` (status 6), and the log names the
+  segment: processes of abi.revision 44 (`HYCTL002`) and of this build (`HYCTL006`) cannot share a domain,
+  and a mixed domain needs `hypha clean` with every process stopped ("Resetting the bus", §4).
 
 ## 2. Example: three Compose projects
 
@@ -150,43 +145,59 @@ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 
 ## 3. Sizing the volume
 
-`hypha-shm` holds one data segment per publisher. A segment has slots for every
-subscriber's queue, each of 2 borrowed samples, plus history and loans, each slot the
-size of the topic's payload limit and 56 B of frame header, rounded up to 8 B. The `default` policy (8
-publishers, 16 subscribers, depth 32) gives 16 × (32 + 2) + 1 + 2 = 547 slots, so a topic
-bounded to 64 KiB needs about 36 MB. The framework topics (`/clock`, `/clock_progress`, 32 subscribers,
-depth 32) give 1091 slots. The table is for the 1091 slots:
+`hypha-shm` holds the chunks of each publisher's port (`architecture/shm-transport.md` §6.1): a
+base chunk of its latch and loans, one chunk of each current subscriber's queue plus 2 borrowed
+samples, and one region of each admitted subscriber (8 KiB on 4 KiB pages). Each slot is the size of the topic's payload limit and 56 B of
+frame header, rounded up to 8 B. 16 subscribers with the default queue of 32 give 16 × (32 + 2) + 1
++ 2 = 547 slots. The table is for the 547 slots:
 
-| Payload limit of the topic | Segment, at most |
+| Payload limit of the topic | Slot chunks, about |
 |---|---|
-| 8 B (`/clock`, exact for a fixed-size message) | 0.07 MB |
-| 256 B | 0.3 MB |
-| 64 KiB | 72 MB |
-| 1 MiB | 1.1 GB |
+| 8 B (`/clock`, exact for a fixed-size message) | 0.04 MB |
+| 256 B | 0.2 MB |
+| 64 KiB | 36 MB |
+| 1 MiB | 574 MB |
 
-A segment is sparse. A publisher reserves a slot (`posix_fallocate`)
-the first time it uses it, and uses the lowest free slot first. So a topic costs the slots
-its subscribers hold at once, not the table's size. The nav2d system of the playground
-(12 nodes, 73 streams) uses 9 MB of /dev/shm; with each pool reserved whole it used 925 MiB.
+`hypha topic pool` prints the exact bytes a port maps and reserves, page rounding included.
+To size from it, run it once per topic with the topic's payload limit, its subscribers at most
+and their queue, for example `hypha topic pool --payload 65536 --subscribers 16`:
 
-- **A full volume fails the loan, not the node.** A loan that needs a slot not used
-  before fails with `ResourceLimit` when `/dev/shm` has no room, and logs `cannot reserve
-  slot <n> of <b> bytes in /dev/shm`. No write can fail, so no node dies of SIGBUS.
-- At creation a publisher whose full pool exceeds the free space logs `a full publisher
-  pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the volume
-  for the slots in use, or lower the topic's payload limit
-  (`hypha::maxPayloadDynamic(bytes)`) or the limits of its policy (`hypha::Qos`).
-- Growable publishers (a variable-size message without `maxPayloadDynamic`) start with
-  small slots. A larger loan replaces the segment with one of twice the slot size; the
-  loan fails with `ResourceLimit` when that segment does not fit. A bounded deployment
-  (`HYPHA_BOUNDED_MEMORY=1`) refuses them. hypha's own topics are bounded, so every node
-  starts there: per publisher, `~/state` takes 1.2 MB (64 KiB, 18 slots) and `/tf` and
-  `/tf_static` 19.6 MB (16 KiB, 1193 slots). A larger message is refused (`TooLarge`), not grown
+- The `/dev/shm of the port` row is what one publisher of the topic reserves. Take the row that
+  starts `/dev/shm of the port while a growable publisher grows` for a growable publisher.
+- The volume's `size=` is the sum of these rows over every publisher of every project that
+  mounts the volume, plus one control segment (the `control segment` figure) per topic.
+- A container's memory limit is the sum of these rows over the publishers that run in that
+  container, plus the peak of its processes (`architecture/shm-transport.md` §6.5, Sizing a
+  container).
+
+- **Each chunk is reserved whole when it is made.** The base chunk at the publisher's creation;
+  a subscriber's queue when the publisher admits it, at its next loan or the next housekeeping of
+  its node's `WaitSet` (once a second). An idle subscriber therefore holds its whole queue; one
+  that leaves gives it back at the publisher's next housekeeping (`architecture/shm-transport.md`
+  §6.5). No write can fail, so no node dies of SIGBUS.
+- **A full volume stops a join, never a send.** A publisher whose base chunk finds no room is
+  refused with `ResourceLimit` and a line that names the stream. A subscriber whose queue finds no
+  room waits: every subscriber already admitted keeps every frame, the publisher logs `the
+  publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm: …`, at most
+  once a minute, with the bytes each waiting queue needs, and tries again after 1, 2, 4, 8, 16, then
+  every 32 s. The subscriber logs once after 2 s and reports it in `waitingPublishers`; `hypha
+  topic list -v` shows `(n waiting)`.
+- At creation a publisher whose port for its current subscribers exceeds the free space logs `a
+  full publisher pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the
+  volume, or lower the topic's payload limit (`hypha::maxPayloadDynamic(bytes)`) or its
+  subscribers' queues (`hypha::queueSize(n)`).
+- Growable publishers (a variable-size message without `maxPayloadDynamic`) start with small
+  slots. A larger loan adds a chunk of slots of the next power of two for the latch, the loans and
+  each subscriber's queue; the loan fails with `ResourceLimit` when they do not fit. hypha's own
+  `~/state` is bounded to 64 KiB. A larger message is refused (`TooLarge`), not grown
   (`docs/cpp-api/qos.md` §7.1).
+- Mappings: each port is up to 128 slot chunks and up to 64 region files, one per admitted
+  subscriber. A publisher maps all of them;
+  a subscriber maps its region and each chunk its frames came from. A host with many topics and
+  endpoints can reach `vm.max_map_count` (65530 by default): 300 topics with 5 endpoints each take
+  about 6,300 mappings. A mapping the kernel refuses fails the growth or the receive with
+  `ResourceLimit`, logged; raise `vm.max_map_count` on such a host.
 - The `size=` of a tmpfs volume is a cap, not a reservation.
-- Memory limits: a tmpfs page counts against the memory limit (`mem_limit`)
-  of the container whose process reserved it. That is the publisher, for its
-  segments. Include all of its segments in that limit.
 
 ## 4. Lifecycle
 
@@ -256,9 +267,9 @@ Any process that can write to `hypha-shm` can change a sample:
   Delivery is zero-copy.
 
 The frame CRC detects neither change (`docs/architecture.md` §3.4). `hypha_shm`
-maps the payload of a publisher's segment read-only in every subscriber, so another
+maps the slot chunks of a publisher read-only in every subscriber, so another
 hypha node cannot make such a change. But nothing locks the files: any process
-with the domain's UID, or root, can open a segment for writing. One UID is one
+with the domain's UID, or root, can open a chunk for writing. One UID is one
 trust domain, and the CRC catches faults, not a deliberate writer, who simply
 recomputes it. Access control is the defence:
 
@@ -278,11 +289,13 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 | `hypha_shm: cannot open the registry lock: Permission denied (os error 13)` at node creation | a container runs with another `user:` | give every container of the domain the same numeric `user:` |
 | `no publisher connected to topic '<t>' in domain '<d>' after <n> ms` | the publisher is not running, runs in another domain, is on another `hypha-shm`, or sends another type or version of the type (another MD5) | check `HYPHA_DOMAIN` and that every container mounts the same `hypha-shm`; `hypha topic list -v` shows the types and MD5s published on the topic |
 | `<n> topics of another hypha build are in this domain: they are not visible to this build` | containers run hypha builds from before and after the streams of #209 | use one hypha build in all containers; reset the bus |
-| `cannot reserve slot <n> of <b> bytes in /dev/shm` or `cannot reserve <n> bytes of shared memory` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its policy |
-| `depth <d> exceeds the <n> the stream's QoS policy allows` | a subscriber asks for a queue deeper than the topic's policy allows | use depth 0 (the stream's depth) or at most `<n>`; a deeper queue needs a creator that declares a deeper policy |
+| `the publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm: …` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its subscribers' queues; a waiting subscriber is admitted at the next try |
+| a process of the container is killed by the OOM killer | the container's memory limit does not hold its ports' shared memory and its processes' peak | size the limit by `architecture/shm-transport.md` §6.5 (Sizing a container) |
+| `topic '<t>': a queue of <n> samples is refused` (`InvalidArgument`) | a subscriber asks for a queue deeper than 256 | use a depth of 1 to 256, or 0 for the default 32 |
+| `topic '<t>' holds the 64 subscribers a topic admits` (`ResourceLimit`) | the stream has 64 subscribers | close a subscriber; tools and bridges count too |
 | `topic '<t>' refused a frame: CRC mismatch` | something writes into `hypha-shm` | see §5 |
 | `refuses loans although this publisher is below its loan limit` | the publisher's pool is exhausted or corrupted | restart that node |
-| `another hypha build or a stale domain made it (run hypha clean …)` | containers run different hypha builds, or a segment is damaged | use one hypha build in all containers; reset the bus (§4) |
+| `another hypha build or a stale domain made it (run hypha clean …)` | containers run different hypha builds, or a chunk is damaged | use one hypha build in all containers; reset the bus (§4) |
 | `another process held the registry lock of … for … ms` | a node stopped while it held the domain's registry lock | find the stopped process; otherwise reset the bus (§4) |
 
 ## 7. Setups that do not work across projects

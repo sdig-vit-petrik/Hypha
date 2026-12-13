@@ -12,7 +12,6 @@
 #include "hypha/cycle_supervision.h"
 #include "hypha/detail/report.h"
 #include "hypha/options.h"
-#include "hypha/qos.h"
 #include "hypha/source.h"
 
 #include <cstdint>
@@ -44,8 +43,8 @@ struct MemberCounter
 
 /// @brief An input port of messages @p M: the base of Latest and Arrivals.
 ///
-/// The port declares the service policy of its topic: its Qos option, or QosOf<M>::value.
-/// A perStep() above the policy's maxDepth is refused when the port is constructed.
+/// The depth of its subscriber's queue is perStep() for Arrivals and the library's default for
+/// Latest. A depth the library does not admit fails start() with InvalidArgument.
 template <typename M>
 class Input : public Port
 {
@@ -140,7 +139,6 @@ class Input : public Port
 
   protected:
     /// @brief A port on @p topic. @p name is its table, empty for none.
-    /// @throws std::invalid_argument when the queue exceeds the maxDepth of the policy.
     Input(
         Cycle&                owner,
         detail::TopicSource   topic,
@@ -151,17 +149,14 @@ class Input : public Port
         : Port(owner), settings_(settings), supervision_(std::move(name), !topic.fromParam())
     {
         this->slot_.topic = std::move(topic);
-        this->slot_.policy = backend::policyOf<M>(settings.qos);
-        this->depth_ = queueDepth(settings, queued, this->slot_.policy);
-        this->claimDepth();
+        this->depth_ = queueDepth(settings, queued);
     }
 
-    /// @brief The queue of a port: perStep() when @p queued, else the maxDepth of @p policy.
-    static uint32_t
-    queueDepth(const detail::InputSettings& settings, bool queued, const Qos& policy)
+    /// @brief The queue of a port: perStep() when @p queued, else zero, the library's default.
+    static uint32_t queueDepth(const detail::InputSettings& settings, bool queued)
     {
         if (!queued) {
-            return policy.maxDepth;
+            return 0;
         }
         return settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
     }
@@ -294,19 +289,6 @@ class Input : public Port
     {
         const detail::TopicSource& topic = this->slot_.topic;
         return this->supervision_.describe(topic) + " on " + topic.describe();
-    }
-
-    /// @throws std::invalid_argument when the depth exceeds the maxDepth of the policy.
-    void claimDepth() const
-    {
-        const detail::SourceSlot& slot = this->slot_;
-        if (this->depth_ > slot.policy.maxDepth) {
-            throw std::invalid_argument(
-                "hypha: " + this->portText() + ": a queue of " + std::to_string(this->depth_)
-                + " samples per step (perStep) exceeds the maxDepth of its QoS policy "
-                + detail::describeQos(slot.policy)
-            );
-        }
     }
 
     /// @brief The capture of this step, else of the last finished step, else the facts last

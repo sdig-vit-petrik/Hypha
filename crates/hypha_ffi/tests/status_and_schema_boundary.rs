@@ -3,7 +3,7 @@
 use hypha_ffi::*;
 
 /// Every status this build defines, with the number a C caller sees.
-const EVERY_STATUS: [(i32, HyphaStatus); 22] = [
+const EVERY_STATUS: [(i32, HyphaStatus); 21] = [
     (0, HyphaStatus::Ok),
     (1, HyphaStatus::InvalidArgument),
     (2, HyphaStatus::InvalidTopic),
@@ -20,7 +20,6 @@ const EVERY_STATUS: [(i32, HyphaStatus); 22] = [
     (13, HyphaStatus::ResourceLimit),
     (15, HyphaStatus::CorruptPayload),
     (16, HyphaStatus::SequenceGap),
-    (17, HyphaStatus::QosMismatch),
     (18, HyphaStatus::Timeout),
     (20, HyphaStatus::InvalidState),
     (22, HyphaStatus::ClockRewound),
@@ -56,7 +55,6 @@ fn a_transport_failure_maps_to_the_status_that_names_it() {
         (PortError::Disconnected, HyphaStatus::Disconnected),
         (PortError::NotAvailable, HyphaStatus::NotAvailable),
         (PortError::ResourceLimit, HyphaStatus::ResourceLimit),
-        (PortError::QosMismatch, HyphaStatus::QosMismatch),
         (PortError::InvalidTopic, HyphaStatus::InvalidTopic),
         (PortError::Timeout, HyphaStatus::Timeout),
         (PortError::Backend(7), HyphaStatus::Backend),

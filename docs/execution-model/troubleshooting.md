@@ -75,6 +75,6 @@ discards visible.
 
 | Document | What it adds |
 |---|---|
-| [cpp-api.md](../cpp-api.md) | The C++ SDK task guide, endpoints and QoS. The reference is the header comments. |
+| [cpp-api.md](../cpp-api.md) | The C++ SDK task guide, endpoints and queues. The reference is the header comments. |
 | [interface-specification.md](../interface-specification.md) | The C ABI contract, return codes and threading rules. |
 | [tools.md](../tools.md) | `hypha topic` and the other CLI tools. |

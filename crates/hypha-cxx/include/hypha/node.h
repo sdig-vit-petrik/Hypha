@@ -100,10 +100,10 @@ class Node
     Node(const std::string& name, const std::string& parameterFile);
 
     /// @brief A publisher on the topic of `[ports.outputs.<port>]`. Options: optionalTopic,
-    ///        latched, maxPayloadDynamic(), a Qos. With optionalTopic a table without a
+    ///        latched, maxPayloadDynamic(). With optionalTopic a table without a
     ///        topic gives a disabled publisher. Create endpoints before run().
-    /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); StatusError for any other refusal.
+    /// @throws ConfigError when its port table is missing or refused; StatusError for any
+    ///         other refusal.
     template <typename M, PublisherOption... Options>
     [[nodiscard]] Publisher<M> advertise(std::string port, Options... options)
     {
@@ -115,9 +115,8 @@ class Node
     }
 
     /// @brief A publisher on a topic that code fixes: `advertise<M>(hypha::Topic{"/tf"})`.
-    ///        Options: latched, maxPayloadDynamic(), a Qos.
-    /// @throws ConfigError for a policy mismatch (QosMismatch); StatusError for any
-    ///         other refusal.
+    ///        Options: latched, maxPayloadDynamic().
+    /// @throws StatusError when the library refuses it.
     template <typename M, PublisherOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
     [[nodiscard]] Publisher<M> advertise(Topic topic, Options... options)
@@ -129,11 +128,10 @@ class Node
     }
 
     /// @brief A subscriber on the topic of `[ports.inputs.<port>]`. The run calls
-    ///        @p callback for each sample. Options: optionalTopic, a Qos. With
-    ///        optionalTopic a table without a topic gives a disabled subscriber. Create
-    ///        endpoints before run().
-    /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); StatusError for any other refusal.
+    ///        @p callback for each sample. Options: optionalTopic, queueSize(). With optionalTopic
+    ///        a table without a topic gives a disabled subscriber. Create endpoints before run().
+    /// @throws ConfigError when its port table is missing or refused; StatusError for any
+    ///         other refusal.
     template <typename M, SubscriberOption... Options>
     [[nodiscard]] Subscriber<M>
     subscribe(std::string port, typename Subscriber<M>::Callback callback = {}, Options... options)
@@ -143,22 +141,24 @@ class Node
         return Subscriber<M>(
             detail::TopicSource::ofPort(std::move(port), false, settings.optionalTopic),
             std::move(callback),
-            settings
+            settings.queueSize
         );
     }
 
-    /// @brief A subscriber on a topic, or a wildcard pattern, that code fixes. Option: a Qos.
-    /// @throws ConfigError for a policy mismatch (QosMismatch); StatusError for any
-    ///         other refusal.
+    /// @brief A subscriber on a topic, or a wildcard pattern, that code fixes. Option:
+    ///        queueSize().
+    /// @throws StatusError when the library refuses it.
     template <typename M, SubscriberOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
     [[nodiscard]] Subscriber<M>
     subscribe(Topic topic, typename Subscriber<M>::Callback callback = {}, Options... options)
     {
+        const detail::EndpointSettings settings =
+            detail::settingsOf<detail::EndpointSettings>(options...);
         return Subscriber<M>(
             detail::TopicSource::ofLiteral(std::move(topic)),
             std::move(callback),
-            detail::settingsOf<detail::EndpointSettings>(options...)
+            settings.queueSize
         );
     }
 

@@ -139,7 +139,7 @@ impl Timeline for SimTimeline {
         }
         // A process that a backward /clock rewound builds its node again: the clock starts
         // over, so the first /clock value of the new timeline anchors the cycles.
-        let rewound = restart::take_rewind();
+        let rewound = restart::take_rewind(hypha_node::node::node_name(node));
         // The first /clock value, not this zero, anchors the replay cycles. A later sim node
         // must not reset another node's time.
         let placeholder_needed = rewound.is_some() || !hypha_time::is_sim_time();

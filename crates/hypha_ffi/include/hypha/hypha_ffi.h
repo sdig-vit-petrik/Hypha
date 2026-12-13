@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 44
+#define HYPHA_ABI_REVISION 46
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -144,8 +144,6 @@ enum HyphaStatus
   HYPHA_STATUS_CORRUPT_PAYLOAD = 15,
   // The frame sequence was not newer than the last one from its publisher.
   HYPHA_STATUS_SEQUENCE_GAP = 16,
-  // Static endpoint `QoS` does not match the topic service.
-  HYPHA_STATUS_QOS_MISMATCH = 17,
   // Monotonic or simulation timeout elapsed.
   HYPHA_STATUS_TIMEOUT = 18,
   // Operation invoked in invalid state.
@@ -554,9 +552,9 @@ typedef struct HyphaInputLoss {
   uint64_t sequence;
 } HyphaInputLoss;
 
-// What the transport of one input counted: seven `uint64_t` of plain data, read one by
-// one and not at one instant. Every counter but `loan_budget` and `loan_held` only grows,
-// and wraps.
+// What the transport of one input counted: eight `uint64_t` of plain data, read one by
+// one and not at one instant. Every counter but `loan_budget`, `loan_held` and
+// `waiting_publishers` only grows, and wraps.
 typedef struct HyphaInputTransport {
   // Frames refused because their sequence was not newer than the last accepted one of
   // their publisher. A lost frame is not one: it counts in `HyphaInputLoss.sequence`.
@@ -574,6 +572,10 @@ typedef struct HyphaInputTransport {
   uint64_t loan_held;
   // Owning receives refused because the budget was full.
   uint64_t loan_refused;
+  // The live publishers of the subscriber's streams that have not admitted it yet: each
+  // waits for the chunk or the region its admission needs. A state, not a counter; the
+  // subscriber's stream from such a publisher starts at its admission.
+  uint64_t waiting_publishers;
 } HyphaInputTransport;
 
 // The state of one input: what `hypha_subscriber_state` writes for a subscriber. The
@@ -837,61 +839,34 @@ typedef struct HyphaTopicInfo {
   size_t subscribers;
 } HyphaTopicInfo;
 
-// The service policy an endpoint declares, and the payload bound of a publisher.
-// The struct holds no allocation and needs no destruction. The name is UTF-8, not
-// NUL-terminated, borrowed for the call that receives it and copied before that call
-// returns. A refused limit or name is `HYPHA_STATUS_INVALID_ARGUMENT`. A policy declared
-// on a framework topic (`/clock`, `/clock_progress`) is checked for validity only.
-typedef struct HyphaQos {
-  // The policy name bytes, or null when `name_len` is zero. The name is 1 to 32
-  // letters, digits, `_`, `-` or `.`, starting with a letter or digit.
-  //
-  // `name_len == 0` declares no policy; the endpoint adopts the topic's service. A
-  // publisher creates a missing service with hypha's `default` policy. A subscriber
-  // gets `HYPHA_STATUS_NOT_AVAILABLE` until a publisher has opened a non-framework topic.
-  //
-  // `name_len > 0`: the service must carry the same name and limits, or the endpoint is
-  // refused with `HYPHA_STATUS_QOS_MISMATCH`. A missing service is created with them.
-  const char *name;
-  // The byte count of `name`. Zero declares no policy.
-  size_t name_len;
-  // Publishers the policy admits: 1 to 256 (`default`: 8; a framework topic: 32).
-  // Ignored when `name_len` is zero.
-  uint32_t max_publishers;
-  // Subscribers the policy admits: 1 to 256 (`default`: 16; a framework topic: 32).
-  // Ignored when `name_len` is zero.
-  uint32_t max_subscribers;
-  // The deepest queue a subscriber of the policy may ask for: 1 to 1024 (`default`
-  // and a framework topic: 32). Ignored when `name_len` is zero.
-  uint32_t max_depth;
-  // The payload bound of a publisher, in bytes, for a type whose size varies. Zero
-  // means growable. A fixed-size type is bounded to its exact encoded size, and a
-  // larger loan or publish than the bound is `HYPHA_STATUS_TOO_LARGE`. A subscriber
-  // ignores it.
-  uint64_t max_payload_dynamic;
-  // The first slot size, in bytes, of a growable publisher: a hint, not a bound. Zero
-  // takes the framework default (4096). A value that does not fit `size_t` is
-  // `HYPHA_STATUS_INVALID_ARGUMENT`.
-  uint64_t initial_payload;
-} HyphaQos;
-
-// Endpoint options of a publisher, passed to `hypha_publish_with_qos`.
+// Endpoint options of a publisher, passed to `hypha_publish`. The caller owns the struct;
+// it holds no pointer and needs no destruction. A topic's service is not configured: every
+// topic admits 64 publishers and 64 subscribers, and a 65th is
+// `HYPHA_STATUS_RESOURCE_LIMIT`.
 //
-// The payload bound is `qos.max_payload_dynamic`: zero is growable, and a fixed-size
-// type is bounded to its exact encoded size. A bound that does not fit `size_t` is
-// `HYPHA_STATUS_INVALID_ARGUMENT`; a larger loan or publish fails with
-// `HYPHA_STATUS_TOO_LARGE` and sends nothing. A growable publisher's first slot size is
-// `qos.initial_payload`, 4096 bytes when zero.
+// `size` is `sizeof(HyphaPublisherOptions)` of the caller's header, and it must equal the
+// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
 typedef struct HyphaPublisherOptions {
-  // 1 enables late-joiner replay, 0 does not. Any other value is
-  // `HYPHA_STATUS_INVALID_ARGUMENT`.
-  int32_t latch;
-  // Samples this publisher may hold on loan at once. Zero selects the framework
-  // default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is
+  // Set by the caller to `sizeof(HyphaPublisherOptions)`; the library checks it exactly.
+  uint32_t size;
+  // 1: a late subscriber still receives the most recent sample; 0: it does not. Any other
+  // value is `HYPHA_STATUS_INVALID_ARGUMENT`.
+  uint8_t latch;
+  // Samples this publisher may hold on loan at once, 1 to 64. Zero selects the framework
+  // default, `PUBLISHER_LOANED_SAMPLES` (2). A value above 64 is
   // `HYPHA_STATUS_RESOURCE_LIMIT`.
   uint32_t loaned_samples;
-  // The service policy this publisher declares, and its payload bound.
-  struct HyphaQos qos;
+  // The payload bound, in bytes, of a type whose size varies. Zero means growable. A
+  // fixed-size type is bounded to its exact encoded size. A bound above 4294967295, the
+  // largest payload a frame carries, or one that does not fit `size_t` is
+  // `HYPHA_STATUS_INVALID_ARGUMENT`; a larger loan or publish fails with
+  // `HYPHA_STATUS_TOO_LARGE` and sends nothing.
+  uint64_t max_payload;
+  // The first slot size, in bytes, of a growable publisher: a hint, not a bound. Zero
+  // takes the framework default (4096). A value above the payload bound (4294967295 for a
+  // growable publisher), or one that does not fit `size_t`, is
+  // `HYPHA_STATUS_INVALID_ARGUMENT`.
+  uint64_t initial_payload;
 } HyphaPublisherOptions;
 
 // Declaration of one input binding of a [`HyphaStepCycle`].
@@ -932,20 +907,22 @@ typedef struct HyphaStepPayload {
   size_t len;
 } HyphaStepPayload;
 
-// Endpoint and resource options of a subscriber, passed to `hypha_subscribe_typed`.
+// Endpoint options of a subscriber, passed to `hypha_subscribe_typed`. The caller owns
+// the struct; it holds no pointer and needs no destruction. Every subscriber of a topic is
+// equal, and a subscriber may open a topic before its publishers: a topic admits 64
+// subscribers, and a 65th is `HYPHA_STATUS_RESOURCE_LIMIT`.
 //
-// `qos` declares the service policy the topic must carry, or none. Its payload bound
-// does not apply to a subscriber.
+// `size` is `sizeof(HyphaSubscriberOptions)` of the caller's header, and it must equal the
+// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
 typedef struct HyphaSubscriberOptions {
-  // Number of pending samples retained for this subscriber. Zero selects the
-  // service's maximum depth. A depth above the service's `max_depth` is refused
-  // with `HYPHA_STATUS_RESOURCE_LIMIT`.
+  // Set by the caller to `sizeof(HyphaSubscriberOptions)`; the library checks it exactly.
+  uint32_t size;
+  // Number of pending samples retained for this subscriber: 1 to 256. Zero selects the
+  // default, 32. A depth above 256 is `HYPHA_STATUS_INVALID_ARGUMENT`.
   size_t depth;
   // Warn once after this many nanoseconds without a connected publisher. Zero disables it.
   // A wildcard pattern never warns.
   uint64_t no_publisher_warning_after_nanos;
-  // The service policy this subscriber declares, or none.
-  struct HyphaQos qos;
 } HyphaSubscriberOptions;
 
 // Identifies one registration. Never zero, and never the identifier of
@@ -1825,7 +1802,7 @@ HyphaStatus hypha_lifecycle_end(uint32_t phase,
 // (`hypha_node_destroy`): nothing is sent on a node that has left the bus.
 //
 // # Safety
-// `publisher` must come from `hypha_publish_with_qos`. `out` and `out_payload` each
+// `publisher` must come from `hypha_publish`. `out` and `out_payload` each
 // point to one writable pointer.
 HyphaStatus hypha_publisher_loan_frame(struct HyphaPublisher *publisher,
                                        size_t payload_size,
@@ -2068,32 +2045,38 @@ void hypha_graph_destroy(struct HyphaGraph *graph);
 HyphaStatus hypha_topic_validate_public_name(const char *topic,
                                              size_t topic_len);
 
-// Publish `topic` with the endpoint `options`.
+// Publish `topic` with the endpoint `options`. The topic's service is not configured: every
+// topic admits 64 publishers, and a 65th is `ResourceLimit`.
 //
-// With `options.latch` 1, a late subscriber still receives the most recent samples; 0
-// switches that off, and any other value is `InvalidArgument`. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
-// a CLI tool node. `InvalidArgument`: a null `node`, `options` or `out`.
+// `topic`, `data_type`, `md5` and `definition` are UTF-8 of their lengths, borrowed for the
+// call. `options` is the caller's, read during the call; its `size` must be
+// `sizeof(HyphaPublisherOptions)`. On `Ok`, `*out` holds a publisher the caller owns and
+// releases with `hypha_publisher_destroy`; on any other status `*out` is unwritten.
+// `InvalidArgument`: a null `node`, `options` or `out`, a null string with a nonzero length,
+// an `options.size` or `options.latch` the library does not know, or a payload bound that
+// does not fit `size_t`. `InvalidTopic`: a `definition` that does not match `md5`, or a
+// `~/` topic on a CLI tool node.
 // # Safety
 // `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
-// `options` points to an initialized [`HyphaPublisherOptions`]. `node` is null or a live
-// node handle. `out` is null or writable. The caller releases the publisher with
-// `hypha_publisher_destroy`.
-HyphaStatus hypha_publish_with_qos(struct HyphaNode *node,
-                                   const char *topic,
-                                   size_t topic_len,
-                                   const char *data_type,
-                                   size_t data_type_len,
-                                   const char *md5,
-                                   size_t md5_len,
-                                   const char *definition,
-                                   size_t definition_len,
-                                   const struct HyphaPublisherOptions *options,
-                                   struct HyphaPublisher **out);
+// `options` is null or points to a readable `uint32_t` `size` and, when that is
+// `sizeof(HyphaPublisherOptions)`, to an initialized [`HyphaPublisherOptions`]. `node` is
+// null or a live node handle. `out` is null or writable.
+HyphaStatus hypha_publish(struct HyphaNode *node,
+                          const char *topic,
+                          size_t topic_len,
+                          const char *data_type,
+                          size_t data_type_len,
+                          const char *md5,
+                          size_t md5_len,
+                          const char *definition,
+                          size_t definition_len,
+                          const struct HyphaPublisherOptions *options,
+                          struct HyphaPublisher **out);
 
 // Release a publisher. Passing null is allowed and does nothing.
 //
 // # Safety
-// `publisher` must come from `hypha_publish_with_qos` and must not be used afterwards.
+// `publisher` must come from `hypha_publish` and must not be used afterwards.
 // Every loan taken from it must be released first.
 void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 
@@ -2102,7 +2085,7 @@ void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 // `NotAvailable`: the transport cannot count them.
 //
 // # Safety
-// `publisher` must come from `hypha_publish_with_qos`, or be null. `out` is null or
+// `publisher` must come from `hypha_publish`, or be null. `out` is null or
 // writable.
 HyphaStatus hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
                                              size_t *out);
@@ -2236,13 +2219,19 @@ HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
 // the topic that exists at creation, polled, creating none (`NotAvailable` when there is
 // none). `definition` (length 0: none) is the definition of `expected_md5`
 // (length 0: none); with one, a non-empty `data_type` and a valid `expected_md5` are
-// required (`InvalidSchema` otherwise). `InvalidArgument`: a null `node`, `options` or
-// `out`, and a null `data_type`, `expected_md5` or `definition` with a length above zero. `InvalidTopic`: a `~/` topic on a CLI tool node.
+// required (`InvalidSchema` otherwise). A subscriber of a literal topic with an MD5 creates
+// the topic's stream when no publisher has. `options` is the caller's, read during the
+// call; its `size` must be `sizeof(HyphaSubscriberOptions)`. `InvalidArgument`: a null
+// `node`, `options` or `out`, a null `data_type`, `expected_md5` or `definition` with a
+// length above zero, an `options.size` the library does not know, or a depth above 256.
+// `ResourceLimit`: the topic holds its 64 subscribers. `InvalidTopic`: a `~/` topic on a
+// CLI tool node. On `Ok`, `*out` holds a subscriber the caller owns and releases with
+// `hypha_subscriber_destroy`; on any other status `*out` is unwritten.
 // # Safety
 // `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
-// `options` points to an initialized [`HyphaSubscriberOptions`]. `node` is null or a live
-// node handle. `out` is null or writable. The caller releases the subscriber with
-// `hypha_subscriber_destroy`.
+// `options` is null or points to a readable `uint32_t` `size` and, when that is
+// `sizeof(HyphaSubscriberOptions)`, to an initialized [`HyphaSubscriberOptions`]. `node` is
+// null or a live node handle. `out` is null or writable.
 HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const char *topic,
                                   size_t topic_len,

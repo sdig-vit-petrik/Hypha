@@ -121,7 +121,5 @@ TEST(SubscriberNoPublisherWarning, TheDefaultDelayIsFiveSeconds)
 {
     constexpr uint64_t FIVE_SECONDS = 5'000'000'000ULL;
 
-    EXPECT_EQ(
-        hypha::backend::defaultSubscriberQos(8).no_publisher_warning_after_nanos, FIVE_SECONDS
-    );
+    EXPECT_EQ(hypha::backend::subscriberOptions(8).no_publisher_warning_after_nanos, FIVE_SECONDS);
 }

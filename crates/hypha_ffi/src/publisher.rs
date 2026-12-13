@@ -3,27 +3,33 @@
 use crate::HyphaStatus;
 use crate::boundary::try_guard;
 use crate::boundary::{
-    borrow_str, flag, handle_ref, read_in, require_non_null, take_box, write_out,
+    borrow_str, flag, handle_ref, read_in, require_non_null, require_size, take_box, write_out,
 };
-use crate::endpoint_types::HyphaPublisherOptions;
+use crate::endpoint_types::{HyphaPublisherOptions, PUBLISHER_OPTIONS_SIZE};
 use hypha_node::safe::{
-    HyphaNode, HyphaPublisher, PublisherSettings, publish_with_qos, publisher_subscriber_count,
-    read_declaration,
+    HyphaNode, HyphaPublisher, PublisherSettings, payload_capacity, publish,
+    publisher_subscriber_count,
 };
 use std::os::raw::c_char;
 
-/// Publish `topic` with the endpoint `options`.
+/// Publish `topic` with the endpoint `options`. The topic's service is not configured: every
+/// topic admits 64 publishers, and a 65th is `ResourceLimit`.
 ///
-/// With `options.latch` 1, a late subscriber still receives the most recent samples; 0
-/// switches that off, and any other value is `InvalidArgument`. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
-/// a CLI tool node. `InvalidArgument`: a null `node`, `options` or `out`.
+/// `topic`, `data_type`, `md5` and `definition` are UTF-8 of their lengths, borrowed for the
+/// call. `options` is the caller's, read during the call; its `size` must be
+/// `sizeof(HyphaPublisherOptions)`. On `Ok`, `*out` holds a publisher the caller owns and
+/// releases with `hypha_publisher_destroy`; on any other status `*out` is unwritten.
+/// `InvalidArgument`: a null `node`, `options` or `out`, a null string with a nonzero length,
+/// an `options.size` or `options.latch` the library does not know, or a payload bound that
+/// does not fit `size_t`. `InvalidTopic`: a `definition` that does not match `md5`, or a
+/// `~/` topic on a CLI tool node.
 /// # Safety
 /// `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
-/// `options` points to an initialized [`HyphaPublisherOptions`]. `node` is null or a live
-/// node handle. `out` is null or writable. The caller releases the publisher with
-/// `hypha_publisher_destroy`.
+/// `options` is null or points to a readable `uint32_t` `size` and, when that is
+/// `sizeof(HyphaPublisherOptions)`, to an initialized [`HyphaPublisherOptions`]. `node` is
+/// null or a live node handle. `out` is null or writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_publish_with_qos(
+pub unsafe extern "C" fn hypha_publish(
     node: *mut HyphaNode,
     topic: *const c_char,
     topic_len: usize,
@@ -36,7 +42,7 @@ pub unsafe extern "C" fn hypha_publish_with_qos(
     options: *const HyphaPublisherOptions,
     out: *mut *mut HyphaPublisher,
 ) -> HyphaStatus {
-    try_guard("hypha_publish_with_qos", || {
+    try_guard("hypha_publish", || {
         // SAFETY: `node` is null or a live handle that nothing writes during the call
         // (`# Safety` of this function).
         let session = unsafe { handle_ref(node) }?;
@@ -53,18 +59,22 @@ pub unsafe extern "C" fn hypha_publish_with_qos(
         // SAFETY: `definition` is null or points to `definition_len` readable bytes (`# Safety` of
         // this function).
         let definition = unsafe { borrow_str(definition, definition_len) }?;
-        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
+        // SAFETY: `options` is null or points to a readable `size` (`# Safety` of this
         // function).
+        unsafe { require_size(options, PUBLISHER_OPTIONS_SIZE) }?;
+        // SAFETY: `options` is non-null and, its size checked, an initialised value (`# Safety`
+        // of this function).
         let options = unsafe { read_in(options) }?;
-        // SAFETY: `options.qos.name` points to `name_len` readable bytes (`# Safety` of this
-        // function).
-        let qos = unsafe { options.qos.settings() }?;
+        let initial_payload =
+            usize::try_from(options.initial_payload).map_err(|_| HyphaStatus::InvalidArgument)?;
+        let payload = payload_capacity(options.max_payload)?;
         let settings = PublisherSettings {
             latch: flag(options.latch, "options.latch")?,
             loaned_samples: options.loaned_samples,
-            declaration: read_declaration(&qos)?,
+            payload,
+            initial_payload,
         };
-        let publisher = publish_with_qos(session, topic, data_type, md5, definition, settings)?;
+        let publisher = publish(session, topic, data_type, md5, definition, settings)?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Box::into_raw(Box::new(publisher))) }
     })
@@ -73,7 +83,7 @@ pub unsafe extern "C" fn hypha_publish_with_qos(
 /// Release a publisher. Passing null is allowed and does nothing.
 ///
 /// # Safety
-/// `publisher` must come from `hypha_publish_with_qos` and must not be used afterwards.
+/// `publisher` must come from `hypha_publish` and must not be used afterwards.
 /// Every loan taken from it must be released first.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_publisher_destroy(publisher: *mut HyphaPublisher) {
@@ -87,7 +97,7 @@ pub unsafe extern "C" fn hypha_publisher_destroy(publisher: *mut HyphaPublisher)
 /// `NotAvailable`: the transport cannot count them.
 ///
 /// # Safety
-/// `publisher` must come from `hypha_publish_with_qos`, or be null. `out` is null or
+/// `publisher` must come from `hypha_publish`, or be null. `out` is null or
 /// writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_publisher_subscriber_count(
