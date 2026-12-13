@@ -1,12 +1,12 @@
 //! The probe of the streams of a topic: the records of a
 //! topic list its streams, and one open per stream reads its live publishers. Nothing is
-//! kept open, so a version that left leaves no record, no descriptor and no policy.
+//! kept open, so a version that left leaves no record, no descriptor and no stream.
 #![cfg(test)]
 #![expect(clippy::print_stdout, reason = "the probe reports its progress to stdout")]
 
 use std::time::Instant;
 
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::{Transport, topic_records};
 use hypha_testkit::unique_name;
 
@@ -16,22 +16,17 @@ fn md5_of(k: u32) -> String {
     format!("{k:08x}{}", "0".repeat(24))
 }
 
-fn declared() -> QosRequest {
-    QosRequest::Declared(hypha_shm::qos::default_policy())
-}
-
 fn v1(topic: &str) -> TopicSpec {
     TopicSpec::new(topic)
         .with_type("rv/Kind")
         .with_md5(V1_MD5)
         .with_definition("uint32 value")
         .keeping(4)
-        .with_qos(declared())
 }
 
 /// Version `k`, an endpoint without a definition.
 fn vk(topic: &str, k: u32) -> TopicSpec {
-    TopicSpec::new(topic).with_type("rv/Kind").with_md5(&md5_of(k)).keeping(4).with_qos(declared())
+    TopicSpec::new(topic).with_type("rv/Kind").with_md5(&md5_of(k)).keeping(4)
 }
 
 /// What a refresh of `topic` finds: the schema hashes with a live publisher, other than
@@ -142,13 +137,12 @@ fn versions_that_come_and_go_leave_no_descriptor_and_no_record() {
 }
 
 #[test]
-fn a_version_that_left_takes_its_policy_with_it() {
+fn a_version_that_left_is_published_again() {
     let transport = Transport::with_name(&unique_name("probe_policy")).expect("transport");
     let other = Transport::with_name(&unique_name("probe_policy_pub")).expect("transport");
     let topic = format!("/{}", unique_name("probe_policy"));
-    let small = QosRequest::Declared(QosPolicy::new("small", 1, 2, 3));
     let _reader = transport.subscribe(&v1(&topic)).expect("v1 reader");
-    let first = other.publish(&vk(&topic, 3).with_qos(small)).expect("v2 small");
+    let first = other.publish(&vk(&topic, 3)).expect("v3");
     assert_eq!(others(&transport, &topic).len(), 1);
     drop(first);
     let again = other.publish(&vk(&topic, 3));
@@ -227,38 +221,36 @@ fn the_cost_of_a_refresh_with_n_other_streams() {
     }
 }
 
-/// Version `k` with `policy`, a reader of one sample.
-fn tight(topic: &str, k: u32, policy: &QosPolicy) -> TopicSpec {
-    vk(topic, k).keeping(1).with_qos(QosRequest::Declared(policy.clone()))
+/// Version `k`, a reader of one sample.
+fn tight(topic: &str, k: u32) -> TopicSpec {
+    vk(topic, k).keeping(1)
 }
 
-/// A stream whose endpoints fill their slots: one publisher, one declared reader and the
-/// observer readers a tool may be, each from a node of its own.
+/// A stream whose subscribers fill its slots: one publisher and the 64 readers a topic
+/// admits, a typed reader and plain ones, from nodes of their own.
 struct FullStream {
     topic: String,
-    policy: QosPolicy,
     _nodes: Vec<Transport>,
     _endpoints: Vec<Box<dyn std::any::Any>>,
 }
 
 fn full_stream(label: &str) -> FullStream {
     let topic = format!("/{}", unique_name(label));
-    let policy = QosPolicy::new("tight", 1, 1, 1);
     let mut nodes = Vec::new();
     let mut endpoints: Vec<Box<dyn std::any::Any>> = Vec::new();
     let publisher_node = Transport::with_name(&unique_name("probe_full_pub")).expect("node");
-    endpoints.push(Box::new(publisher_node.publish(&tight(&topic, 2, &policy)).expect("v2")));
+    endpoints.push(Box::new(publisher_node.publish(&tight(&topic, 2)).expect("v2")));
     nodes.push(publisher_node);
     let reader_node = Transport::with_name(&unique_name("probe_full_sub")).expect("node");
-    endpoints.push(Box::new(reader_node.subscribe(&tight(&topic, 2, &policy)).expect("reader")));
+    endpoints.push(Box::new(reader_node.subscribe(&tight(&topic, 2)).expect("reader")));
     nodes.push(reader_node);
-    for _ in 0..3 {
-        let node = Transport::with_name(&unique_name("probe_full_obs")).expect("node");
-        let observer = TopicSpec::new(&topic).with_type("rv/Kind").with_md5(&md5_of(2)).keeping(1);
-        endpoints.push(Box::new(node.subscribe(&observer).expect("observer")));
-        nodes.push(node);
+    let node = Transport::with_name(&unique_name("probe_full_obs")).expect("node");
+    for _ in 1..hypha_shm::qos::MAX_SUBSCRIBERS {
+        let plain = TopicSpec::new(&topic).with_type("rv/Kind").with_md5(&md5_of(2)).keeping(1);
+        endpoints.push(Box::new(node.subscribe(&plain).expect("a plain reader")));
     }
-    FullStream { topic, policy, _nodes: nodes, _endpoints: endpoints }
+    nodes.push(node);
+    FullStream { topic, _nodes: nodes, _endpoints: endpoints }
 }
 
 /// A probe's open takes a node slot of the stream, and the service keeps slots beyond its
@@ -271,20 +263,16 @@ fn a_probe_of_a_stream_whose_endpoint_slots_are_taken_succeeds() {
     assert_eq!(watcher.live_publishers(&full.topic, hash).expect("probe"), Some(1));
 }
 
-/// The slots kept for probes admit no endpoint: every kind of endpoint is still refused by its
-/// own limit when its slots are taken.
+/// The slots kept for probes admit no subscriber: the 65th reader is refused, typed or not.
 #[test]
-fn the_slots_kept_for_probes_admit_no_extra_publisher_or_subscriber() {
+fn the_slots_kept_for_probes_admit_no_extra_subscriber() {
     let full = full_stream("probe_extra");
-    let publisher = Transport::with_name(&unique_name("probe_extra_pub")).expect("node");
-    let refused = publisher.publish(&tight(&full.topic, 2, &full.policy)).err();
-    assert_eq!(refused, Some(PortError::ResourceLimit), "a second publisher");
     let reader = Transport::with_name(&unique_name("probe_extra_sub")).expect("node");
-    let refused = reader.subscribe(&tight(&full.topic, 2, &full.policy)).err();
-    assert_eq!(refused, Some(PortError::ResourceLimit), "a second reader");
-    let observer = TopicSpec::new(&full.topic).with_type("rv/Kind").with_md5(&md5_of(2)).keeping(1);
-    let refused = reader.subscribe(&observer).err();
-    assert_eq!(refused, Some(PortError::ResourceLimit), "a fourth observer");
+    let refused = reader.subscribe(&tight(&full.topic, 2)).err();
+    assert_eq!(refused, Some(PortError::ResourceLimit), "a 65th reader");
+    let plain = TopicSpec::new(&full.topic).with_type("rv/Kind").with_md5(&md5_of(2)).keeping(1);
+    let refused = reader.subscribe(&plain).err();
+    assert_eq!(refused, Some(PortError::ResourceLimit), "a 65th plain reader");
 }
 
 /// An endpoint is never refused because a probe, or the release check of an endpoint that
@@ -295,18 +283,16 @@ fn a_probe_never_costs_an_endpoint_its_node_slot() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     let topic = format!("/{}", unique_name("probe_slot"));
-    let policy = QosPolicy::new("tight", 1, 1, 1);
     let publisher_node = Transport::with_name(&unique_name("probe_slot_pub")).expect("node");
-    let _publisher = publisher_node.publish(&tight(&topic, 2, &policy)).expect("v2 publisher");
-    // Endpoint slots: the publisher, the reader below and three observers fill all five.
-    let mut nodes = Vec::new();
-    let mut holders = Vec::new();
-    for _ in 0..3 {
-        let node = Transport::with_name(&unique_name("probe_slot_obs")).expect("node");
-        let observer = TopicSpec::new(&topic).with_type("rv/Kind").with_md5(&md5_of(2)).keeping(1);
-        holders.push(node.subscribe(&observer).expect("observer"));
-        nodes.push(node);
-    }
+    let _publisher = publisher_node.publish(&tight(&topic, 2)).expect("v2 publisher");
+    // Subscriber slots: 63 readers and the reader below fill all 64.
+    let node = Transport::with_name(&unique_name("probe_slot_obs")).expect("node");
+    let _holders: Vec<_> = (1..hypha_shm::qos::MAX_SUBSCRIBERS)
+        .map(|_| {
+            let plain = TopicSpec::new(&topic).with_type("rv/Kind").with_md5(&md5_of(2)).keeping(1);
+            node.subscribe(&plain).expect("a reader")
+        })
+        .collect();
     let hash = hypha_wire::schema_hash_from_md5(&md5_of(2)).expect("hash");
     let stop = Arc::new(AtomicBool::new(false));
     let probing = {
@@ -330,7 +316,7 @@ fn a_probe_never_costs_an_endpoint_its_node_slot() {
     while created < 3000 && Instant::now() < deadline {
         // Each drop runs the release check of the stream's record, a node slot of its own.
         let reader = reader_node
-            .subscribe(&tight(&topic, 2, &policy))
+            .subscribe(&tight(&topic, 2))
             .unwrap_or_else(|error| panic!("creation {created} refused: {error:?}"));
         drop(reader);
         created = created.saturating_add(1);

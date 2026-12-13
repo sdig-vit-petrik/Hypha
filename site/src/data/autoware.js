@@ -1,16 +1,17 @@
-// The Autoware comparison of the playground: series 20261211T224807Z of
+// The Autoware comparison of the playground: series 20261212T201922Z of
 // compare/autoware (results.json, medians of the valid runs). Copy new figures from a
 // new series' results.json and update `series` with them.
 
 export const series = {
-  id: '20261211T224807Z',
+  id: '20261212T201922Z',
   hyphaCommit: '611c1527',
-  playgroundCommit: 'f58deaf0',
+  playgroundCommit: '513c62a5',
   host: 'Apple M1 Pro, aarch64 Linux in an OrbStack VM',
   stackCpus: 'CPUs 2 to 7 for the stack, 8 and 9 for the player',
-  runs: 36,
-  invalid: 9,
-  validPerLayout: 9,
+  holdCpus: 'CPUs 0 and 1',
+  runs: 46,
+  invalid: 12,
+  valid: { hypha: 12, composable: 11, multiprocess: 11 },
   clockHz: 100,
   ros2: 'ROS 2 Humble, Cyclone DDS',
   autoware: 'autoware_core 1.10.0, autoware_universe 0.53.2',
@@ -19,7 +20,7 @@ export const series = {
 
 export const layouts = [
   { key: 'hypha', name: 'Hypha', note: '12 processes' },
-  { key: 'composable', name: 'ROS 2, composable', note: 'perception in one container, intra-process' },
+  { key: 'composable', name: 'ROS 2, composable', note: '7 processes: perception in one container, intra-process' },
   { key: 'multiprocess', name: 'ROS 2, multiprocess', note: '12 processes' },
 ]
 
@@ -28,23 +29,23 @@ export const metrics = [
   {
     name: 'CPU time',
     unit: 'seconds of CPU for the whole stack over the drive',
-    values: { hypha: 12.48, composable: 16.52, multiprocess: 16.25 },
+    values: { hypha: 7.37, composable: 10.74, multiprocess: 12.88 },
     digits: 1,
-    verdict: 'about a quarter less CPU',
+    verdict: 'about a third less CPU',
   },
   {
     name: 'Memory',
     unit: 'MiB, proportional set size of the nodes, mean',
-    values: { hypha: 102.3, composable: 182.0, multiprocess: 169.5 },
+    values: { hypha: 101.2, composable: 180.0, multiprocess: 169.2 },
     digits: 0,
     verdict: '40 to 44 % less memory',
   },
   {
     name: 'Context switches',
     unit: 'per second, all nodes',
-    values: { hypha: 1473, composable: 7362, multiprocess: 9501 },
+    values: { hypha: 1553, composable: 8502, multiprocess: 10490 },
     digits: 0,
-    verdict: '5 to 6 times fewer',
+    verdict: '5 to 7 times fewer',
   },
   {
     name: 'Threads',
@@ -56,9 +57,9 @@ export const metrics = [
   {
     name: 'Time to ready',
     unit: 'seconds from launch until every node is ready',
-    values: { hypha: 0.27, composable: 1.27, multiprocess: 0.95 },
+    values: { hypha: 0.27, composable: 1.21, multiprocess: 0.96 },
     digits: 2,
-    verdict: '3.5 to 4.7 times sooner',
+    verdict: '3.6 to 4.5 times sooner',
   },
 ]
 
@@ -66,13 +67,21 @@ export const metrics = [
 export const equalWork = {
   trackingFrames: 360,
   tracksPerFrame: 174,
-  ekfAgreementMedianCm: 2.2,
-  ekfAgreementP95Cm: 5.8,
+  ekfAgreementMedianCm: 2.0,
+  ekfAgreementP95Cm: 5.5,
+}
+
+// Every tracked object of every frame, matched to the nearest object of the same frame
+// within 1 m: Hypha against each valid ROS 2 run, and ROS 2 runs against each other.
+export const objectMatch = {
+  hyphaVsRos2Pct: 91.7,
+  ros2VsRos2Pct: 91.9,
+  objectsPerRun: 60700,
 }
 
 // The EKF pose of each run against the first run of its own layout.
 export const repeatability = {
-  hypha: { medianMm: 0.03, p95Mm: 0.22 },
-  composable: { medianMm: 5.2, p95Mm: 30.4 },
-  multiprocess: { medianMm: 3.0, p95Mm: 20.7 },
+  hypha: { medianMm: 0.04, p95Mm: 0.19 },
+  composable: { medianMm: 3.7, p95Mm: 25.4 },
+  multiprocess: { medianMm: 3.6, p95Mm: 23.7 },
 }

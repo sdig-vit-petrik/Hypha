@@ -51,11 +51,8 @@ class TypedLoanContract : public ::testing::Test
                    },
                    [&into](const hypha::RawSample& sample) {
                        into.emplace_back(sample.bytes.begin(), sample.bytes.end());
-                   },
-                   0,
-                   hypha::QosOf<M>::value
-        )
-            .value();
+                   }
+        ).value();
     }
 
     void deliver()

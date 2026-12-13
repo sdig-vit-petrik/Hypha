@@ -24,8 +24,8 @@ pub(super) struct Followed<'bus> {
 }
 
 impl<'bus> Followed<'bus> {
-    /// Follows the streams of `topic` that `flags` let through, at the depth of the topic's
-    /// service policy. When there is none it says why, once, and the verb goes on: the first
+    /// Follows the streams of `topic` that `flags` let through, each with a queue of its own
+    /// of the default depth. When there is none it says why, once, and the verb goes on: the first
     /// stream that joins is followed from its first sample.
     ///
     /// # Errors

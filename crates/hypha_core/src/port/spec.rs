@@ -18,18 +18,6 @@ pub const MAX_TOPIC_NAME_BYTES: usize = 238;
 /// by the whole name in hex, two characters a byte, in a 255-byte file name.
 pub const MAX_RECORDED_TOPIC_NAME_BYTES: usize = 126;
 
-/// The largest publisher count a declared policy may name.
-pub const MAX_POLICY_PUBLISHERS: usize = 256;
-
-/// The largest subscriber count a declared policy may name.
-pub const MAX_POLICY_SUBSCRIBERS: usize = 256;
-
-/// The deepest subscriber queue a declared policy may allow.
-pub const MAX_POLICY_DEPTH: usize = 1024;
-
-/// The longest name of a declared policy.
-pub const MAX_POLICY_NAME_LENGTH: usize = 32;
-
 /// How large one message of a publisher may be.
 ///
 /// A fixed-size type is always bounded to its exact encoded size. Any other type is
@@ -45,103 +33,13 @@ pub enum PayloadCapacity {
     Growable,
 }
 
-/// The service limits of a declared `QoS` policy: how many endpoints a topic's
-/// service admits and how deep the queue of its subscribers may be. The payload bound
-/// belongs to each endpoint ([`TopicSpec::payload_capacity`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QosPolicy {
-    /// The policy's name, as the service stamp carries it.
-    pub name: String,
-    /// Publishers the service admits.
-    pub max_publishers: usize,
-    /// Subscribers the service admits.
-    pub max_subscribers: usize,
-    /// The deepest queue a subscriber may ask for.
-    pub max_depth: usize,
-}
-
-impl QosPolicy {
-    /// A policy with these limits. Nothing is checked until [`Self::validate`].
-    #[must_use]
-    pub fn new(
-        name: &str,
-        max_publishers: usize,
-        max_subscribers: usize,
-        max_depth: usize,
-    ) -> Self {
-        Self { name: name.to_string(), max_publishers, max_subscribers, max_depth }
-    }
-
-    /// Checks the name and every limit against the hard bounds of a declared policy.
-    ///
-    /// # Errors
-    /// A message that names the first field out of bounds.
-    pub fn validate(&self) -> Result<(), String> {
-        if !is_policy_name(&self.name) {
-            return Err(format!(
-                "QoS policy name '{}' is not 1 to {MAX_POLICY_NAME_LENGTH} characters of letters, \
-                 digits, '_', '-' or '.', starting with a letter or digit",
-                self.name
-            ));
-        }
-        check_policy_count("max_publishers", self.max_publishers, MAX_POLICY_PUBLISHERS)?;
-        check_policy_count("max_subscribers", self.max_subscribers, MAX_POLICY_SUBSCRIBERS)?;
-        check_policy_count("max_depth", self.max_depth, MAX_POLICY_DEPTH)
-    }
-}
-
-impl core::fmt::Display for QosPolicy {
-    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(
-            out,
-            "'{}' (max_publishers {}, max_subscribers {}, max_depth {})",
-            self.name, self.max_publishers, self.max_subscribers, self.max_depth
-        )
-    }
-}
-
-/// True for a policy name: 1 to [`MAX_POLICY_NAME_LENGTH`] characters, starting with
-/// an ASCII letter or digit, then ASCII letters, digits, `_`, `-` or `.`.
-pub(crate) fn is_policy_name(name: &str) -> bool {
-    let starts_with_alphanumeric = name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
-    let within_length = !name.is_empty() && name.len() <= MAX_POLICY_NAME_LENGTH;
-    let only_name_characters =
-        name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-    starts_with_alphanumeric && within_length && only_name_characters
-}
-
-/// Checks one count of a declared policy: at least one, and at most `max`.
-pub(crate) fn check_policy_count(field: &str, value: usize, max: usize) -> Result<(), String> {
-    if value == 0 {
-        return Err(format!("QoS policy {field} must be at least 1"));
-    }
-    if value > max {
-        return Err(format!("QoS policy {field} {value} exceeds the hard bound {max}"));
-    }
-    Ok(())
-}
-
-/// Which service policy an endpoint asks for.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum QosRequest {
-    /// The endpoint declares no policy and adopts the topic's service. A publisher that
-    /// finds none creates it with the framework's limits for a framework topic and with
-    /// hypha's `default` policy otherwise. A subscriber creates a service only for a
-    /// framework topic; elsewhere it is `NotAvailable` until the topic is opened.
-    #[default]
-    Undeclared,
-    /// The endpoint declares this policy. The service must carry the same name and
-    /// limits, or it is refused; a missing service is created with them. On a framework
-    /// topic the policy does not apply and the endpoint is not refused.
-    Declared(QosPolicy),
-}
-
 /// One topic, and what it promises.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicSpec {
     /// A flat topic name, or a wildcard pattern for a subscription.
     pub name: String,
-    /// Explicit subscriber buffer size; `None` adopts the service default.
+    /// The subscriber's queue depth; `None` takes the default
+    /// ([`crate::port::qos::DEFAULT_QUEUE`]).
     pub buffer_size: Option<usize>,
     /// Data type.
     pub data_type: String,
@@ -159,8 +57,6 @@ pub struct TopicSpec {
     /// The first slot size, in bytes, of a growable publisher: a hint, not a bound.
     /// Zero takes the transport's default. A bounded publisher ignores it.
     pub initial_payload: usize,
-    /// The service policy this endpoint declares, or none.
-    pub qos: QosRequest,
     /// The streams of the topic a subscription reads. A publisher sends on its own.
     pub schemas: SchemaScope,
 }
@@ -179,16 +75,8 @@ impl TopicSpec {
             loaned_samples: PUBLISHER_LOANED_SAMPLES,
             payload_capacity: PayloadCapacity::default(),
             initial_payload: 0,
-            qos: QosRequest::Undeclared,
             schemas: SchemaScope::Own,
         }
-    }
-
-    /// The same topic, with the service policy this endpoint declares.
-    #[must_use]
-    pub fn with_qos(mut self, qos: QosRequest) -> Self {
-        self.qos = qos;
-        self
     }
 
     /// The same topic, letting the publisher hold `loaned_samples` loans at once.

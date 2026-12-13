@@ -35,6 +35,7 @@ import VibeSticker from './VibeSticker.vue'
           directly. There is no master, no broker and no discovery to keep alive. Every input
           has a freshness rule.
         </p>
+        <p class="mt-5"><VibeSticker :tilt="-2" tone="amber">no master. no safe word needed 😏</VibeSticker></p>
         <p class="mt-8 flex flex-wrap gap-x-8 gap-y-3 text-[1.05rem]">
           <a href="#evidence">Read the measurements ↓</a>
           <a href="https://github.com/sdig-vit-petrik/Hypha">The source on GitHub ↗</a>

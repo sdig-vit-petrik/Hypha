@@ -32,15 +32,11 @@ pub(crate) unsafe fn create_pubsub(
     let data_type = c_text("std_msgs/Counter");
     let md5 = c_text("d9d213e8c146065ec958333c617eb1a6");
     let definition = c_text("");
-    let pub_qos = HyphaPublisherOptions {
-        latch: 0,
-        loaned_samples: 0,
-        qos: crate::common::qos_for_topic(topic_text),
-    };
+    let pub_qos = HyphaPublisherOptions::default();
     let mut publisher = ptr::null_mut();
     assert_eq!(
         unsafe {
-            hypha_publish_with_qos(
+            hypha_publish(
                 node,
                 topic.as_ptr(),
                 topic.as_bytes().len(),
@@ -56,11 +52,7 @@ pub(crate) unsafe fn create_pubsub(
         },
         HyphaStatus::Ok
     );
-    let sub_qos = HyphaSubscriberOptions {
-        depth,
-        no_publisher_warning_after_nanos: 0,
-        qos: hypha_ffi::HyphaQos::default(),
-    };
+    let sub_qos = HyphaSubscriberOptions { depth, ..Default::default() };
     let mut subscriber = ptr::null_mut();
     assert_eq!(
         unsafe {
@@ -96,8 +88,7 @@ pub(crate) unsafe fn send_stamped(publisher: *mut HyphaPublisher, value: u8, sta
     assert_eq!(unsafe { hypha_loan_send(loan, stamp_nanos) }, HyphaStatus::Ok);
 }
 
-/// A publisher of `topic` that declares the test policy, as every test subscriber
-/// does, so either endpoint may open the topic first.
+/// A publisher of `topic`; either endpoint may open the topic first.
 pub(crate) unsafe fn open_publisher(
     node: *mut HyphaNode,
     topic: &str,
@@ -105,8 +96,7 @@ pub(crate) unsafe fn open_publisher(
     md5: &str,
     definition: &str,
 ) -> *mut HyphaPublisher {
-    let policy = crate::common::qos_for_topic(topic);
-    unsafe { open_publisher_with(node, topic, data_type, md5, definition, policy) }
+    unsafe { open_publisher_with(node, topic, data_type, md5, definition, 0) }
 }
 
 pub(crate) unsafe fn open_publisher_with(
@@ -115,9 +105,9 @@ pub(crate) unsafe fn open_publisher_with(
     data_type: &str,
     md5: &str,
     definition: &str,
-    qos: hypha_ffi::HyphaQos,
+    max_payload: u64,
 ) -> *mut HyphaPublisher {
-    let pub_qos = HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos };
+    let pub_qos = HyphaPublisherOptions { max_payload, ..Default::default() };
     let topic = c_text(topic);
     let data_type = c_text(data_type);
     let md5 = c_text(md5);
@@ -125,7 +115,7 @@ pub(crate) unsafe fn open_publisher_with(
     let mut publisher = ptr::null_mut();
     assert_eq!(
         unsafe {
-            hypha_publish_with_qos(
+            hypha_publish(
                 node,
                 topic.as_ptr(),
                 topic.as_bytes().len(),
@@ -151,13 +141,10 @@ pub(crate) unsafe fn open_subscriber(
     md5: &str,
     depth: usize,
 ) -> *mut HyphaSubscriber {
-    // A subscriber may be the first opener of its topic, so it declares the policy
-    // the test publishers declare; a framework topic keeps its own limits.
-    let policy = crate::common::qos_for_topic(topic);
+    // A subscriber may be the first opener of its topic.
     let topic = c_text(topic);
     let md5 = c_text(md5);
-    let sub_qos =
-        HyphaSubscriberOptions { depth, no_publisher_warning_after_nanos: 0, qos: policy };
+    let sub_qos = HyphaSubscriberOptions { depth, ..Default::default() };
     let mut subscriber = ptr::null_mut();
     assert_eq!(
         unsafe {

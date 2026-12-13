@@ -77,7 +77,7 @@ T hypha_node_state
 T hypha_param_topic
 T hypha_param_validate_nonempty
 T hypha_param_validate_number
-T hypha_publish_with_qos
+T hypha_publish
 T hypha_publisher_destroy
 T hypha_publisher_loan_frame
 T hypha_publisher_reserve_frame

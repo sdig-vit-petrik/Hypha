@@ -168,8 +168,7 @@ impl Driver {
             step.emit(0, &word.to_le_bytes()).expect("a message");
             CallbackAction::Continue
         });
-        // A publisher that declares the test policy opens the topic, so the subscriber keeps
-        // its depth whether or not a participant opened it yet.
+        // A publisher opens the topic before the participants do.
         let declarer = bus.publisher(input, 0, 0);
         let reader = source(set, Some(bus.subscriber(input, DEPTH)));
         cycle.bind(set, &reader, Queued, DEPTH).expect("an input");

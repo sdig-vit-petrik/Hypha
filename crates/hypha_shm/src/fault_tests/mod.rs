@@ -9,6 +9,10 @@
 //! A frame of these tests carries its sequence as its eight-byte payload and its publisher
 //! in `publisher_id`, so a receiver can check what it got against what was sent.
 
+mod chunks;
+mod chunks_pressure;
+mod chunks_process;
+mod chunks_units;
 mod churn;
 mod corruption;
 pub(crate) mod crash;
@@ -17,10 +21,32 @@ mod kill;
 mod limits;
 mod storm;
 
-use hypha_core::port::{PortError, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_wire::frame::{FrameMetadata, verify};
 
 use crate::{Publisher, Sample, Subscriber};
+
+/// A session whose steady time is the value of `clock`, in nanoseconds: a test drives the
+/// retries and the shrink of its publishers with it (#64).
+pub(crate) fn clocked(
+    name: &str,
+    clock: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+) -> crate::Transport {
+    let read = std::sync::Arc::clone(clock);
+    let steady = crate::transport::Steady::new(move || {
+        // A time past what the source can give (`u64::MAX`) is a steady source that fails.
+        let nanos = read.load(std::sync::atomic::Ordering::Acquire);
+        hypha_time::Time::from_nanos(i64::try_from(nanos).unwrap_or(-1))
+    });
+    crate::Transport::with_clock(name, steady, crate::waitset::Pace::Host).expect("a transport")
+}
+
+/// Write `bytes` to a new file `path` of mode 0600, as every file of a domain is.
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) {
+    use std::io::Write as _;
+    let mut file = crate::registry::create_private(path).expect("a private file");
+    file.write_all(bytes).expect("its bytes");
+}
 
 /// The steady clock now, in nanoseconds, for the send stamps of a test.
 fn steady_nanos() -> Result<u64, PortError> {
@@ -42,13 +68,9 @@ impl Schedule {
 /// The schema hash every frame of these tests is sealed with.
 const SCHEMA_HASH: u64 = 1;
 
-/// A topic of `depth`-deep queues, under the default policy that every endpoint declares,
-/// as a node's do: its subscribers are not the few slots kept for tools.
+/// A topic of `depth`-deep queues.
 pub(crate) fn spec(topic: &str, depth: usize) -> TopicSpec {
-    TopicSpec::new(topic)
-        .with_type("std_msgs/String")
-        .with_qos(QosRequest::Declared(hypha_core::port::qos::default_policy()))
-        .keeping(depth)
+    TopicSpec::new(topic).with_type("std_msgs/String").keeping(depth)
 }
 
 /// Send frame `sequence` of publisher `publisher_id`.

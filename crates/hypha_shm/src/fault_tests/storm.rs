@@ -108,7 +108,7 @@ fn churn_step(
                 send_sized(&publisher, publisher_id, *sequence, 8).expect("a send never waits");
             }
             if kind == 1 {
-                // A loan from the first port, sent after the growth retired it: its frame
+                // A loan of the first slot class, sent after a class growth: its frame
                 // follows the one that grew the port, under the publisher's own id.
                 let mut early = publisher.loan(8).expect("a loan");
                 *sequence = sequence.wrapping_add(1);
@@ -123,7 +123,7 @@ fn churn_step(
                     transport_sent_nanos: now,
                     framework_sent_nanos: now,
                 };
-                early.send_frame(metadata, 0).expect("a send of a loan from the retired port");
+                early.send_frame(metadata, 0).expect("a send of a loan of the older class");
             }
         }
         2 => {
@@ -198,16 +198,31 @@ impl Survivors {
             .expect("the registry lock");
         crate::wake::remove_dead_bells(directory).expect("the dead bells are removed");
         drop(held);
-        Self {
+        let mut survivors = Self {
             _transport: transport,
             publisher,
             subscriber,
             order: Order::default(),
             sequence: 0,
             directory,
-            before: paths_under(directory),
+            before: std::collections::BTreeSet::new(),
             left_dead,
-        }
+        };
+        survivors.before = survivors.files();
+        survivors
+    }
+
+    /// The files of the domain but the chunks of the survivor's port: it adds a chunk and a
+    /// region for each peer subscriber it admits, and keeps them until its next housekeeping
+    /// once the peer left (§6.5). Every other file a peer leaves is a leak.
+    fn files(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
+        let port = self.publisher.port_id();
+        let mut files = paths_under(self.directory);
+        files.retain(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            crate::chunk::port_of_name(name) != Some(port)
+        });
+        files
     }
 
     /// Send a frame and receive what is pending, `steps` times: no send waits for a peer,
@@ -233,11 +248,12 @@ impl Survivors {
         assert!(dead.is_empty(), "{round}: dead nodes stay listed: {dead:?}");
         while !self.order.receive(&self.subscriber, 64).is_empty() {}
         let (free, slots) = self.publisher.pool();
-        assert_eq!(free, slots, "{round}: a slot is held for a dead peer");
-        self.work(1);
+        assert_eq!(free, slots, "{round}: a slot is held for a dead peer, in any port");
+        // The first loan admits the subscribers left that wait, if any.
+        self.work(2);
         assert_eq!(self.order.0.get(&1), Some(&self.sequence), "{round}: the survivors talk");
         drop(reclaimers);
-        let now = paths_under(self.directory);
+        let now = self.files();
         let left: Vec<_> = now.difference(&self.before).collect();
         let taken: Vec<_> = self.before.difference(&now).collect();
         assert!(

@@ -75,7 +75,7 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [architecture.md](architecture.md) | Layers and the C ABI boundary |
 | [architecture/shm-transport.md](architecture/shm-transport.md) | The shared-memory transport (`hypha_shm`): layout, invariants, wake-ups, unsafe boundary and ordering evidence |
 | [architecture/safety-kernel.md](architecture/safety-kernel.md) | The safety kernel, its line budget, and a keep, change or remove verdict for every crate and C function (draft) |
-| [interface-specification.md](interface-specification.md) | The C ABI contract: status codes, ownership, QoS, the wire frame |
+| [interface-specification.md](interface-specification.md) | The C ABI contract: status codes, ownership, stream limits, the wire frame |
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |
 | [failure-analysis.md](failure-analysis.md) | Failure modes, kernel services and freedom from interference |
 | [safety-manual.md](safety-manual.md) | How to use hypha in a safety function: scope, safety subset, reactions, assumptions of use, evidence |

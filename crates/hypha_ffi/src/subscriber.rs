@@ -10,9 +10,9 @@ use crate::boundary::{
 };
 use crate::endpoint_types::{
     HyphaInputState, HyphaSampleIdentity, HyphaSubscriberOptions, INPUT_STATE_SIZE,
+    SUBSCRIBER_OPTIONS_SIZE,
 };
 use hypha_node::safe::SampleDelivery;
-use hypha_node::safe::read_declaration;
 use hypha_node::safe::{
     HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
     subscriber_state, subscriber_topic,
@@ -57,13 +57,19 @@ impl HyphaDelivery {
 /// the topic that exists at creation, polled, creating none (`NotAvailable` when there is
 /// none). `definition` (length 0: none) is the definition of `expected_md5`
 /// (length 0: none); with one, a non-empty `data_type` and a valid `expected_md5` are
-/// required (`InvalidSchema` otherwise). `InvalidArgument`: a null `node`, `options` or
-/// `out`, and a null `data_type`, `expected_md5` or `definition` with a length above zero. `InvalidTopic`: a `~/` topic on a CLI tool node.
+/// required (`InvalidSchema` otherwise). A subscriber of a literal topic with an MD5 creates
+/// the topic's stream when no publisher has. `options` is the caller's, read during the
+/// call; its `size` must be `sizeof(HyphaSubscriberOptions)`. `InvalidArgument`: a null
+/// `node`, `options` or `out`, a null `data_type`, `expected_md5` or `definition` with a
+/// length above zero, an `options.size` the library does not know, or a depth above 256.
+/// `ResourceLimit`: the topic holds its 64 subscribers. `InvalidTopic`: a `~/` topic on a
+/// CLI tool node. On `Ok`, `*out` holds a subscriber the caller owns and releases with
+/// `hypha_subscriber_destroy`; on any other status `*out` is unwritten.
 /// # Safety
 /// `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
-/// `options` points to an initialized [`HyphaSubscriberOptions`]. `node` is null or a live
-/// node handle. `out` is null or writable. The caller releases the subscriber with
-/// `hypha_subscriber_destroy`.
+/// `options` is null or points to a readable `uint32_t` `size` and, when that is
+/// `sizeof(HyphaSubscriberOptions)`, to an initialized [`HyphaSubscriberOptions`]. `node` is
+/// null or a live node handle. `out` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_subscribe_typed(
     node: *mut HyphaNode,
@@ -83,8 +89,11 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
             // SAFETY: `data_type` is null or points to `data_type_len` readable bytes (`# Safety`
             // of this function).
             if data_type_len == 0 { "" } else { unsafe { borrow_str(data_type, data_type_len) }? };
-        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
+        // SAFETY: `options` is null or points to a readable `size` (`# Safety` of this
         // function).
+        unsafe { require_size(options, SUBSCRIBER_OPTIONS_SIZE) }?;
+        // SAFETY: `options` is non-null and, its size checked, an initialised value (`# Safety`
+        // of this function).
         let options = unsafe { read_in(options) }?;
         let expected_md5 = if expected_md5_len == 0 {
             None
@@ -108,14 +117,9 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
         // function).
         let topic = unsafe { borrow_str(topic, topic_len) }?;
         let identity = SubscriberIdentity { data_type, expected_md5, definition };
-        // SAFETY: `options.qos.name` points to `name_len` readable bytes (`# Safety` of this
-        // function).
-        let qos = unsafe { options.qos.settings() }?;
-        let declaration = read_declaration(&qos)?;
         let settings = SubscriberSettings {
             depth: options.depth,
             no_publisher_warning_after_nanos: options.no_publisher_warning_after_nanos,
-            request: declaration.request,
         };
         let subscriber = subscribe_typed(session, topic, &identity, settings)?;
         // An `Arc`: a `WaitSet` registration shares the subscriber.

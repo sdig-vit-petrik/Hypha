@@ -27,6 +27,7 @@ const groups = [
     ports: ['mrs_controllers', 'mrs_trackers', 'diagnostic_aggregator'],
   },
 ]
+const portCount = groups.reduce((sum, group) => sum + group.ports.length, 0)
 </script>
 
 <template>
@@ -43,6 +44,7 @@ const groups = [
         Each port replaces the ROS glue with the Hypha SDK and records the upstream commit it
         came from.
       </p>
+      <p class="mt-6"><VibeSticker :tilt="2" tone="violet">body count: {{ portCount }} 🫣</VibeSticker></p>
       <p class="mt-6"><VibeSticker :tilt="-3" tone="amber">real ones port, they don't rewrite</VibeSticker></p>
       <p class="mt-8"><a href="https://github.com/sdig-vit-petrik/Hypha-playground">The playground ↗</a></p>
     </div>

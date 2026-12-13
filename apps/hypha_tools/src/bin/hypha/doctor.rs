@@ -55,6 +55,10 @@ struct Round {
     findings: Vec<Finding>,
     nodes: usize,
     reporting: usize,
+    /// The domain checked, empty for the domain "none".
+    domain: String,
+    /// The shared memory the domain holds, when it has a directory.
+    held: Option<u64>,
 }
 
 impl Round {
@@ -156,7 +160,9 @@ fn check_once(bus: &Arc<BusNode>, cli: &Cli, stop: &AtomicBool) -> Result<Round,
             findings.push(Finding::of_node(Severity::Error, "NODE_MISSING", name, detail));
         }
     }
-    findings.extend(health::registry_findings(&nodes));
+    let domain = hypha_sdk::domain()?;
+    let held = hypha_sdk::clean::domain_shared_memory(&domain)?;
+    findings.extend(health::registry_findings(&nodes, &topics, held));
 
     let state_hash = state_schema_hash();
     let mut reporting = Vec::new();
@@ -188,21 +194,19 @@ fn check_once(bus: &Arc<BusNode>, cli: &Cli, stop: &AtomicBool) -> Result<Round,
     }
     findings.extend(health::listing_findings(&listing(bus, &cli.nodes)?));
     findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity));
-    Ok(Round { findings, nodes: nodes.len(), reporting: reporting.len() })
+    Ok(Round { findings, nodes: nodes.len(), reporting: reporting.len(), domain, held })
 }
 
 /// The last line: the domain, its size and the verdict.
 fn summary(round: &Round) -> String {
-    let domain = hypha_sdk::domain().unwrap_or_default();
-    let memory = match hypha_sdk::clean::domain_shared_memory(&domain) {
-        Ok(Some(bytes)) => format!(", {} of shared memory", format_bytes(bytes)),
-        Ok(None) | Err(_) => String::new(),
-    };
+    let memory = round
+        .held
+        .map_or_else(String::new, |bytes| format!(", {} of shared memory", format_bytes(bytes)));
     let count = |severity| round.findings.iter().filter(|f| f.severity == severity).count();
     let verdict = if round.healthy() { "healthy" } else { "unhealthy" };
     format!(
         "hypha doctor: {}{memory}: {} nodes, {} report a state; {} errors, {} warnings: {verdict}",
-        hypha_sdk::clean::domain_label(&domain),
+        hypha_sdk::clean::domain_label(&round.domain),
         round.nodes,
         round.reporting,
         count(Severity::Error),

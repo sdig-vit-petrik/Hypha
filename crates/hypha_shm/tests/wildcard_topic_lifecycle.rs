@@ -6,7 +6,7 @@ use support::sealed_send;
 
 use std::time::Duration;
 
-use hypha_core::port::{PortError, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::{Publisher, Subscriber, Transport};
 use hypha_testkit::unique_name;
 
@@ -101,7 +101,7 @@ fn a_topic_that_does_not_match_is_not_joined() {
 }
 
 #[test]
-fn a_wildcard_refuses_a_matching_topic_with_insufficient_queue_depth() {
+fn a_wildcard_refuses_a_queue_deeper_than_any_topic_admits() {
     let transport = Transport::with_name(&unique_name("oneshot_qos")).expect("transport");
     let prefix = format!("/{}", unique_name("qos"));
     let topic = format!("{prefix}/one");
@@ -110,8 +110,8 @@ fn a_wildcard_refuses_a_matching_topic_with_insufficient_queue_depth() {
 
     let pattern = format!("{prefix}/*");
     let result =
-        transport.subscribe(&TopicSpec::new(&pattern).with_type("std_msgs/String").keeping(33));
-    assert!(matches!(result, Err(PortError::ResourceLimit)));
+        transport.subscribe(&TopicSpec::new(&pattern).with_type("std_msgs/String").keeping(257));
+    assert!(matches!(result, Err(PortError::InvalidArgument)));
 }
 
 #[test]
@@ -120,18 +120,11 @@ fn a_wildcard_reports_exhausted_subscriber_capacity() {
     let prefix = format!("/{}", unique_name("capacity"));
     let topic = format!("{prefix}/one");
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String");
-    let declared = TopicSpec::new(&topic)
-        .with_type("std_msgs/String")
-        .with_qos(QosRequest::Declared(hypha_shm::qos::default_policy()));
-    let _publisher = transport.publish(&declared).expect("publisher");
-    // The declared subscribers fill their policy, and the observers their reserved slots.
-    let mut subscribers = Vec::new();
-    for _ in 0..hypha_shm::qos::DEFAULT_MAX_SUBSCRIBERS {
-        subscribers.push(transport.subscribe(&declared).expect("declared subscriber"));
-    }
-    for _ in 0..hypha_shm::qos::RESERVED_OBSERVER_SUBSCRIBERS {
-        subscribers.push(transport.subscribe(&spec).expect("observer within its reserved slots"));
-    }
+    let _publisher = transport.publish(&spec).expect("publisher");
+    // The subscribers fill every slot of the stream.
+    let _subscribers: Vec<_> = (0..hypha_shm::qos::MAX_SUBSCRIBERS)
+        .map(|_| transport.subscribe(&spec).expect("a subscriber"))
+        .collect();
 
     let pattern = format!("{prefix}/*");
     let wildcard = TopicSpec::new(&pattern).with_type("std_msgs/String");

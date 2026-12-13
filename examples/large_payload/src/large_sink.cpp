@@ -8,7 +8,7 @@
 #include <hypha/hypha.h>
 
 #include "bench_util.h"
-#include "large_frame_qos.h"
+#include "large_frame_type.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -85,13 +85,11 @@ int runSink(hypha::Node& node, uint64_t warmup, uint64_t expectedFrames)
 
     FrameStats stats(warmup, latencyNs);
     auto       subscriber = hypha::require(
-        // Depth zero: the deepest queue the policy allows.
         hypha::subscribeRawOfType(
             "/large_frames",
             hypha_bench::LARGE_FRAME_TYPE,
             std::ref(stats),
-            0,
-            hypha_bench::LARGE_FRAME_QOS
+            hypha_bench::LARGE_FRAME_DEPTH
         ),
         "large frame subscriber"
     );

@@ -10,9 +10,7 @@ When two sources disagree, the earlier one wins.
 1. The hypha rules in `AGENTS.md` (architecture, unsafe policy, fail-explicit).
 2. This file.
 3. Clippy and rustc as configured: `[workspace.lints]` in `Cargo.toml`, the
-   `[lints]` tables of the crates that repeat it with a change (`hypha_ffi`,
-   `hypha_node`, `hypha_sdk`, `hypha_sys`, `hypha_testing_mcap`,
-   `hypha_testkit`, `hypha_tools` and `hypha_wire`), and `clippy.toml`.
+   `[lints]` tables of the crates (see Lint tiers), and `clippy.toml`.
 4. The [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
 5. The [Safety-Critical Rust Coding Guidelines](https://coding-guidelines.arewesafetycriticalyet.org/)
    (SCRC). hypha's rules are loosely based on SCRC: we take the guidelines we
@@ -23,6 +21,26 @@ Effective Rust and Rust Design Patterns are a reading list, not a rule source.
 Code is idiomatic Rust: iterators, combinators, `?`, `let-else` and closures
 where they read naturally. Global "embedded C" or lambda-restriction style rules
 do not apply to Rust in this repository.
+
+## Lint tiers
+
+Every crate takes the lints of one tier (#692).
+
+| Tier | Crates | Lints |
+|---|---|---|
+| A | The shipped library and the SDK: every crate of `crates/` except the two below | `[workspace.lints]` in `Cargo.toml` |
+| B | `apps/hypha_tools`, `apps/hypha_ros_bridge`, `hypha_testkit`, `hypha_testing_mcap` | Tier A with `missing_docs`, `clippy::indexing_slicing` and `clippy::arithmetic_side_effects` allowed |
+
+The tools carry no safety claim. In them, an index out of range panics instead of
+being read as zero. A crate of tier A takes `[lints] workspace = true`. A crate that
+needs an exception, and every crate of tier B, keeps a table of its own equal to its
+tier's. The exceptions are `unsafe_code` in `hypha_ffi`, `hypha_sys`, `hypha_wire`,
+`hypha_testkit` and `hypha_testing_mcap`, and `multiple_unsafe_ops_per_block` in the
+SIMD kernels of `hypha_wire`. A crate may also deny a lint its tier does not set, as
+`hypha_wire` and `hypha_testing_mcap` deny `as_conversions`. `scripts/check-size-and-boundaries.sh`
+refuses a table that differs from its tier other than by these exceptions. It also
+refuses a new `unwrap_or(0)`, `unwrap_or(false)`, `unwrap_or("")` or
+`unwrap_or_default()` in tier A production code: the count may only fall.
 
 ## House rules
 

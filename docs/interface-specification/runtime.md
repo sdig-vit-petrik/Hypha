@@ -54,13 +54,15 @@ refuses any other value with `InvalidArgument`. Any thread may read it, also dur
 that dispatches the subscriber. A subscriber has no capture: `has_capture` and
 `age_rejections` are 0. `loss` counts the samples the subscriber never delivered, by cause;
 for a subscriber only `loss.sequence` is nonzero, the frames it lost before it read them.
-`transport` holds the seven transport counters, one `uint64_t` each. `transport.not_newer`
+`transport` holds the eight transport fields, one `uint64_t` each. `transport.not_newer`
 counts refused duplicate or reordered frames; a lost frame is counted in `loss.sequence`.
 `loan_budget` is the effective
 per-subscriber budget of owning samples, or for a subscriber a `WaitSet` dispatches, of
 deliveries its callbacks keep (1); `loan_held` is the number of samples the subscriber
 holds; `loan_refused` counts receives, or keeps of a delivery, refused because the budget
-was full.
+was full; `waiting_publishers` is the number of live publishers of the subscriber's streams that
+have not admitted it yet (a state, not a counter): its stream from each starts at admission
+([architecture/shm-transport.md](../architecture/shm-transport.md) §6.5).
 
 `hypha_cycle_state(cycle, head, inputs, capacity)` writes the state of a cycle as of its last
 finished step: a `HyphaCycleState` head and one `HyphaInputState` per input. Any thread may
@@ -79,12 +81,16 @@ and nothing is written.
 
 ## Service limits and wildcards
 
-A stream's limits are its policy (`hypha_core::port::qos`): the publishers and subscribers
-it admits and its `max_depth`. The creator declares the policy (`HyphaQos`) or takes hypha's
-`default` policy and stamps it, with the name of its node, in the stream's control segment.
-An opener that declares a different one is refused with `QosMismatch`. No endpoint option
-sets a stream's depth or counts beyond its own declaration, so a stream has the same shape
-whatever the start order.
+Every stream has one shape (`hypha_core::port::qos`), and no endpoint configures it. A
+stream admits 64 publishers (`MAX_PUBLISHERS`) and 64 subscribers (`MAX_SUBSCRIBERS`). Each
+subscriber asks for its own queue of 1 to 256 samples (`MAX_QUEUE`); 0 asks for the default,
+32 (`DEFAULT_QUEUE`). `hypha_sdk` re-exports the four constants. The 65th publisher or
+subscriber is refused with `ResourceLimit`, and a log line names the topic and the limit. A
+queue above 256 is `InvalidArgument`, and `hypha_last_error` says `a queue of <n> samples is
+refused`. The limits are ceilings, not reservations: a publisher's port holds a chunk for each
+current subscriber and adds one when another joins
+([architecture/shm-transport.md](../architecture/shm-transport.md) §6.5). A stream has the
+same shape whatever the start order.
 
 The domain is a directory: `/dev/shm/hypha-<domain>`, or `/tmp/hypha-<domain>` on macOS.
 `HYPHA_DOMAIN` selects it, in every process, whatever the working directory. No host
@@ -95,26 +101,25 @@ kill ended, and every dead CLI tool node (`_hyphacli_<tool>`). The dead node of 
 application stays listed as dead until then, so the tools show it, and keeps its ports;
 `hypha clean` removes a stopped domain.
 
-A stream of a topic that is not a framework topic admits its policy's `max_subscribers` declared
-subscribers and three more undeclared ones (`qos::RESERVED_OBSERVER_SUBSCRIBERS`), which monitoring tools
-and bridges use. A declared subscriber is refused only when its policy's count of declared subscribers is
-connected, so an undeclared subscriber never takes a slot a declared one is entitled to. An undeclared
-subscriber beyond the three is refused with `ResourceLimit`. Framework topics keep their fixed limits and
-reserve nothing.
+Every subscriber is equal. Monitoring tools and bridges are ordinary subscribers and take
+one of the 64 subscriber slots each. A subscriber may open a topic before its publisher.
 
 | Limit | Domain value | Note |
 |---|---|---|
-| `max_depth` | 32 | The `default` policy's `max_depth`: the largest subscriber queue, and the queue of a subscriber that sets none. Every hypha stream sets its own |
+| `MAX_QUEUE` / `DEFAULT_QUEUE` | 256 / 32 | The deepest subscriber queue, and the queue of a subscriber that sets none |
 | `MAX_BORROWED_SAMPLES` | 2 | hypha copies a sample and releases it at once |
-| `max_subscribers` / `max_publishers` | 16 / 8 | The `default` policy's limits, which apply to a stream that hypha does not set. Every hypha stream sets its policy's `max_subscribers` and `max_publishers` |
+| `MAX_SUBSCRIBERS` / `MAX_PUBLISHERS` | 64 / 64 | The endpoints of every stream, framework topics included |
 | `HISTORY_SIZE` | 1 | The ROS 1 latch: the last sample of each publisher |
+| `MAX_QUEUE_BYTES` | 64 MiB | The samples one queue holds in one publisher port: a queue of `n` is held to `max(1, 64 MiB / sample)`, with one warning per admission |
+| `MAX_LOANED_SAMPLES` | 64 | The loans one publisher may hold; more is `ResourceLimit` |
 | Overflow | oldest dropped | A full ring drops its oldest sample; a publisher never blocks |
-| Payload allocation | bounded or growable | A bounded publisher has its payload limit; a growable one moves to a port of twice the slot size when a loan does not fit |
+| Payload allocation | bounded or growable | A bounded publisher has its payload limit; a growable one adds a chunk of the next power of two that fits when a loan does not fit |
 
-A framework topic (`/clock`, `/clock_progress`) holds at most 32 publishers
-and 32 subscribers; every node that subscribes `/clock` or reports on
-`/clock_progress` counts. Any other topic holds the limits of its policy. After a change of
-these values run `hypha clean` with the domain stopped: a stale segment keeps its old limits.
+A framework topic (`/clock`, `/clock_progress`) has the same shape: every node that subscribes
+`/clock` or reports on `/clock_progress` counts against its 64. After an upgrade run `hypha clean`
+with the domain stopped: an endpoint that meets a segment of another build is refused with
+`Backend` (status 6), and the log names the segment and `hypha clean`. A process of
+abi.revision 44 and one of 46 cannot share a domain.
 
 A wildcard subscriber attaches only to streams that already exist: of each topic its
 pattern matches, the stream of its MD5, or every stream of the topic when it names none.
@@ -135,13 +140,13 @@ A topic name carries one **stream** for each schema hash (topic name overloading
 the first eight bytes of the MD5, the `schema_hash` of the frame header. A stream is named
 `<topic without its leading />@<schema hash in 16 lower-case hex digits>` (its service
 name) and has a control segment and one segment for each publisher
-([architecture/shm-transport.md](../architecture/shm-transport.md) §4). So each stream has its own policy, its
+([architecture/shm-transport.md](../architecture/shm-transport.md) §4). So each stream has its own limits, its
 own subscriber queues and publisher slots, and wakes only its own subscribers.
 
 | Endpoint | Stream |
 |---|---|
 | Publisher | the stream of its MD5 |
-| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. Like any subscriber it creates the stream only when it declares a policy or reads a framework topic |
+| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. On a literal topic it creates the stream when no publisher has |
 | Subscriber that names no MD5 (`subscribe_raw` of `hypha_sdk`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
 | Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none, and those created later; read every 1 ms |
 
@@ -161,7 +166,7 @@ are the list of its streams. A record lives while its stream has a port: the end
 drop leaves the stream with no publisher and no subscriber removes it, and the topic's
 directory once it is empty. A record whose endpoints died stays until a node start in the
 domain reclaims a dead node: it then removes every record whose stream is gone. Two message types whose definitions give one MD5 (ROS 1
-computes the MD5 from the definition, not the type name) share a stream and its policy, as
+computes the MD5 from the definition, not the type name) share a stream, as
 their bytes are the same. A node of another hypha build does not see a stream it did not
 write: two release lines do not share a domain (release-policy.md §2). A listing of the
 streams (a wildcard or a subscription without an MD5) that meets streams of such a build

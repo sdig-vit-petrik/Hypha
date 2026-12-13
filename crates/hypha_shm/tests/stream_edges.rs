@@ -7,7 +7,7 @@
 mod support;
 use support::sealed_send;
 
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::Transport;
 use hypha_testkit::unique_name;
 
@@ -28,10 +28,6 @@ fn second(topic: &str) -> TopicSpec {
         .with_md5(SECOND_MD5)
         .with_definition("int32 value\nstring label\n")
         .keeping(4)
-}
-
-fn declared() -> QosRequest {
-    QosRequest::Declared(hypha_shm::qos::default_policy())
 }
 
 fn send(publisher: &hypha_shm::Publisher, byte: u8) {
@@ -69,27 +65,26 @@ fn the_name_limits_are_those_of_the_service_and_of_the_record() {
     assert!(untyped.is_ok(), "an untyped endpoint writes no record: {:?}", untyped.err());
 }
 
-/// Two type names with one definition have one MD5 and so one stream: the policy is
-/// per definition, not per type, so a per-type `QosOf<M>` collides.
+/// Two type names with one definition have one MD5 and so one stream: an endpoint of
+/// either type opens it, and a reader of one reads the other's frames.
 #[test]
-fn two_type_names_of_one_definition_share_one_stream_and_one_policy() {
+fn two_type_names_of_one_definition_share_one_stream() {
     let transport = Transport::with_name(&unique_name("rv_same_md5")).expect("transport");
     let topic = format!("/{}", unique_name("rv_same_md5"));
-    let small = QosRequest::Declared(QosPolicy::new("small", 1, 2, 3));
     let a = TopicSpec::new(&topic)
         .with_type("pkg/A")
         .with_md5(FIRST_MD5)
         .with_definition("uint32 value")
-        .with_qos(small);
+        .keeping(4);
     let b = TopicSpec::new(&topic)
         .with_type("pkg/B")
         .with_md5(FIRST_MD5)
-        .with_definition("uint32 value")
-        .with_qos(declared());
+        .with_definition("uint32 value");
+    let reader = transport.subscribe(&a).expect("a reader of the first type");
     let _a_out = transport.publish(&a).expect("first type");
-    let refused = transport.publish(&b);
-    println!("second type, same definition, other policy: {:?}", refused.as_ref().err());
-    assert!(matches!(refused, Err(PortError::QosMismatch)));
+    let b_out = transport.publish(&b).expect("second type, same definition, same stream");
+    send(&b_out, 9);
+    assert_eq!(received(&reader), [9]);
 }
 
 /// A reader of every schema reads the streams that exist when it is created: a version
@@ -119,7 +114,7 @@ fn latching_is_per_stream() {
     let v1 = transport.publish(&first(&topic).latched()).expect("latched v1");
     send(&v1, 7);
     let same = transport.subscribe(&first(&topic)).expect("late v1 reader");
-    let other = transport.subscribe(&second(&topic).with_qos(declared())).expect("late v2");
+    let other = transport.subscribe(&second(&topic)).expect("late v2");
     let every = transport
         .subscribe(&TopicSpec::new(&topic).keeping(4).reading_every_schema())
         .expect("late reader of every schema");

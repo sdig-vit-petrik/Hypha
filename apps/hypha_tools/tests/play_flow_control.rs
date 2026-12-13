@@ -272,7 +272,7 @@ fn the_player_waits_for_its_named_node_and_releases_each_chunk_after_its_answer(
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -322,7 +322,7 @@ fn a_participant_that_goes_quiet_stops_the_replay_and_is_named() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -387,7 +387,7 @@ fn a_loop_restarts_the_participant_after_the_tail_of_its_pass_is_answered() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -450,7 +450,7 @@ fn without_clock_nothing_waits_for_a_participant_and_no_clock_is_published() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the observer's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -499,7 +499,7 @@ fn a_message_on_a_chunk_boundary_goes_out_before_the_clock_that_closes_it() {
     write_recording(&path, start, &messages);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -537,7 +537,7 @@ fn a_window_that_ends_off_the_chunk_grid_ends_the_clock_at_its_end() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -669,8 +669,7 @@ fn spawn_open_loop_player(path: &Path, extra: &[&str]) -> Child {
         .expect("hypha_play")
 }
 
-/// The participant's data subscriber, on a topic this test opens first: a subscriber
-/// that declares no policy never creates it.
+/// The participant's data subscriber, on a topic this test opens first.
 fn open_data(bus: &BusNode) -> (hypha_sdk::RawPublisher, RawSubscriber) {
     open_topic(bus, DATA_TOPIC)
 }

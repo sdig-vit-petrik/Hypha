@@ -1,6 +1,7 @@
 //! Loom model checks of the lock-free parts of the transport: the ring (SHM-R1..R4), the
 //! slot masks (SHM-P1..P4), the wake-up flag (SHM-W1, W2), the lock-free reads of the
-//! table entries, the order of a reader across a growth and the replay of a latched slot. Loom runs each model under every interleaving of its
+//! table entries, the placing and the release of a chunk (SHM-K1, K2), commit-time
+//! sequencing and the replay of a latched slot. Loom runs each model under every interleaving of its
 //! threads and lets a Relaxed or Acquire load return any store the memory model allows.
 //!
 //! The modules are compiled again here, with `crate::atomic` bound to loom's atomics.
@@ -167,19 +168,17 @@ fn ring_a_new_generation_sees_only_its_own_entries() {
     });
 }
 
-/// SHM-P1..P3 with the ring, one subscriber slot: the subscriber's bit and the loan bit
-/// share a mask word.
+/// SHM-P1..P3 with the ring, one subscriber slot.
 #[test]
 fn masks_a_slot_is_reused_only_after_its_holder_let_go() {
     slot_reuse(1);
 }
 
-/// SHM-P3 when the subscriber's bit (word 0) and the loan bit (word 1) lie in different
-/// mask words: only the Acquire read of the zero mask orders the reuse after the
-/// holder's Release clear.
+/// SHM-P3 with the 64 hold bitsets a port's masks read: only the Acquire read of each zero
+/// word orders the reuse after the holder's Release clear.
 #[test]
 fn masks_a_slot_is_reused_only_after_its_holder_let_go_across_words() {
-    slot_reuse(65);
+    slot_reuse(64);
 }
 
 /// One slot of a stream of `subscribers` subscriber slots is sent to subscriber 0, read
@@ -235,27 +234,6 @@ fn slot_reuse(subscribers: usize) {
         assert!(seen.windows(2).all(|pair| pair.first() < pair.get(1)), "in order, no repeat");
         assert!(seen.iter().all(|message| (1..=sent).contains(message)), "only sent payloads");
         assert!(masks.is_free(0), "SHM-P2: the slot ends free");
-    });
-}
-
-/// SHM-P4: the publisher reclaims a dead subscriber's hold bitset while a live subscriber
-/// clears its own bit in its isolated region. Neither clear is lost, and only the dead
-/// subscriber's slot is counted.
-#[test]
-fn masks_a_reclaim_does_not_lose_a_concurrent_clear() {
-    model(|| {
-        let pf = words(pub_flag_words(1));
-        let sh = words(2 * hold_words(1));
-        let masks = Masks::compact(&pf, &sh, 1, 2).expect("masks");
-        assert!(masks.claim(0));
-        masks.hand_over(0, [0, 1], false);
-        let live_holds = Arc::clone(&sh);
-        let live = thread::spawn(move || {
-            assert!(clear_hold(&live_holds[0..1], 0), "the live subscriber held the slot");
-        });
-        assert_eq!(masks.reclaim(1), 1, "the dead subscriber held one slot");
-        live.join().expect("live subscriber");
-        assert!(masks.is_free(0), "both bits are gone");
     });
 }
 
@@ -349,16 +327,16 @@ fn entry_a_read_during_a_remove_and_re_add_is_never_a_mix() {
     use layout::subscriber_entry::{Snapshot, free, read, take};
     model(|| {
         let entry = words(8);
-        let first = take(&entry, 1, 10, 4, false);
-        let old = Snapshot { generation: first, node: 1, port: 10, depth: 4, observer: false };
+        let first = take(&entry, 1, 10, 4);
+        let old = Snapshot { generation: first, node: 1, port: 10, depth: 4 };
         let writer_entry = Arc::clone(&entry);
         let writer = thread::spawn(move || {
             free(&writer_entry);
-            take(&writer_entry, 2, 20, 8, true)
+            take(&writer_entry, 2, 20, 8)
         });
         let seen = read(&entry);
         let second = writer.join().expect("writer");
-        let new = Snapshot { generation: second, node: 2, port: 20, depth: 8, observer: true };
+        let new = Snapshot { generation: second, node: 2, port: 20, depth: 8 };
         assert!(seen.is_none() || seen == Some(old) || seen == Some(new), "a torn entry: {seen:?}");
         assert_eq!(read(&entry), Some(new));
     });
@@ -402,33 +380,31 @@ fn wake_two_senders_on_one_flag_lose_no_wake_up() {
     });
 }
 
-/// A subscriber lists the publisher table while a growth adds the new port and retires
-/// the old one. Each entry it reads is whole, the old port is listed at every moment, and
-/// a listing made at the last epoch shows the table as the growth left it: the reader
-/// that sees another epoch lists again (`StreamReader::refresh`).
+/// A subscriber lists the publisher table while a writer adds a port and frees another.
+/// Each entry it reads is whole, and a listing made at the last epoch shows the table as
+/// the writer left it: the reader that sees another epoch lists again (`listing`).
 #[test]
-fn table_a_listing_during_a_growth_is_whole_and_current_at_its_epoch() {
-    use layout::PortState::{Active, Retired};
+fn table_a_listing_during_an_add_and_a_free_is_whole_and_current_at_its_epoch() {
+    use layout::PortState::{Active, Free};
     use layout::publisher_entry::{read, set_state, take};
     model(|| {
-        let table: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(4)).collect());
+        let table: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(5)).collect());
         let epoch = Arc::new(AtomicU64::new(0));
-        take(table.first().expect("entry"), 1, 10, 10);
+        take(table.first().expect("entry"), 1, 10);
         let (writer_table, writer_epoch) = (Arc::clone(&table), Arc::clone(&epoch));
         let writer = thread::spawn(move || {
-            take(writer_table.get(1).expect("entry"), 1, 11, 10);
+            take(writer_table.get(1).expect("entry"), 2, 11);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
-            set_state(writer_table.first().expect("entry"), Retired);
+            set_state(writer_table.first().expect("entry"), Free);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
         });
         let seen = epoch.load(Ordering::Acquire);
         let listed: Vec<_> = table.iter().filter_map(|entry| read(entry)).collect();
         writer.join().expect("writer");
-        let last = [(Retired, 1, 10, 10), (Active, 1, 11, 10)];
-        assert!(listed.iter().all(|entry| *entry == (Active, 1, 10, 10) || last.contains(entry)));
-        assert!(listed.iter().any(|entry| entry.2 == 10), "the old port is always listed");
+        let whole = [(Active, 1, 10), (Active, 2, 11)];
+        assert!(listed.iter().all(|entry| whole.contains(entry)), "a torn entry: {listed:?}");
         if seen == epoch.load(Ordering::Acquire) {
-            assert_eq!(listed, last, "a listing at the last epoch is the last table");
+            assert_eq!(listed, [(Active, 2, 11)], "a listing at the last epoch is the last table");
         }
     });
 }
@@ -437,18 +413,19 @@ fn table_a_listing_during_a_growth_is_whole_and_current_at_its_epoch() {
 /// at entry 1. A listing that reads entry 0 before the first add and entry 1 after the
 /// second shows port 11 without port 10, and a reader would read port 11 first. The
 /// reader accepts a listing only when the epoch is the same after it as before
-/// (`StreamReader::listing`): an accepted listing that shows port 11 shows port 10 (#743).
+/// (`listing` in `subscriber/chunks.rs`): an accepted listing that shows port 11 shows
+/// port 10 (#743).
 #[test]
 fn table_a_listing_at_one_epoch_shows_no_port_without_the_ports_before_it() {
     use layout::publisher_entry::{read, take};
     model(|| {
-        let table: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(4)).collect());
+        let table: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(5)).collect());
         let epoch = Arc::new(AtomicU64::new(0));
         let (writer_table, writer_epoch) = (Arc::clone(&table), Arc::clone(&epoch));
         let writer = thread::spawn(move || {
-            take(writer_table.first().expect("entry"), 1, 10, 10);
+            take(writer_table.first().expect("entry"), 1, 10);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
-            take(writer_table.get(1).expect("entry"), 1, 11, 10);
+            take(writer_table.get(1).expect("entry"), 1, 11);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
         });
         let seen = epoch.load(Ordering::Acquire);
@@ -461,7 +438,7 @@ fn table_a_listing_at_one_epoch_shows_no_port_without_the_ports_before_it() {
     });
 }
 
-/// A latched publisher replays its latched slot to a new subscriber (`sync_subscribers`),
+/// A latched publisher replays its latched slot to a new subscriber at its admission,
 /// then sends the next frame, which evicts the replay from a queue of one unless the
 /// subscriber took it. The subscriber reads the replayed slot, the new one, or both in
 /// that order; the publisher writes the replayed slot again only after the subscriber's
@@ -498,7 +475,8 @@ fn latch_a_replayed_slot_is_read_or_evicted_and_freed() {
         let evict = |old: u64| {
             masks.clear(usize::try_from(old).expect("slot"), SUBSCRIBER);
         };
-        // The replay of the latched slot 0 to the subscriber's new generation.
+        // The replay of the latched slot 0 to the subscriber's new generation, in a fresh
+        // region: its bits start zero.
         masks.reclaim(SUBSCRIBER);
         ring.reset(1);
         masks.set(0, SUBSCRIBER);

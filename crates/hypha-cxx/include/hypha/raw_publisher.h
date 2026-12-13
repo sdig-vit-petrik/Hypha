@@ -7,7 +7,6 @@
 #include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/raw_publisher.h"
 #include "hypha/options.h"
-#include "hypha/qos.h"
 #include "hypha/raw_api.h"
 #include "hypha/status.h"
 
@@ -104,10 +103,7 @@ class RawPublisher
 using LoanedBuffer = hypha::backend::LoanedBuffer;
 
 /// @brief A publisher of raw bytes under the identity @p type. Options: latched,
-///        maxPayloadDynamic(), a Qos.
-///
-/// Without a Qos it adopts the topic's service, or creates it with the `default` policy.
-/// The maxPayloadDynamic of a Qos is not read here.
+///        maxPayloadDynamic().
 /// @return The publisher, or the status the library gave when it refused it.
 template <PublisherOption... Options>
     requires(hypha::detail::FixedTopicOption<Options> && ...)
@@ -116,13 +112,10 @@ rawPublisher(const std::string& topic, const RawType& type, Options... options)
 {
     const hypha::detail::EndpointSettings settings =
         hypha::detail::settingsOf<hypha::detail::EndpointSettings>(options...);
-    const uint64_t        payloadBound = settings.maxPayloadDynamic.value_or(0);
-    HyphaPublisherOptions raw = hypha::backend::defaultPublisherQos(settings.latch, payloadBound);
-    if (settings.qos.has_value()) {
-        raw.qos = hypha::detail::declaredQos(*settings.qos, payloadBound);
-    }
+    const HyphaPublisherOptions raw =
+        hypha::backend::publisherOptions(settings.latch, settings.maxPayloadDynamic.value_or(0));
     RawPublisher created(
-        hypha::backend::publishRawWithQos(topic, type.dataType, type.md5, type.definition, raw)
+        hypha::backend::publishRaw(topic, type.dataType, type.md5, type.definition, raw)
     );
     const Status creation = created.creationStatus();
     if (creation != Status::Ok) {

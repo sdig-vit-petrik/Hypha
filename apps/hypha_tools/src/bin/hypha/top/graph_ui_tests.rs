@@ -16,7 +16,7 @@ fn stream(topic: &str, publisher: &str, subscriber: &str) -> hypha_sdk::TopicInf
         subscribers: nodes(subscriber).len(),
         publisher_nodes: nodes(publisher),
         subscriber_nodes: nodes(subscriber),
-        policy: None,
+        waiting_subscribers: 0,
     }
 }
 

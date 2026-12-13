@@ -447,7 +447,7 @@ mod tests {
     use std::time::Duration;
 
     use hypha_core::port::stream::Stream;
-    use hypha_core::port::{PortError, QosRequest, SchemaSelector, TopicSpec};
+    use hypha_core::port::{PortError, SchemaSelector, TopicSpec};
 
     use super::{
         RecordedStream, atomic_write_file, lookup_schema_in, record_path_in, release_schema_in,
@@ -559,10 +559,8 @@ mod tests {
         let stream = stream_of(&spec);
         write_schema_file_in(&directory, &spec).expect("write");
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
-        let control =
-            Control::open_or_create(&registry, &stream, &QosRequest::Undeclared, true, "t")
-                .expect("control");
-        let index = control.add_publisher(&registry, 1, 2, 2, false).expect("publisher");
+        let control = Control::open_or_create(&registry, &stream, true, "t").expect("control");
+        let index = control.add_publisher(&registry, 1, 2).expect("publisher");
         drop(registry);
         release_schema_in(&directory, &stream).expect("release");
         assert!(lookup(&directory, &spec).is_some(), "a port keeps the record");
@@ -585,8 +583,7 @@ mod tests {
         let stream = stream_of(&spec);
         write_schema_file_in(&directory, &spec).expect("write");
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
-        Control::open_or_create(&registry, &stream, &QosRequest::Undeclared, true, "t")
-            .expect("control");
+        Control::open_or_create(&registry, &stream, true, "t").expect("control");
         drop(registry);
         remove_orphan_record_in(&directory, &stream).expect("orphan");
         assert!(lookup(&directory, &spec).is_some(), "the stream exists");

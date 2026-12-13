@@ -1,35 +1,25 @@
-//! The service policy of a topic, as every transport applies it.
+//! The one stream shape of every topic, as every transport applies it.
 //!
-//! The endpoint that creates a stream stamps its policy on it. An opener that declares
-//! another policy is refused, so the limits do not depend on which process started
-//! first; an undeclared opener adopts the stamp. A framework topic ([`FRAMEWORK_TOPICS`])
-//! always has the framework's fixed limits. A payload bound belongs to each endpoint, not
-//! the stamp. A transport adds the layout of its samples ([`pool_size`]) and its own
-//! diagnostics.
+//! No endpoint configures a topic's service (#650). Every topic, the framework's own
+//! included, admits up to [`MAX_PUBLISHERS`] publishers and [`MAX_SUBSCRIBERS`]
+//! subscribers, and each subscriber asks for its own queue of 1 to [`MAX_QUEUE`] samples.
+//! These are ceilings, not reservations: a transport takes memory for the endpoints and
+//! messages a topic has now. A payload bound belongs to each publisher. A transport adds
+//! the layout of its samples ([`pool_size`]) and its own diagnostics.
 
-use crate::port::{PayloadCapacity, PortError, QosPolicy, QosRequest};
+use crate::port::{PayloadCapacity, PortError};
 
-/// Publishers the `default` policy admits.
-pub const DEFAULT_MAX_PUBLISHERS: usize = 8;
+/// The publishers one topic admits.
+pub const MAX_PUBLISHERS: usize = 64;
 
-/// Subscribers the `default` policy admits.
-pub const DEFAULT_MAX_SUBSCRIBERS: usize = 16;
+/// The subscribers one topic admits.
+pub const MAX_SUBSCRIBERS: usize = 64;
 
-/// The deepest queue the `default` policy admits, and the depth of a subscriber that
-/// asks for none.
-pub const DEFAULT_MAX_DEPTH: usize = 32;
+/// The deepest queue a subscriber may ask for: the capacity of every queue.
+pub const MAX_QUEUE: usize = 256;
 
-/// Publishers the framework's limits admit: one per node of a domain.
-pub const FRAMEWORK_MAX_PUBLISHERS: usize = 32;
-
-/// Subscribers the framework's limits admit.
-pub const FRAMEWORK_MAX_SUBSCRIBERS: usize = 32;
-
-/// The deepest queue of the framework's limits.
-pub const FRAMEWORK_MAX_DEPTH: usize = 32;
-
-/// The topics the framework creates itself, always with the framework's limits.
-pub const FRAMEWORK_TOPICS: [&str; 2] = ["/clock", "/clock_progress"];
+/// The queue of a subscriber that asks for none (depth 0).
+pub const DEFAULT_QUEUE: usize = 32;
 
 /// The samples a publisher keeps for a late subscriber (the latch).
 pub const HISTORY_SIZE: usize = 1;
@@ -37,66 +27,59 @@ pub const HISTORY_SIZE: usize = 1;
 /// The samples one subscriber may hold received and not yet released.
 pub const MAX_BORROWED_SAMPLES: usize = 2;
 
-/// Subscriber slots a stream keeps for undeclared subscribers (monitoring tools,
-/// bridges) on top of the policy's `max_subscribers`, so an observer cannot take a
-/// declared subscriber's slot. Framework topics reserve nothing. Each slot costs
-/// `max_depth + 2` pool samples on every publisher of the topic.
-pub const RESERVED_OBSERVER_SUBSCRIBERS: usize = 3;
+/// The most bytes of samples one subscriber's queue holds in one publisher's port: 64 MiB.
+/// A queue of large messages is held to fewer samples than it asked for
+/// ([`effective_queue`]); a full queue drops its oldest sample, counted, as any full queue.
+pub const MAX_QUEUE_BYTES: usize = 64 << 20;
 
-/// The `default` policy: hypha's one built-in policy.
+/// The most samples one publisher may hold on loan at once. A publisher that asks for more
+/// is refused (`ResourceLimit`): each loan costs a slot of every port it has.
+pub const MAX_LOANED_SAMPLES: usize = 64;
+
+/// The queue a subscriber that asked for `depth` samples has in a port whose samples take
+/// `sample_bytes` each: `depth`, held to [`MAX_QUEUE_BYTES`] and to one sample at least.
 #[must_use]
-pub fn default_policy() -> QosPolicy {
-    QosPolicy::new("default", DEFAULT_MAX_PUBLISHERS, DEFAULT_MAX_SUBSCRIBERS, DEFAULT_MAX_DEPTH)
+pub fn effective_queue(depth: usize, sample_bytes: usize) -> usize {
+    let most = MAX_QUEUE_BYTES.checked_div(sample_bytes).unwrap_or(MAX_QUEUE_BYTES).max(1);
+    depth.min(most)
 }
 
-/// The limits of the framework's own topics.
-#[must_use]
-pub fn framework_policy() -> QosPolicy {
-    QosPolicy::new(
-        "framework",
-        FRAMEWORK_MAX_PUBLISHERS,
-        FRAMEWORK_MAX_SUBSCRIBERS,
-        FRAMEWORK_MAX_DEPTH,
-    )
-}
-
-/// True when `topic` is one of [`FRAMEWORK_TOPICS`].
-#[must_use]
-pub fn is_framework_topic(topic: &str) -> bool {
-    FRAMEWORK_TOPICS.contains(&topic)
-}
-
-/// The policy an undeclared endpoint creates `topic`'s stream with.
-#[must_use]
-pub fn undeclared_creation_policy(topic: &str) -> QosPolicy {
-    if is_framework_topic(topic) { framework_policy() } else { default_policy() }
-}
-
-/// The subscriber ports a stream of `topic` admits under `policy`, observer slots
-/// included.
-#[must_use]
-pub fn subscriber_capacity(topic: &str, policy: &QosPolicy) -> usize {
-    if is_framework_topic(topic) {
-        return policy.max_subscribers;
+/// The queue of a subscriber that asked for `depth`: [`DEFAULT_QUEUE`] for 0.
+///
+/// # Errors
+/// [`PortError::InvalidArgument`] for a depth above [`MAX_QUEUE`].
+pub const fn queue_depth(depth: usize) -> Result<usize, PortError> {
+    match depth {
+        0 => Ok(DEFAULT_QUEUE),
+        depth if depth > MAX_QUEUE => Err(PortError::InvalidArgument),
+        depth => Ok(depth),
     }
-    policy.max_subscribers.saturating_add(RESERVED_OBSERVER_SUBSCRIBERS)
 }
 
-/// Samples in the pool of one publisher holding `loaned_samples` loans: every
-/// subscriber's queue full, their borrowed samples, the latch and the loans.
+/// Samples in the pool of one publisher for subscribers whose queues hold `depths`
+/// samples: each queue full and its borrowed samples, the latch and the loans. A publisher
+/// sizes its port by this for the subscribers it has, and grows it when more join.
 #[must_use]
-pub fn pool_samples(policy: &QosPolicy, subscribers: usize, loaned_samples: usize) -> usize {
-    let queued_per_subscriber = policy.max_depth.saturating_add(MAX_BORROWED_SAMPLES);
-    subscribers
-        .saturating_mul(queued_per_subscriber)
+pub fn pool_samples_for(depths: impl IntoIterator<Item = usize>, loaned_samples: usize) -> usize {
+    depths
+        .into_iter()
+        .map(|depth| depth.saturating_add(MAX_BORROWED_SAMPLES))
+        .fold(0, usize::saturating_add)
         .saturating_add(HISTORY_SIZE)
         .saturating_add(loaned_samples)
 }
 
-/// What the pool of one publisher reserves: its samples and their size.
+/// The most samples the pool of one publisher holding `loaned_samples` loans can need:
+/// [`MAX_SUBSCRIBERS`] queues of [`MAX_QUEUE`]. A port never grows past it.
+#[must_use]
+pub fn worst_case_pool_samples(loaned_samples: usize) -> usize {
+    pool_samples_for(core::iter::repeat_n(MAX_QUEUE, MAX_SUBSCRIBERS), loaned_samples)
+}
+
+/// What the pool of one publisher takes: its samples and their size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolSize {
-    /// Samples in the pool ([`pool_samples`]).
+    /// Samples in the pool ([`pool_samples_for`]).
     pub samples: usize,
     /// Bytes of one sample carrying the payload bound: the headers and the payload, aligned.
     pub sample_bytes: usize,
@@ -106,128 +89,17 @@ pub struct PoolSize {
     pub bytes: u64,
 }
 
-/// The pool of one publisher of `topic` under `policy`, holding `loaned_samples` loans,
-/// whose samples take `sample_bytes` each in the transport's layout.
+/// The pool of one publisher for subscribers whose queues hold `depths` samples, holding
+/// `loaned_samples` loans, whose samples take `sample_bytes` each in the transport's layout.
 #[must_use]
 pub fn pool_size(
-    topic: &str,
-    policy: &QosPolicy,
+    depths: impl IntoIterator<Item = usize>,
     loaned_samples: usize,
     sample_bytes: usize,
 ) -> PoolSize {
-    let subscribers = subscriber_capacity(topic, policy);
-    let samples = pool_samples(policy, subscribers, loaned_samples);
+    let samples = pool_samples_for(depths, loaned_samples);
     let bytes = u64::try_from(samples.saturating_mul(sample_bytes)).unwrap_or(u64::MAX);
     PoolSize { samples, sample_bytes, bytes }
-}
-
-/// The subscriber slots one subscriber takes from its stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubscriberSlots {
-    /// A declared subscriber: up to `limit` declared subscribers, observers not counted.
-    Declared {
-        /// The declared subscribers the stream admits.
-        limit: usize,
-    },
-    /// An undeclared subscriber: up to `limit` observers.
-    Observer {
-        /// The observers the stream admits.
-        limit: usize,
-    },
-    /// A framework topic: its limits are fixed and not split between the two kinds.
-    Unsplit,
-}
-
-/// The slots a subscriber of `topic` with `request` takes under the `stamped` policy.
-#[must_use]
-pub fn subscriber_slots(topic: &str, request: &QosRequest, stamped: &QosPolicy) -> SubscriberSlots {
-    if is_framework_topic(topic) {
-        return SubscriberSlots::Unsplit;
-    }
-    match request {
-        QosRequest::Declared(_) => SubscriberSlots::Declared { limit: stamped.max_subscribers },
-        QosRequest::Undeclared => {
-            SubscriberSlots::Observer { limit: RESERVED_OBSERVER_SUBSCRIBERS }
-        }
-    }
-}
-
-/// True when a subscriber may create `topic`'s stream: one that declares a policy, or
-/// any on a framework topic. A monitoring tool started first must not lock a topic's
-/// policy to `default`.
-#[must_use]
-pub fn subscriber_may_create(topic: &str, request: &QosRequest) -> bool {
-    match request {
-        QosRequest::Declared(_) => true,
-        QosRequest::Undeclared => is_framework_topic(topic),
-    }
-}
-
-/// The policy an endpoint creates a stream with.
-#[must_use]
-pub fn creation_policy(topic: &str, request: &QosRequest) -> QosPolicy {
-    if is_framework_topic(topic) {
-        return framework_policy();
-    }
-    match request {
-        QosRequest::Declared(policy) => policy.clone(),
-        QosRequest::Undeclared => undeclared_creation_policy(topic),
-    }
-}
-
-/// Why an endpoint whose declared policy is not the `stamped` one of its stream is
-/// refused, or `None` when it is accepted. `creator` is the node that created the stream,
-/// when its stamp names one. The transport logs the reason and refuses with
-/// [`PortError::QosMismatch`].
-#[must_use]
-pub fn stamp_mismatch(
-    topic: &str,
-    request: &QosRequest,
-    stamped: &QosPolicy,
-    creator: Option<&str>,
-) -> Option<String> {
-    if is_framework_topic(topic) {
-        return None;
-    }
-    let QosRequest::Declared(declared) = request else {
-        return None;
-    };
-    if declared == stamped {
-        return None;
-    }
-    let created_by = match creator {
-        Some(node) => format!("node '{node}'"),
-        None => "a node that names none".to_owned(),
-    };
-    Some(format!(
-        "topic '{topic}': the declared QoS policy {declared} differs from the policy {stamped} of \
-         the service, created by {created_by}; this endpoint is refused"
-    ))
-}
-
-/// The text of a policy stamp: `name/publishers/subscribers/depth`.
-#[must_use]
-pub fn stamp_text(policy: &QosPolicy) -> String {
-    format!(
-        "{}/{}/{}/{}",
-        policy.name, policy.max_publishers, policy.max_subscribers, policy.max_depth
-    )
-}
-
-/// The policy a stamp names, or `None` when it names none this build writes.
-#[must_use]
-pub fn parse_stamp(text: &str) -> Option<QosPolicy> {
-    let mut fields = text.split('/');
-    let name = fields.next()?;
-    let max_publishers = fields.next()?.parse::<usize>().ok()?;
-    let max_subscribers = fields.next()?.parse::<usize>().ok()?;
-    let max_depth = fields.next()?.parse::<usize>().ok()?;
-    if fields.next().is_some() {
-        return None;
-    }
-    let policy = QosPolicy::new(name, max_publishers, max_subscribers, max_depth);
-    policy.validate().ok()?;
-    Some(policy)
 }
 
 /// The payload limit of a publisher that asked for `requested`, of a type whose encoded
@@ -250,94 +122,50 @@ pub fn resolve_payload(
 #[cfg(test)]
 mod tests {
     use super::{
-        FRAMEWORK_TOPICS, RESERVED_OBSERVER_SUBSCRIBERS, SubscriberSlots, creation_policy,
-        default_policy, framework_policy, parse_stamp, pool_samples, pool_size, resolve_payload,
-        stamp_mismatch, stamp_text, subscriber_capacity, subscriber_slots,
-        undeclared_creation_policy,
+        DEFAULT_QUEUE, MAX_QUEUE, MAX_QUEUE_BYTES, effective_queue, pool_samples_for, pool_size,
+        queue_depth, resolve_payload, worst_case_pool_samples,
     };
-    use crate::port::{PayloadCapacity, PortError, QosPolicy, QosRequest};
+    use crate::port::{PayloadCapacity, PortError};
 
     #[test]
-    fn the_built_in_policies_have_the_numbers_of_the_design() {
-        assert_eq!(default_policy(), QosPolicy::new("default", 8, 16, 32));
-        assert_eq!(framework_policy(), QosPolicy::new("framework", 32, 32, 32));
-        assert_eq!(FRAMEWORK_TOPICS, ["/clock", "/clock_progress"]);
-    }
-
-    #[test]
-    fn a_framework_topic_gets_the_framework_limits_and_others_the_default() {
-        for topic in ["/clock", "/clock_progress"] {
-            assert_eq!(undeclared_creation_policy(topic), framework_policy(), "{topic}");
-        }
-        for topic in ["/tf", "/clock_in", "/clock_seek", "/node/state", "/clock/extra"] {
-            assert_eq!(undeclared_creation_policy(topic), default_policy(), "{topic}");
+    fn a_queue_depth_of_zero_is_the_default_and_one_past_the_ceiling_is_refused() {
+        let rows = [
+            (0, Ok(DEFAULT_QUEUE)),
+            (1, Ok(1)),
+            (MAX_QUEUE, Ok(MAX_QUEUE)),
+            (MAX_QUEUE + 1, Err(PortError::InvalidArgument)),
+            (usize::MAX, Err(PortError::InvalidArgument)),
+        ];
+        for (depth, expected) in rows {
+            assert_eq!(queue_depth(depth), expected, "{depth}");
         }
     }
 
+    /// A queue holds at most 64 MiB of samples in one port, and one sample at least.
     #[test]
-    fn a_declared_policy_does_not_decide_or_refuse_a_framework_topic() {
-        let camera = QosPolicy::new("camera", 4, 64, 256);
-        let declared = QosRequest::Declared(camera.clone());
-        for topic in FRAMEWORK_TOPICS {
-            assert_eq!(creation_policy(topic, &declared), framework_policy(), "{topic}");
-            assert_eq!(stamp_mismatch(topic, &declared, &framework_policy(), None), None);
+    fn a_queue_of_large_samples_is_held_to_64_mib() {
+        let rows = [
+            (MAX_QUEUE, 4096, MAX_QUEUE),
+            (MAX_QUEUE, MAX_QUEUE_BYTES / 100, 100),
+            (32, 4 << 20, 16),
+            (32, 2 << 20, 32),
+            (5, MAX_QUEUE_BYTES + 1, 1),
+            (5, usize::MAX, 1),
+            (7, 0, 7),
+        ];
+        for (depth, sample_bytes, held) in rows {
+            assert_eq!(effective_queue(depth, sample_bytes), held, "{depth} of {sample_bytes}");
         }
-        assert_eq!(creation_policy("/image", &declared), camera);
-        assert_eq!(creation_policy("/image", &QosRequest::Undeclared), default_policy());
-        let refused = stamp_mismatch("/image", &declared, &default_policy(), Some("cloud_source"));
-        assert!(refused.is_some_and(|why| why.contains("node 'cloud_source'")));
-        let anonymous = stamp_mismatch("/image", &declared, &default_policy(), None);
-        assert!(anonymous.is_some_and(|why| why.contains("created by a node that names none")));
-        assert_eq!(stamp_mismatch("/image", &QosRequest::Undeclared, &camera, None), None);
     }
 
     #[test]
-    fn a_stamp_names_its_policy_and_refuses_a_foreign_one() {
-        let policy = QosPolicy::new("camera", 4, 64, 256);
-        assert_eq!(parse_stamp(&stamp_text(&policy)), Some(policy));
-        for refused in [
-            "generic/1",
-            "a/b/c/d",
-            "default/8/16/8/0",
-            "/8/16/8",
-            "default/8/x/8",
-            "camera/0/16/8",
-        ] {
-            assert_eq!(parse_stamp(refused), None, "{refused}");
-        }
-        assert_eq!(parse_stamp("camera/8/16/2000"), None, "over the hard bound");
-    }
-
-    #[test]
-    fn pools_follow_the_policy() {
-        let default_subscribers = subscriber_capacity("/camera", &default_policy());
-        assert_eq!(default_subscribers, 16 + RESERVED_OBSERVER_SUBSCRIBERS);
-        assert_eq!(
-            pool_samples(&default_policy(), default_subscribers, 2),
-            (16 + RESERVED_OBSERVER_SUBSCRIBERS) * (32 + 2) + 1 + 2
-        );
-        assert_eq!(subscriber_capacity("/clock", &framework_policy()), 32);
-        let camera = QosPolicy::new("camera", 1, 2, 2);
-        let mono = pool_size("/image", &camera, 2, 5_000_152);
-        assert_eq!(mono.samples, 23);
-        assert_eq!(mono.bytes, 23 * 5_000_152);
-    }
-
-    #[test]
-    fn observers_and_declared_subscribers_split_the_slots_of_a_topic() {
-        let declared = QosRequest::Declared(default_policy());
-        assert_eq!(
-            subscriber_slots("/camera", &QosRequest::Undeclared, &default_policy()),
-            SubscriberSlots::Observer { limit: RESERVED_OBSERVER_SUBSCRIBERS }
-        );
-        assert_eq!(
-            subscriber_slots("/camera", &declared, &default_policy()),
-            SubscriberSlots::Declared { limit: 16 }
-        );
-        assert_eq!(
-            subscriber_slots("/clock", &declared, &framework_policy()),
-            SubscriberSlots::Unsplit
-        );
+    fn a_pool_holds_each_queue_and_its_borrows_the_latch_and_the_loans() {
+        assert_eq!(pool_samples_for([2, 2], 2), 2 * (2 + 2) + 1 + 2);
+        assert_eq!(pool_samples_for([], 2), 1 + 2);
+        assert_eq!(worst_case_pool_samples(2), 64 * (256 + 2) + 1 + 2);
+        let mono = pool_size([2, 2], 2, 5_000_152);
+        assert_eq!(mono.samples, 11);
+        assert_eq!(mono.bytes, 11 * 5_000_152);
     }
 
     #[test]

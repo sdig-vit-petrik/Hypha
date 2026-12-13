@@ -8,7 +8,7 @@
 //! # Module map
 //! - `safe`: safe Rust entrypoints wrapped by `hypha_ffi`
 //! - `node` / `domain` / `process_stop` / `clean`: session lifecycle, `HYPHA_DOMAIN`, `SIGINT`/`SIGTERM`, SHM cleanup
-//! - `publisher` / `subscriber` / `loan` / `sample` / `qos`: endpoints, loans
+//! - `publisher` / `subscriber` / `loan` / `sample`: endpoints, loans
 //! - `waitset`: single-threaded event loop, timers, subscriptions
 //! - `cycle`: cycle registration, sources, tick execution, clock driver
 //! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
@@ -35,7 +35,6 @@ pub mod param_topic;
 pub mod parameter_parse;
 pub mod process_stop;
 pub mod publisher;
-pub mod qos;
 pub mod safe;
 pub mod sample;
 pub mod schema;
@@ -62,7 +61,6 @@ pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
 };
 pub use publisher::HyphaPublisher;
-pub use qos::QosSettings;
 pub use sample::HyphaReceivedSample;
 pub use subscriber::{HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber};
 

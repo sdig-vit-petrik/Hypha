@@ -53,8 +53,8 @@ fn parse_latency_ms(text: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("bad --max-latency value '{text}'"))
 }
 
-/// Pending samples one followed topic may buffer: zero, the depth of the topic's `QoS`
-/// policy depth (8, the `default` policy), which a larger depth would exceed.
+/// Pending samples one followed topic may buffer: zero, the default queue of every topic
+/// (32 samples, `DEFAULT_QUEUE`).
 const SUBSCRIPTION_DEPTH: usize = 0;
 /// Samples served per pass, so one busy topic cannot hold the loop open.
 const DRAIN_BUDGET_PER_PASS: usize = 512;

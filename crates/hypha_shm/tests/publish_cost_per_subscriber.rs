@@ -19,7 +19,7 @@
 
 use std::collections::BTreeSet;
 
-use hypha_core::port::{PayloadCapacity, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::{PayloadCapacity, TopicSpec};
 use hypha_shm::{MAX_BORROWED_SAMPLES, Publisher, Sample, Subscriber, Transport};
 use hypha_testkit::unique_name;
 
@@ -51,12 +51,10 @@ struct Topic {
 impl Topic {
     fn with_subscribers(count: usize, listening: &Transport) -> Self {
         let publishing = Transport::with_name(&unique_name("fsr02_pub")).expect("transport");
-        let policy = QosPolicy::new("fsr02", 1, count, HELD_SAMPLES);
         let spec = TopicSpec::new(&format!("/{}", unique_name("fsr02_topic")))
             .with_type("hypha_test/Fsr02")
             .keeping(HELD_SAMPLES)
-            .with_payload_capacity(PayloadCapacity::Bounded(PAYLOAD_BYTES))
-            .with_qos(QosRequest::Declared(policy));
+            .with_payload_capacity(PayloadCapacity::Bounded(PAYLOAD_BYTES));
         let publisher = publishing.publish(&spec).expect("publisher");
         let subscribers = (0..count)
             .map(|index| {

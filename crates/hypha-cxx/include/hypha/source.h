@@ -5,7 +5,6 @@
 
 #include "hypha/backend/cycle.h"
 #include "hypha/hypha_ffi.h"
-#include "hypha/qos.h"
 #include "hypha/topic.h"
 
 #include <cstdint>
@@ -42,7 +41,6 @@ struct SourceSlot
 {
     TopicSource topic;
     InputSource source;
-    Qos         policy{};
 };
 
 /// @brief The identity of the messages of a port: its ROS type name, definition hash and text.

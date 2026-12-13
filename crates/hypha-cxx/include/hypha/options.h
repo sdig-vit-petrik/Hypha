@@ -7,14 +7,12 @@
 ///     Arrivals<Imu>   imu{*this, "imu", perStep(64), advisory};
 ///     Arrivals<Twist> cmd{*this, "cmd", newestOnly};
 ///     Output<TF>      tf{*this, "tf_static", latched};
-///     Output<Scan>    scan{*this, "scan", my::policies::lidar, maxPayloadDynamic(1 << 20)};
+///     Output<Scan>    scan{*this, "scan", maxPayloadDynamic(1 << 20)};
 ///
 /// A tag a port kind does not accept, or one given twice, does not compile.
-/// `unsupervised(bool)` and `newestOnly(bool)` take the flag from a run-time value. A
-/// `hypha::Qos` value replaces `QosOf<M>::value`.
+/// `unsupervised(bool)` and `newestOnly(bool)` take the flag from a run-time value.
 
 #include "hypha/hypha_ffi.h"
-#include "hypha/qos.h"
 #include "hypha_base/time.h"
 
 #include <concepts>
@@ -55,12 +53,12 @@ struct Latched
 {
 };
 
-/// @brief Arrivals: the samples one step examines (default HYPHA_DEFAULT_ARRIVALS_PER_STEP).
-///        Output: the messages one step may send (default 1). Zero throws
-///        std::invalid_argument; an Arrivals perStep above the policy's `maxDepth` (32 for the
-///        default policy) is refused when the port is constructed, the same way, and runNode()
-///        exits 70. A count read from the parameter file is checked where it is read, with
-///        constraints::range(1, maxDepth), to be refused as a ParameterError (exit 78).
+/// @brief Arrivals: the samples one step examines (default HYPHA_DEFAULT_ARRIVALS_PER_STEP),
+///        which is the depth of its subscriber's queue. Output: the messages one step may
+///        send (default 1). Zero throws std::invalid_argument. An Arrivals perStep above 256,
+///        the deepest queue a subscriber may ask for, fails start() with InvalidArgument. A
+///        count read from the parameter file is checked where it is read, with
+///        constraints::range(1, 256), to be refused as a ParameterError (exit 78).
 struct PerStep
 {
     uint32_t count;
@@ -71,7 +69,7 @@ struct PerStep
 ///        once on the newest of the samples due together, on host time every sample pending
 ///        when the node gets its turn, under simulated time the samples of one stamp, so a
 ///        replay steps the same on every run. The queue stays perStep() deep, nothing is lost
-///        in transport, and the topic's policy is not changed (execution-model.md §6.6).
+///        in transport (execution-model.md §6.6).
 struct NewestOnly
 {
     bool on = true;
@@ -89,6 +87,14 @@ struct MaxPayloadDynamic
     uint64_t bytes;
 };
 
+/// @brief Node::subscribe only: the depth of the subscriber's queue, ROS's `queue_size`.
+///        Zero is the library's default, 32. A depth above 256 is refused when the
+///        subscriber opens (InvalidArgument).
+struct QueueSize
+{
+    std::size_t samples;
+};
+
 inline constexpr OptionalTopic optionalTopic{};
 inline constexpr Advisory      advisory{};
 inline constexpr Unsupervised  unsupervised{};
@@ -103,6 +109,11 @@ constexpr PerStep perStep(uint32_t count)
 constexpr MaxPayloadDynamic maxPayloadDynamic(uint64_t bytes)
 {
     return {bytes};
+}
+
+constexpr QueueSize queueSize(std::size_t samples)
+{
+    return {samples};
 }
 
 namespace detail {
@@ -126,32 +137,28 @@ inline constexpr bool distinctTags<T, Rest...> =
 template <typename T>
 concept FixedTopicOption = !std::same_as<T, OptionalTopic>;
 
-/// @brief True when the pack holds the tag @p Tag.
-template <typename Tag, typename... T>
-inline constexpr bool hasTag = (std::same_as<Tag, T> || ...);
-
 }  // namespace detail
 
 /// @brief The tags a Latest input takes.
 template <typename T>
-concept LatestOption = detail::OneOf<T, OptionalTopic, Advisory, Unsupervised, Qos>;
+concept LatestOption = detail::OneOf<T, OptionalTopic, Advisory, Unsupervised>;
 
 /// @brief The tags an Arrivals input takes.
 template <typename T>
 concept ArrivalsOption =
-    detail::OneOf<T, OptionalTopic, Advisory, Unsupervised, PerStep, NewestOnly, Qos>;
+    detail::OneOf<T, OptionalTopic, Advisory, Unsupervised, PerStep, NewestOnly>;
 
 /// @brief The tags an Output takes.
 template <typename T>
-concept OutputOption = detail::OneOf<T, OptionalTopic, Latched, PerStep, MaxPayloadDynamic, Qos>;
+concept OutputOption = detail::OneOf<T, OptionalTopic, Latched, PerStep, MaxPayloadDynamic>;
 
 /// @brief The tags Node::advertise() takes.
 template <typename T>
-concept PublisherOption = detail::OneOf<T, OptionalTopic, Latched, MaxPayloadDynamic, Qos>;
+concept PublisherOption = detail::OneOf<T, OptionalTopic, Latched, MaxPayloadDynamic>;
 
 /// @brief The tags Node::subscribe() takes.
 template <typename T>
-concept SubscriberOption = detail::OneOf<T, OptionalTopic, Qos>;
+concept SubscriberOption = detail::OneOf<T, OptionalTopic, QueueSize>;
 
 namespace detail {
 
@@ -163,12 +170,6 @@ struct InputSettings
     bool                    unsupervised{false};
     bool                    newestOnly{false};
     std::optional<uint32_t> perStep{};
-    std::optional<Qos>      qos{};
-
-    void apply(Qos tag)
-    {
-        this->qos = tag;
-    }
 
     void apply(OptionalTopic)
     {
@@ -205,13 +206,8 @@ struct EndpointSettings
     bool                    optionalTopic{false};
     bool                    latch{false};
     uint32_t                perStep{1};
-    std::optional<Qos>      qos{};
     std::optional<uint64_t> maxPayloadDynamic{};
-
-    void apply(Qos tag)
-    {
-        this->qos = tag;
-    }
+    std::size_t             queueSize{0};
 
     void apply(OptionalTopic)
     {
@@ -234,6 +230,11 @@ struct EndpointSettings
     void apply(MaxPayloadDynamic tag)
     {
         this->maxPayloadDynamic = tag.bytes;
+    }
+
+    void apply(QueueSize tag)
+    {
+        this->queueSize = tag.samples;
     }
 };
 

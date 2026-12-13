@@ -4,7 +4,6 @@ use std::ffi::{CStr, CString};
 
 use crate::node::HyphaNode;
 use crate::status::Error;
-use hypha_core::port::QosPolicy;
 
 /// One process the bus registry knows, as `list_nodes` reports it.
 #[derive(Debug, Clone, Copy)]
@@ -72,8 +71,8 @@ pub struct ListedServicePort<'a> {
     pub publisher_nodes: &'a [String],
     /// The node of each counted subscriber, sorted.
     pub subscriber_nodes: &'a [String],
-    /// The policy the stream's service was created with, when it is known.
-    pub policy: Option<&'a QosPolicy>,
+    /// The counted subscribers an active publisher has not admitted yet.
+    pub waiting_subscribers: usize,
 }
 
 /// Report every node registered on the bus to `emit`, in registry order. A node whose
@@ -127,7 +126,7 @@ pub fn list_service_ports(
             subscribers: service.subscribers,
             publisher_nodes: &service.publisher_nodes,
             subscriber_nodes: &service.subscriber_nodes,
-            policy: service.policy.as_ref(),
+            waiting_subscribers: service.waiting_subscribers,
         });
     }
     if rejected {

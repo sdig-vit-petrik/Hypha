@@ -62,7 +62,7 @@ fn fixture_on(label: &str, topic: &str, warn_after_nanos: u64) -> Fixture {
     let qos = HyphaSubscriberOptions {
         depth: 4,
         no_publisher_warning_after_nanos: warn_after_nanos,
-        qos: crate::common::test_qos(),
+        ..Default::default()
     };
     let mut subscriber = ptr::null_mut();
     assert_eq!(

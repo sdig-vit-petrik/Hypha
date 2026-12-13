@@ -6,7 +6,7 @@
 #include <hypha/hypha.h>
 
 #include "bench_util.h"
-#include "large_frame_qos.h"
+#include "large_frame_type.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -118,8 +118,8 @@ int runSource(hypha::Node& node, const Options& options)
     std::expected<hypha::RawPublisher, hypha::Status> created = hypha::rawPublisher(
         "/large_frames",
         hypha_bench::LARGE_FRAME_TYPE,
-        hypha_bench::LARGE_FRAME_QOS,
-        // Bound the payload to the frame size: the pool is then one fixed segment.
+        // Bound the payload to the frame size: each slot of the pool holds one frame, and
+        // the pool grows and shrinks its slot count with the sinks that join and leave.
         hypha::maxPayloadDynamic(options.sizeBytes)
     );
     if (!created) {

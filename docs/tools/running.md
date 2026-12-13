@@ -70,13 +70,12 @@ cpus = [2, 3]          # Linux: the CPUs it may run on; sched_setaffinity
 - Page-locking a node's memory (`mlockall`) runs in the node's own process and is not a unit key: set
   `HYPHA_MLOCK=1` in `[units.env]`. Node creation then locks the memory now and in the future. A refusal
   (`EPERM` without `CAP_IPC_LOCK`, `ENOMEM` past `RLIMIT_MEMLOCK`) logs the system's error and fails node
-  creation: `runNode` exits 70, like any refused creation, and the supervisor restarts the unit. A page is locked when it is first touched, so a pool stays sparse. The
-  limit is counted on the whole mapping, so it must hold the process's baseline and the pool of every
-  publisher port it owns or reads (`hypha topic pool`). A subscriber that cannot map a pool fails its
-  receive with `ResourceLimit`. An owning receive returns it. A drain of a callback subscription, a cycle
+  creation: `runNode` exits 70, like any refused creation, and the supervisor restarts the unit. A page is locked when it is first touched. The
+  limit is counted on the whole mapping, so it must hold the process's baseline, the publisher row of
+  every port it owns and the subscriber row of every port it reads (`hypha topic pool`). A subscriber
+  that cannot map a chunk fails its receive with `ResourceLimit` and tries again each second. An owning receive returns it. A drain of a callback subscription, a cycle
   input or a framework input ends as on an empty queue and logs the failure once at ERROR, again after
   a receive that did not fail.
-  `HYPHA_BOUNDED_MEMORY=1` reserves the pools up front.
 
 A unit may not be named `hypha_launch_setup`: `up` uses that window while it builds the session. Every
 unit starts with the environment of the `up` command (also when a tmux server already runs) plus its own

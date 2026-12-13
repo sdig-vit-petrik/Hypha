@@ -1,5 +1,5 @@
 // A trigger declared newestOnly (#210): ROS's subscriber queue of one, chosen by the reader
-// alone. The publisher keeps the default policy; nothing about the topic changes. Host time.
+// alone. Nothing about the publisher or the topic changes. Host time.
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"

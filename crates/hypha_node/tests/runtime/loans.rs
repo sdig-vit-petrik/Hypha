@@ -117,8 +117,7 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
     use std::sync::Barrier;
 
     use hypha_node::safe::{
-        Declaration, PayloadCapacity, PublisherSettings, QosPolicy, QosRequest, SubscriberIdentity,
-        SubscriberSettings,
+        PayloadCapacity, PublisherSettings, SubscriberIdentity, SubscriberSettings,
     };
 
     const THREADS: usize = 4;
@@ -130,9 +129,8 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
     let name = hypha_testkit::unique_name("concurrent_senders");
     let node = safe::node_create(hypha_replay::source(), &name, None, None).expect("node");
     let topic = format!("/{name}");
-    let policy = QosPolicy::new("concurrent_deep", 4, 4, TOTAL);
     let publisher = Arc::new(
-        safe::publish_with_qos(
+        safe::publish(
             &node,
             &topic,
             TYPE,
@@ -141,11 +139,8 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
             PublisherSettings {
                 latch: false,
                 loaned_samples: u32::try_from(THREADS * 2).expect("u32"),
-                declaration: Declaration {
-                    request: QosRequest::Declared(policy.clone()),
-                    payload: PayloadCapacity::Growable,
-                    initial_payload: 64,
-                },
+                payload: PayloadCapacity::Growable,
+                initial_payload: 64,
             },
         )
         .expect("publisher"),
@@ -154,11 +149,7 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
         &node,
         &topic,
         &SubscriberIdentity { data_type: TYPE, expected_md5: Some(MD5), definition: "" },
-        SubscriberSettings {
-            depth: TOTAL,
-            no_publisher_warning_after_nanos: 0,
-            request: QosRequest::Declared(policy),
-        },
+        SubscriberSettings { depth: TOTAL, no_publisher_warning_after_nanos: 0 },
     )
     .expect("subscriber");
     let barrier = Arc::new(Barrier::new(THREADS));

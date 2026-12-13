@@ -73,7 +73,7 @@ fn refusals() -> Vec<Refusal> {
         ("topic", || unsafe { hypha_topic_validate_public_name(null(), 3) }),
         ("publisher", || unsafe {
             let mut out = null_mut();
-            hypha_publish_with_qos(
+            hypha_publish(
                 null_mut(),
                 null(),
                 0,
@@ -253,13 +253,12 @@ fn deadline(armed: u8) -> Seen {
     })
 }
 
-fn publish(env: &Env, latch: i32) -> Seen {
+fn publish(env: &Env, latch: u8) -> Seen {
     let topic = format!("/{}", unique("last_error_latch"));
-    let options =
-        HyphaPublisherOptions { latch, loaned_samples: 0, qos: common::qos_for_topic(&topic) };
+    let options = HyphaPublisherOptions { latch, ..Default::default() };
     let mut publisher = null_mut();
     let status = unsafe {
-        hypha_publish_with_qos(
+        hypha_publish(
             env.node,
             topic.as_ptr().cast(),
             topic.len(),
@@ -337,7 +336,7 @@ const FLAG_SITES: &[FlagSite] = &[
         },
     },
     FlagSite { name: "emission set_deadline armed", call: |_, value| deadline(value) },
-    FlagSite { name: "publisher options.latch", call: |env, value| publish(env, value.into()) },
+    FlagSite { name: "publisher options.latch", call: publish },
 ];
 
 #[test]

@@ -14,8 +14,6 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
-
 use super::{drain, send, spec, whole_frame};
 use crate::Transport;
 use crate::waitset::Trigger;
@@ -43,9 +41,7 @@ fn child() {
     let transport = Transport::with_name(node).expect("a transport");
     match role {
         "publisher" => {
-            let wanted =
-                if step == "single" { single_publisher(topic) } else { spec(topic, DEPTH) };
-            let publisher = transport.publish(&wanted).expect("a publisher");
+            let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
             say("published");
             read_line();
             for sequence in 1..=count {
@@ -85,14 +81,6 @@ fn child() {
         }
         other => assert_eq!(other, "subscriber", "the child knows no role '{other}'"),
     }
-}
-
-/// A topic that admits one publisher.
-fn single_publisher(topic: &str) -> TopicSpec {
-    TopicSpec::new(topic)
-        .with_type("std_msgs/String")
-        .with_qos(QosRequest::Declared(QosPolicy::new("single", 1, 2, DEPTH)))
-        .keeping(DEPTH)
 }
 
 /// One line of the child's stdin; `None` once it is closed.
@@ -190,6 +178,20 @@ impl Peer {
         }
     }
 
+    /// Read the child's output until it says `word`, then the rest of that line.
+    pub(super) fn said(&mut self, word: &str) -> String {
+        let said = format!("{SAYS}{word}");
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = self.output.read_line(&mut line).expect("the child's output");
+            assert!(read > 0, "the child ended before it said '{word}'");
+            if let Some(at) = line.find(&said) {
+                return line[at.saturating_add(said.len())..].trim().to_owned();
+            }
+        }
+    }
+
     /// Wait for the child to end by itself: how it ended.
     pub(super) fn ended(mut self) -> std::process::ExitStatus {
         self.process.wait().expect("a reaped child")
@@ -216,13 +218,18 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
     {
         let topic = format!("/kill/subscriber/{step}");
         let node = format!("kill_subscriber_{step}");
-        let transport = Transport::with_name("kill_parent").expect("a transport");
+        // Steady time stands still: no loan's probe (`SHM-K7`) reclaims the dead subscriber
+        // before the node of its name does.
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+        let transport = super::clocked("kill_parent", &clock);
         let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
         let directory = crate::domain::directory().expect("the domain directory");
         let before = paths_under(directory);
 
         let mut peer = Peer::start(&format!("subscriber {node} {topic} {step} {held}"));
         peer.wait_for("subscribed");
+        // Admitted, and probed alive: the next probe is due 5 s of steady time later.
+        publisher.housekeep();
         for sequence in 1..=sent {
             send(&publisher, PARENT, sequence).expect("a send to a live subscriber");
         }
@@ -245,7 +252,19 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let mut expected = before;
         let id = reclaimer.node_id().and_then(|id| u64::try_from(id).ok());
         expected.insert(crate::registry::node_path(directory, id.expect("a node id")));
-        assert_eq!(paths_under(directory), expected, "{step}: nothing of the dead node is left");
+        // The publisher keeps the dead subscriber's chunk and region until its next
+        // housekeeping.
+        let port = publisher.port_id();
+        let mut left = paths_under(directory);
+        left.retain(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            crate::chunk::port_of_name(name) != Some(port)
+        });
+        expected.retain(|path| {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            crate::chunk::port_of_name(name) != Some(port)
+        });
+        assert_eq!(left, expected, "{step}: nothing of the dead node is left");
 
         let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
         subscriber.with_entry(|_, index| assert_eq!(index, 0, "the reclaimed table slot"));
@@ -266,7 +285,10 @@ fn a_publisher_killed_at_any_step_leaves_only_whole_frames() {
     for (step, sent, expected) in cases {
         let topic = format!("/kill/publisher/{step}/{sent}");
         let node = format!("kill_publisher_{step}_{sent}");
-        let transport = Transport::with_name("kill_parent").expect("a transport");
+        // Steady time stands still: no loan's probe (`SHM-K7`) reclaims the dead subscriber
+        // before the node of its name does.
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+        let transport = super::clocked("kill_parent", &clock);
 
         let mut peer = Peer::start(&format!("publisher {node} {topic} {step} {sent}"));
         peer.wait_for("published");
@@ -294,24 +316,18 @@ fn a_publisher_killed_at_any_step_leaves_only_whole_frames() {
     }
 }
 
-/// The only publisher of a topic is killed: a publisher of another node, which was refused
-/// while the first lived, opens the topic with no `hypha clean` (#678). The dead one's
-/// segment is gone, and its table entry.
+/// The only publisher of a topic is killed: a publisher of another node opens the topic
+/// with no `hypha clean` (#678). The dead one's segment is gone, and its table entry.
 #[test]
 fn a_publisher_of_another_node_replaces_a_killed_only_publisher() {
     let topic = "/kill/single";
     let transport = Transport::with_name("kill_single_parent").expect("a transport");
     let mut peer = Peer::start(&format!("publisher kill_single_child {topic} single 0"));
     peer.wait_for("published");
-    assert_eq!(
-        transport.publish(&single_publisher(topic)).err(),
-        Some(PortError::ResourceLimit),
-        "a live publisher holds the topic"
-    );
     peer.kill();
 
-    let publisher = transport.publish(&single_publisher(topic)).expect("the dead one is replaced");
-    let subscriber = transport.subscribe(&single_publisher(topic)).expect("a subscriber");
+    let publisher = transport.publish(&spec(topic, DEPTH)).expect("the dead one is replaced");
+    let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
     send(&publisher, PARENT, 1).expect("a send");
     assert_eq!(drain(&subscriber), [1]);
     let entries =

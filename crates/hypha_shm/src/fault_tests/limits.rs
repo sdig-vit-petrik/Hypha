@@ -1,28 +1,20 @@
 //! The operational limits of one stream, each reached exactly, and a counter that wraps
-//! (#593). A stream that keeps its policy never runs out of slots: the pool holds every
-//! subscriber's full queue and borrowed samples, the latch and the publisher's loans
-//! (`hypha_core::port::qos::pool_samples`). Past a limit the call that crosses it fails
+//! (#593). A stream never runs out of slots: the pool grows to hold every subscriber's
+//! full queue and borrowed samples, the latch and the publisher's loans
+//! (`hypha_core::port::qos::pool_samples_for`). Past a limit the call that crosses it fails
 //! with that limit's error, at once.
 
-use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, RESERVED_OBSERVER_SUBSCRIBERS};
-use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, MAX_PUBLISHERS, MAX_SUBSCRIBERS};
+use hypha_core::port::{PortError, TopicSpec};
 
 use super::{drain, send, whole_frame};
 use crate::layout::subscriber_entry;
 use crate::{Subscriber, Transport};
 
 const DEPTH: usize = 2;
-const SUBSCRIBERS: usize = 2;
 const LOANS: usize = 2;
 
 fn declared(topic: &str) -> TopicSpec {
-    TopicSpec::new(topic)
-        .with_type("std_msgs/String")
-        .with_qos(QosRequest::Declared(QosPolicy::new("limits", 1, SUBSCRIBERS, DEPTH)))
-        .keeping(DEPTH)
-}
-
-fn observer(topic: &str) -> TopicSpec {
     TopicSpec::new(topic).with_type("std_msgs/String").keeping(DEPTH)
 }
 
@@ -36,18 +28,13 @@ fn a_stream_at_every_limit_still_lends_each_loan_it_allows() {
     let publisher = transport
         .publish(&declared(TOPIC).latched().with_loaned_samples(LOANS))
         .expect("a publisher");
-    let mut subscribers: Vec<Subscriber> = (0..SUBSCRIBERS)
-        .map(|_| transport.subscribe(&declared(TOPIC).latched()).expect("a declared subscriber"))
-        .chain(
-            (0..RESERVED_OBSERVER_SUBSCRIBERS)
-                .map(|_| transport.subscribe(&observer(TOPIC)).expect("an observer")),
-        )
+    let mut subscribers: Vec<Subscriber> = (0..MAX_SUBSCRIBERS)
+        .map(|_| transport.subscribe(&declared(TOPIC).latched()).expect("a subscriber"))
         .collect();
     assert_eq!(transport.subscribe(&declared(TOPIC)).err(), Some(PortError::ResourceLimit));
-    assert_eq!(transport.subscribe(&observer(TOPIC)).err(), Some(PortError::ResourceLimit));
-    let first = subscribers.first().expect("a declared subscriber");
+    let first = subscribers.first().expect("a subscriber");
     assert_eq!(first.topics_buffer_size(), DEPTH, "one topic, one queue of its depth");
-    assert_eq!(first.queue_capacity(), DEPTH, "one publisher admitted, one queue");
+    assert_eq!(first.queue_capacity(), MAX_PUBLISHERS * DEPTH, "a queue for each publisher");
 
     let mut next = 1_u64;
     let mut sent = |count: usize| {
@@ -100,7 +87,7 @@ fn a_queue_of_depth_one_keeps_the_newest_frame_and_counts_the_rest() {
         send(&publisher, 1, sequence).expect("a send");
     }
     let index = subscriber.with_entry(|_, index| index).expect("an entry");
-    let drops = publisher.with_segment(|segment| segment.ring(index).map(|ring| ring.drops()));
+    let drops = publisher.with_ring(index, |ring: &crate::ring::Ring<'_>| ring.drops());
     assert_eq!(drops, Some(4));
     assert_eq!(drain(&subscriber), [5]);
 }

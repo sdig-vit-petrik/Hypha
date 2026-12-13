@@ -141,9 +141,7 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     const hypha::fieldbus::Route& route = manifest->routes().front();
     Collector                     collector;
-    auto                          subscriber = hypha::subscribeRawOfType(
-        topic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
-    );
+    auto subscriber = hypha::subscribeRawOfType(topic, gateway_test::doorStatusType(), collector);
     ASSERT_TRUE(subscriber.has_value());
 
     hypha::gateway::EndpointManager endpoints(*manifest);
@@ -219,9 +217,7 @@ TEST_F(Trdp, DestroyingTheBridgeClosesRemainingPorts)
     auto              manifest = gateway_test::manifest(statusRoute(topic));
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        topic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
-    );
+    auto subscriber = hypha::subscribeRawOfType(topic, gateway_test::doorStatusType(), collector);
     ASSERT_TRUE(subscriber.has_value());
     hypha::gateway::EndpointManager endpoints(*manifest);
     {

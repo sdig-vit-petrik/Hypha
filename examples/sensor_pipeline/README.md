@@ -1,14 +1,13 @@
 # Sensor pipeline: an event-driven `ApplicationNode`, and a replay check
 
-Two programs and one policy header, in the shape of a ported ROS 1 LiDAR node:
+Two programs and one header of payload bounds, in the shape of a ported ROS 1 LiDAR node:
 
 - `hypha_sensor_source` is a `hypha::ApplicationNode` that publishes a synthetic IMU, LiDAR
   and odometry stream.
 - `hypha_cloud_processor` is a `hypha::ApplicationNode` (no cycle). It subscribes to the IMU
   and the point clouds, runs one timer, hands each cloud to one worker thread, and
   publishes the centroid of the cloud in the cloud's frame from that worker.
-- `inc/sensor_pipeline_qos.h` holds the policies of both sensor topics. Both programs
-  include it.
+- `inc/sensor_pipeline_bounds.h` holds the payload bounds of the source's topics.
 
 Both programs are started by `hypha::runNode`, so each publishes `~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
 table; `startup_exit_code.cmake` checks the exit code. `sensor_pipeline_compare` and
@@ -22,7 +21,7 @@ on simulated time and compare two outputs by header stamp. The porting rules beh
 | `src/cloud_processor.cpp` | the processor: run() thread, hand-over queue, worker |
 | `startup_exit_code.cmake` | the start-up check: a missing or malformed parameter file, or no `[ports.*]` table, gives exit 78; ctest runs it for each node |
 | `src/compare_by_stamp.cpp` | the comparison of two recordings by header stamp |
-| `inc/sensor_pipeline_qos.h` | the `imu` policy, mapped with `hypha::QosOf<M>`, and the `lidar_cloud` policy, a port option |
+| `inc/sensor_pipeline_bounds.h` | the payload bounds of `imu`, `cloud` and `/tf`, passed as `hypha::maxPayloadDynamic()` |
 | `config/source.toml`, `config/processor.toml` | the live parameters |
 | `config/source_fixture.toml` | the source as it recorded the fixture |
 | `config/processor_slow.toml` | the processor in slow mode |
@@ -64,7 +63,7 @@ HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_sensor_source examples/se
 HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_cloud_processor examples/sensor_pipeline/config/processor.toml
 ```
 
-Either may start first: both declare the same policies. `Ctrl-C` (SIGINT) or SIGTERM
+Either may start first. `Ctrl-C` (SIGINT) or SIGTERM
 stops each one; the processor then prints its `final` lines. A parameter key that nothing
 read stops the processor with exit code 78 (`unread parameter(s): <key>`), as does a
 missing or malformed parameter file, and a second argument stops it with exit code 2.
@@ -114,7 +113,7 @@ report t=<s> node timer_missed=<n> handover_dropped=<n> processed=<n> published=
   simulated time.
 - `received` counts the callbacks. `missing` is `missingSequences()`, the `loss.sequence` of
   `state()`: frames lost before the subscriber read them, so a queue overflow. The other fields
-  are `state().transport`, a `hypha::InputTransport` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
+  are `state().transport`, a `hypha::InputTransport` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-queues-and-payload-bounds)).
 - `timer_missed` is `Timer::missedCount()`: the periods the timer never fired in.
 - `handover_dropped` counts the clouds the hand-over queue dropped.
 
@@ -138,36 +137,15 @@ final t=1795038610.108 node timer_missed=4 handover_dropped=2 processed=7 publis
 
 The IMU queue holds 200 samples, 0.5 s at 400 Hz, so a stall of 1.5 s loses samples.
 
-## Policies and start order
+## Payload bounds and start order
 
-`sensor_pipeline_qos.h` declares `imu` (`maxDepth = 200`, the `queue_size` of the ROS
-node, `maxPayloadDynamic = 512` bytes) and `lidar_cloud` (`maxDepth = 4`,
-`maxPayloadDynamic = 270000` bytes); the processor bounds `centroid` to 256 bytes. Every
-publisher names a bound, so both nodes also run with `HYPHA_BOUNDED_MEMORY=1`. Every
-typed `imu` endpoint declares it through `hypha::QosOf<M>`, and both ends of `lidar_cloud` pass it
-as the port option, so the source and the processor agree whichever starts first. `/tf` carries hypha's own
-`tf` policy.
-
-A player or a bridge declares no policy: when it opens a topic first, it creates the
-topic with `default` (depth 32), and a typed endpoint with another policy is then refused
-with `QosMismatch` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
-Try the wrong order:
-
-```sh
-HYPHA_DOMAIN=demo target/release/hypha play --input examples/sensor_pipeline/fixture/sensor_inputs.mcap --loop &
-HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_cloud_processor examples/sensor_pipeline/config/processor.toml
-```
-
-The processor exits with code 78:
-
-```text
-[ERROR] [hypha/transport] hypha_shm: topic '/imu': the declared QoS policy 'imu' (max_publishers 2, max_subscribers 4, max_depth 200) differs from the policy 'default' (max_publishers 8, max_subscribers 16, max_depth 32) of the service, created by node 'hypha_play'; this endpoint is refused
-[ERROR] [cloud_processor] hypha: ports.inputs.imu failed: QosMismatch
-```
-
-Stop the player (`kill %1`). The order that works: start the processor first; it creates
-`/imu` and `/lidar/points` with its policies. The player
-then opens the existing topics and publishes into them; `replay_check.sh` does this.
+`sensor_pipeline_bounds.h` bounds an `imu` sample to 512 bytes, a cloud to 270000 bytes and
+a `/tf` message to 16384 bytes; the processor bounds `centroid` to 256 bytes. A subscriber
+may open a topic before its publisher, so the source, the processor and a player may start
+in any order. The
+processor's `imu` subscriber asks for a queue of 200 samples (`hypha::queueSize(200)`), the
+`queue_size` of the ROS node; its `cloud` subscriber has the default 32. `replay_check.sh` starts the processor first, so its
+subscribers are ready before the player sends.
 
 ## The replay recipe
 
@@ -186,7 +164,7 @@ for the recorder.
 
 1. The processor first, on simulated time:
    `HYPHA_USE_SIM_TIME=1 hypha_cloud_processor config/processor.toml`. The script waits
-   for its line `cloud_processor: ready`. It then owns the topics' policies.
+   for its line `cloud_processor: ready`. Its subscribers are then ready.
 2. The recorder, on the output only:
    `hypha record --sync --topics /cloud_processor/centroid --compression none -o run_a.mcap`.
    The script waits for its line `Following`. With `--sync` the recorder takes part in
@@ -235,7 +213,6 @@ What the lines show:
   `header.stamp`, never the host time.
 - Loss: none on a quiet host at `--rate 1`: the processor keeps up. Nothing waits
   for it, so a stalled processor loses samples as it does live.
-- QoS mismatch: the wrong start order of the previous section, with the fixture.
 
 ### What the replay paces
 

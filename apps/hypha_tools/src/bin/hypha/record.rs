@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Pending samples one followed topic may buffer: zero, which the transport reads as the
-/// largest depth the topic's service policy admits. An observer may lose samples.
+/// default queue of 32 samples. An observer may lose samples.
 const SUBSCRIPTION_DEPTH: usize = 0;
 /// How often a recorder looks for samples a stream sent before it was followed, so that it
 /// tells them as they are found.
@@ -220,8 +220,7 @@ impl LossWatch {
                 let title = follower_title(follower, bus, &stream);
                 eprintln!(
                     "hypha record: {title}: {count} samples lost: they overran the recorder's \
-                     queue, which is the topic policy's maxDepth; raise maxDepth in the topic's \
-                     QoS policy, or record with --sync beside hypha play --clock"
+                     queue of 32 samples; record with --sync beside hypha play --clock"
                 );
                 self.lost.insert(stream, (title, count));
             }
@@ -297,7 +296,7 @@ fn record(
             });
             let Some(sample) = next else { break };
             drained = drained.saturating_add(1);
-            record_one(session, follower, &sample);
+            record_one(session, &sample);
             if sync.is_some() && session.failure().is_some() {
                 break;
             }
@@ -371,16 +370,10 @@ fn follow_new_streams(
     Ok(())
 }
 
-/// Records one received sample, with the service policy its stream was followed under. A
-/// frame the library cannot present is skipped.
-fn record_one(
-    session: &mut RecorderSession<'_>,
-    follower: &Following,
-    sample: &hypha_sdk::ReceivedSample,
-) {
+/// Records one received sample. A frame the library cannot present is skipped.
+fn record_one(session: &mut RecorderSession<'_>, sample: &hypha_sdk::ReceivedSample) {
     if let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) {
-        let policy = follower.policy(&StreamKey::of(&identity));
-        session.on_sample(&identity, bytes, policy);
+        session.on_sample(&identity, bytes);
     }
 }
 
@@ -406,7 +399,7 @@ fn answer_chunk(
     // A stream that came before the chunk's data is followed before the chunk is answered.
     follow_new_streams(bus, follower, true, &mut None)?;
     while let Some(sample) = follower.next_sample()? {
-        record_one(session, follower, &sample);
+        record_one(session, &sample);
     }
     if let Some(cause) = session.failure() {
         return Err(cause.to_owned());
