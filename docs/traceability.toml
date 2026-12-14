@@ -62,11 +62,14 @@ evidence = "a harness, by hand (wrong schema hash: all rejected and counted)"
 
 [[requirement]]
 id = "FSR-06"
-failure_modes = ["FM-01", "FM-02", "FM-93"]
+failure_modes = ["FM-01", "FM-02", "FM-93", "FM-120", "FM-121"]
 tests = [
   "hypha_shm/payload_capacity",
   "hypha_ffi/publisher_payload_capacity",
   "cxx:test_publish_receive_status",
+  "cxx:test_typed_loan",
+  "cxx:test_ros1_codec_encode",
+  "cxx:test_typed_loan_contract",
 ]
 
 [[requirement]]
@@ -89,7 +92,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-10"
-failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-96", "FM-115", "FM-116", "FM-117", "FM-72"]
+failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-96", "FM-115", "FM-116", "FM-117", "FM-72", "FM-119", "FM-122"]
 tests = [
   "hypha_core/frame_validation",
   "hypha_wire/sequence_validator",
@@ -99,16 +102,19 @@ tests = [
   "hypha_cycle/input_verdict",
   "hypha_cycle/trigger_capture",
   "unit:hypha_cycle::trigger_schedule::tests::a_host_trigger_older_than_the_limit_is_late",
+  "cxx:test_ros_serialization_bounds",
+  "cxx:test_typed_loan_contract",
 ]
 evidence = "a harness, by hand (corrupt, reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_cycle::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`)."
 gap = "The zero-copy window after the check is accepted (architecture §3.4)."
 
 [[requirement]]
 id = "FSR-11"
-failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113", "FM-114", "FM-118"]
+failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113", "FM-114", "FM-118", "FM-119"]
 tests = [
   "hypha_cycle/input_supervision",
   "cxx:test_input_supervision",
+  "cxx:test_cycle_step_faults",
 ]
 
 [[requirement]]
@@ -154,18 +160,21 @@ tests = [
 
 [[requirement]]
 id = "FSR-18"
-failure_modes = ["FM-70"]
+failure_modes = ["FM-70", "FM-123"]
 tests = [
   "hypha_core/parameters",
   "hypha_core/parameter_constraints",
   "hypha_node/runtime",
   "hypha_ffi/parameter_boundary",
   "cxx:test_parameters",
+  "cxx:test_parameters",
+  "cxx:test_config_views",
+  "cxx:test_parameter_lists",
 ]
 
 [[requirement]]
 id = "FSR-45"
-failure_modes = ["FM-42", "FM-51", "FM-52", "FM-71", "FM-90", "FM-91", "FM-98", "FM-102"]
+failure_modes = ["FM-42", "FM-51", "FM-52", "FM-71", "FM-90", "FM-91", "FM-98", "FM-102", "FM-125"]
 tests = [
   "hypha_sdk/node_identity",
   "hypha_shm/stream_shape",
@@ -174,6 +183,8 @@ tests = [
   "unit:hypha_shm::domain::tests::a_domain_directory_that_cannot_be_used_is_refused_with_its_name",
   "unit:hypha_shm::domain::tests::a_domain_directory_open_to_a_group_or_others_is_refused",
   "unit:hypha_shm::registry::tests::a_lock_that_stays_held_is_refused_after_the_timeout",
+  "cxx:test_node_session_ownership",
+  "cxx:test_handle_lifetime",
 ]
 gap = "No test refuses an operating-system resource (FM-90, FM-102; #892)."
 
