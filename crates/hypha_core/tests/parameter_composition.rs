@@ -99,14 +99,51 @@ fn a_root_scalar_overrides_a_key_of_a_nested_include() {
 }
 
 #[test]
-fn an_intermediate_include_does_not_override_its_own_includes() {
-    let fixture = Fixture::new("intermediate_refused");
-    fixture.write("c.toml", "rate_hz = 50\n");
-    fixture.write("b.toml", "include = [\"c.toml\"]\nrate_hz = 30\n");
+fn an_intermediate_include_overrides_its_own_includes() {
+    let fixture = Fixture::new("intermediate_overrides");
+    let c = fixture.write("c.toml", "rate_hz = 50\nkept = 1\n");
+    let b = fixture.write("b.toml", "include = [\"c.toml\"]\nrate_hz = 30\n");
+    let root = fixture.write("root.toml", "include = [\"b.toml\"]\n");
+    let params = load(&root);
+    assert_eq!(params.value("rate_hz"), Some(&ParamValue::Int(30)));
+    assert_eq!(params.value("kept"), Some(&ParamValue::Int(1)));
+    let replaced = params.overrides().first().expect("one override");
+    assert_eq!(
+        (replaced.winner.as_path(), replaced.overridden.as_path()),
+        (b.as_path(), c.as_path())
+    );
+}
+
+#[test]
+fn the_nearest_file_wins_over_two_levels_of_overrides() {
+    let fixture = Fixture::new("nearest_wins");
+    let c = fixture.write("c.toml", "[node]\nname = \"c\"\n[topic]\nin = \"/c\"\n");
+    let b = fixture
+        .write("b.toml", "include = [\"c.toml\"]\n[node]\nname = \"b\"\n[topic]\nin = \"/b\"\n");
+    let root = fixture.write("root.toml", "include = [\"b.toml\"]\n[topic]\nin = \"/root\"\n");
+    let params = load(&root);
+    assert_eq!(params.value("node.name"), Some(&ParamValue::Text("b".into())));
+    assert_eq!(params.value("topic.in"), Some(&ParamValue::Text("/root".into())));
+    let pairs: Vec<_> = params
+        .overrides()
+        .iter()
+        .map(|o| (o.key.as_str(), o.winner.clone(), o.overridden.clone()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [("node.name", b.clone(), c.clone()), ("topic.in", b.clone(), c), ("topic.in", root, b),]
+    );
+}
+
+#[test]
+fn an_intermediate_scalar_over_a_table_of_its_include_is_refused() {
+    let fixture = Fixture::new("intermediate_kind_conflict");
+    fixture.write("c.toml", "[drive]\nspeed = 2\n");
+    fixture.write("b.toml", "include = [\"c.toml\"]\ndrive = 1\n");
     let root = fixture.write("root.toml", "include = [\"b.toml\"]\n");
     let error = refused(&root);
-    assert_eq!(error.key, "rate_hz");
-    assert!(error.reason.contains("conflict"), "reason: {}", error.reason);
+    assert!(error.path.ends_with("b.toml"), "{}", error.path);
+    assert_eq!(error.key, "drive");
 }
 
 #[test]

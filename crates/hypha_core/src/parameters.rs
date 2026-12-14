@@ -170,12 +170,12 @@ impl fmt::Display for ParamValue {
     }
 }
 
-/// A key of an included file that the root file replaced with its own value.
+/// A key of an included file that an including file replaced with its own value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParameterOverride {
     /// The dotted key; a list replaced whole names the list.
     pub key: String,
-    /// The root file, whose value is the one read.
+    /// The including file, whose value replaced the included one.
     pub winner: PathBuf,
     /// The included file whose value was discarded.
     pub overridden: PathBuf,
@@ -224,7 +224,7 @@ pub struct Parameters {
     log: Option<Table>,
     /// The file that wrote each scalar and each list.
     origins: BTreeMap<String, PathBuf>,
-    /// The keys of included files that the root file replaced, in file order.
+    /// The keys of included files that an including file replaced, in file order.
     overrides: Vec<ParameterOverride>,
     read_values: ReadSet,
     read_lists: ReadSet,
@@ -247,7 +247,7 @@ impl Parameters {
         Self { log, origins, overrides, ..Self::default() }
     }
 
-    /// The keys of included files that the root file replaced.
+    /// The keys of included files that an including file replaced, in file order.
     #[must_use]
     pub fn overrides(&self) -> &[ParameterOverride] {
         &self.overrides
