@@ -283,6 +283,24 @@ fn a_subscription_detached_during_its_drain_hands_out_no_more_of_its_samples() {
     assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
 }
 
+/// As above, with the item done before the detach: the drain finds its registration gone
+/// when it looks for the next sample.
+#[test]
+fn a_subscription_detached_between_two_items_of_its_drain_hands_out_no_more() {
+    let bus = Bus::new("detach_between_items");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, out, subscriber) = bus.topic(4);
+    let id = safe::waitset_attach_subscription(set, subscriber).expect("a subscription");
+    send(&out, &[1]);
+    send(&out, &[2]);
+    let (item, value) = next_sample(set);
+    assert_eq!(value, 1);
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    safe::waitset_detach(set, id).expect("detached");
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
 #[test]
 fn a_registration_detached_while_an_item_is_out_is_handed_out_no_more_and_the_item_stays_valid() {
     let bus = Bus::new("detach_with_item");
