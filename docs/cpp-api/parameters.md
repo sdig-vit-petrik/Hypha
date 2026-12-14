@@ -113,14 +113,15 @@ for (const auto sensor : settings.list("sensors")) {
 
 `include = ["system.toml"]` at the top level merges files in the listed order; it is not a parameter. A
 relative path in `include`, in `path(key)` or in a `[log]` sink resolves against the directory of the
-file that wrote it. Tables merge key by key. The root file overrides its includes: its scalar or list
-replaces the key at any depth, with one debug line `hypha: <key> from <root file> overrides <included
-file>`. One file may appear in two branches with disjoint keys. Node creation fails with
-`InvalidArgument`, naming file and key, for:
+file that wrote it. Tables merge key by key. Each file overrides its own includes, and its includer
+overrides it in turn: the nearest file wins. An overriding scalar or list replaces the key at any depth,
+with one debug line `hypha: <key> from <file> overrides <included file>`. So a variant of a config
+includes it and sets only the keys it changes. One file may appear in two branches with disjoint keys.
+Node creation fails with `InvalidArgument`, naming file and key, for:
 
 - a file that cannot be read, or an `include` that is not an array of strings;
-- a scalar or list key set by two included files, or a key that changes kind between files (root file
-  included);
+- a scalar or list key set by two includes of one file, or a key that changes kind between a file and
+  its includes;
 - an include cycle, a chain deeper than 16, or more than 256 included files in one load (a file included
   twice counts twice).
 
