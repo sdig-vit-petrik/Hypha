@@ -131,8 +131,9 @@ tests = [
   "hypha_node/runtime",
   "hypha_core/dispatch_batch_turn",
   "unit:hypha_shm::wake::tests::a_wake_that_finds_no_bell_is_counted_as_failed",
+  "unit:hypha_shm::wake::tests::a_bell_table_that_cannot_be_opened_or_sized_is_refused",
 ]
-gap = "No test makes the bell file fail to open or map (FM-100; #892)."
+gap = "No test makes the bell file fail to map (FM-100)."
 
 [[requirement]]
 id = "FSR-14"
@@ -184,10 +185,11 @@ tests = [
   "unit:hypha_shm::domain::tests::a_domain_directory_that_cannot_be_used_is_refused_with_its_name",
   "unit:hypha_shm::domain::tests::a_domain_directory_open_to_a_group_or_others_is_refused",
   "unit:hypha_shm::registry::tests::a_lock_that_stays_held_is_refused_after_the_timeout",
+  "unit:hypha_shm::fault_tests::exhaust::a_node_short_of_descriptors_is_refused_cleanly_and_recovers",
+  "unit:hypha_shm::wake::tests::a_waitset_is_refused_when_the_bell_table_is_full_and_leaves_no_slot",
   "cxx:test_node_session_ownership",
   "cxx:test_handle_lifetime",
 ]
-gap = "No test refuses an operating-system resource (FM-90, FM-102; #892)."
 
 [[requirement]]
 id = "FSR-19"
@@ -232,8 +234,7 @@ tests = ["hypha_shm/start_order_matrix"]
 [[requirement]]
 id = "FSR-26"
 tests = ["hypha_shm/schema_retention", "cxx:test_handle_lifetime"]
-evidence = "`schema_retention`: a closed topic leaves no record"
-gap = "No test checks that a clean shutdown leaves no segment (#892)."
+evidence = "`schema_retention`: a closed topic leaves no record, and a node that closes its endpoints and itself leaves only the domain's fixed files (the lock file, the bell table and three empty directories)"
 
 [[requirement]]
 id = "FSR-27"
@@ -301,7 +302,7 @@ tests = [
   "cxx:test_cycle_node",
   "cxx:test_cycle_step_faults",
 ]
-gap = "No test makes a send fail after an earlier output of the same iteration was sent (FM-05; #892)."
+evidence = "`cycle_steps`: a step stages one message on each of two outputs, the second output has no free loan, the run fails with `PoolExhausted`, and the first message reached its subscriber and the second did not"
 
 [[requirement]]
 id = "FSR-39"

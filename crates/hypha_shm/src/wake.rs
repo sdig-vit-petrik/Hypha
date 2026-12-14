@@ -396,15 +396,37 @@ mod tests {
 
     use hypha_core::port::PortError;
     use hypha_core::port::dispatch::AttachmentId;
+    use hypha_sys::bell::BellTable;
 
     use super::{
         BELL_CORRUPTED, Doorbell, Graph, Waker, Woken, bells_path, failed_notifications,
         open_bell_table, remove_dead_bells,
     };
     use crate::fault_tests::{send, spec};
-    use crate::registry::{Access, NodeFile, Registry, node_path};
+    use crate::registry::{Access, BACKEND_REGISTRY, NodeFile, Registry, node_path};
+    use crate::test_log::{install, logged};
     use crate::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
     use crate::{Subscriber, Transport};
+
+    /// Gives every slot of a bell table back when it drops. A test that fills the table of the
+    /// domain, which outlives it, clears it at its start and its end, also after a failure.
+    struct Cleared<'a>(&'a BellTable);
+
+    impl Cleared<'_> {
+        fn clear(&self) {
+            for slot in 0..self.0.slots() {
+                self.0.slot_flags(slot).expect("flags").store(0, Ordering::Release);
+                let owner = self.0.slot_u64(slot, super::FIELD_OWNER).expect("owner");
+                owner.store(0, Ordering::Release);
+            }
+        }
+    }
+
+    impl Drop for Cleared<'_> {
+        fn drop(&mut self) {
+            self.clear();
+        }
+    }
 
     fn directory(label: &str) -> std::path::PathBuf {
         let directory =
@@ -589,6 +611,73 @@ mod tests {
         assert_eq!(pending.load(Ordering::Acquire), 1, "the flag is raised either way");
         assert!(failed_notifications() > before);
         std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// FM-100: a bell table that cannot be opened, or cannot be sized, is refused with the registry's
+    /// backend error, and the log names which step failed. Nothing is mapped, so no table exists.
+    #[test]
+    fn a_bell_table_that_cannot_be_opened_or_sized_is_refused() {
+        install();
+        let directory = directory("unopenable");
+        // A directory in the place of the file cannot be opened for writing, as root either.
+        std::fs::create_dir(bells_path(&directory)).expect("a directory in its place");
+        assert_eq!(
+            open_bell_table(&directory).err(),
+            Some(PortError::Backend(BACKEND_REGISTRY)),
+            "a bell table that is a directory"
+        );
+        assert!(logged(log::Level::Error, "cannot open the bell table"));
+        std::fs::remove_dir(bells_path(&directory)).expect("clear");
+
+        // A file that opens, is too short and cannot grow cannot be sized.
+        std::os::unix::fs::symlink("/dev/null", bells_path(&directory)).expect("link");
+        assert_eq!(
+            open_bell_table(&directory).err(),
+            Some(PortError::Backend(BACKEND_REGISTRY)),
+            "a bell table that cannot grow"
+        );
+        assert!(logged(log::Level::Error, "cannot size the bell table"));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// FM-102: a `WaitSet` whose bell the full table cannot hold is not created (backend code 32). The
+    /// table keeps the slots it had, and a `WaitSet` is made once a slot is free. The slots belong to a
+    /// node whose file is gone, which the reclaim keeps (#878).
+    #[test]
+    fn a_waitset_is_refused_when_the_bell_table_is_full_and_leaves_no_slot() {
+        install();
+        let transport = Transport::with_name("bell_full").expect("a transport");
+        let directory = crate::domain::directory().expect("the domain").to_path_buf();
+        let table = open_bell_table(&directory).expect("the shared table");
+        let open_slots = || {
+            (0..table.slots())
+                .filter(|&slot| {
+                    table
+                        .slot_flags(slot)
+                        .is_some_and(|flags| flags.load(Ordering::Acquire) & super::FLAG_OPEN != 0)
+                })
+                .count()
+        };
+        // The domain outlives the test: every slot is given back at its start and its end, also
+        // after a failure. Only this test's node uses the domain, so no live bell is lost.
+        let cleared = Cleared(&table);
+        cleared.clear();
+        assert_eq!(open_slots(), 0, "no bell of this node yet");
+        for slot in 0..table.slots() {
+            table.slot_u64(slot, super::FIELD_OWNER).expect("owner").store(999, Ordering::Release);
+            table.slot_flags(slot).expect("flags").store(super::FLAG_OPEN, Ordering::Release);
+        }
+
+        assert_eq!(transport.waitset("full").err(), Some(PortError::Backend(32)));
+        assert_eq!(transport.graph_watch().err(), Some(PortError::Backend(32)));
+        assert!(logged(log::Level::Error, "bell table is full"));
+        assert_eq!(open_slots(), table.slots(), "a refusal opens and frees no slot");
+
+        table.slot_flags(7).expect("flags").store(0, Ordering::Release);
+        let waitset = transport.waitset("room").expect("a WaitSet once a slot is free");
+        assert_eq!(open_slots(), table.slots(), "the free slot is the WaitSet's");
+        drop(waitset);
+        assert_eq!(open_slots(), table.slots().saturating_sub(1), "its slot is free again");
     }
 
     /// A bell table file with corrupt magic is refused with `BACKEND_CORRUPTED`.
