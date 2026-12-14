@@ -254,6 +254,10 @@ mod tests {
     ];
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "logs to the console, which opens standard error in a way Miri cannot"
+    )]
     fn every_phase_and_failure_ends_with_the_documented_outcome() {
         for (failure, row) in OUTCOMES {
             for (phase, expected) in LifecyclePhase::ALL.into_iter().zip(row) {

@@ -41,14 +41,15 @@ pub struct FileStatus {
 /// # Errors
 /// The error of `fstat`.
 pub fn file_status(fd: BorrowedFd<'_>) -> io::Result<FileStatus> {
-    let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // Zeroed: a field the kernel leaves unwritten, such as a spare one, reads as zero.
+    let mut status = std::mem::MaybeUninit::<libc::stat>::zeroed();
     // SAFETY: `fd` is a live descriptor; `status` is writable for one `stat`.
     if unsafe { libc::fstat(fd.as_raw_fd(), status.as_mut_ptr()) } != 0 {
         // COVERAGE: a `BorrowedFd` is open by contract, so `fstat` fails only on a kernel
         // fault such as ENOMEM; the caller then gets that OS error.
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `fstat` succeeded, so it filled `status`.
+    // SAFETY: every field is an integer, zeroed above or written by `fstat`.
     let status = unsafe { status.assume_init() };
     let kind = match status.st_mode & libc::S_IFMT {
         libc::S_IFSOCK => FileKind::Socket,
@@ -102,12 +103,12 @@ pub struct FilesystemSpace {
 pub fn filesystem_space(path: &Path) -> io::Result<FilesystemSpace> {
     let path = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
     // SAFETY: `path` is a NUL-terminated string; `stat` is writable for one `statvfs`.
     if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `statvfs` succeeded, so it filled `stat`.
+    // SAFETY: every field is an integer, zeroed above or written by `statvfs`.
     let stat = unsafe { stat.assume_init() };
     #[expect(
         clippy::useless_conversion,
