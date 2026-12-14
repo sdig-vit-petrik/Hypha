@@ -262,3 +262,15 @@ fn a_begin_that_fails_opens_no_iteration() {
     assert_eq!((result, stepped), (Err(CycleError::InvalidArgument), false));
     assert_eq!(runtime.health().callback_failures, 2);
 }
+
+#[test]
+fn each_cycle_error_says_what_was_refused() {
+    let cases = [
+        (CycleError::InvalidArgument, "an index or value the cycle does not hold"),
+        (CycleError::ResourceLimit, "more messages than the output allows in one step"),
+        (CycleError::TooLarge, "a message larger than the output carries"),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(error.to_string(), expected);
+    }
+}

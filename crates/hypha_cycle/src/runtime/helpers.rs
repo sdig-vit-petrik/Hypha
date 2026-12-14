@@ -4,10 +4,7 @@ use super::{BindingSlot, CaptureClock, CycleHistory, NANOS_PER_SECOND};
 
 /// Whether two bindings read the same history.
 pub(super) fn shares_history(a: &BindingSlot, b: &BindingSlot) -> bool {
-    match (&a.history, &b.history) {
-        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-        _ => false,
-    }
+    a.history.as_ref().zip(b.history.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
 }
 
 /// A `RosTime` holds whole seconds in a `u32`. A negative stamp has negative
