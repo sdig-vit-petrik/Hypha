@@ -143,21 +143,21 @@ pub(crate) mod subscriber_entry {
     /// the read never gives a mix of two entries. `None` after 16 changed reads.
     pub(crate) fn read(words: &[AtomicU64]) -> Option<Snapshot> {
         let read = |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
-        for _ in 0..16 {
-            let generation = read(GENERATION);
-            if PortState::of(read(STATE)) != PortState::Active {
-                return None;
-            }
-            let (node, port, depth) = (read(NODE), read(PORT), read(DEPTH));
-            // Only a remove and re-add during the read fails this check, which one thread
-            // cannot stage; the loom model of that remove does. The read retries.
-            if PortState::of(read(STATE)) == PortState::Active && read(GENERATION) == generation {
-                return Some(Snapshot { generation, node, port, depth });
-            }
-        }
-        // COVERAGE: sixteen removes and re-adds during sixteen reads need a writer that does
-        // nothing else; the entry then counts as not active until the next read.
-        None
+        // Each attempt ends the read with `Some(answer)`, or gives `None` to read again. Only a
+        // remove and re-add during the read makes it read again, which one thread cannot stage
+        // (the loom model of that remove does); 16 of them in a row count as not active.
+        (0..16)
+            .find_map(|_| {
+                let generation = read(GENERATION);
+                if PortState::of(read(STATE)) != PortState::Active {
+                    return Some(None);
+                }
+                let (node, port, depth) = (read(NODE), read(PORT), read(DEPTH));
+                let unchanged = PortState::of(read(STATE)) == PortState::Active
+                    && read(GENERATION) == generation;
+                unchanged.then_some(Some(Snapshot { generation, node, port, depth }))
+            })
+            .flatten()
     }
 
     /// Writer: take the free entry in `words` for a port; its new generation, never 0 (a

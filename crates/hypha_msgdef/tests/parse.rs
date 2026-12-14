@@ -229,6 +229,8 @@ fn empty_field_name_is_an_error() {
     let expected = Err(ParseError::EmptyName { line: 2 });
 
     assert_eq!(parse_message(own_type(), text), expected);
+    let said = ParseError::EmptyName { line: 2 }.to_string();
+    assert_eq!(said, "line 2: empty field or constant name");
 }
 
 #[test]

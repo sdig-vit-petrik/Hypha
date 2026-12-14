@@ -190,8 +190,8 @@ impl HostClock for ManualClock {
     }
 
     fn instant(&self) -> Instant {
-        // COVERAGE: `set` stores only a time that `instant_at` holds, and zero always fits,
-        // so the base is never the answer.
+        // `set` stores only a time that `instant_at` holds, and zero always fits, so the base
+        // is the answer only before the first `set`.
         self.instant_at(self.nanos())
             .unwrap_or_else(|| *self.base.get_or_init(|| SystemClock.instant()))
     }
