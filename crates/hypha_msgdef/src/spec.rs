@@ -327,3 +327,23 @@ pub struct ServiceSpec {
     /// The fields after the `---` separator.
     pub response: MessageSpec,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{BUILTINS, FieldType, Kind, aliased, builtin, builtin_names};
+
+    /// The table's constructors run at compile time; here they run once more at run time.
+    #[test]
+    fn a_builtin_row_holds_its_name_alias_and_width() {
+        let plain = builtin(FieldType::Int16, "int16", Some(2), Kind::Signed);
+        assert_eq!((plain.name, plain.alias, plain.width), ("int16", None, Some(2)));
+        let time = aliased(FieldType::Time, "time", "builtin_interfaces/Time", Kind::Time);
+        assert_eq!(
+            (time.name, time.alias, time.width),
+            ("time", Some("builtin_interfaces/Time"), Some(8))
+        );
+        let names: Vec<&str> = builtin_names().collect();
+        assert_eq!(names.len(), BUILTINS.len());
+        assert!(names.contains(&"duration") && names.contains(&"string"), "{names:?}");
+    }
+}

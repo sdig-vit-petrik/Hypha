@@ -56,6 +56,18 @@ mod tests {
     use crate::trigger_schedule::{TriggerClock, TriggerEvent, TriggerSchedule};
     use hypha_time::{Duration, Time};
 
+    /// A schedule that takes no part in the replay knows of no event for the progress.
+    #[test]
+    fn a_schedule_without_a_replay_part_names_no_next_event() {
+        struct HostOnly;
+        impl Wake for HostOnly {
+            fn next_wake(&self) -> Option<i64> {
+                Some(7)
+            }
+        }
+        assert_eq!((HostOnly.next_wake(), HostOnly.next_event()), (Some(7), None));
+    }
+
     #[test]
     fn replay_runs_no_period_without_a_fired_deadline() {
         assert_eq!(replay_periods(0, 7), 0);

@@ -93,6 +93,24 @@ fn padding_annotations_cannot_declare_constants() {
     );
 }
 
+/// A `##@Padding` with no declaration names no field, and a `##@CRC` must annotate the ROS
+/// field after it, not a padding.
+#[test]
+fn a_padding_needs_a_declaration_and_cannot_carry_a_checksum() {
+    assert_eq!(
+        parse_message(own_type(), "##@Padding\n"),
+        Err(ParseError::MissingName { line: 1, text: String::from("##@Padding") })
+    );
+    let refused = parse_message(own_type(), "##@CRC fcs32\n##@Padding uint8 reserve\n")
+        .expect_err("a checksum before a padding");
+    assert_eq!(
+        refused.to_string(),
+        "line 1: invalid `##@CRC` annotation: the checksum annotation must precede a ROS field"
+    );
+    let constant = ParseError::PaddingConstant { line: 2 };
+    assert_eq!(constant.to_string(), "line 2: a `##@Padding` annotation must declare a field");
+}
+
 #[test]
 fn padding_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
     let type_name = TypeName::new("test", "Padded");

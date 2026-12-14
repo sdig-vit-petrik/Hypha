@@ -548,7 +548,9 @@ fn an_array_constant_is_refused() {
     for type_text in ["int32[]", "int32[2]"] {
         let text = format!("{type_text} X=1\n");
         let expected = ParseError::ArrayConstant { line: 1, text: String::from(type_text) };
-        assert_eq!(parse_one_constant(&text), Err(expected));
+        assert_eq!(parse_one_constant(&text), Err(expected.clone()));
+        let said = format!("line 1: a constant cannot be an array: \"{type_text}\"");
+        assert_eq!(expected.to_string(), said);
     }
 }
 
