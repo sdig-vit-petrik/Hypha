@@ -465,8 +465,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `under_concurrency` tests of the `hypha_shm` ring and masks under many seeds
   (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and weak-load
   values. `HYPHA_MIRI_PACKAGES` narrows the crates.
-- Miri and loom run weekly in `.github/workflows/memory-models.yml`: Miri on
-  `hypha_wire`, `hypha_shm` and `hypha_sys`, then `scripts/loom.sh`. The full
+- `.github/workflows/memory-models.yml` runs weekly, never on a pull request: Miri on
+  `hypha_wire`, `hypha_shm` and `hypha_sys`, `scripts/loom.sh`, `scripts/sanitize.sh`
+  with each sanitizer, `scripts/fuzz.sh 60` and `scripts/coverage.sh`. The full
   `qualification` job stays on manual dispatch. `scripts/repo-health.sh` prints the
   last result.
 - Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`
