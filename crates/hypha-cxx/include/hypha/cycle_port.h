@@ -44,7 +44,7 @@ struct HeadlessBinder
 {
     ::HyphaStatus (*bindInput)(HyphaStepCycle*, const HyphaStepInputSpec*, uint32_t*, uint8_t*);
     ::HyphaStatus (*bindOutput)(HyphaStepCycle*, const HyphaStepOutputSpec*, uint32_t*, uint8_t*);
-    [[noreturn]] void (*throwConfigError)(::HyphaStatus, const char*);
+    void (*throwConfigError)(::HyphaStatus, const char*);  // always throws
 };
 #endif
 
