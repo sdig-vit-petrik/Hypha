@@ -126,6 +126,7 @@ fn the_state_call_checks_every_size_and_reports_the_count_when_the_room_is_short
         let mut inputs = [marked(input_size()), marked(input_size())];
 
         // Room for one of two: `TooLarge`, the count in the head, no entry written.
+        let logged = hypha_log::health().lines_written;
         let short = hypha_cycle_state(cycle, &raw mut head, inputs.as_mut_ptr(), 1);
         assert_eq!((short, head.input_count), (HyphaStatus::TooLarge, 2));
         assert_eq!(head.health, HyphaCycleHealth::default(), "the head is not filled");
@@ -135,6 +136,11 @@ fn the_state_call_checks_every_size_and_reports_the_count_when_the_room_is_short
             "{}",
             crate::common::last_error()
         );
+        // No room at all asks for the count, as the C++ SDK does before every read.
+        let probe = hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 0);
+        assert_eq!((probe, head.input_count), (HyphaStatus::TooLarge, 2));
+        // A short room is an answer the caller expects: it is recorded, not logged.
+        assert_eq!(hypha_log::health().lines_written, logged, "a short room logs nothing");
 
         // A size that is not the library's, in the head or in an entry the count reaches, is
         // refused with nothing written; an entry past the count is not read.

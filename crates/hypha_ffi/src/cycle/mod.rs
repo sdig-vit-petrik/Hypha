@@ -10,7 +10,7 @@ use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
 use crate::replay::{cycle_expect_participant, cycle_set_clock_driver};
 use crate::waitset::{ClaimedWaitSet, waitset_here};
 use hypha_node::HyphaStep;
-use hypha_node::last_error::refuse;
+use hypha_node::last_error::{record, refuse};
 use hypha_node::safe::{
     CallbackAction, CycleId, CycleSnapshots, Error, HyphaWaitSet, StepStart, WaitSetShared,
     cycle_release, cycle_state, cycle_step_close, cycle_step_open, mint_token,
@@ -256,7 +256,8 @@ pub unsafe extern "C" fn hypha_cycle_state(
             // SAFETY: `head` is non-null and writable (`# Safety` of this function), and
             // `field` is its `input_count`.
             unsafe { write_out(field.cast::<u32>(), input_count) }?;
-            return Err(refuse(
+            // The answer to a count query, which every reader asks first: recorded, not logged.
+            return Err(record(
                 HyphaStatus::TooLarge,
                 &format!("capacity is {capacity}: the cycle has {count} inputs"),
             ));
