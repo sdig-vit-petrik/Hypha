@@ -203,9 +203,26 @@ the read-only map of a recording serve the tools, which are outside the item.
 - What the kernel fails to do and hypha cannot detect rests on AoU-23: the watchdog and
   safe state of AoU-01 outside hypha remain the last measure.
 
+### 3.9 The C++ SDK
+
+The C++ SDK is part of the item ([safety-manual.md](safety-manual.md) §1). These are its
+own failure modes, beside the rows above that it shares with the library: a callback or
+step that throws (FM-06, FM-30), an allocation that fails (FM-53) and a library of another
+ABI revision (FM-71).
+
+| ID | Failure mode | Cause | Behaviour | Requirement; evidence | Class | AoU |
+|---|---|---|---|---|---|---|
+| FM-119 | A payload does not decode as its typed message | A publisher of another definition with the same MD5; a damaged payload that passed the CRC | The ROS 1 decoder checks every length against the bytes left before it allocates, and refuses trailing bytes. A cycle input refuses the sample, counts it in `NodeState.inputs[].undecodable` and keeps the value before. A plain subscriber drops the sample and logs it at a bounded rate; no counter tells the application. | FSR-10, FSR-11; `cxx:test_ros_serialization_bounds`, `cxx:test_cycle_step_faults` | C | |
+| FM-120 | An encoded message exceeds its loan or the topic's limit | Wrong sizing | `publish` returns false with `TooLarge`, and a loan is refused with `TooLarge`. A cycle output fails the run with `TooLarge` and a line that names the output, the topic and the bound. A typed encoder refuses a buffer that is not the encoded length. Nothing is sent. | FSR-06; `cxx:test_publish_receive_status`, `cxx:test_typed_loan`, `cxx:test_ros1_codec_encode` | R | AoU-05 |
+| FM-121 | A typed loan is misused before its send | Application defect: a moved-from loan published, a loan of another publisher, a third loan held, a loan that outlives its node | The publish is refused: `InvalidArgument` for a moved-from or foreign loan or a changed size, `LoanLimit` for a third loan, `InvalidState` once the node is gone. A refused publish takes no sequence number. | FSR-06; `cxx:test_typed_loan_contract` | R | |
+| FM-122 | A loan's bytes are written after its publish | Application defect: a span kept past `publish` | The frame's CRC was computed at the send, so a subscriber refuses the changed frame and counts it (`corrupt_payload`). The sender is not told. | FSR-10; `cxx:test_typed_loan_contract` | C | AoU-10 |
+| FM-123 | A parameter read finds no value, another type, a value out of range or a list element of another kind | Configuration error | `required` and `optional` throw `ParameterError`, naming the key, the index of a list element and what was found; a malformed value is refused, not replaced by the default. The node stops before it uses the value. | FSR-18; `cxx:test_parameters`, `cxx:test_config_views`, `cxx:test_parameter_lists` | C at start | |
+| FM-124 | A view of a `ConfigFile` is used after the file is destroyed | Application defect | Undefined behaviour: a `ConfigView` or `ConfigList` borrows the file. Values are returned by copy, so a value read before stays valid. | — | U | AoU-30 |
+| FM-125 | A publisher or loan is used after its session ends | Application defect | The publish is refused with `InvalidState` and nothing is sent. A stale timer or subscriber handle does not detach a registration of a later node. | FSR-45; `cxx:test_node_session_ownership`, `cxx:test_handle_lifetime` | R | |
+
 ## 4. Assumptions of use
 
-The assumptions of use (AoU-01 to AoU-29) are in [safety-manual.md](safety-manual.md) §7.
+The assumptions of use (AoU-01 to AoU-30) are in [safety-manual.md](safety-manual.md) §7.
 
 ## 5. Open items
 
@@ -216,7 +233,7 @@ The assumptions of use (AoU-01 to AoU-29) are in [safety-manual.md](safety-manua
 | O-3 | Behaviour of two hypha versions in one domain beyond the frame format: service creation, discovery, limits. Owner issue: #889. | FM-72 |
 | O-4 | Closed 2026-11-25. The two kill cases, a publisher with an unsent loan and a kill between two sends of one step, are tested (`hypha_sdk/peer_kill_isolation`). The second is a peer that reproduces a cycle's emission on the bus: a cycle itself offers no point to kill it between two sends. | FM-40 |
 | O-5 | The repository has no test that corrupts shared memory from another process. The frame checks of FM-10 to FM-14 and FM-18 were exercised that way by hand only (`traceability.md`, FSR-10). Owner issue: #887. | 3.2 |
-| O-6 | Failure modes of the C++ SDK layer on its own (decoding, the parameter views) are not broken down here. Owner issue: #890. | 1 |
+| O-6 | Closed 2026-12-14. The C++ SDK's own failure modes are broken down in §3.9 (FM-119 to FM-125). | 1 |
 | O-8 | Closed 2026-11-20. Destroying a started cycle node from a callback of the running `WaitSet` leaked about 84 kB: the handle of an input source was refused during a run although its cycle still owned the source, and the C++ SDK then dropped it. The handle of a bound source is now released at any time (`hypha_node/runtime`, `waitset_refusals`). | Sanitizer run |
 | O-9 | Closed 2026-11-20 as false reports. ThreadSanitizer reported two data races on memory allocated inside the library; both blocks are guarded by a mutex in safe Rust, which the sanitizer cannot see because the library is not instrumented. `scripts/tsan-suppressions.txt` ignores calls made from inside the library. Open: no ThreadSanitizer run with an instrumented Rust build exists. | Sanitizer run |
 | O-7 | This analysis has one author. It needs a review by a second person and by an integrator with a real hazard list. | 1 |
