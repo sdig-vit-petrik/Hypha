@@ -433,6 +433,38 @@ class Report(unittest.TestCase):
         self.assertEqual(left_out - {4, 5, 6, 7, 10, 11, 12, 13}, {15, 16, 17, 18}, "a test module")
         self.assertNotIn(19, left_out)
 
+    def test_a_mark_that_opens_a_block_covers_its_opener_and_its_closing_line(self) -> None:
+        source = [
+            "fn before() {}",  # 1
+            "pub fn long(",  # 2
+            "    first: u8,",  # 3
+            ") -> u8 {",  # 4
+            "    // COVERAGE: no test calls it",  # 5
+            "    first",  # 6
+            "}",  # 7
+            "fn generic<T>(value: T) -> T",  # 8
+            "where",  # 9
+            "    T: Copy,",  # 10
+            "{",  # 11
+            "    // COVERAGE: no test calls it either",  # 12
+            "    value",  # 13
+            "}",  # 14
+            "fn body() {",  # 15
+            "    let x = 1;",  # 16
+            "    {",  # 17
+            "        // COVERAGE: a bare block",  # 18
+            "        drop(x);",  # 19
+            "    }",  # 20
+            "    // COVERAGE: not the first line of a block",  # 21
+            "    x;",  # 22
+            "}",  # 23
+        ]
+        _, marks = traceability.marked_lines(source)
+        self.assertEqual(marks[5], {2, 3, 4, 5, 6, 7}, "a signature over several lines")
+        self.assertEqual(marks[12], {8, 9, 10, 11, 12, 13, 14}, "a where clause")
+        self.assertEqual(marks[18], {17, 18, 19, 20}, "a bare block takes no statement above")
+        self.assertEqual(marks[21], {21, 22}, "a mark inside a block covers nothing above")
+
     def test_an_unmarked_uncovered_line_and_a_stale_mark_are_named(self) -> None:
         tree = Tree(self)
         tree.write("crates/alpha/src/lib.rs", "fn a() {\n    b();\n}\n")
