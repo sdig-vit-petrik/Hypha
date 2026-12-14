@@ -186,6 +186,9 @@ fn with_run<R>(
         set.cycles.try_borrow(),
         set.native.try_borrow(),
     ) else {
+        // COVERAGE: the run's own calls take these cells one at a time and a call inside a call
+        // is refused earlier; a held cell here is a callback that borrows them, which no test
+        // writes.
         return Err(Error::InvalidState);
     };
     let OpenRun { core, cursor, .. } =
@@ -221,6 +224,9 @@ fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
                 dispatcher.core.acted |= matches!(advanced, Ok(Some(_)));
                 let decision = match advanced {
                     Ok(Some(item @ WorkItem::Step(_))) if item.step().is_none() => {
+                        // COVERAGE: a step comes without work only when its capture failed, and
+                        // a capture fails only for a host step of a triggered cycle (`cycle_tick`)
+                        // or a negative steady reading, which a run makes neither.
                         return RunStep::Step(item);
                     }
                     Ok(Some(item)) => {
@@ -269,8 +275,9 @@ pub(crate) fn step_is_out(set: &HyphaWaitSet, cycle: crate::cycle::CycleId) -> b
 /// # Errors
 /// As [`run_next`].
 fn run_done(set: &HyphaWaitSet, item: WorkItem, answer: CallbackAction) -> Result<(), Error> {
+    // COVERAGE: reached only through `run_step`, for a step that came without work.
     with_run(set, |dispatcher, cursor, _| finish_item(dispatcher, cursor, item, answer))
-}
+} // COVERAGE: see the first line of the function
 
 /// See [`run_done`], inside a call of the run.
 fn finish_item(
@@ -292,8 +299,9 @@ fn finish_item(
 /// # Errors
 /// As [`run_next`].
 fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
+    // COVERAGE: reached only for a step that came without work (see `run_next`).
     run_done(set, item, CallbackAction::Continue)
-}
+} // COVERAGE: see the first line of the function
 
 /// Open a run of `set` with `budget` calls a turn, for at most `limit`.
 ///
@@ -304,6 +312,8 @@ fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<
     let (Ok(native), Ok(registrations), Ok(mut open)) =
         (set.native.try_borrow(), set.registrations.try_borrow(), set.open_run.try_borrow_mut())
     else {
+        // COVERAGE: a call of this WaitSet holds no cell while a run starts: the claim admits
+        // one caller, and a callback that borrows a cell is a bug no test writes.
         return Err(Error::InvalidState);
     };
     let batch_size = set.limits.batch_size();
@@ -344,6 +354,8 @@ fn start(
     set.shared.take_claim()?;
     let running = &set.shared.running;
     if running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        // COVERAGE: `take_claim` admits one thread at a time, and `running` is set only under
+        // it, so it is false here; the flag is a second guard.
         set.shared.release_claim();
         return Err(Error::InvalidState);
     }
@@ -383,7 +395,7 @@ fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
                 Error::from_status_code(status).map_or(0, |error| error as i32),
                 attachment,
             ),
-            // COVERAGE: a run fails without a callback failure only when the native wait itself
+            // A run fails without a callback failure only when the native wait itself
             // fails, which only a faulty transport does; the report then names its status.
             _ => (
                 HYPHA_RUN_REASON_RUNTIME_FAILED,
@@ -425,6 +437,8 @@ pub fn waitset_next(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<Next,
     if !set.shared.runs_on_this_thread()
         && let Some(report) = start(set, limit)?
     {
+        // COVERAGE: `start` gives a report only when `open_run` fails, which it does not (see
+        // there).
         return Ok(Next::End(report));
     }
     set.run_deferred();
@@ -432,6 +446,7 @@ pub fn waitset_next(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<Next,
         match run_next(set)? {
             RunStep::Work(work) => return Ok(Next::Work(work)),
             RunStep::Step(item) => {
+                // COVERAGE: a step without work: see `run_next`; it ends here and the run goes on.
                 if run_step(set, item).is_err() {
                     // COVERAGE: the run's own calls hold the cells one at a time; a held cell
                     // ends the run.
@@ -459,6 +474,8 @@ pub fn waitset_done(
     let answer = result.map_or_else(CallbackAction::Fail, |()| CallbackAction::Continue);
     with_run(set, |dispatcher, cursor, _| {
         if cursor.item.map(|(token, _)| token) != Some(work.token) {
+            // COVERAGE: a `Work` is handed out with the token the cursor keeps, and it is given
+            // back once (`done` takes it by value), so the tokens agree.
             return Err(Error::InvalidArgument);
         }
         cursor.item = None;

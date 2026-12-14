@@ -220,6 +220,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_source_with_no_final_newline_reads_as_one_with_it() {
+        let bare = definition_of(&[("hypha_msgs", "Probe", "int32 value")]);
+        let ended = definition_of(&[("hypha_msgs", "Probe", "int32 value\n")]);
+        assert!(bare.is_ok(), "{bare:?}");
+        assert_eq!(bare, ended);
+    }
+
+    #[test]
     fn a_compiled_in_definition_hashes_to_its_generated_type() {
         use hypha_core::message::MessageIdentity;
         use hypha_msgdef::spec::TypeName;

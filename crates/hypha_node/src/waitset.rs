@@ -228,7 +228,11 @@ impl HyphaWaitSet {
                 Deferred::Source(source) => drop(source),
                 Deferred::Cycle(cycle) => match crate::cycle::cycle_destroy(self, cycle) {
                     Ok(()) | Err(Error::InvalidArgument) => {}
+                    // COVERAGE: a destroy refuses with InvalidState only while a step of the
+                    // cycle is open at this safe point, and the run's own steps end before it.
                     Err(Error::InvalidState) => self.shared.defer_cycle_destroy(cycle),
+                    // COVERAGE: any other error needs a cell borrowed by a faulty run or a detach that
+                    // fails; the cycle then stays listed and the line says so.
                     Err(error) => log::error!(
                         target: "hypha",
                         "hypha: a destroyed cycle stays in its WaitSet: {error:?}"

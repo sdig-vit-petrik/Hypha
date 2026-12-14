@@ -177,6 +177,8 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     attach_framework(waitset, vec![graph], Trigger::Event, Target::LatchReplay)?;
     // The same each second with no event: a publisher that sends nothing still admits a
     // subscriber whose refused growth is due again, and releases what one that left held.
+    // COVERAGE: the attach fails only at the registration limit or for a transport fault, and
+    // a node's own WaitSet holds only the graph registration before it.
     attach_framework(
         waitset,
         Vec::new(),

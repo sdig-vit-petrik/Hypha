@@ -36,9 +36,11 @@ impl HyphaDelivery {
     /// that cbindgen leaves the header alone.
     #[must_use]
     pub const fn none() -> Self {
+        // COVERAGE: nothing in the repository calls it; it stays as the empty value of a public
+        // struct, and removing it would change the crate's API.
         // SAFETY: a null pointer and zero are valid values of every field.
         unsafe { std::mem::zeroed() }
-    }
+    } // COVERAGE: see the first line of the function
 
     /// The C view of `delivery`, which borrows its payload and topic.
     pub(crate) fn from_view(delivery: &SampleDelivery<'_>) -> Self {

@@ -142,6 +142,8 @@ impl CycleTarget {
         // SAFETY: the `WaitSet` lives, as the upgrade just showed, and this thread holds its
         // claim, as `waitset_here` does before it forms the reference.
         let Ok(set) = (unsafe { crate::boundary::handle_ref(self.waitset) }) else {
+            // COVERAGE: `waitset` is the handle of the live WaitSet that `alive` just upgraded,
+            // so it is never null.
             return;
         };
         if cycle_release(set, self.id) {
@@ -307,9 +309,11 @@ pub unsafe fn cycle_tick_open(
     // SAFETY: the handle stays live for the call, as above.
     let (set, id) = unsafe { target.waitset() }?;
     let start = cycle_step_open(&set, id, missed_periods).map_err(|action| match action {
+        // COVERAGE: `cycle_step_open` refuses a step with `Fail` for a cycle the set does not
+        // hold; a live handle's cycle is held, and the destroy of its node ends the handle first.
         CallbackAction::Fail(error) => HyphaStatus::from(error),
         _ => HyphaStatus::InvalidState,
-    })?;
+    })?; // COVERAGE: the error return of the call above
     let token = mint_token();
     if start.time.is_some() {
         let held = OpenStep::WaitSet {

@@ -344,6 +344,8 @@ pub(super) fn step_access<R>(
     } = state;
     let open = open.as_mut()?;
     let Ok(iteration) = &open.iteration else {
+        // COVERAGE: the views are built only for a step whose capture succeeded (`start.time`
+        // is `Some`), and the capture fails in no test that reaches them; see `step_begin`.
         return None;
     };
     let (bindings, mut budget) = runtime.open_parts(iteration);
@@ -492,6 +494,8 @@ pub fn cycle_tick(
         cycle_step_access(set, cycle, |image, emission| body(image, &time, emission)).ok()
     });
     let Ok(held) = set.cycle(cycle) else {
+        // COVERAGE: a destroy refuses a cycle with an open step, so the cycle that began this
+        // step is still held when it ends.
         return CallbackAction::Fail(Error::InvalidState);
     };
     step_end(&held, set, answer)

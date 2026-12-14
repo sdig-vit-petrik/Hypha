@@ -58,7 +58,7 @@ pub fn step_cycle_create(config: Option<&HyphaConfig>, triggered: bool) -> Hypha
         snapshots: CycleSnapshots { name: "step harness".to_owned(), ..CycleSnapshots::default() },
         clock: ManualClock::new(),
         // One trigger port with no silence limit: only the requested deadline wakes the cycle.
-        // COVERAGE: a schedule of one port with no limit always exists.
+        // A schedule of one port with no limit always exists.
         schedule: triggered.then(|| TriggerSchedule::new(&[0])).flatten(),
         time: None,
     }
@@ -411,6 +411,9 @@ impl HyphaStepCycle {
             .map_err(|action| action.failure().unwrap_or(Error::InvalidState))?;
         if start.time.is_none() {
             // The capture failed: no step runs. Close it and report why.
+            // COVERAGE: a harness step is `Host` or `Triggered` with its own trigger step, and
+            // the capture fails only for a host step of a triggered cycle or a negative steady
+            // reading; the harness makes neither.
             return Err(match end_step(&env, &mut self.step, None) {
                 CallbackAction::Fail(error) => error,
                 _ => Error::InvalidState,
@@ -442,6 +445,8 @@ impl HyphaStepCycle {
     /// and else the caller's own failure.
     pub fn end(&mut self, answer: Result<(), Error>) -> Result<(), Error> {
         if self.step.open.is_none() {
+            // COVERAGE: the harness (`hypha_ffi::step_cycle`) ends only a step it began, by its
+            // token, and refuses any other token before this call.
             return Err(Error::InvalidState);
         }
         let answer = answer.map_or_else(CallbackAction::Fail, |()| CallbackAction::Continue);

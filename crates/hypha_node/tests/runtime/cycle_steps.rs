@@ -450,6 +450,33 @@ fn a_node_that_left_refuses_every_loan_and_send_with_invalid_state() {
     }
 }
 
+/// A step that stops the run, or goes on after a failure, authorizes no publication: what it
+/// staged is not sent, and the answer reaches the run as it was given.
+#[test]
+fn a_step_that_stops_or_goes_on_after_a_failure_sends_nothing() {
+    let answers = [
+        CallbackAction::Stop,
+        CallbackAction::StopAfter(Error::Timeout),
+        CallbackAction::ContinueAfter(Error::Timeout),
+    ];
+    for answer in answers {
+        let bus = Bus::new("emit_stop");
+        let lease = bus.lease();
+        let set = lease.waitset().expect("the WaitSet");
+        let topic = format!("/{}", hypha_testkit::unique_name("emit_stop"));
+        let publisher = bus.publisher(&topic, 0, 2);
+        let subscriber = bus.subscriber(&topic, 16);
+        let cycle = stepping(set, MS, move |step| {
+            step.emit(0, &[1]).expect("a message");
+            answer
+        });
+        cycle.output(set, publisher, 2);
+        cycle.commit(set);
+        assert_eq!(tick(set, cycle.id), answer);
+        assert!(receive(&subscriber).is_none(), "{answer:?} sends nothing");
+    }
+}
+
 #[test]
 fn a_tick_of_a_cycle_the_set_no_longer_holds_fails_with_invalid_state() {
     let bus = Bus::new("tick_gone");
@@ -459,6 +486,9 @@ fn a_tick_of_a_cycle_the_set_no_longer_holds_fails_with_invalid_state() {
     assert_eq!(tick(set, gone.id), CallbackAction::Continue);
     safe::cycle_destroy(set, gone.id).expect("a destroy");
     assert_eq!(tick(set, gone.id), CallbackAction::Fail(Error::InvalidState));
+    // The end of a step of a cycle the set does not hold fails the same way.
+    let closed = safe::cycle_step_close(set, gone.id, CallbackAction::Continue);
+    assert_eq!(closed, CallbackAction::Fail(Error::InvalidState));
 }
 
 #[test]
