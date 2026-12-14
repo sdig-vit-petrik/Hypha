@@ -246,6 +246,21 @@ mod error_code_tests {
     }
 
     #[test]
+    fn every_error_describes_itself_and_every_answer_reports_its_failure() {
+        use super::CallbackAction;
+        for error in EVERY_ERROR {
+            assert!(!error.describe().is_empty(), "{error:?}");
+            let text = error.to_string();
+            assert!(text.ends_with(&format!("(status {})", error as i32)), "{text}");
+            assert_eq!(CallbackAction::Fail(error).failure(), Some(error));
+            assert_eq!(CallbackAction::StopAfter(error).failure(), Some(error));
+            assert_eq!(CallbackAction::ContinueAfter(error).failure(), Some(error));
+        }
+        assert_eq!(CallbackAction::Continue.failure(), None);
+        assert_eq!(CallbackAction::Stop.failure(), None);
+    }
+
+    #[test]
     fn every_frame_rejection_has_its_error() {
         use hypha_core::frame_validation::FrameRejection::{
             CorruptPayload, InvalidFrame, SchemaMismatch, Sequence,
@@ -277,6 +292,7 @@ mod error_code_tests {
             (PortError::InvalidState, Error::InvalidState),
             (PortError::InvalidArgument, Error::InvalidArgument),
             (PortError::InvalidDomain, Error::InvalidArgument),
+            (PortError::Callback { attachment: 3, status: 20 }, Error::InvalidState),
         ];
         for (cause, expected) in cases {
             assert_eq!(Error::from(cause), expected, "{cause:?}");

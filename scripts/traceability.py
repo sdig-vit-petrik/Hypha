@@ -35,8 +35,9 @@ failing changes no exit status; the run itself failing (`fail`) does.
 
 uncovered lists each line of the item's `src` that no test ran and that no coverage mark
 covers. A mark is a comment `// COVERAGE: <reason>`. On a line of its own it covers its line
-(where a block's region starts, as the first line inside it) and the lines below it, up
-to the first that is indented less. At the end of a line it covers that
+and the lines below it, up to the first that is indented less; as the first line inside a
+block it covers the block whole, from the statement that opens it (a signature over several
+lines included) to the line that closes it. At the end of a line it covers that
 line and the lines indented more below it, up to the line that closes them. Code under a
 `#[cfg(test)]` module is left out, inline or in its own file. It also names each mark that covers no such line.
 
@@ -603,6 +604,33 @@ def indent(text: str) -> int:
     return len(text) - len(text.lstrip())
 
 
+def block_opener(source: list[str], number: int, level: int) -> tuple[set[int], int] | None:
+    """The lines of the statement that opens the block whose first line is `number`, and its
+    indent; None when that line does not open a block. A signature written over several
+    lines (`fn f(`, its parameters, `) -> T {`, or a `where` clause and a `{` alone) counts
+    whole: its region starts at its first line."""
+    above = number - 1
+    while above >= 1 and not source[above - 1].strip():
+        above -= 1
+    if above < 1:
+        return None
+    opener = source[above - 1]
+    if not opener.rstrip().endswith("{") or indent(opener) >= level:
+        return None
+    top = indent(opener)
+    lines = {above}
+    line_number = above
+    text = opener.strip()
+    while text.startswith((")", "{", "where")) and line_number > 1:
+        line_number -= 1
+        line = source[line_number - 1]
+        if not line.strip() or indent(line) < top or (text == "{" and indent(line) == top):
+            break
+        lines.add(line_number)
+        text = line.strip() if indent(line) == top else ")"
+    return lines, top
+
+
 def marked_lines(source: list[str]) -> tuple[set[int], dict[int, set[int]]]:
     """The 1-based lines of `source` left out of the check: those under a test module, and
     those a mark covers. Also the lines each mark covers, by the mark's line."""
@@ -623,12 +651,20 @@ def marked_lines(source: list[str]) -> tuple[set[int], dict[int, set[int]]]:
         own_line = not text[: match.start()].strip()
         level = indent(text)
         covered = {number}
+        # An own-line mark that is the first line of a block covers the block whole: the
+        # statement that opens it, where its region starts, and the line that closes it.
+        opener = block_opener(source, number, level) if own_line else None
+        if opener is not None:
+            covered |= opener[0]
         for below, line in enumerate(source[number:], start=number + 1):
             if not line.strip():
                 covered.add(below)
                 continue
             if indent(line) < level or (not own_line and indent(line) == level):
-                if not own_line and indent(line) == level and line.strip()[:1] in "})]":
+                closes = line.strip()[:1] in "})]"
+                if not own_line and indent(line) == level and closes:
+                    covered.add(below)
+                if opener is not None and indent(line) == opener[1] and closes:
                     covered.add(below)
                 break
             covered.add(below)

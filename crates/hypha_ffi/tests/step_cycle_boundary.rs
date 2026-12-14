@@ -212,3 +212,40 @@ fn a_step_is_named_by_its_token_from_begin_to_end_and_its_sent_messages_are_view
     assert_eq!(count, 0);
     unsafe { hypha_step_cycle_destroy(cycle) };
 }
+
+/// A step ends on the cycle that began it and on no other; destroying a cycle ends its open
+/// step, whose token then names no step.
+#[test]
+fn a_step_ends_only_on_its_own_cycle_and_a_destroy_ends_the_step() {
+    let (first, second) = (cycle_with_output(), cycle_with_output());
+    let (mut step, mut at_deadline) = (0_u64, 0_u8);
+    let began =
+        unsafe { hypha_step_cycle_begin(first, 1_000_000, &raw mut step, &raw mut at_deadline) };
+    assert_eq!(began, HyphaStatus::Ok);
+    assert_eq!(unsafe { hypha_step_cycle_end(second, step, 0) }, HyphaStatus::InvalidArgument);
+    unsafe { hypha_step_cycle_destroy(first) };
+    let mut view = sized_state();
+    let ended = unsafe { hypha_cycle_image_binding(step, 0, &raw mut view) };
+    assert_eq!(ended, HyphaStatus::InvalidState, "the destroy ended the step");
+    unsafe { hypha_step_cycle_destroy(second) };
+}
+
+/// An output of no message a step is refused, and its index and flag read zero.
+#[test]
+fn an_output_of_no_message_a_step_is_refused() {
+    let mut cycle = null_mut();
+    assert_eq!(unsafe { hypha_step_cycle_create(null(), 0, &raw mut cycle) }, HyphaStatus::Ok);
+    let spec = HyphaStepOutputSpec {
+        max_messages_per_step: 0,
+        port_name: c"".as_ptr(),
+        port_name_len: 0,
+        from_param: 0,
+        optional_topic: 0,
+    };
+    let (mut index, mut enabled) = (u32::MAX, 9_u8);
+    let bound = unsafe {
+        hypha_step_cycle_bind_output(cycle, &raw const spec, &raw mut index, &raw mut enabled)
+    };
+    assert_eq!((bound, index, enabled), (HyphaStatus::InvalidArgument, 0, 0));
+    unsafe { hypha_step_cycle_destroy(cycle) };
+}

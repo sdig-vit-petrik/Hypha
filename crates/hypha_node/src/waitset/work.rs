@@ -132,6 +132,7 @@ impl WorkItem {
     pub(super) fn missed(&self) -> u64 {
         match self {
             Self::Timer(work) => work.missed,
+            // COVERAGE: the run reads the missed periods of a timer item only.
             Self::Sample(_) | Self::Step(_) => 0,
         }
     }
@@ -209,6 +210,7 @@ impl CallbackDispatcher<'_> {
     /// The decision that ends the run, recorded as a failure when it is one.
     pub(super) fn advance(&mut self) -> Result<Option<WorkItem>, Progression> {
         match self.core.state.phase {
+            // COVERAGE: a call opens a phase before it asks for items, and a closed call asks no more.
             Phase::Idle => Ok(None),
             Phase::Drain(_) => Ok(self.advance_drain()),
             Phase::Due(_) => self.advance_due(),
@@ -285,6 +287,8 @@ impl CallbackDispatcher<'_> {
             return outcome;
         };
         match self.act(drain.attachment, result) {
+            // COVERAGE: a sample item is answered with a result (`waitset_done`), so its answer
+            // is `Continue` or `Fail` and `act` never stops the run for it.
             Progression::Stop => EventOutcome::Stop,
             Progression::Fail(cause) => EventOutcome::Fail(cause),
             // COVERAGE: `answer` holds only an answer that stops or fails the run, which `act`
@@ -297,6 +301,8 @@ impl CallbackDispatcher<'_> {
     fn advance_drain(&mut self) -> Option<WorkItem> {
         loop {
             let Phase::Drain(drain) = &mut self.core.state.phase else {
+                // COVERAGE: the call asks for drain items only in the phase it opened (see
+                // `advance`).
                 return None;
             };
             if drain.over {
@@ -377,6 +383,8 @@ impl CallbackDispatcher<'_> {
     fn advance_due(&mut self) -> Result<Option<WorkItem>, Progression> {
         loop {
             let Phase::Due(turn) = &self.core.state.phase else {
+                // COVERAGE: the call asks for due items only in the phase it opened (see
+                // `advance`).
                 return Ok(None);
             };
             let (now, active) = (turn.now, turn.active);
@@ -405,13 +413,15 @@ impl CallbackDispatcher<'_> {
                 }
             }
             let Some(&entry) = self.core.due.get(self.core.due_index) else {
-                // COVERAGE: no callback changes `due` during the walk; an index past the end
+                // No callback changes `due` during the walk; an index past the end
                 // ends the turn's loop.
                 return Ok(None);
             };
             self.core.due_index = self.core.due_index.saturating_add(1);
             // An item earlier in this turn may have detached the registration.
             if self.is_gone(entry.attachment()) {
+                // COVERAGE: a second timer of one turn whose first item detaches it needs two
+                // timers due in the same turn, which the host clock cannot give a test twice.
                 continue;
             }
             match entry {
@@ -469,6 +479,8 @@ impl CallbackDispatcher<'_> {
             dispatcher.triggered_event(state, sim)
         })?;
         match event {
+            // COVERAGE: `triggered_event` fails only for a stamp or a capture the transport
+            // refuses to read; a faulty transport only.
             Err(status) => Err(fail_with(attachment, status)),
             Ok(Some((cycle, call))) => {
                 let from = StepFrom::Trigger { sim };
@@ -503,6 +515,8 @@ impl CallbackDispatcher<'_> {
         let timing = period.map(|period| (self.node.host_clock().instant(), period));
         let (refused, start) = match crate::cycle::step_begin(self.set, cycle, call) {
             Ok(start) => (None, Some(start)),
+            // COVERAGE: `step_begin` fails only for a drain fault or a borrowed step state, as the
+            // marks of `begin_step` and `step_begin` say.
             Err(action) => (Some(action), None),
         };
         WorkItem::Step(StepWork { attachment, cycle: cycle.id, from, refused, start, timing })
@@ -532,6 +546,8 @@ impl CallbackDispatcher<'_> {
         }
         match from {
             // The registration was detached while the step ran: its answer still counts.
+            // COVERAGE: a cycle's registration is detached only by `cycle_destroy`, which refuses
+            // a cycle whose step is out (`step_is_out`), so a step ends on its registration.
             _ if gone => self.act(attachment, result),
             StepFrom::Clock => {
                 let decision = self.act(attachment, result);
@@ -554,7 +570,10 @@ impl CallbackDispatcher<'_> {
             dispatcher.triggered_after(state, cycle, sim, attachment, result)
         });
         let decision = match after {
+            // COVERAGE: `with_target` and the triggered state fail only when the registration is
+            // gone or of another kind, which a step in progress rules out (see `finish_step`).
             Err(decision) => return decision,
+            // COVERAGE: `triggered_after` fails only for a transport fault when it reads stamps.
             Ok(Err(status)) => return fail_with(attachment, status),
             Ok(Ok(decision)) => decision,
         };
@@ -564,6 +583,7 @@ impl CallbackDispatcher<'_> {
         // The turn ends here, and still reads the stamps its ports hold.
         match self.triggered_end(attachment) {
             Ok(()) => decision,
+            // COVERAGE: see `triggered_next`; the stamps of the ports are read again here.
             Err(failed) => failed,
         }
     }

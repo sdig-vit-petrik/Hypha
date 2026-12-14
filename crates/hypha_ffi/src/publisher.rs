@@ -109,7 +109,7 @@ pub unsafe extern "C" fn hypha_publisher_subscriber_count(
         // (`# Safety` of this function).
         let endpoint = unsafe { handle_ref(publisher) }?;
         require_non_null(out)?;
-        // COVERAGE: `hypha_shm` always knows its subscriber count; `None` would be a backend that cannot count.
+        // `hypha_shm` always knows its subscriber count; `None` would be a backend that cannot count.
         let count = publisher_subscriber_count(endpoint).ok_or(HyphaStatus::NotAvailable)?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, count) }

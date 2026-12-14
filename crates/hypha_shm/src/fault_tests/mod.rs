@@ -1,6 +1,6 @@
 //! The fault tests of the transport (#593): a process killed at each step of a loan, a
 //! send, a receive and a release ([`kill`]); shared words overwritten by a faulty peer
-//! ([`corruption`]); endpoints that join and leave while samples flow ([`churn`]); both at
+//! ([`corruption`], [`corruption_process`] from another process); endpoints that join and leave while samples flow ([`churn`]); both at
 //! once, at moments nobody chose ([`storm`]); a process that dies at each step that
 //! changes a file or a table, in turn ([`crash`]); a process short of file descriptors at
 //! each point of its start ([`exhaust`]). Each counts and none times (#64). They read the slot masks and rings in place, so they live
@@ -15,6 +15,7 @@ mod chunks_process;
 mod chunks_units;
 mod churn;
 mod corruption;
+mod corruption_process;
 pub(crate) mod crash;
 mod exhaust;
 mod kill;

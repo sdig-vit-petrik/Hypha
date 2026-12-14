@@ -31,23 +31,23 @@ use crate::{Publisher, Subscriber, Transport};
 const DEPTH: usize = 4;
 
 /// What the endpoints do after a row's write.
-struct Expect {
+pub(super) struct Expect {
     /// The result of each send after the write.
-    send: Result<(), PortError>,
+    pub(super) send: Result<(), PortError>,
     /// The sequences the subscriber's frame checks accept: 1 and 2 were queued before the
     /// write, 3 and 4 sent after it, 5 after a receive.
-    accepted: &'static [u64],
+    pub(super) accepted: &'static [u64],
     /// The frames the checks refuse.
-    refused: u64,
+    pub(super) refused: u64,
     /// Wake-ups the publisher could not send.
-    failed_wakeups: u64,
+    pub(super) failed_wakeups: u64,
     /// What a subscriber that joins after the write gets of frame 6.
-    newcomer: Result<&'static [u64], PortError>,
+    pub(super) newcomer: Result<&'static [u64], PortError>,
     /// Part of the warning the write leads to, if any.
-    warns: Option<&'static str>,
+    pub(super) warns: Option<&'static str>,
 }
 
-const INTACT: Expect = Expect {
+pub(super) const INTACT: Expect = Expect {
     send: Ok(()),
     accepted: &[1, 2, 3, 4, 5],
     refused: 0,
@@ -57,16 +57,15 @@ const INTACT: Expect = Expect {
 };
 
 /// The warning of a ring entry that names no chunk or slot of its port (SHM-R5).
-const NO_CHUNK: &str = "a ring named a chunk or a slot its publisher does not hold";
+pub(super) const NO_CHUNK: &str = "a ring named a chunk or a slot its publisher does not hold";
 
 /// The warning of SHM-R5.
-const EMPTIED: Option<&str> = Some("held words no send or receive leaves");
+pub(super) const EMPTIED: Option<&str> = Some("held words no send or receive leaves");
 
 /// One row: its name, the write, and what follows.
-type Row = (&'static str, fn(&Publisher, &Subscriber), Expect);
+pub(super) type Row = (&'static str, fn(&Publisher, &Subscriber), Expect);
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "one table, a row for each kind of word")]
 fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
     let rows: [Row; 14] = [
         // SHM-R5: the publisher empties the ring at its next send; 1 and 2 are lost.
@@ -180,6 +179,12 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             Expect { newcomer: Err(PortError::Backend(22)), ..INTACT },
         ),
     ];
+    run_rows(rows);
+}
+
+/// Run each row on a transport of its own: two frames, the write, three more frames, and the
+/// checks of its [`Expect`].
+pub(super) fn run_rows(rows: impl IntoIterator<Item = Row>) {
     let log = Log::capture();
     for (name, write, expect) in rows {
         let logged_before = log.text().len();
