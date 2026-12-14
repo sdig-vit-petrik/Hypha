@@ -77,6 +77,8 @@ impl Bell {
         let page = usize::try_from(page_size())
             .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
         if page < USED {
+            // COVERAGE: `USED` is a few words and every page size of a supported host is 4 KiB or
+            // more, so no test can make a page smaller.
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         }
         Ok(Self { raw: RawMapping::map(file, 0, page, true)?, enrolled: None })
@@ -161,6 +163,8 @@ impl Drop for Bell {
         let Some(slot) = self.enrolled.and_then(|index| WAITERS.get(index)) else { return };
         slot.store(0, Ordering::SeqCst);
         // A `ring_all` that read the address may still be using it; the mapping goes after.
+        // COVERAGE: the loop runs only while another thread is inside `ring_all` with this bell's
+        // address; a test would need a stop signal to land in that window.
         while RINGING.load(Ordering::SeqCst) != 0 {
             std::hint::spin_loop();
         }
@@ -223,6 +227,8 @@ impl BellTable {
 
     fn word_u32(&self, byte_offset: usize) -> Option<&AtomicU32> {
         if byte_offset.checked_add(size_of::<AtomicU32>())? > self.raw.len {
+            // COVERAGE: every offset comes from `slot_offset` or the 8 header words, which stay
+            // inside the table that `map` sized, so the word is inside the mapping.
             return None;
         }
         #[expect(
@@ -237,6 +243,8 @@ impl BellTable {
 
     fn word_u64(&self, byte_offset: usize) -> Option<&AtomicU64> {
         if byte_offset.checked_add(size_of::<AtomicU64>())? > self.raw.len {
+            // COVERAGE: every offset comes from `slot_offset` or the 8 header words, which stay
+            // inside the table that `map` sized, so the word is inside the mapping.
             return None;
         }
         #[expect(
@@ -340,6 +348,9 @@ pub struct StopEnrollment {
 
 impl Drop for StopEnrollment {
     fn drop(&mut self) {
+        // COVERAGE: `enrolled` is a place that `enroll_for_stop` found in `WAITERS`, so it is in
+        // range; the loop runs only while another thread is inside `ring_all` with this bell's
+        // address, and a test would need a stop signal to land in that window.
         if let Some(slot) = WAITERS.get(self.enrolled) {
             slot.store(0, Ordering::SeqCst);
             while RINGING.load(Ordering::SeqCst) != 0 {
@@ -530,8 +541,8 @@ mod os {
             // The header: an interruption, or a transient failure (low memory) that the caller
             // is to retry after it reads the word again, which every caller does.
             Some(libc::EINTR | libc::EFAULT | libc::ENOMEM) => Ok(Waited::Interrupted),
-            // COVERAGE: the word, size, flags and clock are valid for the whole call, so the
-            // kernel refuses with no other error (EINVAL) than one a test cannot make.
+            // The word, size, flags and clock are valid for the whole call, so the kernel
+            // refuses with no other error (EINVAL) than one a test cannot make.
             _ => Err(cause),
         }
     }
@@ -550,7 +561,7 @@ mod os {
         if cause.raw_os_error() == Some(libc::ENOENT) {
             return Ok(());
         }
-        // COVERAGE: a valid word makes the wake succeed; EINVAL cannot be made.
+        // A valid word makes the wake succeed; EINVAL cannot be made.
         Err(cause)
     }
 }
@@ -593,6 +604,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
     fn a_wait_on_the_current_value_times_out_and_one_on_an_old_value_returns_at_once() {
         let (path, file) = bell_file("values");
         let bell = Bell::map(&file).expect("map");
@@ -610,6 +622,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
     fn the_closed_flag_is_shared_and_can_be_cleared() {
         let (path, file) = bell_file("closed");
         let owner = Bell::map(&file).expect("map");
@@ -631,6 +644,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
     fn bell_table_rings_waits_and_enrolls_for_stop() {
         use std::sync::Arc;
         use std::sync::atomic::Ordering;
@@ -676,5 +690,26 @@ mod tests {
         assert_eq!(table.current(2), Some(before.wrapping_add(1)));
         drop(enrolled);
         std::fs::remove_file(path).expect("remove");
+    }
+
+    /// A bell enrolls once: asking again takes no second place of the process's few.
+    #[test]
+    fn a_bell_enrolled_again_takes_no_second_place() {
+        let (path, file) = bell_file("enroll_again");
+        let mut bell = Bell::map(&file).expect("map");
+        for _ in 0..300 {
+            bell.enroll_for_stop().expect("the bell holds its place");
+        }
+        drop(bell);
+        std::fs::remove_file(path).expect("remove");
+    }
+
+    /// The bytes of a table are one header and a line a slot, or none for a size that does not
+    /// fit.
+    #[test]
+    fn the_bytes_of_a_table_are_a_header_and_a_line_a_slot() {
+        assert_eq!(super::bell_table_bytes(3), Some(4 * super::BELL_SLOT_BYTES));
+        assert_eq!(super::bell_table_bytes(usize::MAX), None, "one more slot overflows");
+        assert_eq!(super::bell_table_bytes(usize::MAX / 2), None, "the bytes overflow");
     }
 }

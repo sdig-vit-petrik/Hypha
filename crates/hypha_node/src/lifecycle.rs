@@ -192,10 +192,13 @@ fn run_ended(status: Result<(), Error>) -> Outcome {
 /// Write the line of an error that escaped `phase`, under the module `hypha`.
 fn log_escaped(phase: LifecyclePhase, what: &[u8]) {
     let Ok(module) = hypha_log::module_or_default("hypha") else {
+        // COVERAGE: `hypha` is a valid module name, so it resolves; the engine refuses a name
+        // only for a longer one or a full table.
         hypha_log::count_rejected_line();
         return;
     };
     if !hypha_log::enabled(module, hypha_log::Level::Error) {
+        // COVERAGE: no test sets the level of the module `hypha` above Error.
         return;
     }
     let mut line = format!("node failed in {}: ", phase.label()).into_bytes();
@@ -254,6 +257,10 @@ mod tests {
     ];
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "logs to the console, which opens standard error in a way Miri cannot"
+    )]
     fn every_phase_and_failure_ends_with_the_documented_outcome() {
         for (failure, row) in OUTCOMES {
             for (phase, expected) in LifecyclePhase::ALL.into_iter().zip(row) {

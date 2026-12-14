@@ -10,7 +10,7 @@ use hypha_wire::frame::FrameMetadata;
 use super::candidate_streams;
 use crate::layout::subscriber_entry;
 use crate::registry::{Access, Registry};
-use crate::test_log::{install, logged};
+use crate::test_log::{install, logged, logged_count};
 use crate::transport::Transport;
 use crate::waitset::Trigger;
 
@@ -327,9 +327,10 @@ fn a_wildcard_whose_clock_fails_joins_at_the_next_poll() {
 }
 
 /// A wildcard whose listing of the streams failed marks the epoch seen: it lists again when
-/// the registry changes, not at every poll.
+/// the registry changes, not at every poll. The failure is logged once, not at each change.
 #[test]
 fn a_failed_listing_is_tried_again_at_the_next_change_alone() {
+    install();
     let transport = Transport::with_name(&unique_name("unlisted")).expect("transport");
     let prefix = format!("/{}", unique_name("unlisted"));
     let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
@@ -345,7 +346,12 @@ fn a_failed_listing_is_tried_again_at_the_next_change_alone() {
     for _ in 0..10 {
         assert!(subscriber.try_receive().expect("receive").is_none());
     }
+    let warning = format!("the streams of '{prefix}/*' cannot be listed");
+    assert_eq!(logged_count(log::Level::Warn, &warning), 1, "the failure is named");
+    drop(Registry::lock(&directory, Access::Write).expect("a second change"));
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(logged_count(log::Level::Warn, &warning), 1, "and not named again");
     std::fs::remove_file(&streams).expect("the file goes");
     std::fs::rename(&aside, &streams).expect("the streams back");
-    assert_eq!(matches(), before + 1, "one listing, which failed, for the change");
+    assert_eq!(matches(), before + 2, "one listing, which failed, for each change");
 }

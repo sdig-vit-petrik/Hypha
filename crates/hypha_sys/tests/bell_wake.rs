@@ -5,6 +5,7 @@ use std::sync::Arc;
 use hypha_sys::bell::{Bell, Waited};
 
 #[test]
+#[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
 fn a_ring_from_another_mapping_wakes_a_waiting_thread() {
     let path = std::env::temp_dir().join(format!("hypha_sys_bell_wake_{}", std::process::id()));
     let file = std::fs::OpenOptions::new()

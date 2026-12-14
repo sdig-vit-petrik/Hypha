@@ -51,11 +51,15 @@ pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
         .unwrap_or(u64::MAX);
     match judge(need, free, total) {
         Fit::Fits => {}
-        Fit::LargeShare => log::warn!(target: "hypha/transport",
+        Fit::LargeShare => {
+            // COVERAGE: the free space of the host's `/dev/shm` against its size picks this arm,
+            // and no test sets it; `judge` is tested for the choice and the arm only logs.
+            log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{topic}': a full publisher pool takes {need} bytes of the {total} bytes of \
              {SHM_DIR} ({samples} samples of {payload} bytes), more than {LARGE_SHARE_PERCENT} %, and the other \
              topics of the domain share it. Lower the topic's payload limit or its subscribers' queue depths, \
-             or enlarge {SHM_DIR} (container: shm_size or the tmpfs volume)."),
+             or enlarge {SHM_DIR} (container: shm_size or the tmpfs volume).");
+        }
         Fit::Shortfall => log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{topic}': a full publisher pool needs {need} bytes of shared memory \
              ({samples} samples of {payload} bytes); {SHM_DIR} has {free} bytes free. A subscriber whose queue \
@@ -66,7 +70,19 @@ pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fit, judge};
+    use super::{Fit, check, judge};
+    use crate::test_log::{install, logged};
+
+    /// A pool that cannot fit the free space is warned of, with the topic, the bytes it needs
+    /// and the way out.
+    #[test]
+    fn a_pool_that_cannot_fit_is_warned_of_by_topic() {
+        install();
+        check("/shm_capacity_shortfall", usize::MAX, 1 << 20);
+        let line = "topic '/shm_capacity_shortfall': a full publisher pool needs ";
+        assert!(logged(log::Level::Warn, line));
+        assert!(logged(log::Level::Warn, "lower the topic's payload limit"));
+    }
 
     #[test]
     fn a_pool_is_judged_against_the_free_space_and_its_share_of_the_whole() {

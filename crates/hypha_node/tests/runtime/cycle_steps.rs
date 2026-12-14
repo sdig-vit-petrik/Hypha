@@ -208,6 +208,54 @@ fn a_failed_step_sends_nothing_and_gives_its_loans_back() {
     assert_eq!(cycle.health().output_successes, 2);
 }
 
+/// FM-05: sends are not atomic. A step stages one message on each of two outputs; the second
+/// output has no free loan, so its message is dropped at the reserve and refused at the dispatch,
+/// after the first was sent. The run fails with that error, the first message reached its
+/// subscriber, and the second did not (`docs/execution-model/cycles.md` section 6.3).
+#[test]
+fn a_send_that_fails_after_an_earlier_output_was_sent_fails_the_run_and_withdraws_nothing() {
+    use safe::HYPHA_RUN_REASON_RUNTIME_FAILED as FAILED;
+    let bus = Bus::new("emit_partial");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (first_topic, second_topic) = (
+        format!("/{}", hypha_testkit::unique_name("emit_first")),
+        format!("/{}", hypha_testkit::unique_name("emit_second")),
+    );
+    let first = bus.publisher(&first_topic, 0, 1);
+    let second = bus.publisher(&second_topic, 0, 1);
+    let first_reader = bus.subscriber(&first_topic, 16);
+    let second_reader = bus.subscriber(&second_topic, 16);
+    // The only loan of the second output is held outside the step, so its reserve finds none.
+    let held = safe::publisher_loan_frame(&second, 8).expect("the second output's only loan");
+    let cycle = stepping(set, MS, |step| {
+        step.emit(0, &[1]).expect("the first message");
+        step.emit(1, &[2]).expect("the second message is dropped, not refused");
+        CallbackAction::Continue
+    });
+    cycle.output(set, first, 1);
+    cycle.output(set, second, 1);
+    cycle.commit(set);
+
+    let report = run(set, 60_000 * MS);
+    assert_eq!((report.reason, report.status), (FAILED, Error::PoolExhausted as i32));
+    let health = cycle.health();
+    assert_eq!(
+        (
+            health.iterations,
+            health.output_attempts,
+            health.output_successes,
+            health.output_failures
+        ),
+        (1, 2, 1, 1)
+    );
+    let first_frames: Vec<Vec<u8>> =
+        std::iter::from_fn(|| receive(&first_reader)).map(|frame| frame.0).collect();
+    assert_eq!(first_frames, [vec![1_u8]], "the first output was sent and is not withdrawn");
+    assert!(receive(&second_reader).is_none(), "the second output was not sent");
+    drop(held);
+}
+
 #[test]
 fn staged_bytes_leave_unchanged_in_staging_order_stamped_with_the_step_time() {
     // Empty, one byte and a longer payload, three messages a step on three loans.
@@ -402,6 +450,33 @@ fn a_node_that_left_refuses_every_loan_and_send_with_invalid_state() {
     }
 }
 
+/// A step that stops the run, or goes on after a failure, authorizes no publication: what it
+/// staged is not sent, and the answer reaches the run as it was given.
+#[test]
+fn a_step_that_stops_or_goes_on_after_a_failure_sends_nothing() {
+    let answers = [
+        CallbackAction::Stop,
+        CallbackAction::StopAfter(Error::Timeout),
+        CallbackAction::ContinueAfter(Error::Timeout),
+    ];
+    for answer in answers {
+        let bus = Bus::new("emit_stop");
+        let lease = bus.lease();
+        let set = lease.waitset().expect("the WaitSet");
+        let topic = format!("/{}", hypha_testkit::unique_name("emit_stop"));
+        let publisher = bus.publisher(&topic, 0, 2);
+        let subscriber = bus.subscriber(&topic, 16);
+        let cycle = stepping(set, MS, move |step| {
+            step.emit(0, &[1]).expect("a message");
+            answer
+        });
+        cycle.output(set, publisher, 2);
+        cycle.commit(set);
+        assert_eq!(tick(set, cycle.id), answer);
+        assert!(receive(&subscriber).is_none(), "{answer:?} sends nothing");
+    }
+}
+
 #[test]
 fn a_tick_of_a_cycle_the_set_no_longer_holds_fails_with_invalid_state() {
     let bus = Bus::new("tick_gone");
@@ -411,6 +486,9 @@ fn a_tick_of_a_cycle_the_set_no_longer_holds_fails_with_invalid_state() {
     assert_eq!(tick(set, gone.id), CallbackAction::Continue);
     safe::cycle_destroy(set, gone.id).expect("a destroy");
     assert_eq!(tick(set, gone.id), CallbackAction::Fail(Error::InvalidState));
+    // The end of a step of a cycle the set does not hold fails the same way.
+    let closed = safe::cycle_step_close(set, gone.id, CallbackAction::Continue);
+    assert_eq!(closed, CallbackAction::Fail(Error::InvalidState));
 }
 
 #[test]

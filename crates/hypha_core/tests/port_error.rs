@@ -34,6 +34,10 @@ fn port_error_formats_each_variant() {
         (PortError::InvalidDomain, "the selected domain name is not valid"),
         (PortError::InvalidState, "the domain's shared files cannot be used by this process"),
         (PortError::Backend(7), "the transport failed with code 7"),
+        (
+            PortError::Callback { attachment: 3, status: 7 },
+            "a callback of attachment 3 failed with status 7",
+        ),
     ];
 
     for (error, expected) in cases {

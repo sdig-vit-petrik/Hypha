@@ -51,8 +51,9 @@ jobs:
             run: scripts/sanitize.sh thread
           - name: Fuzz, one minute a target
             run: scripts/fuzz.sh 60
+          # The gateway's adapter tests and the cross-language tests load the C++ build.
           - name: Coverage gates
-            run: scripts/coverage.sh
+            run: bash -c "./build.sh --tests && scripts/coverage.sh"
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7

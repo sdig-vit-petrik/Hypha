@@ -215,6 +215,23 @@ fn a_tick_of_a_null_cycle_is_refused() {
     // SAFETY: null is the argument under test; the call reads nothing through it.
     let opened = unsafe { cycle_tick_open(ptr::null_mut(), 0) };
     assert_eq!(opened.map(|_| ()), Err(HyphaStatus::InvalidArgument));
+    // SAFETY: as above.
+    let closed = unsafe { cycle_tick_close(ptr::null_mut(), 1, HyphaStatus::Ok) };
+    assert_eq!(closed, HyphaStatus::InvalidArgument);
+}
+
+/// A step answered with a status gives the run that status.
+#[test]
+fn a_step_answered_with_a_status_gives_the_run_that_status() {
+    let rig = Rig::new("cyc_tick_answer");
+    // SAFETY: the rig's handles are live; the cycle is destroyed once.
+    unsafe {
+        let cycle = super::common::cycle::create(rig.waitset, "tick_answer", 10_000_000);
+        commit(cycle);
+        let answered = crate::common::cycle::tick(cycle, |_, _| HyphaStatus::Panic);
+        assert_eq!(answered, HyphaStatus::Panic);
+        hypha_cycle_destroy(cycle);
+    }
 }
 
 /// A handle outlives its node: the cycle goes with its `WaitSet`, every call but the destroy
@@ -233,6 +250,7 @@ fn a_cycle_handle_outlives_its_node_and_its_destroy_only_frees_it() {
         let mut head = HyphaCycleState { size: head_size(), ..Default::default() };
         let counted = hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 0);
         assert_eq!(counted, HyphaStatus::Ok, "a handle of a gone WaitSet reads its last state");
+        assert_eq!(cycle_tick_close(cycle, 1, HyphaStatus::Ok), HyphaStatus::InvalidState);
         hypha_cycle_destroy(cycle);
     }
 }

@@ -342,6 +342,9 @@ fn write_prepared_in(
         return match create_private(&path) {
             Ok(_) => Ok(()),
             Err(cause) if cause.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            // COVERAGE: the directory was just made or found, and the create of a file in it
+            // fails with another error than "exists" only on a full or read-only volume; no
+            // test makes one. The write is refused with the backend code of a failed write.
             Err(cause) => Err(write_failed(cause)),
         };
     }
@@ -485,6 +488,22 @@ mod tests {
     fn lookup(directory: &Path, spec: &TopicSpec) -> Option<Vec<u8>> {
         let selector = SchemaSelector::Md5(spec.md5.clone());
         lookup_schema_in(directory, &spec.name, &selector, Duration::ZERO).expect("lookup")
+    }
+
+    /// A topic with no schema directory has no record; a file of the topic's prefix whose tail
+    /// is no schema hash is no record either.
+    #[test]
+    fn a_listing_leaves_out_what_is_no_record() {
+        let directory = domain_directory("listing");
+        let spec = spec(DEFINITION);
+        std::fs::remove_dir_all(directory.join("schemas")).expect("remove");
+        assert!(topic_records_in(&directory, &spec.name).is_empty(), "no directory, no record");
+        std::fs::create_dir_all(directory.join("schemas")).expect("create");
+        write_schema_file_in(&directory, &spec).expect("write");
+        let stray = format!("{}notahash", super::topic_prefix(&spec.name));
+        std::fs::write(directory.join("schemas").join(stray), b"x").expect("write");
+        assert_eq!(topic_records_in(&directory, &spec.name).len(), 1, "the record alone");
+        std::fs::remove_dir_all(directory).expect("remove");
     }
 
     /// A record with a definition is found by its MD5 and by its hash, and is listed.

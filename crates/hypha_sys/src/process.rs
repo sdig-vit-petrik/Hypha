@@ -135,6 +135,8 @@ pub fn lock_memory() -> std::io::Result<()> {
 /// (`docs/rust-style.md`, fail-stop rule): the integrator's supervisor sees the death
 /// and brings the system to its safe state. Bad input is an error, never a `fail_stop`.
 pub fn fail_stop(reason: &str) -> ! {
+    // COVERAGE: the process aborts and writes no profile; `tests/fail_stop.rs` runs it in a
+    // child process and checks the reason it writes and the abort.
     use std::io::Write as _;
     let mut stderr = std::io::stderr().lock();
     // The process aborts next: a failed write has no one left to report to.

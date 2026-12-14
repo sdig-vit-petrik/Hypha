@@ -46,9 +46,11 @@ impl Step<'_, '_, '_, '_> {
     /// Stage `bytes` on output `output`: reserve, copy and commit. A reserve that finds no
     /// free loan stages a dropped message.
     pub(crate) fn emit(&mut self, output: u32, bytes: &[u8]) -> Result<(), Error> {
-        if let Some(slot) = safe::emission_reserve(self.emission, output, bytes.len())? {
-            slot.copy_from_slice(bytes);
-        }
+        // No slot: the message is staged as dropped, and no reservation is open to commit.
+        let Some(slot) = safe::emission_reserve(self.emission, output, bytes.len())? else {
+            return Ok(());
+        };
+        slot.copy_from_slice(bytes);
         safe::emission_commit(self.emission)
     }
 }

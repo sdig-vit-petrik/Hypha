@@ -25,7 +25,10 @@ pub mod port;
 #[inline]
 pub fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| {
+        // COVERAGE: a lock is poisoned only by a holder that panicked; a shipped build aborts
+        // on that panic, and a test build fails here at the `debug_assert!`, so no build that
+        // the tests run reaches the recovery.
         debug_assert!(false, "a lock whose holder panicked");
         poisoned.into_inner()
-    })
+    }) // COVERAGE: closes the recovery above, which no test build reaches.
 }

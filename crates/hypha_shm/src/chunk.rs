@@ -247,11 +247,14 @@ fn prepare<T>(
     })?;
     crate::registry::step();
     hypha_sys::shm::preallocate(&file, 0, bytes).map_err(|cause| {
+        // COVERAGE: the volume took the size above but has no room for it, which only a full
+        // `/dev/shm` does; a test refuses the make before this call (`refuse_makes`), and only
+        // the ignored `t3_tmpfs` fills a volume. The port is refused as a resource limit.
         Refused::of(
             &format!("cannot reserve {len} bytes of {}", crate::domain::SHARED_MEMORY_ROOT),
             &cause,
         )
-    })?;
+    })?; // COVERAGE: the error return of the call above
     for &(index, value) in header {
         let at = u64::try_from(index.saturating_mul(WORD)).unwrap_or(u64::MAX);
         file.write_all_at(&value.to_le_bytes(), at)

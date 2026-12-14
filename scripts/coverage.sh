@@ -11,6 +11,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Test binaries of an earlier build stay in the target and would add the lines of files
+# that no longer exist to the report: start from the workspace's own artifacts removed.
+cargo llvm-cov clean --workspace
 cargo llvm-cov nextest --locked --workspace \
   --exclude hypha_tools --exclude hypha_ros_bridge \
   --no-report

@@ -132,7 +132,7 @@ impl Publisher {
                     log::error!(target: "hypha/transport",
                         "hypha_shm: topic '{}' holds the {MAX_PUBLISHERS} publishers a topic admits; \
                          this publisher is refused", settings.topic);
-                }
+                } // COVERAGE: else only `next_id` fails, and its counter is spent
                 control.remove_if_empty(&registry);
                 return Err(cause);
             }

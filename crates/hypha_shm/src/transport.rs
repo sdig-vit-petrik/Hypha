@@ -136,6 +136,8 @@ impl Session {
                 }
             }
             Ok(None) => self.probe_at.store(now.saturating_add(SECOND), Ordering::Release),
+            // COVERAGE: the try fails only when the registry file cannot be opened or locked
+            // (ENOLCK, no descriptor); the probe is then left for the next one.
             Err(_) => {}
         }
     }

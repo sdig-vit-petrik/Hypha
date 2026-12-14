@@ -419,3 +419,19 @@ impl Timeline for HostTime {
 pub fn sent_samples(node: &HyphaNode) -> u64 {
     node.sent_samples.load(std::sync::atomic::Ordering::Relaxed)
 }
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use std::time::Duration;
+
+    use super::{HostClock as _, ManualClock};
+
+    #[test]
+    fn a_manual_clock_never_sleeps_and_its_instant_follows_the_time_set() {
+        let clock = ManualClock::new();
+        assert!(!clock.sleeps());
+        let zero = clock.instant();
+        clock.set(5_000).expect("a time an instant holds");
+        assert_eq!(clock.instant().duration_since(zero), Duration::from_nanos(5_000));
+    }
+}

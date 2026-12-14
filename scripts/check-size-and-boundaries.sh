@@ -125,25 +125,25 @@ CAPS = {
 # Production files above their cap: strict shrink-only ratchet (hard failure on growth).
 PROD_RATCHET = {
     "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1546,
-    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1053,
-    "apps/hypha_tools/src/load/coordinator.rs": 1050,
+    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1052,
+    "apps/hypha_tools/src/load/coordinator.rs": 1048,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 858,
-    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 842,
+    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 820,
 }
 
 # Grandfathered test and doc monoliths: warn on growth, fail if stale (dropped <= cap).
 # Prefer topic splits (<suite>/<topic>.rs, docs/<doc>/<topic>.md) when adding to these.
 SOFT_RATCHET = {
     # tests (>600)
-    "crates/hypha-cxx/test/test_step_harness.cpp": 1041,
-    "crates/hypha-cxx/test/test_cycle_node.cpp": 1192,
-    "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
-    "apps/hypha_tools/tests/play_flow_control.rs": 760,
+    "crates/hypha-cxx/test/test_step_harness.cpp": 1039,
+    "crates/hypha-cxx/test/test_cycle_node.cpp": 970,
+    "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 784,
+    "apps/hypha_tools/tests/play_flow_control.rs": 759,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
     "crates/hypha_msggen/tests/emit_cpp.rs": 714,
-    "crates/hypha_ffi/tests/argument_preamble.rs": 761,
+    "crates/hypha_ffi/tests/argument_preamble.rs": 718,
     "crates/hypha_msgdef/tests/resolve.rs": 682,
-    "crates/hypha_cycle/tests/trigger_capture.rs": 669,
+    "crates/hypha_cycle/tests/trigger_capture.rs": 668,
     "crates/hypha_cycle/src/trigger_schedule/tests.rs": 634,
     # docs (>600)
 }

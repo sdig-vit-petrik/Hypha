@@ -204,6 +204,30 @@ fn removing_a_subscriber_past_the_table_changes_nothing() {
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
+/// A port file of a dead node that cannot be unlinked stays, named in a warning that points to
+/// `hypha clean`; the dead node's entry goes all the same.
+#[test]
+fn a_port_file_of_a_dead_node_that_cannot_be_removed_stays_and_is_named() {
+    install();
+    let directory = domain("dead_unlink");
+    let dead = 90;
+    std::fs::create_dir_all(directory.join("nodes")).expect("create");
+    std::fs::write(crate::registry::node_path(&directory, dead), "ghost\n4242\nexe\n")
+        .expect("a node file nobody locks");
+    let registry = Registry::lock(&directory, Access::Write).expect("lock");
+    let control =
+        Control::open_or_create(&registry, &stream("/odom"), true, "t").expect("a control");
+    let port = registry.next_id().expect("an id");
+    control.add_publisher(&registry, dead, port).expect("an entry");
+    let stuck = control.directory().join(format!("p{port}.s1"));
+    std::fs::create_dir_all(stuck.join("held")).expect("a directory in place of the chunk");
+    control.reclaim_dead(&registry);
+    assert!(logged(log::Level::Warn, &format!("cannot remove {}", stuck.display())));
+    assert_eq!(control.publishers().count(), 0, "the dead node's entry is gone");
+    drop(registry);
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
 /// A stale longer `ctl.new` left by a crash is replaced, not truncated-false overwritten
 /// (#772).
 #[test]

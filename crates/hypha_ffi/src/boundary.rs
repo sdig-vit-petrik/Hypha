@@ -143,6 +143,8 @@ pub(crate) unsafe fn borrow_bytes_mut<'a>(
     len: usize,
 ) -> Result<&'a mut [u8], HyphaStatus> {
     if bytes.is_null() || len > isize::MAX as usize {
+        // COVERAGE: its one caller (`node.rs`) refuses a null `out` for a length above 0 and
+        // writes a length that fits its capacity, so `bytes` is non-null and `len` is small.
         return Err(HyphaStatus::InvalidArgument);
     }
     // SAFETY: non-null and at most `isize::MAX` by the check; exclusive by the caller.

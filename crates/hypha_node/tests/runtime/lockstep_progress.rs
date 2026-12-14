@@ -322,7 +322,20 @@ fn progress_never_names_a_clock_whose_deadline_is_not_stepped_while_the_waitset_
         }));
         for index in 1..=SAMPLES {
             publish_clock(&node.clock, BASE + index * PERIOD);
-            check();
+            if index == SAMPLES {
+                // The runner reports the last sample before this loop drains it, as a loaded
+                // host may order them (#897): its step is logged, then one more turn ends.
+                let at = i64::try_from(BASE + index * PERIOD).expect("the last deadline");
+                while !log(&seen).iter().any(|step| step.scheduled == at) {
+                    std::hint::spin_loop();
+                }
+                let turns = node.bus.sweeps();
+                while node.bus.sweeps() <= turns {
+                    std::hint::spin_loop();
+                }
+            }
+            // A report drained here may be the last one: the node sends each report once.
+            newest = check().or(newest);
         }
         // The last sample is reported once its deadline has stepped.
         let last = BASE + SAMPLES * PERIOD;

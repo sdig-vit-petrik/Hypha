@@ -32,14 +32,6 @@ pub struct HyphaDelivery {
 }
 
 impl HyphaDelivery {
-    /// No sample: null pointers and zero counts. A function, not an associated constant, so
-    /// that cbindgen leaves the header alone.
-    #[must_use]
-    pub const fn none() -> Self {
-        // SAFETY: a null pointer and zero are valid values of every field.
-        unsafe { std::mem::zeroed() }
-    }
-
     /// The C view of `delivery`, which borrows its payload and topic.
     pub(crate) fn from_view(delivery: &SampleDelivery<'_>) -> Self {
         Self {

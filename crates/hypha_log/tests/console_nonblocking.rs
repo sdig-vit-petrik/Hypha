@@ -154,6 +154,7 @@ const SOCKET_TEST: &str = "a_console_on_a_socket_sends_each_line";
 /// Standard error on a socket, as under a service manager's journal: each line is sent
 /// with `MSG_DONTWAIT` and arrives whole (#193).
 #[test]
+#[cfg_attr(miri, ignore = "spawns a second process, which Miri cannot")]
 fn a_console_on_a_socket_sends_each_line() -> TestResult {
     if std::env::var_os(SOCKET_CHILD_VARIABLE).is_some() {
         let dir = temp_dir("console_socket_child")?;
