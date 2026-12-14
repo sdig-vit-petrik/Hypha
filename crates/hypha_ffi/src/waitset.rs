@@ -276,6 +276,7 @@ fn attached(result: Result<HyphaAttachmentId, Error>, out: *mut HyphaAttachmentI
             // SAFETY: `out` is checked as writable by both callers before the attach.
             match unsafe { write_out(out, id) } {
                 Ok(()) => HyphaStatus::Ok,
+                // COVERAGE: both callers check `out` as writable before the attach.
                 Err(status) => status,
             }
         }
@@ -346,6 +347,8 @@ pub unsafe extern "C" fn hypha_waitset_next(
         let limit = (limit_nanos != 0).then(|| Duration::from_nanos(limit_nanos));
         let next = match waitset_next(&set, limit) {
             Ok(next) => next,
+            // COVERAGE: only a `next` from inside a step of the run is refused here (another
+            // thread is refused by `reach`), and no test calls `next` from a step.
             Err(error) => return refuse(HyphaStatus::from(error), "the WaitSet refused the run"),
         };
         // An item the caller never gave back is stale: the run it belonged to is over.
@@ -430,6 +433,8 @@ pub unsafe extern "C" fn hypha_waitset_done(
             _ => Err(Error::InvalidArgument),
         };
         match waitset_done(&set, work, answer) {
+            // COVERAGE: only a `done` from inside a step of the run is refused here, and no
+            // test calls `done` from a step.
             Err(error) => refuse(HyphaStatus::from(error), "the WaitSet refused the item"),
             Ok(()) if !known => refuse(HyphaStatus::InvalidArgument, "the result is no status"),
             Ok(()) => HyphaStatus::Ok,

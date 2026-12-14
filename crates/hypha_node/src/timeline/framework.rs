@@ -150,6 +150,8 @@ impl FrameWatch {
         let report = self.set.run_for(1, limit, &mut arrival);
         match (report.reason, report.error) {
             (StopReason::Requested | StopReason::Deadline, _) => Ok(arrival.0),
+            // COVERAGE: a watch run ends in another way only on a manual clock or a failed
+            // native wait, and no test waits on a `FrameWatch`.
             (_, cause) => Err(cause.map_or(Error::InvalidState, Error::from)),
         }
     }

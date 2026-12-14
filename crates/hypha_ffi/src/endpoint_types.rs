@@ -266,10 +266,12 @@ pub(crate) const INPUT_STATE_SIZE: u32 = struct_size::<HyphaInputState>();
 
 /// `sizeof(T)` as the `uint32_t` of a `size` field; the build fails for a larger struct.
 const fn struct_size<T>() -> u32 {
+    // COVERAGE: only the compiler runs this, in the `const` items above; the build fails for a
+    // larger struct, and no test calls it.
     let size = size_of::<T>();
     assert!(size <= u32::MAX as usize);
     #[expect(clippy::cast_possible_truncation, reason = "checked on the line above")]
     {
         size as u32
     }
-}
+} // COVERAGE: see the first line of the function

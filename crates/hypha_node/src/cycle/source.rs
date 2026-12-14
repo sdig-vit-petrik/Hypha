@@ -345,6 +345,8 @@ impl CycleInputSource {
     #[cfg(feature = "testing")]
     fn drain_queue(&self, queue: &MemoryQueue, clock: DrainClock) -> Result<(), Error> {
         let (DrainClock::Step(now), Some(history)) = (clock, self.history.as_ref()) else {
+            // COVERAGE: only the step harness feeds a memory queue, with a `Step` clock, and its
+            // input always has a history; any other pair is a caller bug.
             return Err(Error::InvalidState);
         };
         let mut queued = crate::locked(&queue.0);
@@ -619,12 +621,16 @@ pub fn input_source_destroy(
         return Ok(());
     }
     let Some(shared) = source.inner.waitset.upgrade() else {
+        // COVERAGE: the WaitSet is gone only after its node is destroyed, which no test of this
+        // call stages; the C boundary frees such a handle through `input_source_release`.
         drop(source);
         return Ok(());
     };
     // Claimed, so no other thread uses the `WaitSet` while the receiver and the history are
     // freed.
     let Ok(claimed) = shared.claim() else {
+        // COVERAGE: the claim fails only while another thread runs the WaitSet, and a handle
+        // of a `HyphaWaitSet` that is not `Sync` is not given to that thread in a test.
         return Err((Error::InvalidState, source));
     };
     drop(source);

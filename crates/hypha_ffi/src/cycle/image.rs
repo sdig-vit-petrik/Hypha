@@ -108,6 +108,8 @@ pub(crate) fn close_steps_of(id: WaitSetId) {
 
 /// No step of the cycle `cycle` of the `WaitSet` `id` is open on this thread.
 pub(crate) fn close_steps_of_cycle(id: WaitSetId, cycle: CycleId) {
+    // COVERAGE: the closure runs once per open step of this thread, and no test destroys a
+    // cycle while one is open.
     OPEN_STEPS.with_borrow_mut(|open| {
         open.retain(|(_, step)| {
             !matches!(step, OpenStep::WaitSet { id: held, cycle: of, .. } if *held == id && *of == cycle)
@@ -138,6 +140,8 @@ fn with_step<R>(
             // caller destroys no node under an open item.
             let claimed = unsafe { waitset_here(set) }?;
             if claimed.id() != id {
+                // COVERAGE: a WaitSet keeps its id for life, and the step of a destroyed one
+                // leaves the list with its run.
                 return Err(refuse(HyphaStatus::InvalidState, "the WaitSet of the step is gone"));
             }
             Ok(cycle_step_access(&claimed, cycle, body)?)

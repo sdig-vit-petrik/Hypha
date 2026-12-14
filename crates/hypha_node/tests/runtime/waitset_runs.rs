@@ -267,6 +267,23 @@ fn a_timer_attached_between_two_items_fires_in_the_same_run() {
 }
 
 #[test]
+fn a_subscription_detached_during_its_drain_hands_out_no_more_of_its_samples() {
+    let bus = Bus::new("detach_in_drain");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, out, subscriber) = bus.topic(4);
+    let id = safe::waitset_attach_subscription(set, subscriber).expect("a subscription");
+    send(&out, &[1]);
+    send(&out, &[2]);
+    let (item, value) = next_sample(set);
+    assert_eq!(value, 1);
+    safe::waitset_detach(set, id).expect("detached");
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    // The second sample is still queued, but its registration is gone: nothing is handed out.
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+#[test]
 fn a_registration_detached_while_an_item_is_out_is_handed_out_no_more_and_the_item_stays_valid() {
     let bus = Bus::new("detach_with_item");
     let lease = bus.lease();

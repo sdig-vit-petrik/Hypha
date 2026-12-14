@@ -349,6 +349,9 @@ pub fn node_create(
 fn lock_memory_when_asked() -> Result<(), Error> {
     let asked = hypha_core::parameters::switch_from_env("HYPHA_MLOCK")
         .map_err(|cause| crate::last_error::refuse(Error::InvalidArgument, &cause))?;
+    // COVERAGE: no test sets HYPHA_MLOCK=1: `mlockall` with `MCL_FUTURE` would pin every page
+    // the test process maps later, and it is refused only past RLIMIT_MEMLOCK without
+    // CAP_IPC_LOCK.
     if !asked {
         return Ok(());
     }
