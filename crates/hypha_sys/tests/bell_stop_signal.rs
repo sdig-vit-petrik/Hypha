@@ -8,6 +8,7 @@ use std::sync::Arc;
 use hypha_sys::bell::{Bell, Waited};
 
 #[test]
+#[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
 fn a_stop_signal_rings_the_bell_of_a_wait_on_another_thread() {
     let path = std::env::temp_dir().join(format!("hypha_sys_bell_stop_{}", std::process::id()));
     let file = std::fs::OpenOptions::new()
