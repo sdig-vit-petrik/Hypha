@@ -27,7 +27,7 @@ body:
     attributes:
       label: Version and platform
       description: The release or commit, the operating system and the architecture.
-      placeholder: "0.3.0, Ubuntu 26.04, arm64"
+      placeholder: "0.4.0, Ubuntu 26.04, arm64"
     validations:
       required: true
   - type: textarea

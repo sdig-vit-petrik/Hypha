@@ -7,7 +7,7 @@
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/hypha && cmake --build build
 
 cmake_minimum_required(VERSION 3.20)
-project(hypha_gateway_example VERSION 0.3.0 LANGUAGES CXX)
+project(hypha_gateway_example VERSION 0.4.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
