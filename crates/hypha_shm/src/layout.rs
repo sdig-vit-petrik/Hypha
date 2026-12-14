@@ -149,8 +149,8 @@ pub(crate) mod subscriber_entry {
                 return None;
             }
             let (node, port, depth) = (read(NODE), read(PORT), read(DEPTH));
-            // COVERAGE: only a remove and re-add during the read fails this check, which one
-            // thread cannot stage; the loom model of that remove does. The read retries.
+            // Only a remove and re-add during the read fails this check, which one thread
+            // cannot stage; the loom model of that remove does. The read retries.
             if PortState::of(read(STATE)) == PortState::Active && read(GENERATION) == generation {
                 return Some(Snapshot { generation, node, port, depth });
             }

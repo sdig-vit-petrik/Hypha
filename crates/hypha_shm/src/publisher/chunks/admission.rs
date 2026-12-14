@@ -18,6 +18,8 @@ use crate::publisher::Shared;
 fn try_growth(shared: &Shared) -> Option<MutexGuard<'_, ()>> {
     match shared.growth.try_lock() {
         Ok(guard) => Some(guard),
+        // COVERAGE: a mutex of `()` is poisoned only by a thread that panics while it holds
+        // the growth; no code of the port panics there, and a test that did would fail.
         Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
         Err(TryLockError::WouldBlock) => None,
     }
@@ -154,6 +156,8 @@ pub(in crate::publisher) fn grow_class(shared: &Shared, size: usize) -> Result<(
     let planned = {
         let mut port = locked(&shared.port);
         if size <= port.max_payload {
+            // COVERAGE: another thread grew the class to this size while this loan waited for
+            // the growth mutex; that needs two loans racing for one growth.
             return Ok(());
         }
         port.sync(shared);
@@ -275,6 +279,8 @@ fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: u64, slot: Opti
         Some(slot) => port.retry_of(slot),
         None => Some(&mut port.class_retry),
     }) else {
+        // COVERAGE: the slot left while its unit was made, and another thread synced the port
+        // before this failure; one thread cannot stage that. Nobody is left to back off.
         return;
     };
     retry.failed(now, refused.error);

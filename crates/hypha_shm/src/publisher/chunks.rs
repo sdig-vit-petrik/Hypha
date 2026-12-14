@@ -318,6 +318,9 @@ impl Port {
     fn retry_of(&mut self, slot: usize) -> Option<&mut Retry> {
         match self.readers.get_mut(slot) {
             Some(Reader::Waiting { retry, .. }) => Some(retry),
+            // COVERAGE: `fail` is asked for the retry of a slot that waited when its admission
+            // began. It stops waiting only when another thread syncs the port after its
+            // subscriber left, inside the make of that unit; one thread cannot stage that.
             _ => None,
         }
     }
@@ -339,6 +342,9 @@ impl Port {
             return Err(Refused::limit(format!("the port holds the {MAX_CHUNKS} chunks it may")));
         }
         let Some(base) = self.free_range(taken, slots) else {
+            // COVERAGE: the base chunk and the units of 64 subscribers at the deepest queue (256
+            // and 2 slots) take about half of the 32768 indices; only a class growth that keeps
+            // the old chunks beside the new ones comes near the rest, and no test stages that.
             return Err(Refused::limit(format!(
                 "no free range of {slots} indices of the {INDEX_SPACE} a port has"
             )));
@@ -386,6 +392,8 @@ impl Port {
             .map(|reader| std::mem::replace(reader, admitted))
         {
             Some(Reader::Waiting { retry, .. }) => retry,
+            // COVERAGE: this method checked a few lines above, with the same `&mut self`, that
+            // the slot waits at this generation, so it still waits here.
             _ => Retry::default(),
         };
         self.push_latched(shared, due.slot, queue);
@@ -490,9 +498,13 @@ impl Port {
         for slot in reached {
             let queue = match self.readers.get(slot) {
                 Some(Reader::Admitted { queue, .. }) => *queue,
+                // COVERAGE: `admitted` has a bit only for a slot whose reader is `Admitted`; both
+                // change together under the port lock the caller holds.
                 _ => continue,
             };
             let (Some(ring), Some(holds)) = (self.ring(slot), self.holds_of(slot)) else {
+                // COVERAGE: an admitted reader's region is mapped whole, so its ring and hold
+                // words are in range; a faulty peer cannot shrink the publisher's own mapping.
                 continue;
             };
             let intact = ring.push(u64::try_from(queue).unwrap_or(1), pushed, |old| {

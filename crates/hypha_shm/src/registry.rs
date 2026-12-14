@@ -121,8 +121,8 @@ impl Drop for Registry {
         {
             epoch.fetch_add(1, Ordering::SeqCst);
         }
-        // COVERAGE: unlocking a lock this descriptor holds does not fail; the close that
-        // follows drops it anyway.
+        // Unlocking a lock this descriptor holds does not fail; the close that follows drops
+        // it anyway.
         let _ = self.file.unlock();
         // A waiter that misses the ring tries again after `DEAD_HOLDER_CHECK`.
         let _ = self.table.ring(RELEASE_SLOT);
@@ -301,8 +301,8 @@ impl Registry {
                     #[cfg(test)]
                     count::note_wait();
                     let left = LOCK_TIMEOUT.saturating_sub(started.elapsed());
-                    // COVERAGE: a wait on a mapped word fails only with an error of the
-                    // system call that a valid word cannot cause; the loop tries again.
+                    // A wait on a mapped word fails only with an error of the system call
+                    // that a valid word cannot cause; the loop tries again.
                     let _ = table.wait(RELEASE_SLOT, rings, Some(left.min(DEAD_HOLDER_CHECK)));
                 }
                 // COVERAGE: flock on a regular file that was just opened fails only with
@@ -379,7 +379,7 @@ pub(crate) fn read_unlocked<T>(
         let rings = table.current(RELEASE_SLOT).unwrap_or(0);
         let before = epoch.load(Ordering::SeqCst);
         if before % 2 == 1 {
-            // COVERAGE: as in `Registry::lock`, a failed wait only tries again.
+            // As in `Registry::lock`, a failed wait only tries again.
             let _ = table.wait(RELEASE_SLOT, rings, Some(DEAD_HOLDER_CHECK));
             continue;
         }
@@ -699,6 +699,25 @@ mod tests {
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
+    /// A node whose file cannot be placed leaves no file under either name, and its id is
+    /// spent: the next node gets another.
+    #[test]
+    fn a_node_file_that_cannot_be_placed_leaves_no_file() {
+        let directory = directory("unplaced");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let next = registry.next_id().expect("id") + 1;
+        let target = super::node_path(&directory, next);
+        std::fs::create_dir_all(target.join("held")).expect("a directory in the way");
+        let refused = NodeFile::register(&registry, "blocked").err();
+        assert_eq!(refused, Some(PortError::Backend(0)));
+        assert!(!target.with_extension("node.new").exists(), "the temporary is unlinked");
+        assert!(target.is_dir(), "what was in the way stays");
+        let placed = NodeFile::register(&registry, "free").expect("the next id is free");
+        assert_eq!(placed.id(), next + 1);
+        drop((placed, registry));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
     /// SHM-C: a lock another holder keeps is waited for to the timeout and then refused with
     /// code 20, never waited for without end: a frozen process of the domain blocks no
     /// other (§9, Deadlock). Shared locks do not wait for each other.
@@ -731,6 +750,7 @@ mod tests {
         std::fs::write(directory.join("nodes"), "a file").expect("a file in place of nodes");
         assert_eq!(nodes(&directory).err(), Some(PortError::Backend(0)));
         assert!(logged(log::Level::Error, "cannot list the nodes: Not a directory"));
+        assert_eq!(probe(&directory, 7), Liveness::Alive, "no answer is not a dead node");
         assert_eq!(nodes(&directory.join("none")), Ok(Vec::new()));
         std::fs::remove_dir_all(directory).expect("remove");
     }

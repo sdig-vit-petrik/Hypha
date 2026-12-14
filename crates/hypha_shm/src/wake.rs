@@ -184,9 +184,13 @@ impl Waker {
             return Woken::Gone;
         };
         let Some(flags) = self.table.slot_flags(slot) else {
+            // COVERAGE: `decode_handle` keeps the slot below `BELL_SLOTS`, the slots of every
+            // table this crate maps, so its flags are in range.
             return Woken::Gone;
         };
         let Some(gen_word) = self.table.slot_u64(slot, FIELD_GENERATION) else {
+            // COVERAGE: the generation word lies beside the flags of the same slot, so it is in
+            // range when they are.
             return Woken::Gone;
         };
         if flags.load(Ordering::Acquire) & FLAG_OPEN == 0
@@ -223,6 +227,8 @@ impl Waker {
             Woken::Gone => {
                 FAILED_NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
             }
+            // COVERAGE: a wake fails only when `FUTEX_WAKE` does (see `wake`); the flag is then
+            // lowered so the next send tries again.
             Woken::Failed => pending.store(0, Ordering::Release),
         }
     }
@@ -297,7 +303,7 @@ impl Doorbell {
             } else {
                 flags.fetch_and(!FLAG_GRAPH, Ordering::AcqRel);
             }
-        }
+        } // COVERAGE: a bound slot is in range
     }
 
     /// The ring counter: read it before looking for work, and wait on it.
@@ -610,6 +616,18 @@ mod tests {
         waker.wake_entry(&id, &pending);
         assert_eq!(pending.load(Ordering::Acquire), 1, "the flag is raised either way");
         assert!(failed_notifications() > before);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A bell table that exists but cannot be opened fails the reclaim with a message that names
+    /// the file.
+    #[test]
+    fn a_bell_table_that_cannot_be_opened_fails_the_reclaim() {
+        let directory = directory("unopenable_reclaim");
+        assert_eq!(remove_dead_bells(&directory), Ok(()), "no table, nothing to reclaim");
+        std::fs::create_dir_all(bells_path(&directory)).expect("a directory in place of the file");
+        let message = remove_dead_bells(&directory).expect_err("a directory cannot be opened");
+        assert!(message.starts_with("cannot open "), "{message}");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

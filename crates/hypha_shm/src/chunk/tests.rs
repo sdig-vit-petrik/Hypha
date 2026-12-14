@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use hypha_core::port::PortError;
 
-use super::{ChunkShape, Placement, RegionFile, SlotChunk, port_of_name, slot_chunk_path};
+use super::{
+    ChunkShape, ChunkView, Placement, RegionFile, SlotChunk, port_of_name, remove, slot_chunk_path,
+};
 use crate::layout::slot_size;
 use crate::test_log::{install, logged};
 
@@ -159,5 +161,72 @@ fn a_chunk_may_end_at_the_last_index_and_not_past_it() {
         let opened = super::ChunkView::open(&directory, 9, serial);
         assert_eq!(opened.is_ok(), opens, "base {base}");
     }
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A stream path that is no directory is no stream that went away: its file is refused, as a
+/// backend error that names the step.
+#[test]
+fn a_stream_that_is_no_directory_refuses_its_port_file() {
+    let directory = stream_directory("not_a_directory");
+    let stream = directory.join("a_file");
+    std::fs::write(&stream, b"x").expect("write");
+    let refused = SlotChunk::make(&stream, 3, shape(1, 64)).expect_err("no directory");
+    assert_eq!(refused.error, PortError::Backend(crate::registry::BACKEND_REGISTRY));
+    assert!(refused.reason.contains("cannot create a port file"), "{}", refused.reason);
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A rename that finds its file gone places nothing and is no refusal; one that the file
+/// system refuses is a backend error that names the step, and no file stays.
+#[test]
+fn a_rename_of_a_vanished_file_is_none_and_a_refused_one_is_an_error() {
+    let directory = stream_directory("rename");
+    let gone = SlotChunk::prepare(&directory, 3, shape(1, 64)).expect("prepare").expect("stream");
+    for entry in std::fs::read_dir(&directory).expect("list").flatten() {
+        std::fs::remove_file(entry.path()).expect("the temporary vanishes");
+    }
+    assert!(Placement::default().place(gone).expect("no refusal").is_none());
+    let blocked =
+        SlotChunk::prepare(&directory, 3, shape(1, 64)).expect("prepare").expect("stream");
+    std::fs::create_dir_all(slot_chunk_path(&directory, 3, 4).join("held")).expect("in the way");
+    let refused = Placement::default().place(blocked).expect_err("a directory is in the way");
+    assert_eq!(refused.error, PortError::Backend(crate::registry::BACKEND_REGISTRY));
+    assert!(refused.reason.contains("cannot place a port file"), "{}", refused.reason);
+    assert_eq!(files_in(&directory), ["p3.s4"], "the temporary is unlinked, the obstacle stays");
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A chunk that is gone is unlinked in silence; one that cannot be unlinked stays, named in a
+/// warning that points to `hypha clean`.
+#[test]
+fn a_chunk_that_cannot_be_unlinked_is_named_and_one_that_is_gone_is_not() {
+    install();
+    let directory = stream_directory("unlink");
+    remove(&directory.join("p1.s1"));
+    assert!(!logged(log::Level::Warn, "p1.s1"));
+    let stuck = directory.join("p2.s2");
+    std::fs::create_dir_all(stuck.join("held")).expect("a directory in place of the file");
+    remove(&stuck);
+    assert!(logged(log::Level::Warn, &format!("cannot remove {}", stuck.display())));
+    assert!(stuck.exists());
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A chunk file shorter than its header is another build's or a faulty peer's; one that
+/// cannot be read is a backend failure of this host, not a fault of the peer.
+#[test]
+fn a_chunk_file_that_is_too_short_is_corrupt_and_one_that_cannot_be_read_is_not() {
+    install();
+    let directory = stream_directory("view");
+    let path = slot_chunk_path(&directory, 7, 4);
+    std::fs::write(&path, b"short").expect("write");
+    let refused = ChunkView::open(&directory, 7, 4).expect_err("too short");
+    assert_eq!(refused.error, PortError::Backend(crate::control::BACKEND_CORRUPTED));
+    assert!(refused.text.contains("is too short"), "{}", refused.text);
+    std::fs::remove_file(&path).expect("remove the file");
+    std::fs::create_dir(&path).expect("a directory opens and cannot be read");
+    let refused = ChunkView::open(&directory, 7, 4).expect_err("unreadable");
+    assert_eq!(refused.error, PortError::Backend(crate::registry::BACKEND_REGISTRY));
     std::fs::remove_dir_all(directory).expect("remove");
 }

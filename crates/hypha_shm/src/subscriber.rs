@@ -164,6 +164,8 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
     let depth = settings.depth.clamp(1, control.max_depth());
     let port = match registry.next_id() {
         Ok(port) => port,
+        // COVERAGE: `next_id` fails only when the id counter of the registry is exhausted
+        // (2^64 ids) or its mapped word is out of range; no test can reach either.
         Err(cause) => {
             control.remove_if_empty(registry);
             return Err(cause);
@@ -494,6 +496,8 @@ impl Sample {
     pub fn payload(&self) -> &[u8] {
         let bytes = self.frame();
         let Some(body) = bytes.get(FrameHeader::ENCODED_LEN..) else {
+            // COVERAGE: a fail-stop aborts the process, which no test survives; the receive
+            // makes a sample only of a slot that holds a whole header.
             hypha_sys::fail_stop("a received slot is shorter than a frame header")
         };
         message_bytes(&FrameHeader::read_from(bytes), body)
@@ -503,6 +507,8 @@ impl Sample {
     /// whole, so a slot that is gone is a broken invariant (#652), not an empty message.
     fn frame(&self) -> &[u8] {
         self.chunk.slot_bytes(self.index).unwrap_or_else(|| {
+            // COVERAGE: a fail-stop aborts the process, which no test survives; the receive
+            // makes a sample only of a slot that its chunk holds.
             hypha_sys::fail_stop("a received slot is outside its chunk's mapping")
         })
     }

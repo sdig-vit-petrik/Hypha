@@ -325,5 +325,14 @@ mod tests {
         assert!(!masks.set(0, 3), "no subscriber 3");
         assert!(Masks::compact(&pf[..0], &sh, 1, 3).is_none());
         assert!(Masks::compact(&pf, &sh[..2], 1, 3).is_none());
+        assert!(!masks.is_free(1), "no slot 1");
+        assert!(!masks.clear(1, 0), "no slot 1");
+        // The bits of slot 1 sit in the word of slot 0's flags: a chunk of one slot leaves them.
+        let (word, loan, latch) = super::locate_pub_flags(1);
+        pf[word].fetch_or(loan | latch, core::sync::atomic::Ordering::AcqRel);
+        masks.unloan(1);
+        masks.unlatch(1);
+        let left = pf[word].load(core::sync::atomic::Ordering::Acquire);
+        assert_eq!(left & (loan | latch), loan | latch, "a slot past the chunk is left alone");
     }
 }
