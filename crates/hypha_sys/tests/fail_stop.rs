@@ -3,6 +3,7 @@
 use std::os::unix::process::ExitStatusExt as _;
 
 #[test]
+#[cfg_attr(miri, ignore = "spawns a second process, which Miri cannot")]
 fn a_fail_stop_writes_its_reason_and_aborts() {
     if std::env::var_os("HYPHA_FAIL_STOP_PROBE").is_some() {
         hypha_sys::fail_stop("the probe's invariant broke");
