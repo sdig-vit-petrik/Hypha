@@ -20,8 +20,10 @@ namespace hypha {
 
 namespace detail {
 
+#if defined(HYPHA_FEATURE_TESTING)
 /// @brief Throw the matching exception for a refused headless port table or silence lookup.
 [[noreturn]] void throwHeadlessConfigError(::HyphaStatus status, const char* fallback);
+#endif
 
 /// @brief The supervision of one input port. Latest and Arrivals hold one by composition.
 class InputSupervision
@@ -93,6 +95,7 @@ class InputSupervision
     /// @brief The image is valid only inside the step. Called after the step.
     void endStep();
 
+#if defined(HYPHA_FEATURE_TESTING)
     /// @brief Attach this supervision helper to a headless step cycle.
     void bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept;
 
@@ -101,6 +104,7 @@ class InputSupervision
 
     /// @brief Query whether the port is untimed on its headless step cycle (calls Rust).
     bool untimedInHarness() const;
+#endif
 
     /// @brief The port text of a start() error, with the failure detail when there is one.
     std::string describe(const TopicSource& topic) const;
@@ -119,7 +123,9 @@ class InputSupervision
     int64_t         silenceNanos_{0};
     bool            decided_{false};
     bool            untimed_{false};
+#if defined(HYPHA_FEATURE_TESTING)
     HyphaStepCycle* stepCycle_{nullptr};
+#endif
 };
 
 }  // namespace detail

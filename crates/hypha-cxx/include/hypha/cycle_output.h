@@ -170,7 +170,8 @@ class Output final : public Port
     std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaStep emission)
         requires LoanableMessage<M>;
 
-    void bindHeadless(HyphaStepCycle* cycle) override
+#if defined(HYPHA_FEATURE_TESTING)
+    void bindHeadless(HyphaStepCycle* cycle, detail::HeadlessBinder binder) override
     {
         HyphaStepOutputSpec spec{};
         spec.max_messages_per_step = this->settings_.perStep;
@@ -179,10 +180,9 @@ class Output final : public Port
         spec.from_param = this->topic_.fromParam() ? 1 : 0;
         spec.optional_topic = this->topic_.paramOptional ? 1 : 0;
         uint8_t             enabled = 0;
-        const ::HyphaStatus status =
-            hypha_step_cycle_bind_output(cycle, &spec, &this->index_, &enabled);
+        const ::HyphaStatus status = binder.bindOutput(cycle, &spec, &this->index_, &enabled);
         if (status != HYPHA_STATUS_OK) {
-            detail::throwHeadlessConfigError(status, "hypha: output bind failed");
+            binder.throwConfigError(status, "hypha: output bind failed");
         }
         this->enabled_ = enabled != 0;
         this->seq_ = 0;
@@ -193,6 +193,7 @@ class Output final : public Port
         this->enabled_ = false;
         this->seq_ = 0;
     }
+#endif
 
     Output(Cycle& owner, std::string name, detail::EndpointSettings settings)
         : Port(owner)

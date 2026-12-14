@@ -8,18 +8,21 @@
 use std::cell::RefCell;
 
 use crate::HyphaStatus;
+#[cfg(feature = "testing")]
 use crate::boundary::handle_mut;
 use crate::boundary::{flag, require_non_null, require_size, try_guard, write_out};
-use crate::step_cycle::{HyphaStepCycle, harness};
+#[cfg(feature = "testing")]
+use crate::step_cycle::HyphaStepCycle;
 use crate::waitset::waitset_here;
 use hypha_node::HyphaStep;
 use hypha_node::last_error::refuse;
 use hypha_node::safe::{
-    CycleId, EmissionView, Error, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access,
-    emission_commit, emission_lend, emission_reserve, emission_return, emission_send,
-    emission_set_deadline, image_alive, image_binding, image_held, image_reject_sample,
-    image_sample, mint_token, token_was_minted,
+    CycleId, EmissionView, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access, emission_commit,
+    emission_lend, emission_reserve, emission_return, emission_send, emission_set_deadline,
+    image_alive, image_binding, image_held, image_reject_sample, image_sample, token_was_minted,
 };
+#[cfg(feature = "testing")]
+use hypha_node::safe::{Error, mint_token};
 
 use super::types::HyphaCycleSampleView;
 use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
@@ -37,6 +40,7 @@ pub(crate) enum OpenStep {
     /// A step of a headless harness, which the caller owns. It is dereferenced only by a call
     /// on the thread that began the step, and only while the step is open: the entry leaves
     /// at `hypha_step_cycle_end` and at `hypha_step_cycle_destroy`.
+    #[cfg(feature = "testing")]
     Harness { cycle: *mut HyphaStepCycle },
 }
 
@@ -59,6 +63,7 @@ pub(crate) fn close_step(token: HyphaStep) {
 /// The harness step `token` ends on `cycle`: it leaves the registry. `InvalidState` for a
 /// token that was handed out and is not open here, `InvalidArgument` for one that never was or
 /// that began on another harness.
+#[cfg(feature = "testing")]
 pub(crate) fn close_harness_step(
     token: HyphaStep,
     cycle: *const HyphaStepCycle,
@@ -85,6 +90,7 @@ pub(crate) fn close_harness_step(
 }
 
 /// No step of the headless harness `cycle` is open: it is destroyed.
+#[cfg(feature = "testing")]
 pub(crate) fn close_steps_of_harness(cycle: *const HyphaStepCycle) {
     OPEN_STEPS.with_borrow_mut(|open| {
         open.retain(|(_, step)| {
@@ -136,6 +142,7 @@ fn with_step<R>(
             }
             Ok(cycle_step_access(&claimed, cycle, body)?)
         }
+        #[cfg(feature = "testing")]
         OpenStep::Harness { cycle } => {
             // SAFETY: the contract of `OpenStep::Harness`: the handle is live and nothing else
             // touches it during this call.
@@ -412,6 +419,7 @@ pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
 /// # Safety
 /// `cycle` is a live handle that no other thread uses. `out_step` and `out_at_deadline` are
 /// null or writable.
+#[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_begin(
     cycle: *mut HyphaStepCycle,
@@ -425,7 +433,6 @@ pub unsafe extern "C" fn hypha_step_cycle_begin(
         // SAFETY: as above.
         unsafe { write_out(out_at_deadline, 0) }
             .map_err(|s| refuse(s, "the deadline output is null"))?;
-        harness()?;
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
         // Safety` of this function).
         let handle = unsafe { handle_mut(cycle) }?;
@@ -455,6 +462,7 @@ pub unsafe extern "C" fn hypha_step_cycle_begin(
 ///
 /// # Safety
 /// `cycle` is a live handle that no other thread uses.
+#[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_end(
     cycle: *mut HyphaStepCycle,
@@ -462,7 +470,6 @@ pub unsafe extern "C" fn hypha_step_cycle_end(
     status: i32,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_end", || {
-        harness()?;
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
         // Safety` of this function).
         let handle = unsafe { handle_mut(cycle) }?;

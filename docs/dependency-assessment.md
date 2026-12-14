@@ -85,8 +85,8 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
   `not needed` in [safety-manual.md](safety-manual.md) §4. They stay in the
   library, and a call of the subset still runs part of their code (§4 there).
 - The vehicle build (`--no-default-features`, `scripts/check-vehicle.sh`) leaves out
-  `hypha_replay` and the step harness. It keeps their C functions as stubs that refuse
-  with `NotAvailable`, so one header serves both builds.
+  `hypha_replay`, the step harness and the bus listing, with their C functions. It exports
+  the functions of `crates/hypha_ffi/vehicle-symbols.txt` only (#905).
 - `toml` and the crates it pulls in serve the parameter file, which a safety function
   does not need (§4 there). They run only when a parameter file is read.
 - Unreachable code inside `std`, `libc` and `toml` has not been looked for.

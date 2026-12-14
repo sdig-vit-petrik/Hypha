@@ -1,20 +1,12 @@
 //! The C ABI of a headless step cycle (`hypha::testing::StepHarness`), thin wrappers over
-//! `hypha_node::safe::HyphaStepCycle`. The default-on `testing` feature holds the harness.
-//! Without it, as in a vehicle build (`--no-default-features`), each function still links
-//! and refuses with `NotAvailable` before it reads an argument: one header serves both.
+//! `hypha_node::safe::HyphaStepCycle`. Compiled only with the `testing` feature; a vehicle
+//! build (`--no-default-features`) omits the harness completely.
 
 use crate::HyphaStatus;
 use crate::cycle::{HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload};
 use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
-#[cfg(feature = "testing")]
 pub use hypha_node::safe::HyphaStepCycle;
-#[cfg(feature = "testing")]
-use hypha_node::safe::step_cycle_create;
-use hypha_node::safe::{HyphaConfig, StepInputSpec, StepOutputSpec};
-#[cfg(not(feature = "testing"))]
-pub use off::HyphaStepCycle;
-#[cfg(not(feature = "testing"))]
-use off::step_cycle_create;
+use hypha_node::safe::{HyphaConfig, StepInputSpec, StepOutputSpec, step_cycle_create};
 
 use crate::boundary::{
     borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, require_size,
@@ -22,82 +14,6 @@ use crate::boundary::{
 };
 use crate::cycle::close_steps_of_harness;
 use hypha_node::last_error::refuse;
-
-/// Refuse every call of a library built without the step harness (the `testing` feature),
-/// and say why.
-#[cfg(not(feature = "testing"))]
-pub(crate) fn harness() -> Result<(), HyphaStatus> {
-    Err(refuse(
-        HyphaStatus::NotAvailable,
-        "the step harness is refused: this library is built without the testing feature",
-    ))
-}
-
-/// A library with the step harness takes every call.
-#[cfg(feature = "testing")]
-#[expect(clippy::unnecessary_wraps, reason = "the call of a build without the harness")]
-pub(crate) const fn harness() -> Result<(), HyphaStatus> {
-    Ok(())
-}
-
-/// The step harness of a build without the `testing` feature: the same Rust signatures as
-/// `hypha_node::safe::HyphaStepCycle`, each refusing with `NotAvailable`. `harness()` refuses
-/// every C call first, so no handle exists and none of these runs.
-#[cfg(not(feature = "testing"))]
-mod off {
-    use hypha_node::InputState;
-    use hypha_node::safe::{
-        EmissionView, Error, HyphaConfig, ImageView, StepInputSpec, StepOutputSpec,
-    };
-
-    /// The step cycle of a library built without the `testing` feature: it has no state.
-    /// cbindgen:ignore
-    pub struct HyphaStepCycle(());
-
-    pub(crate) fn step_cycle_create(
-        _config: Option<&HyphaConfig>,
-        _triggered: bool,
-    ) -> HyphaStepCycle {
-        HyphaStepCycle(())
-    }
-
-    /// Stub methods: one line each, `name(argument types) -> result`.
-    macro_rules! refusals {
-        ($($name:ident($($arg:ty),*) -> $result:ty;)+) => {
-            impl HyphaStepCycle {
-                $(pub(crate) fn $name(&self, $(_: $arg),*) -> $result { Err(Error::NotAvailable) })+
-            }
-        };
-    }
-
-    refusals! {
-        bind_input(StepInputSpec<'_>) -> Result<(u32, bool), Error>;
-        bind_output(StepOutputSpec<'_>) -> Result<(u32, bool), Error>;
-        deliver_input(u32, &[&[u8]], i64) -> Result<i64, Error>;
-        set_input_usable(u32, &[&[u8]]) -> Result<InputState, Error>;
-        set_input_stale(u32) -> Result<InputState, Error>;
-        set_input_never_arrived(u32) -> Result<InputState, Error>;
-        set_input_stagnant(u32, bool) -> Result<InputState, Error>;
-        input_silence_nanos(u32) -> Result<i64, Error>;
-        sent_outputs(u32) -> Result<&[Vec<u8>], Error>;
-        begin(i64) -> Result<bool, Error>;
-        end(Result<(), Error>) -> Result<(), Error>;
-    }
-
-    #[expect(clippy::unused_self, reason = "a stub reads nothing")]
-    impl HyphaStepCycle {
-        pub(crate) fn deadline(&self) -> Option<i64> {
-            None
-        }
-
-        pub(crate) fn access<R>(
-            &self,
-            _: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
-        ) -> Result<R, Error> {
-            Err(Error::NotAvailable)
-        }
-    }
-}
 
 /// Write the index and the enabled flag of a bind to its two outputs.
 ///
@@ -133,7 +49,6 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
     try_guard("hypha_step_cycle_create", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
-        harness()?;
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let config = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
@@ -175,7 +90,6 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
     out_enabled: *mut u8,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_bind_input", || {
-        harness()?;
         // SAFETY: both outputs are null or writable (`# Safety` of this function).
         unsafe { write_pair(out_index, out_enabled, 0, 0) }?;
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
@@ -213,7 +127,6 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
     out_enabled: *mut u8,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_bind_output", || {
-        harness()?;
         // SAFETY: both outputs are null or writable (`# Safety` of this function).
         unsafe { write_pair(out_index, out_enabled, 0, 0) }?;
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
@@ -244,7 +157,6 @@ unsafe fn sent_of<'a>(
     cycle: *const HyphaStepCycle,
     output: u32,
 ) -> Result<&'a [Vec<u8>], HyphaStatus> {
-    harness()?;
     // SAFETY: as the caller guarantees.
     let handle = unsafe { handle_ref(cycle) }?;
     handle
@@ -315,7 +227,6 @@ pub unsafe extern "C" fn hypha_step_cycle_deadline(
     out_nanos: *mut i64,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_deadline", || {
-        harness()?;
         // SAFETY: `cycle` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let cycle = unsafe { handle_ref(cycle) }?;
@@ -381,7 +292,6 @@ pub unsafe extern "C" fn hypha_step_cycle_input_silence(
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_input_silence", || {
-        harness()?;
         // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of this
         // function).
         unsafe { write_out(out_silence_nanos, 0) }?;
@@ -415,7 +325,6 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_deliver_input", || {
-        harness()?;
         if !out_silence_nanos.is_null() {
             // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of
             // this function).
@@ -455,7 +364,6 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
     out_state: *mut HyphaInputState,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_set_input", || {
-        harness()?;
         if !out_state.is_null() {
             // SAFETY: `out_state` is readable for its `size` (`# Safety` of this function).
             unsafe { require_size(out_state, INPUT_STATE_SIZE) }?;

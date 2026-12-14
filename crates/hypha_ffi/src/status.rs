@@ -117,6 +117,7 @@ impl From<HyphaStatus> for Error {
 
 /// The status of a safe call's result: `Ok`, or the status of its error.
 #[must_use]
+#[cfg(feature = "replay")]
 pub(crate) fn status_of(result: Result<(), Error>) -> HyphaStatus {
     match result {
         Ok(()) => HyphaStatus::Ok,

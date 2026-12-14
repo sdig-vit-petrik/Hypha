@@ -11,6 +11,9 @@ if(NOT TARGET hypha::ffi)
     INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
     INTERFACE_LINK_LIBRARIES "Threads::Threads;${CMAKE_DL_LIBS};m"
   )
+  if("@HYPHA_VEHICLE@")
+    set_property(TARGET hypha::ffi APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS HYPHA_VEHICLE)
+  endif()
 endif()
 
 # The message generator and the .msg definitions it resolves against.

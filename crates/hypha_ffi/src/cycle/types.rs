@@ -22,6 +22,7 @@ pub struct HyphaSupervisionLimits {
 }
 
 /// The settings of a cycle that drives `/clock` for a simulator.
+#[cfg(feature = "replay")]
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HyphaClockDriverOptions {
@@ -251,6 +252,7 @@ impl TryFrom<HyphaCycleBindingOptions> for node::HyphaCycleBindingOptions {
     }
 }
 
+#[cfg(feature = "replay")]
 impl From<HyphaClockDriverOptions> for node::HyphaClockDriverOptions {
     fn from(options: HyphaClockDriverOptions) -> Self {
         Self {
@@ -338,6 +340,7 @@ impl From<node::CycleHealth> for HyphaCycleHealth {
 }
 
 /// One encoded payload slice passed into a headless step input.
+#[cfg(feature = "testing")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HyphaStepPayload {
@@ -348,6 +351,7 @@ pub struct HyphaStepPayload {
 }
 
 /// Declaration of one input binding of a [`HyphaStepCycle`].
+#[cfg(feature = "testing")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HyphaStepInputSpec {
@@ -366,6 +370,7 @@ pub struct HyphaStepInputSpec {
 }
 
 /// Declaration of one output binding of a [`HyphaStepCycle`].
+#[cfg(feature = "testing")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HyphaStepOutputSpec {

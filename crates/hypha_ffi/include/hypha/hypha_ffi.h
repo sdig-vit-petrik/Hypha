@@ -3,7 +3,21 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 47
+#define HYPHA_ABI_REVISION 48
+
+/* A default build includes replay, testing and graph discovery. A vehicle build
+ * defines HYPHA_VEHICLE and links the no-default-features library without them. */
+#ifndef HYPHA_VEHICLE
+#ifndef HYPHA_FEATURE_REPLAY
+#define HYPHA_FEATURE_REPLAY 1
+#endif
+#ifndef HYPHA_FEATURE_TESTING
+#define HYPHA_FEATURE_TESTING 1
+#endif
+#ifndef HYPHA_FEATURE_GRAPH
+#define HYPHA_FEATURE_GRAPH 1
+#endif
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -89,20 +103,30 @@
 // The exit code of a refused configuration. A restart cannot fix it.
 #define HYPHA_EXIT_CONFIGURATION 78
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Set an input usable with the given payloads (`StepHarness::set`).
 #define HYPHA_STEP_SET_USABLE 0
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Force an input stale (`StepHarness::setStale`).
 #define HYPHA_STEP_SET_STALE 1
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Reset an input to never arrived with zero counters (`StepHarness::setNeverArrived`).
 #define HYPHA_STEP_SET_NEVER_ARRIVED 2
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Force an input stagnant (`StepHarness::setStagnant(port, true)`).
 #define HYPHA_STEP_SET_STAGNANT 3
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Clear forced stagnation (`StepHarness::setStagnant(port, false)`).
 #define HYPHA_STEP_SET_NOT_STAGNANT 4
+#endif
 
 // What a call reports back.
 //
@@ -323,9 +347,11 @@ typedef struct HyphaConfig HyphaConfig;
 // frees the handle.
 typedef struct HyphaCycle HyphaCycle;
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // One listing of the bus, taken at once by `hypha_graph_snapshot` or
 // `hypha_graph_snapshot_nodes`: its entries do not change while it lives. Opaque to C.
 typedef struct HyphaGraph HyphaGraph;
+#endif
 
 // An owned managed input source. Opaque to callers.
 typedef struct HyphaInputSource HyphaInputSource;
@@ -352,8 +378,10 @@ typedef struct HyphaNode HyphaNode;
 // A sending endpoint. Opaque to the caller.
 typedef struct HyphaPublisher HyphaPublisher;
 
+#if defined(HYPHA_FEATURE_TESTING)
 // A headless cycle for step tests: real capture, outputs and deadlines with no bus.
 typedef struct HyphaStepCycle HyphaStepCycle;
+#endif
 
 // A receiving endpoint. Opaque to the caller.
 //
@@ -396,6 +424,7 @@ typedef struct HyphaConfigValue {
   size_t text_len;
 } HyphaConfigValue;
 
+#if defined(HYPHA_FEATURE_REPLAY)
 // The settings of a cycle that drives `/clock` for a simulator.
 typedef struct HyphaClockDriverOptions {
   // The first `/clock` value, in nanoseconds, sent with no step. Zero or more, and below 2^32 seconds: `/clock` carries seconds in 32 bits.
@@ -406,6 +435,7 @@ typedef struct HyphaClockDriverOptions {
   // otherwise positive and finite.
   double real_time_factor;
 } HyphaClockDriverOptions;
+#endif
 
 // Cumulative cycle outcomes.
 typedef struct HyphaCycleHealth {
@@ -636,6 +666,7 @@ typedef struct HyphaNodeCheck {
   size_t message_len;
 } HyphaNodeCheck;
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // One node of a [`HyphaGraph`], as `hypha_graph_node` reads it. The strings are UTF-8,
 // not NUL-terminated, and stay valid until `hypha_graph_destroy`.
 typedef struct HyphaNodeInfo {
@@ -652,7 +683,9 @@ typedef struct HyphaNodeInfo {
   // Whether the process is alive (1) or dead (0).
   int32_t alive;
 } HyphaNodeInfo;
+#endif
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // One stream of a [`HyphaGraph`], a topic and a schema, as `hypha_graph_topic` reads it.
 typedef struct HyphaTopicInfo {
   // The topic name: UTF-8, not NUL-terminated, valid until `hypha_graph_destroy`.
@@ -667,6 +700,7 @@ typedef struct HyphaTopicInfo {
   // The subscribers of the stream outside the node that took the listing.
   size_t subscribers;
 } HyphaTopicInfo;
+#endif
 
 // Endpoint options of a publisher, passed to `hypha_publish`. The caller owns the struct;
 // it holds no pointer and needs no destruction. A topic's service is not configured: every
@@ -698,6 +732,7 @@ typedef struct HyphaPublisherOptions {
   uint64_t initial_payload;
 } HyphaPublisherOptions;
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Declaration of one input binding of a [`HyphaStepCycle`].
 typedef struct HyphaStepInputSpec {
   // Capture options (mode, max samples per step, advisory/optional health flag).
@@ -713,7 +748,9 @@ typedef struct HyphaStepInputSpec {
   // 1 when the port is tagged `unsupervised`, else 0.
   uint8_t unsupervised;
 } HyphaStepInputSpec;
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Declaration of one output binding of a [`HyphaStepCycle`].
 typedef struct HyphaStepOutputSpec {
   // Maximum messages the output may send in one step (`perStep`).
@@ -727,7 +764,9 @@ typedef struct HyphaStepOutputSpec {
   // 1 when the output is tagged `optionalTopic`, else 0.
   uint8_t optional_topic;
 } HyphaStepOutputSpec;
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // One encoded payload slice passed into a headless step input.
 typedef struct HyphaStepPayload {
   // Serialized ROS 1 payload bytes; may be null only when `len` is 0.
@@ -735,6 +774,7 @@ typedef struct HyphaStepPayload {
   // Byte length of `data`.
   size_t len;
 } HyphaStepPayload;
+#endif
 
 // Endpoint options of a subscriber, passed to `hypha_subscribe_typed`. The caller owns
 // the struct; it holds no pointer and needs no destruction. Every subscriber of a topic is
@@ -883,26 +923,34 @@ int64_t hypha_clock_steady_now_nanos(void);
 // Return 1 while the active clock is simulated, else 0.
 int32_t hypha_clock_is_sim_time(void);
 
+#if defined(HYPHA_FEATURE_REPLAY)
 // Enable simulated time at `initial_nanos`, for a test or a tool that owns the
 // simulation; not beside a sim-time node or a clock-driver cycle.
 //
 // Returns `HyphaStatus::InvalidArgument` when `initial_nanos` is negative.
 HyphaStatus hypha_clock_enable_sim_time(int64_t initial_nanos);
+#endif
 
+#if defined(HYPHA_FEATURE_REPLAY)
 // Disable simulated time and restore the UTC wall clock. Returns `HyphaStatus::Ok`.
 HyphaStatus hypha_clock_disable_sim_time(void);
+#endif
 
+#if defined(HYPHA_FEATURE_REPLAY)
 // Set the simulated clock value.
 //
 // Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 // `nanos` is negative.
 HyphaStatus hypha_clock_set_sim_time(int64_t nanos);
+#endif
 
+#if defined(HYPHA_FEATURE_REPLAY)
 // Advance the simulated clock by `delta_nanos`.
 //
 // Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 // `delta_nanos` is negative.
 HyphaStatus hypha_clock_advance_sim_time(int64_t delta_nanos);
+#endif
 
 // Load a parameter file without joining the bus; a zero `parameter_file_len` creates
 // an empty configuration. On success the caller owns `*out` and releases it with
@@ -1087,6 +1135,7 @@ HyphaStatus hypha_param_validate_number(double value,
 HyphaStatus hypha_param_validate_nonempty(const char *value,
                                           size_t value_len);
 
+#if defined(HYPHA_FEATURE_REPLAY)
 // Make an uncommitted rate cycle drive `/clock`; its period is the clock step. Commit
 // enables process-wide simulated time at `start_nanos`. The driver publishes
 // `/clock = start_nanos` with no step; its first step runs at `start_nanos` plus one
@@ -1100,7 +1149,9 @@ HyphaStatus hypha_param_validate_nonempty(const char *value,
 // `cycle` is null or a live handle; `options` is null or readable.
 HyphaStatus hypha_cycle_set_clock_driver(struct HyphaCycle *cycle,
                                          const struct HyphaClockDriverOptions *options);
+#endif
 
+#if defined(HYPHA_FEATURE_REPLAY)
 // Add the node `name` to the participants that must acknowledge a driver cycle's start
 // value before its first step. `name` points to `name_len` UTF-8 bytes, read for the call only.
 // `InvalidArgument`: null cycle, empty or non-UTF-8 name, a cycle without
@@ -1111,6 +1162,7 @@ HyphaStatus hypha_cycle_set_clock_driver(struct HyphaCycle *cycle,
 HyphaStatus hypha_cycle_expect_participant(struct HyphaCycle *cycle,
                                            const char *name,
                                            size_t name_len);
+#endif
 
 // Write the state of `cycle` as of its last finished step: its counters and the count of its
 // inputs into `*head`, and one `HyphaInputState` per input, in binding order, into `inputs`.
@@ -1277,6 +1329,7 @@ HyphaStatus hypha_cycle_image_reject_sample(HyphaStep step,
                                             uint64_t sequence,
                                             struct HyphaInputState *out);
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Begin one headless step at framework time `now_nanos`: capture the inputs and open the
 // step. `*out_step` receives the token that names the step in the image and emission calls
 // until `hypha_step_cycle_end`, and `*out_at_deadline` is 1 when the step runs at the
@@ -1292,7 +1345,9 @@ HyphaStatus hypha_step_cycle_begin(struct HyphaStepCycle *cycle,
                                    int64_t now_nanos,
                                    HyphaStep *out_step,
                                    uint8_t *out_at_deadline);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // End the step `step` that `hypha_step_cycle_begin` opened, which the caller worked on.
 //
 // `status` is a `HyphaStatus` value, what the caller's step came to. `HYPHA_STATUS_OK` keeps
@@ -1310,6 +1365,7 @@ HyphaStatus hypha_step_cycle_begin(struct HyphaStepCycle *cycle,
 HyphaStatus hypha_step_cycle_end(struct HyphaStepCycle *cycle,
                                  HyphaStep step,
                                  int32_t status);
+#endif
 
 // Create an uncommitted cycle registration in `waitset`, and write its handle to `out` and
 // its id to `out_id`, both zero first so that a refusal leaves zero. The caller owns the
@@ -1674,6 +1730,7 @@ HyphaStatus hypha_node_state(const struct HyphaNode *node,
                              size_t capacity,
                              size_t *out_len);
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // Take one listing of the bus: every node the registry knows, and every stream of the
 // domain with its publishers and subscribers outside `node`. A topic of two schemas is
 // listed twice. The counts go to `node_count` and `topic_count`; read the entries with
@@ -1688,7 +1745,9 @@ HyphaStatus hypha_graph_snapshot(const struct HyphaNode *node,
                                  struct HyphaGraph **out,
                                  size_t *node_count,
                                  size_t *topic_count);
+#endif
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // Take one listing of the nodes the registry knows, without a node of this process: it
 // holds no stream. The count goes to `node_count`; read the entries with
 // `hypha_graph_node`. The caller owns `*out` and releases it with `hypha_graph_destroy`.
@@ -1699,7 +1758,9 @@ HyphaStatus hypha_graph_snapshot(const struct HyphaNode *node,
 // `out` and `node_count` are null or writable.
 HyphaStatus hypha_graph_snapshot_nodes(struct HyphaGraph **out,
                                        size_t *node_count);
+#endif
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // Read node `index` of `graph` into `info`. Its strings stay valid until
 // `hypha_graph_destroy`. `InvalidArgument`: a null argument, or `index` not below the
 // count `hypha_graph_snapshot` gave.
@@ -1710,7 +1771,9 @@ HyphaStatus hypha_graph_snapshot_nodes(struct HyphaGraph **out,
 HyphaStatus hypha_graph_node(const struct HyphaGraph *graph,
                              size_t index,
                              struct HyphaNodeInfo *info);
+#endif
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // Read stream `index` of `graph` into `info`. Its name stays valid until
 // `hypha_graph_destroy`. `InvalidArgument`: a null argument, or `index` not below the
 // count `hypha_graph_snapshot` gave.
@@ -1721,13 +1784,16 @@ HyphaStatus hypha_graph_node(const struct HyphaGraph *graph,
 HyphaStatus hypha_graph_topic(const struct HyphaGraph *graph,
                               size_t index,
                               struct HyphaTopicInfo *info);
+#endif
 
+#if defined(HYPHA_FEATURE_GRAPH)
 // Release a listing and every string read from it. Passing null is allowed and does
 // nothing.
 //
 // # Safety
 // `graph` is null or comes from `hypha_graph_snapshot`, and is not used afterwards.
 void hypha_graph_destroy(struct HyphaGraph *graph);
+#endif
 
 // Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
 // transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.
@@ -1782,6 +1848,7 @@ void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 HyphaStatus hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
                                              size_t *out);
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Create a headless cycle for a step test, with no node and no bus. `config` is null or a
 // live configuration handle. `triggered` is 1 for a triggered cycle (which allows
 // `setDeadline()`) and 0 for a rate cycle; any other value is `InvalidArgument`.
@@ -1794,7 +1861,9 @@ HyphaStatus hypha_publisher_subscriber_count(const struct HyphaPublisher *publis
 HyphaStatus hypha_step_cycle_create(const struct HyphaConfig *config,
                                     uint8_t triggered,
                                     struct HyphaStepCycle **out);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Destroy `cycle` and all its fed inputs and outputs; a step it has open ends with it. Null
 // does nothing. A destroy never fails. A library built without the `testing` feature hands out
 // no handle, so a non-null `cycle` is never valid there.
@@ -1802,7 +1871,9 @@ HyphaStatus hypha_step_cycle_create(const struct HyphaConfig *config,
 // # Safety
 // `cycle` is null or a live handle that no thread uses during the call.
 void hypha_step_cycle_destroy(struct HyphaStepCycle *cycle);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Bind an input port described by `spec` to `cycle`. `*out_index` receives its binding index;
 // `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 //
@@ -1817,7 +1888,9 @@ HyphaStatus hypha_step_cycle_bind_input(struct HyphaStepCycle *cycle,
                                         const struct HyphaStepInputSpec *spec,
                                         uint32_t *out_index,
                                         uint8_t *out_enabled);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Bind an output port described by `spec` to `cycle`. `*out_index` receives its output index;
 // `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 // `InvalidArgument` for a flag of `spec` that is not 0 or 1.
@@ -1829,7 +1902,9 @@ HyphaStatus hypha_step_cycle_bind_output(struct HyphaStepCycle *cycle,
                                          const struct HyphaStepOutputSpec *spec,
                                          uint32_t *out_index,
                                          uint8_t *out_enabled);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // How many encoded payloads output `output` sent in the last step, to `*out` (zero first).
 // `InvalidArgument`: a null `cycle` or `out`, or an unknown `output`.
 //
@@ -1838,7 +1913,9 @@ HyphaStatus hypha_step_cycle_bind_output(struct HyphaStepCycle *cycle,
 HyphaStatus hypha_step_cycle_sent_count(const struct HyphaStepCycle *cycle,
                                         uint32_t output,
                                         size_t *out);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // The encoded payload number `index` that output `output` sent in the last step, in send
 // order, as a `HyphaStepPayload` in `*out` (cleared first). The bytes belong to the harness
 // and stay valid until the next `hypha_step_cycle_begin` or `hypha_step_cycle_destroy`; an
@@ -1851,7 +1928,9 @@ HyphaStatus hypha_step_cycle_sent_message(const struct HyphaStepCycle *cycle,
                                           uint32_t output,
                                           size_t index,
                                           struct HyphaStepPayload *out);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Read the armed wake-up deadline of `cycle`: `*out_armed` is 1 and `*out_nanos` holds the
 // instant when armed, else `*out_armed` is 0 and `*out_nanos` is 0.
 //
@@ -1860,7 +1939,9 @@ HyphaStatus hypha_step_cycle_sent_message(const struct HyphaStepCycle *cycle,
 HyphaStatus hypha_step_cycle_deadline(const struct HyphaStepCycle *cycle,
                                       uint8_t *out_armed,
                                       int64_t *out_nanos);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Resolve the `silence_ms` limit of input `binding` in nanoseconds (0 for untimed).
 //
 // `InvalidState` when the port reads a table and no configuration is loaded; `NotAvailable`
@@ -1871,7 +1952,9 @@ HyphaStatus hypha_step_cycle_deadline(const struct HyphaStepCycle *cycle,
 HyphaStatus hypha_step_cycle_input_silence(const struct HyphaStepCycle *cycle,
                                            uint32_t binding,
                                            int64_t *out_silence_nanos);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Deliver `count` encoded `payloads` to input `binding`, sent at `sent_nanos`, judged on the
 // next step by the port's `silence_ms`. When `out_silence_nanos` is non-null it receives the
 // resolved silence limit in nanoseconds.
@@ -1888,7 +1971,9 @@ HyphaStatus hypha_step_cycle_deliver_input(struct HyphaStepCycle *cycle,
                                            size_t count,
                                            int64_t sent_nanos,
                                            int64_t *out_silence_nanos);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Apply one direct input state action (`HYPHA_STEP_SET_*`) to input `binding` and write the
 // resulting state of the binding to `*out_state`, as `hypha_cycle_image_binding` writes it,
 // when `out_state` is not null. The caller owns `*out_state` and sets its `size` to
@@ -1904,6 +1989,7 @@ HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
                                        const struct HyphaStepPayload *payloads,
                                        size_t count,
                                        struct HyphaInputState *out_state);
+#endif
 
 // Subscribe to `topic` with `options` and record `data_type` (length 0: empty) in the node
 // introspection. A topic carries one stream for each schema: with `expected_md5` the

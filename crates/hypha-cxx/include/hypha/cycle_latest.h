@@ -204,10 +204,12 @@ class Latest final : public Input<M>
         return this->bindSource(cycle, false);
     }
 
-    void bindHeadless(HyphaStepCycle* cycle) override
+#if defined(HYPHA_FEATURE_TESTING)
+    void bindHeadless(HyphaStepCycle* cycle, detail::HeadlessBinder binder) override
     {
-        this->bindInputHeadless(cycle, false);
+        this->bindInputHeadless(cycle, binder, false);
     }
+#endif
 
     ::HyphaStatus capture(HyphaStep image) override
     {

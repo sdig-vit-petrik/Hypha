@@ -25,6 +25,7 @@ inline SteadyTime steadyNow()
     return SteadyTime::fromNanos(hypha_clock_steady_now_nanos());
 }
 
+#if defined(HYPHA_FEATURE_REPLAY)
 /// @brief Start simulated framework time reading @p initial. Simulated time
 ///        that is already enabled is replaced.
 /// @return false, and no change, when @p initial is negative.
@@ -55,5 +56,6 @@ inline SteadyTime steadyNow()
 {
     return hypha_clock_advance_sim_time(by.nanos()) == HYPHA_STATUS_OK;
 }
+#endif
 
 }  // namespace hypha

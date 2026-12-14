@@ -20,7 +20,7 @@ application.
 |---|---|
 | Item | The library `libhypha_ffi`, its C interface (`hypha/hypha_ffi.h`) and the C++ SDK headers (`hypha/`, `ros/` and the directories of the standard message packages, such as `std_msgs/` and `hypha_msgs/`) |
 | Version | The release tag; the C ABI revision of `abi.revision` is part of the library file name |
-| Build | The vehicle build of the library (`--no-default-features`), as [safety-plan.md](safety-plan.md) §1 defines it: no simulated time, replay or step harness |
+| Build | The vehicle build of the library (`--no-default-features`), as [safety-plan.md](safety-plan.md) §1 defines it: no simulated time, replay, step harness or bus listing |
 | Platform | Linux on amd64 or arm64, one host ([release-policy.md](release-policy.md) §3), with a kernel set up as AoU-23 to AoU-27 state |
 | Function | Publish-subscribe communication between processes of one host over shared memory, with a checked frame around each message; periodic and triggered cycles with supervised inputs; timers; node parameters |
 | Not in the item | The tools (`hypha topic`, `record`, `play`, `launch` and the others), the ROS 1 bridge, the Foxglove adapter, simulated time and replay, the Rust SDK of the tools, the examples |

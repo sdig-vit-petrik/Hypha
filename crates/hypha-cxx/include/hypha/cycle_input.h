@@ -95,7 +95,11 @@ class Input : public Port
         if (this->supervision_.decided()) {
             return this->supervision_.untimed();
         }
+#if defined(HYPHA_FEATURE_TESTING)
         return this->supervision_.untimedInHarness();
+#else
+        return false;
+#endif
     }
 
     /// @brief Declare the stagnation check: an end-to-end life sign, an integral member of
@@ -203,7 +207,8 @@ class Input : public Port
         return checked;
     }
 
-    void bindInputHeadless(HyphaStepCycle* cycle, bool queued)
+#if defined(HYPHA_FEATURE_TESTING)
+    void bindInputHeadless(HyphaStepCycle* cycle, detail::HeadlessBinder binder, bool queued)
     {
         HyphaStepInputSpec spec{};
         spec.options.mode = queued ? (this->settings_.newestOnly ? HYPHA_CYCLE_INPUT_MODE_NEWEST
@@ -219,10 +224,9 @@ class Input : public Port
         spec.optional_topic = this->slot_.topic.paramOptional ? 1 : 0;
         spec.unsupervised = this->settings_.unsupervised ? 1 : 0;
         uint8_t             enabled = 0;
-        const ::HyphaStatus status =
-            hypha_step_cycle_bind_input(cycle, &spec, &this->index_, &enabled);
+        const ::HyphaStatus status = binder.bindInput(cycle, &spec, &this->index_, &enabled);
         if (status != HYPHA_STATUS_OK) {
-            detail::throwHeadlessConfigError(status, "hypha: input bind failed");
+            binder.throwConfigError(status, "hypha: input bind failed");
         }
         this->headlessEnabled_ = enabled != 0;
         this->supervision_.bindHeadless(cycle, this->index_);
@@ -233,6 +237,7 @@ class Input : public Port
         this->headlessEnabled_ = false;
         this->supervision_.unbindHeadless();
     }
+#endif
 
     bool bindRefusedByConfiguration() const override
     {

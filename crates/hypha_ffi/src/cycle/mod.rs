@@ -1,13 +1,15 @@
 //! The C ABI wrappers of `hypha_node::cycle`: handle access, clock driver, health and tick.
 
 use std::mem::offset_of;
+#[cfg(feature = "replay")]
 use std::os::raw::c_char;
 use std::sync::{Arc, Weak};
 
 use crate::HyphaStatus;
-use crate::boundary::{borrow_str, read_in, require_size, try_guard, write_out};
+#[cfg(feature = "replay")]
+use crate::boundary::{borrow_str, read_in};
+use crate::boundary::{require_size, try_guard, write_out};
 use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
-use crate::replay::{cycle_expect_participant, cycle_set_clock_driver};
 use crate::waitset::{ClaimedWaitSet, waitset_here};
 use hypha_node::HyphaStep;
 use hypha_node::last_error::{record, refuse};
@@ -15,34 +17,40 @@ use hypha_node::safe::{
     CallbackAction, CycleId, CycleSnapshots, Error, HyphaWaitSet, StepStart, WaitSetShared,
     cycle_release, cycle_state, cycle_step_close, cycle_step_open, mint_token,
 };
+#[cfg(feature = "replay")]
+use hypha_node::safe::{cycle_expect_participant, cycle_set_clock_driver};
 
 mod image;
 mod registration;
 mod types;
 
-pub(crate) use image::{
-    OpenStep, close_step, close_steps_of, close_steps_of_cycle, close_steps_of_harness, open_step,
-};
+#[cfg(feature = "testing")]
+pub(crate) use image::close_steps_of_harness;
+pub(crate) use image::{OpenStep, close_step, close_steps_of, close_steps_of_cycle, open_step};
 
 pub use image::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
     hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
     hypha_cycle_image_alive, hypha_cycle_image_binding, hypha_cycle_image_held,
-    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_step_cycle_begin,
-    hypha_step_cycle_end,
+    hypha_cycle_image_reject_sample, hypha_cycle_image_sample,
 };
+#[cfg(feature = "testing")]
+pub use image::{hypha_step_cycle_begin, hypha_step_cycle_end};
 pub use registration::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_set_class_based,
     hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
 };
 pub(crate) use types::CYCLE_STATE_SIZE;
+#[cfg(feature = "replay")]
+pub use types::HyphaClockDriverOptions;
 pub use types::{
-    HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode,
-    HyphaCycleSampleView, HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest,
-    HyphaInputSupervisionResult, HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload,
+    HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode, HyphaCycleSampleView,
+    HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
     HyphaSupervisionLimits,
 };
+#[cfg(feature = "testing")]
+pub use types::{HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload};
 
 /// One cycle registration. Opaque to callers.
 ///
@@ -168,6 +176,7 @@ impl CycleTarget {
 ///
 /// # Safety
 /// `cycle` is null or a live handle; `options` is null or readable.
+#[cfg(feature = "replay")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
     cycle: *mut HyphaCycle,
@@ -193,6 +202,7 @@ pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
 ///
 /// # Safety
 /// `cycle` is null or a live handle; `name` is null or points to `name_len` bytes.
+#[cfg(feature = "replay")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_expect_participant(
     cycle: *mut HyphaCycle,
