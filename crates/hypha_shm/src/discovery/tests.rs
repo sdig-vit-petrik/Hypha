@@ -382,6 +382,21 @@ fn a_reclaim_that_cannot_remove_something_fails_the_own_run_and_skips_a_tool() {
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
+/// A domain whose node directory cannot be listed fails the reclaim, and the unplaced node
+/// files it could not look for are named in a warning.
+#[test]
+fn a_node_directory_that_cannot_be_listed_fails_the_reclaim_and_is_named() {
+    install();
+    let directory = domain_directory("unlisted");
+    let registry = Registry::lock(&directory, Access::Write).expect("lock");
+    std::fs::remove_dir_all(directory.join("nodes")).expect("remove nodes");
+    std::fs::write(directory.join("nodes"), b"a file").expect("a file in place of nodes");
+    assert!(reclaim_dead_nodes(&registry, "camera").is_err());
+    assert!(logged(log::Level::Warn, "cannot remove unplaced node files"));
+    drop(registry);
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
 /// Reclaiming a dead node also removes what its crash leaves beside the tables: the
 /// temporaries of a stream, the temporary of a schema record of its pid, unplaced
 /// `.node.new` files, and bell slots owned by dead nodes. Live bells and other pids'

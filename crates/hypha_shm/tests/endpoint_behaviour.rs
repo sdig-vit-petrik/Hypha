@@ -3,6 +3,7 @@
 
 mod support;
 use support::sealed_send;
+use support::test_log::{install, logged};
 
 use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::{MAX_BORROWED_SAMPLES, Publisher, Transport, list_nodes};
@@ -263,10 +264,12 @@ fn a_session_name_that_cannot_be_a_node_file_line_is_refused() {
 /// schema identity it can resolve: each is refused before a stream exists.
 #[test]
 fn a_publisher_without_loans_and_a_subscriber_without_an_identity_are_refused() {
+    install();
     let transport = Transport::with_name(&unique_name("refused_specs")).expect("transport");
     let topic = format!("/{}", unique_name("refused_specs"));
     let no_loans = TopicSpec::new(&topic).with_type("std_msgs/String").with_loaned_samples(0);
     assert!(matches!(transport.publish(&no_loans), Err(PortError::ResourceLimit)));
+    assert!(logged(log::Level::Error, &format!("topic '{topic}': 0 loans are refused")));
 
     let reserved = TopicSpec::new("/hypha/own_services").with_type("std_msgs/String");
     assert!(matches!(transport.subscribe(&reserved), Err(PortError::InvalidTopic)));

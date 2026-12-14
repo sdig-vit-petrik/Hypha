@@ -12,7 +12,9 @@ use hypha_core::port::{
     PortError, TopicSpec,
     dispatch::{AttachmentId, MAX_REGISTRATIONS, StopReason},
 };
-use hypha_shm::waitset::{Dispatcher, EventOutcome, Pace, Progression, Trigger};
+use hypha_shm::waitset::{
+    Answer, Call, Dispatcher, EventOutcome, Next, Pace, Progression, Trigger, WaitSet,
+};
 use hypha_shm::{Steady, Subscriber, Transport};
 use hypha_testkit::unique_name;
 
@@ -367,7 +369,26 @@ fn detaching_one_of_two_graph_listeners_keeps_waitset_waking() {
     let id1 = waitset.attach(vec![g1], Trigger::Wake).expect("attach 1");
     let _id2 = waitset.attach(vec![g2], Trigger::Wake).expect("attach 2");
     waitset.detach(id1).expect("detach 1");
+    graph_event_wakes(&mut waitset, &run);
+}
 
+/// A graph listener attached after the last one detached watches the graph event again: a
+/// publisher of another node wakes the `WaitSet`.
+#[test]
+fn a_graph_listener_attached_after_the_last_one_left_wakes_the_waitset() {
+    let run = unique_name("graph_detach_all");
+    let transport = Transport::with_name(&run).expect("transport");
+    let mut waitset = transport.waitset("ctl").expect("waitset");
+    let first = transport.graph_listener().expect("first");
+    let id = waitset.attach(vec![first], Trigger::Wake).expect("attach");
+    waitset.detach(id).expect("detach the last graph listener");
+    let second = transport.graph_listener().expect("second");
+    waitset.attach(vec![second], Trigger::Wake).expect("attach again");
+    graph_event_wakes(&mut waitset, &run);
+}
+
+/// Run `waitset` while a node of another name makes a publisher: the graph event wakes it once.
+fn graph_event_wakes(waitset: &mut WaitSet, run: &str) {
     let barrier = Arc::new(std::sync::Barrier::new(2));
     let b_pub = Arc::clone(&barrier);
     let woke = Arc::new(AtomicUsize::new(0));
@@ -414,6 +435,7 @@ impl Dispatcher for Turns {
 #[test]
 fn a_manual_waitset_ticks_each_periodic_registration_once_a_turn_and_never_waits() {
     let steady = Steady::new(|| hypha_time::Time::ZERO);
+    assert_eq!(format!("{steady:?}"), "Steady", "a source prints its name, not its closure");
     let transport =
         Transport::with_clock(&unique_name("waitset_manual_rx"), steady, Pace::Manual).expect("rx");
     let mut waitset = transport.waitset("manual_ctl").expect("waitset");
@@ -449,4 +471,41 @@ fn a_host_waitset_counts_the_native_wait_it_enters() {
     });
     assert_eq!(report.reason, StopReason::Requested);
     assert!(transport.native_waits() >= 1);
+}
+
+/// A `Wake` registration attached to an open run starts idle, as one attached before the run
+/// does: only a notification calls it. An event registration attached with it is called at
+/// the next turn.
+#[test]
+fn a_wake_registration_attached_to_an_open_run_starts_idle() {
+    let steady = Steady::new(|| hypha_time::Time::ZERO);
+    let name = unique_name("waitset_open_run");
+    let transport = Transport::with_clock(&name, steady, Pace::Manual).expect("transport");
+    let spec = TopicSpec::new(&format!("/{name}")).with_type("hypha_test/Data");
+    let (idle, eager) = (
+        transport.subscribe(&spec).expect("a subscriber"),
+        transport.subscribe(&spec).expect("another subscriber"),
+    );
+    let mut waitset = transport.waitset("open_run_ctl").expect("waitset");
+    let mut run = waitset.start_run(BUDGET, None);
+    let woken = waitset.attach(idle.open_listeners().expect("listeners"), Trigger::Wake);
+    let evented = waitset.attach(eager.open_listeners().expect("listeners"), Trigger::Event);
+    let (woken, evented) = (woken.expect("attach"), evented.expect("attach"));
+    let mut called = Vec::new();
+    let report = loop {
+        let answer = match run.next(&waitset, |_| None) {
+            Next::Call(Call::Event(id)) => {
+                called.push(id);
+                Answer::Event(EventOutcome::Drained)
+            }
+            Next::Call(Call::Tick) => Answer::Progress(Progression::Stop),
+            Next::Call(_) => Answer::Progress(Progression::Continue),
+            Next::End(report) => break report,
+        };
+        if let Some(report) = run.answer(answer) {
+            break report;
+        }
+    };
+    assert_eq!(waitset.end_run(report).reason, StopReason::Requested);
+    assert_eq!(called, [evented], "the registration of {woken:?} waits for a notification");
 }

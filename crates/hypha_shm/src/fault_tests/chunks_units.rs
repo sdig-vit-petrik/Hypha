@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hypha_core::port::PayloadCapacity;
+use hypha_core::port::{PayloadCapacity, PortError};
 use hypha_testkit::unique_name;
 use hypha_wire::frame::FrameMetadata;
 
@@ -14,7 +14,7 @@ use super::chunks::sequences;
 use super::{SCHEMA_HASH, clocked, send, spec, whole_frame};
 use crate::chunk::{Step, hook_steps, refuse_makes, refuse_place_after};
 use crate::layout::MAX_SERIAL;
-use crate::test_log::{install, logged_count};
+use crate::test_log::{install, logged, logged_count};
 use crate::{Loan, Publisher, Subscriber};
 
 const SECOND: u64 = 1_000_000_000;
@@ -102,6 +102,7 @@ fn a_unit_refused_at_any_file_leaves_no_file_of_it() {
 /// files stay as they were, and the next due try grows.
 #[test]
 fn a_class_growth_refused_at_any_file_leaves_no_file_of_it() {
+    install();
     let clock = clock();
     let name = unique_name("units_class");
     let transport = clocked(&name, &clock);
@@ -128,6 +129,72 @@ fn a_class_growth_refused_at_any_file_leaves_no_file_of_it() {
     for reader in &readers {
         assert_eq!(sequences(reader), [1, 2]);
     }
+    let refusal = format!("topic '{topic}': the publisher cannot grow its slot class");
+    assert!(logged(log::Level::Warn, &refusal), "the first refusal is warned of");
+}
+
+/// The hook of a test that removes the stream directory when the next file is made: the
+/// stream goes away under an admission or a growth.
+fn remove_stream_at_next_make(publisher: &Publisher) {
+    let stream = publisher.shared().control.directory().to_path_buf();
+    hook_steps(Some(Box::new(move |step| {
+        if matches!(step, Step::Make(_)) {
+            let _ = std::fs::remove_dir_all(&stream);
+        }
+        false
+    })));
+}
+
+/// §6.5: a stream removed while a unit is made leaves nothing to admit into and is no
+/// refusal: the subscriber keeps waiting and nothing backs off.
+#[test]
+fn a_stream_removed_while_a_unit_is_made_leaves_the_subscriber_waiting() {
+    let clock = clock();
+    let name = unique_name("units_stream_gone");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let _subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    remove_stream_at_next_make(&publisher);
+    publisher.housekeep();
+    hook_steps(None);
+    assert_eq!(publisher.waiting_slots().len(), 1, "the subscriber still waits");
+}
+
+/// §6.5 Class growth: a stream removed while the class is made installs nothing and fails the
+/// loan with the backend error of the registry.
+#[test]
+fn a_stream_removed_while_a_class_is_made_fails_the_loan() {
+    let clock = clock();
+    let name = unique_name("units_class_gone");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let growable =
+        spec(&topic, 4).with_payload_capacity(PayloadCapacity::Growable).with_initial_payload(64);
+    let publisher = transport.publish(&growable).expect("a publisher");
+    let chunks = publisher.chunks();
+    remove_stream_at_next_make(&publisher);
+    let refused = publisher.loan(1000).map(drop);
+    hook_steps(None);
+    assert_eq!(refused, Err(PortError::Backend(crate::registry::BACKEND_REGISTRY)));
+    assert_eq!(publisher.chunks(), chunks, "the class is as it was");
+}
+
+/// A port file that cannot be unlinked when its publisher closes stays, named in a warning
+/// that points to `hypha clean`.
+#[test]
+fn a_port_file_that_cannot_be_removed_at_close_is_named() {
+    install();
+    let name = unique_name("units_close");
+    let transport = clocked(&name, &clock());
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let stuck =
+        publisher.shared().control.directory().join(format!("p{}.s99", publisher.port_id()));
+    std::fs::create_dir_all(stuck.join("held")).expect("a directory in place of a chunk");
+    drop(publisher);
+    let line = format!("topic '{topic}': cannot remove {}", stuck.display());
+    assert!(logged(log::Level::Warn, &line));
 }
 
 /// §6.5 When each runs: a send admits nobody and makes no file. A frame whose loan was taken
@@ -289,6 +356,11 @@ fn a_waiting_subscriber_warns_after_2_s_of_steady_time() {
     assert_eq!(warnings(2 * SECOND - 1), 0, "not before 2 s");
     assert_eq!(warnings(1), 1, "at 2 s");
     assert_eq!(warnings(10 * SECOND), 1, "once");
+    advance(&clock, 32 * SECOND);
+    publisher.housekeep();
+    let _ = subscriber.try_receive().expect("a receive");
+    let admitted = format!("topic '{topic}': publisher port");
+    assert!(logged(log::Level::Info, &admitted), "an admitted subscriber that warned says so");
 }
 
 /// `SHM-K5`: an entry a faulty peer wrote (an unknown serial) is popped, skipped and lets go

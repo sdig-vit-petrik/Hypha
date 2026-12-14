@@ -525,6 +525,7 @@ impl RunLoop {
         {
             slice = Some(shorter(slice, time_until(due, now)));
         }
+        // COVERAGE: `sleep` runs only under `Pace::Host`, where `instant` is always `Some`.
         if let Some(instant) = pace.instant() {
             for (_, next) in self.ticks.iter().flatten() {
                 slice = Some(shorter(slice, next.saturating_duration_since(instant)));
