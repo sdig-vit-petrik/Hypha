@@ -288,3 +288,62 @@ fn every_file_and_directory_of_a_node_is_private() {
         "files and directories with a mode other than 0600 or 0700: {wrong:#?}"
     );
 }
+
+/// Every file and directory under `directory`, relative to it.
+fn residue_of(directory: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(
+                std::fs::read_dir(&path).expect("list").map(|entry| entry.expect("entry").path()),
+            );
+        }
+        let relative = path.strip_prefix(directory).expect("below the domain");
+        found.push(relative.display().to_string());
+    }
+    found.sort();
+    found
+}
+
+/// FSR-26: a node that closes its endpoints and itself leaves none of its own files. What stays is
+/// the domain's fixed set: the lock file, the bell table and the three directories
+/// (`docs/architecture/shm-transport.md` §4); `hypha clean` removes the domain. The domain may hold
+/// the files of an earlier test of the same process slot, so the test compares with what it held
+/// before the node came: nothing new stays.
+#[test]
+fn a_clean_shutdown_leaves_only_the_domains_fixed_files() {
+    let directory = hypha_shm::domain::directory().expect("the domain").to_path_buf();
+    let before = residue_of(&directory);
+    let transport = Transport::with_name(&unique_name("shutdown")).expect("transport");
+    let topic = format!("/{}", unique_name("shutdown_topic"));
+    let spec = TopicSpec::new(&topic)
+        .with_type("std_msgs/String")
+        .with_md5("d9d213e8c146065ec958333c617eb1a6")
+        .with_definition("uint32 value");
+    let publisher = transport.publish(&spec).expect("publisher");
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+
+    // A sent sample admits the subscriber: its region and its slot chunk exist.
+    let mut loan = publisher.loan(1).expect("loan");
+    if let Some(byte) = loan.as_mut_bytes().get_mut(0) {
+        *byte = 7;
+    }
+    loan.send_frame(sealed_send::metadata(), 0).expect("send");
+    assert!(subscriber.try_receive().expect("receive").is_some(), "the sample arrived");
+    let open = residue_of(&directory);
+    for part in [".node", "/ctl", ".s1", ".g"] {
+        let new = open.iter().filter(|path| !before.contains(path));
+        assert!(new.clone().any(|path| path.contains(part)), "a live node adds {part}: {open:#?}");
+    }
+
+    drop(subscriber);
+    drop(publisher);
+    drop(transport);
+    let fixed = ["", "bells", "nodes", "registry.lock", "schemas", "streams"].map(String::from);
+    let after = residue_of(&directory);
+    let left: Vec<&String> =
+        after.iter().filter(|path| !before.contains(path) && !fixed.contains(path)).collect();
+    assert!(left.is_empty(), "a closed node left {left:#?}");
+    assert!(fixed.iter().all(|path| after.contains(path)), "the fixed files stay: {after:#?}");
+}

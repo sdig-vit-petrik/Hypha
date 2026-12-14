@@ -604,6 +604,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
     fn a_wait_on_the_current_value_times_out_and_one_on_an_old_value_returns_at_once() {
         let (path, file) = bell_file("values");
         let bell = Bell::map(&file).expect("map");
@@ -621,6 +622,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
     fn the_closed_flag_is_shared_and_can_be_cleared() {
         let (path, file) = bell_file("closed");
         let owner = Bell::map(&file).expect("map");
@@ -642,6 +644,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
     fn bell_table_rings_waits_and_enrolls_for_stop() {
         use std::sync::Arc;
         use std::sync::atomic::Ordering;
