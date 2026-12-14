@@ -14,6 +14,19 @@
 
 namespace hypha::detail {
 
+void throwHeadlessConfigError(::HyphaStatus status, const char* fallback)
+{
+    const std::string detail = backend::lastError();
+    const std::string text = detail.empty() ? std::string(fallback) : "hypha: " + detail;
+    if (status == HYPHA_STATUS_INVALID_STATE) {
+        throw std::logic_error(text);
+    }
+    if (status == HYPHA_STATUS_INVALID_SCHEMA || status == HYPHA_STATUS_NOT_AVAILABLE) {
+        throw ParameterError(text);
+    }
+    throw ConfigError(text);
+}
+
 bool InputSupervision::untimedInHarness() const
 {
     if (this->stepCycle_ == nullptr) {
@@ -58,9 +71,14 @@ StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
         hypha::require(status, "StepHarness create");
     }
     this->stepCycle_ = backend::UniqueStepCycle(created);
+    const detail::HeadlessBinder binder{
+        &hypha_step_cycle_bind_input,
+        &hypha_step_cycle_bind_output,
+        &detail::throwHeadlessConfigError,
+    };
     try {
         for (Port* port : cycle.ports_) {
-            port->bindHeadless(created);
+            port->bindHeadless(created, binder);
         }
     } catch (...) {
         this->unbindAll();

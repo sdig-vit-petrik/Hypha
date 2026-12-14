@@ -4,16 +4,19 @@ use std::os::raw::c_char;
 use std::sync::Arc;
 
 use crate::HyphaStatus;
+#[cfg(feature = "graph")]
+use crate::boundary::take_box;
 use crate::boundary::{
-    borrow_bytes_mut, borrow_slice, borrow_str, handle_ref, take_box, try_guard, write_out,
-    write_text,
+    borrow_bytes_mut, borrow_slice, borrow_str, handle_ref, try_guard, write_out, write_text,
 };
 use crate::value_types::HyphaNodeCheck;
 use hypha_core::message::EncodeInto;
 use hypha_node::safe::{
-    HyphaNode, ListedNode, ListedServicePort, check_row, list_nodes, list_service_ports,
-    node_create, node_destroy, node_name, node_ok, node_set_checks, node_shutdown, node_state,
+    HyphaNode, check_row, node_create, node_destroy, node_name, node_ok, node_set_checks,
+    node_shutdown, node_state,
 };
+#[cfg(feature = "graph")]
+use hypha_node::safe::{ListedNode, ListedServicePort, list_nodes, list_service_ports};
 
 /// Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 /// `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no
@@ -204,6 +207,7 @@ pub unsafe extern "C" fn hypha_node_state(
     })
 }
 
+#[cfg(feature = "graph")]
 /// One node of a [`HyphaGraph`], as `hypha_graph_node` reads it. The strings are UTF-8,
 /// not NUL-terminated, and stay valid until `hypha_graph_destroy`.
 #[repr(C)]
@@ -222,6 +226,7 @@ pub struct HyphaNodeInfo {
     pub alive: i32,
 }
 
+#[cfg(feature = "graph")]
 /// One stream of a [`HyphaGraph`], a topic and a schema, as `hypha_graph_topic` reads it.
 #[repr(C)]
 pub struct HyphaTopicInfo {
@@ -238,6 +243,7 @@ pub struct HyphaTopicInfo {
     pub subscribers: usize,
 }
 
+#[cfg(feature = "graph")]
 /// One listing of the bus, taken at once by `hypha_graph_snapshot` or
 /// `hypha_graph_snapshot_nodes`: its entries do not change while it lives. Opaque to C.
 pub struct HyphaGraph {
@@ -245,6 +251,7 @@ pub struct HyphaGraph {
     topics: Vec<(Vec<u8>, u64, usize, usize)>,
 }
 
+#[cfg(feature = "graph")]
 impl HyphaGraph {
     /// Every node the registry knows.
     fn of_nodes() -> Result<Self, HyphaStatus> {
@@ -272,6 +279,7 @@ impl HyphaGraph {
 ///
 /// # Safety
 /// `node` is live or null. `out`, `node_count` and `topic_count` are null or writable.
+#[cfg(feature = "graph")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_graph_snapshot(
     node: *const HyphaNode,
@@ -316,6 +324,7 @@ pub unsafe extern "C" fn hypha_graph_snapshot(
 ///
 /// # Safety
 /// `out` and `node_count` are null or writable.
+#[cfg(feature = "graph")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_graph_snapshot_nodes(
     out: *mut *mut HyphaGraph,
@@ -343,6 +352,7 @@ pub unsafe extern "C" fn hypha_graph_snapshot_nodes(
 /// # Safety
 /// `graph` is null or comes from `hypha_graph_snapshot` and is not destroyed. `info` is
 /// null or writable.
+#[cfg(feature = "graph")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_graph_node(
     graph: *const HyphaGraph,
@@ -374,6 +384,7 @@ pub unsafe extern "C" fn hypha_graph_node(
 /// # Safety
 /// `graph` is null or comes from `hypha_graph_snapshot` and is not destroyed. `info` is
 /// null or writable.
+#[cfg(feature = "graph")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_graph_topic(
     graph: *const HyphaGraph,
@@ -402,6 +413,7 @@ pub unsafe extern "C" fn hypha_graph_topic(
 ///
 /// # Safety
 /// `graph` is null or comes from `hypha_graph_snapshot`, and is not used afterwards.
+#[cfg(feature = "graph")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_graph_destroy(graph: *mut HyphaGraph) {
     // SAFETY: `graph` is null or a listing this library made with `Box::into_raw`, and the

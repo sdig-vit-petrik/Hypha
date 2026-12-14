@@ -37,6 +37,17 @@ class CycleRunner;
 struct StepLeave;
 struct StepEmission;
 
+#if defined(HYPHA_FEATURE_TESTING)
+/// @brief Callbacks testing::StepHarness hands to Port::bindHeadless(), so live binaries do
+///        not pull hypha_step_cycle_* through Port's vtable.
+struct HeadlessBinder
+{
+    ::HyphaStatus (*bindInput)(HyphaStepCycle*, const HyphaStepInputSpec*, uint32_t*, uint8_t*);
+    ::HyphaStatus (*bindOutput)(HyphaStepCycle*, const HyphaStepOutputSpec*, uint32_t*, uint8_t*);
+    void (*throwConfigError)(::HyphaStatus, const char*);  // always throws
+};
+#endif
+
 /// @brief A failure of the step with the status the run reports. An output throws it
 ///        when a send is refused before the message reaches the library.
 struct StepFailure : std::runtime_error
@@ -94,8 +105,9 @@ class Port
         return nullptr;
     }
 
+#if defined(HYPHA_FEATURE_TESTING)
     /// @brief Bind this port to a headless step cycle (testing::StepHarness). Default: no-op.
-    virtual void bindHeadless(HyphaStepCycle*)
+    virtual void bindHeadless(HyphaStepCycle*, detail::HeadlessBinder)
     {
     }
 
@@ -103,6 +115,7 @@ class Port
     virtual void unbindHeadless() noexcept
     {
     }
+#endif
 
     /// @brief The binding index of a port that can trigger its cycle, once bound.
     ///        Default: none.

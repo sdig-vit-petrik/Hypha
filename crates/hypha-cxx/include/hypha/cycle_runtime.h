@@ -52,9 +52,11 @@ class Cycle
     /// @brief Drop the request. Both throw std::logic_error outside a step or in a rate cycle.
     void clearDeadline();
 
+#if defined(HYPHA_FEATURE_REPLAY)
     /// @brief Make this rate cycle drive `/clock` (before start(); needs setRate(), not
     ///        setTrigger(); the process must not be on simulated time yet).
     void setClockDriver(ClockDriverOptions options);
+#endif
 
     /// @brief Bind every port, commit the cycle and call @p step on each tick.
     /// @p step is a named functor: void operator()(const CycleTime&). A failure rolls the
@@ -104,13 +106,18 @@ class Cycle
     void addPort(Port* port);
     void removePort(Port* port) noexcept;
 
-    std::string                        name_;
-    bool                               classBased_{false};
-    bool                               rateSet_{false};
-    Duration                           period_{};
-    std::vector<Port*>                 ports_;
-    std::vector<const Port*>           triggers_;
-    std::optional<ClockDriverOptions>  clockDriver_{};
+    using ClockDriverBinder = ::HyphaStatus (*)(HyphaCycle*, const ClockDriverOptions&);
+
+    std::string              name_;
+    bool                     classBased_{false};
+    bool                     rateSet_{false};
+    Duration                 period_{};
+    std::vector<Port*>       ports_;
+    std::vector<const Port*> triggers_;
+#if defined(HYPHA_FEATURE_REPLAY)
+    std::optional<ClockDriverOptions> clockDriver_{};
+    ClockDriverBinder                 bindClockDriver_{nullptr};
+#endif
     bool                               started_{false};
     bool                               startRefusedByConfiguration_{false};
     bool                               harnessLive_{false};

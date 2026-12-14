@@ -29,20 +29,32 @@ target_include_directories(hypha::ffi INTERFACE "${HYPHA_FFI_HEADER_DIR}")
 find_package(Threads REQUIRED)
 target_link_libraries(hypha::ffi INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
 
-add_library(hypha STATIC
+set(HYPHA_CXX_SOURCES
   src/report.cpp
   src/session.cpp
   src/endpoints.cpp
   src/config.cpp
   src/runtime.cpp
-  src/step_harness.cpp
 )
+if(NOT HYPHA_VEHICLE)
+  list(APPEND HYPHA_CXX_SOURCES
+    src/graph.cpp
+    src/clock_driver.cpp
+    src/step_harness.cpp
+  )
+endif()
+
+add_library(hypha STATIC ${HYPHA_CXX_SOURCES})
 add_library(hypha::sdk ALIAS hypha)
 set_target_properties(hypha PROPERTIES
   EXPORT_NAME sdk
   OUTPUT_NAME hypha_cxx
   POSITION_INDEPENDENT_CODE ON
 )
+if(HYPHA_VEHICLE)
+  target_compile_definitions(hypha PUBLIC HYPHA_VEHICLE)
+  set_property(TARGET hypha::ffi APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS HYPHA_VEHICLE)
+endif()
 
 target_include_directories(hypha
   PRIVATE
@@ -114,6 +126,10 @@ if(HYPHA_BUILD_TESTING_MCAP)
   install(FILES "${HYPHA_TESTING_MCAP_ARCHIVE}" DESTINATION ${CMAKE_INSTALL_LIBDIR})
   install(FILES "${HYPHA_TESTING_MCAP_HEADER_DIR}/hypha/testing/mcap_reader.h"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hypha/testing)
+elseif(HYPHA_VEHICLE)
+  # A vehicle build has no step harness: its install holds no testing header.
+  install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    PATTERN "testing.h" EXCLUDE PATTERN "testing" EXCLUDE)
 else()
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     PATTERN "mcap_*.h" EXCLUDE)

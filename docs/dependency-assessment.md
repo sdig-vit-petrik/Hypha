@@ -36,7 +36,7 @@ A node runs in two phases:
 |---|---|---|---|
 | hypha | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, `hypha_ffi`; `hypha_replay` outside the vehicle build | Both | The item ([safety-manual.md](safety-manual.md) §2) |
 | Operating-system calls | `libc` 0.2.189, called by `hypha_sys` alone | Both | The kernel services of [failure-analysis.md](failure-analysis.md) §3.7 |
-| Parameter file | `toml` 0.9.12 with `toml_parser` 1.1.3, `toml_datetime` 0.7.5, `toml_writer` 1.1.2, `serde_spanned` 1.1.1, `serde_core` 1.0.230, `winnow` 0.7.15 and 1.0.4 | Start-up | Parse a node's parameter file and its `[log]` table, in `hypha_core` and `hypha_log` |
+| Parameter file | `toml` 0.9.12 with `toml_parser` 1.1.3, `toml_datetime` 0.7.5, `serde_spanned` 1.1.1, `serde_core` 1.0.230, `winnow` 0.7.15 and 1.0.4 | Start-up | Parse a node's parameter file and its `[log]` table, in `hypha_core` and `hypha_log` |
 | Log facade | `log` 0.4.34 | Both, on a fault | The log records of the hypha crates |
 | Rust runtime | `core`, `alloc`, `std` of the Rust version pinned in `rust-toolchain.toml` | Both | The language runtime |
 | C++ runtime | The standard library of the builder image's GCC | In the application | The SDK headers use it |
@@ -85,8 +85,8 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
   `not needed` in [safety-manual.md](safety-manual.md) §4. They stay in the
   library, and a call of the subset still runs part of their code (§4 there).
 - The vehicle build (`--no-default-features`, `scripts/check-vehicle.sh`) leaves out
-  `hypha_replay` and the step harness. It keeps their C functions as stubs that refuse
-  with `NotAvailable`, so one header serves both builds.
+  `hypha_replay`, the step harness and the bus listing, with their C functions. It exports
+  the functions of `crates/hypha_ffi/vehicle-symbols.txt` only (#905).
 - `toml` and the crates it pulls in serve the parameter file, which a safety function
   does not need (§4 there). They run only when a parameter file is read.
 - Unreachable code inside `std`, `libc` and `toml` has not been looked for.

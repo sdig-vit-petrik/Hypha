@@ -34,6 +34,20 @@ generate_header() {
     $0 == "#define HYPHA_FFI_H" {
       print ""
       print "#define HYPHA_ABI_REVISION " revision
+      print ""
+      print "/* A default build includes replay, testing and graph discovery. A vehicle build"
+      print " * defines HYPHA_VEHICLE and links the no-default-features library without them. */"
+      print "#ifndef HYPHA_VEHICLE"
+      print "#ifndef HYPHA_FEATURE_REPLAY"
+      print "#define HYPHA_FEATURE_REPLAY 1"
+      print "#endif"
+      print "#ifndef HYPHA_FEATURE_TESTING"
+      print "#define HYPHA_FEATURE_TESTING 1"
+      print "#endif"
+      print "#ifndef HYPHA_FEATURE_GRAPH"
+      print "#define HYPHA_FEATURE_GRAPH 1"
+      print "#endif"
+      print "#endif"
     }
   ' "$raw_header" > "$output_header"
 }

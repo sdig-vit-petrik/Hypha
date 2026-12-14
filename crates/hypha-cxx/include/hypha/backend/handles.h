@@ -124,6 +124,7 @@ struct HandleRelease<HyphaInputSource>
     }
 };
 
+#if defined(HYPHA_FEATURE_TESTING)
 /// A headless cycle of a testing::StepHarness.
 template <>
 struct HandleRelease<HyphaStepCycle>
@@ -133,11 +134,14 @@ struct HandleRelease<HyphaStepCycle>
         hypha_step_cycle_destroy(handle);
     }
 };
+#endif
 
 using UniqueInputSource = UniqueHandle<HyphaInputSource>;
 using UniqueLoan = UniqueHandle<HyphaLoan>;
 using UniquePublisher = UniqueHandle<HyphaPublisher>;
 using UniqueSubscriber = UniqueHandle<HyphaSubscriber>;
+#if defined(HYPHA_FEATURE_TESTING)
 using UniqueStepCycle = UniqueHandle<HyphaStepCycle>;
+#endif
 
 }  // namespace hypha::backend

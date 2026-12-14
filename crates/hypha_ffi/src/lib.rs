@@ -26,6 +26,7 @@ mod node;
 mod publisher;
 mod replay;
 mod status;
+#[cfg(feature = "testing")]
 mod step_cycle;
 mod subscriber;
 mod value_types;
@@ -41,37 +42,42 @@ pub use abi::{
     HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER, hypha_abi_revision,
 };
 pub use boundary::hypha_last_error;
+#[cfg(feature = "replay")]
 pub use clock::{
     hypha_clock_advance_sim_time, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
-    hypha_clock_is_sim_time, hypha_clock_now_nanos, hypha_clock_set_sim_time,
-    hypha_clock_steady_now_nanos,
+    hypha_clock_set_sim_time,
 };
+pub use clock::{hypha_clock_is_sim_time, hypha_clock_now_nanos, hypha_clock_steady_now_nanos};
 pub use config::{
     hypha_config_check_unread, hypha_config_create, hypha_config_destroy, hypha_config_ignore,
     hypha_config_key_hint, hypha_config_list_len, hypha_config_list_value,
     hypha_config_resolve_key, hypha_config_unread_keys, hypha_config_value, hypha_node_config,
     hypha_param_topic, hypha_param_validate_nonempty, hypha_param_validate_number,
 };
+#[cfg(feature = "replay")]
+pub use cycle::HyphaClockDriverOptions;
+pub use cycle::{HyphaCycle, cycle_tick_close, cycle_tick_open};
 pub use cycle::{
-    HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode,
-    HyphaCycleSampleView, HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest,
-    HyphaInputSupervisionResult, HyphaSupervisionLimits,
+    HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode, HyphaCycleSampleView,
+    HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
+    HyphaSupervisionLimits,
 };
+#[cfg(feature = "testing")]
 pub use cycle::{
-    HyphaCycle, HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload, cycle_tick_close,
-    cycle_tick_open,
+    HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload, hypha_step_cycle_begin,
+    hypha_step_cycle_end,
 };
 pub use cycle::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_emission_commit,
     hypha_cycle_emission_lend, hypha_cycle_emission_reserve, hypha_cycle_emission_return,
-    hypha_cycle_emission_send, hypha_cycle_emission_set_deadline, hypha_cycle_expect_participant,
-    hypha_cycle_image_alive, hypha_cycle_image_binding, hypha_cycle_image_held,
-    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_cycle_set_class_based,
-    hypha_cycle_set_clock_driver, hypha_cycle_set_trigger, hypha_cycle_state,
-    hypha_input_source_create, hypha_input_source_destroy, hypha_step_cycle_begin,
-    hypha_step_cycle_end,
+    hypha_cycle_emission_send, hypha_cycle_emission_set_deadline, hypha_cycle_image_alive,
+    hypha_cycle_image_binding, hypha_cycle_image_held, hypha_cycle_image_reject_sample,
+    hypha_cycle_image_sample, hypha_cycle_set_class_based, hypha_cycle_set_trigger,
+    hypha_cycle_state, hypha_input_source_create, hypha_input_source_destroy,
 };
+#[cfg(feature = "replay")]
+pub use cycle::{hypha_cycle_expect_participant, hypha_cycle_set_clock_driver};
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{HyphaInputSource, HyphaStep};
 
@@ -86,11 +92,14 @@ pub use loan::{
     hypha_publisher_reserve_frame,
 };
 pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
+#[cfg(feature = "graph")]
 pub use node::{
     HyphaGraph, HyphaNodeInfo, HyphaTopicInfo, hypha_graph_destroy, hypha_graph_node,
-    hypha_graph_snapshot, hypha_graph_snapshot_nodes, hypha_graph_topic, hypha_node_create,
-    hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_set_checks, hypha_node_shutdown,
-    hypha_node_state, hypha_topic_validate_public_name,
+    hypha_graph_snapshot, hypha_graph_snapshot_nodes, hypha_graph_topic,
+};
+pub use node::{
+    hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_set_checks,
+    hypha_node_shutdown, hypha_node_state, hypha_topic_validate_public_name,
 };
 
 pub use endpoint_types::{
@@ -101,6 +110,7 @@ pub use hypha_node::publisher::HyphaPublisher;
 pub use hypha_node::subscriber::HyphaSubscriber;
 pub use publisher::{hypha_publish, hypha_publisher_destroy, hypha_publisher_subscriber_count};
 pub use status::HyphaStatus;
+#[cfg(feature = "testing")]
 pub use step_cycle::{
     HYPHA_STEP_SET_NEVER_ARRIVED, HYPHA_STEP_SET_NOT_STAGNANT, HYPHA_STEP_SET_STAGNANT,
     HYPHA_STEP_SET_STALE, HYPHA_STEP_SET_USABLE, HyphaStepCycle, hypha_step_cycle_bind_input,

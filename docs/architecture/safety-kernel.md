@@ -56,10 +56,10 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 |---|---:|---|---|---|
 | `hypha_abi_revision`, `hypha_last_error` | 2 | kernel | keep | |
 | `hypha_clock_now_nanos`, `_steady_now_nanos`, `_is_sim_time` | 3 | kernel | keep | #647 injects the clock behind them |
-| `hypha_clock_enable_sim_time`, `_disable_`, `_set_`, `_advance_` | 4 | SDK | keep | owner decision on #647; #656 may move them onto a `Context` |
+| `hypha_clock_enable_sim_time`, `_disable_`, `_set_`, `_advance_` | 4 | SDK | keep | owner decision on #647; #656 may move them onto a `Context`; not in the vehicle build (#905) |
 | `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, one exception | #660 closed, not planned |
 | `hypha_cycle_create`, `_bind_*`, `_set_trigger`, `_commit`, `_destroy` | 7 | kernel | keep | #661 may reshape the registration |
-| `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647 |
+| `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647; the first two are not in the vehicle build (#905) |
 | `hypha_cycle_image_*` | 5 | kernel | keep | #659 step 2b-2: `_binding` and `_reject_sample` fill a `HyphaInputState` |
 | `hypha_cycle_emission_*` | 6 | kernel | keep | #662 may merge `reserve` and `commit` with `lend`, `send` and `return`; undecided |
 | `hypha_cycle_state` | 1 | kernel | keep | #659 step 2b-1: it replaced the health and binding reads |
@@ -68,8 +68,8 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
 | `hypha_log_*` | 3 | SDK | keep | |
 | `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 replaced `hypha_publish_with_qos` and its QoS options |
-| `hypha_graph_*` | 5 | SDK | keep | #668 replaced `hypha_list_nodes` and `hypha_list_topics` |
-| `hypha_step_cycle_*` | 12 | test | remove | #663, #669 |
+| `hypha_graph_*` | 5 | SDK | keep | #668 replaced `hypha_list_nodes` and `hypha_list_topics`; not in the vehicle build (#905) |
+| `hypha_step_cycle_*` | 12 | test | remove | #663, #669; not in the vehicle build (#905) |
 | `hypha_subscribe_typed`, `hypha_subscriber_*` | 4 | kernel | keep | #659 step 2a: `hypha_subscriber_state` replaced the counters and the missing-sequences read |
 | `hypha_node_default_waitset`, `hypha_waitset_*` | 8 | kernel | keep | #666 replaced `hypha_waitset_attach` and `hypha_waitset_run` |
 

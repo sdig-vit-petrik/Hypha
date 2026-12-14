@@ -25,6 +25,10 @@
 #include "hypha/cycle_output.h"
 #include "hypha/cycle_runtime.h"
 
+#if !defined(HYPHA_FEATURE_TESTING)
+#    error "hypha/testing.h: a vehicle build (HYPHA_VEHICLE) has no step harness"
+#endif
+
 #include <cstddef>
 #include <cstdint>
 #include <exception>

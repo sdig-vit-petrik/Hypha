@@ -305,40 +305,6 @@ ensureSource(SourceSlot& slot, uint32_t depth, const MessageType& type, bool& ta
     return HYPHA_STATUS_OK;
 }
 
-::HyphaStatus bindClockDriver(HyphaCycle* cycle, const ClockDriverOptions& options)
-{
-    HyphaClockDriverOptions raw{};
-    raw.start_nanos = options.start.nanos();
-    const int64_t timeout = options.timeout.nanos();
-    raw.timeout_nanos = timeout > 0 ? static_cast<uint64_t>(timeout) : 0;
-    raw.real_time_factor = options.realTimeFactor.value_or(0.0);
-    const bool zeroFactor = options.realTimeFactor.has_value() && *options.realTimeFactor == 0.0;
-    if (zeroFactor) {
-        return HYPHA_STATUS_INVALID_ARGUMENT;
-    }
-    ::HyphaStatus status = hypha_cycle_set_clock_driver(cycle, &raw);
-    for (const std::string& name : options.participants) {
-        if (status != HYPHA_STATUS_OK) {
-            break;
-        }
-        status = hypha_cycle_expect_participant(cycle, name.data(), name.size());
-    }
-    return status;
-}
-
-void throwHeadlessConfigError(::HyphaStatus status, const char* fallback)
-{
-    const std::string detail = backend::lastError();
-    const std::string text = detail.empty() ? std::string(fallback) : "hypha: " + detail;
-    if (status == HYPHA_STATUS_INVALID_STATE) {
-        throw std::logic_error(text);
-    }
-    if (status == HYPHA_STATUS_INVALID_SCHEMA || status == HYPHA_STATUS_NOT_AVAILABLE) {
-        throw ParameterError(text);
-    }
-    throw ConfigError(text);
-}
-
 InputSupervision::InputSupervision(std::string name, bool readsSource)
     : name_(std::move(name)), readsSource_(readsSource)
 {
@@ -408,6 +374,7 @@ void InputSupervision::endStep()
     this->image_ = 0;
 }
 
+#if defined(HYPHA_FEATURE_TESTING)
 void InputSupervision::bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept
 {
     this->stepCycle_ = stepCycle;
@@ -420,6 +387,7 @@ void InputSupervision::unbindHeadless() noexcept
     this->image_ = 0;
     this->silenceNanos_ = 0;
 }
+#endif
 
 std::string InputSupervision::describe(const TopicSource& topic) const
 {
@@ -722,12 +690,14 @@ Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
             );
         }
     }
-    if (this->clockDriver_.has_value()) {
-        const ::HyphaStatus set = detail::bindClockDriver(raw, *this->clockDriver_);
+#if defined(HYPHA_FEATURE_REPLAY)
+    if (this->clockDriver_.has_value() && this->bindClockDriver_ != nullptr) {
+        const ::HyphaStatus set = this->bindClockDriver_(raw, *this->clockDriver_);
         if (set != HYPHA_STATUS_OK) {
             return std::unexpected(detail::cycleFailure(this->name_, "clock driver", set));
         }
     }
+#endif
     const ::HyphaStatus committed = hypha_cycle_commit(raw);
     if (committed != HYPHA_STATUS_OK) {
         this->startRefusedByConfiguration_ = committed == HYPHA_STATUS_INVALID_ARGUMENT;
@@ -740,12 +710,6 @@ Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
     this->link_ = link;
     this->started_ = true;
     return {};
-}
-
-void Cycle::setClockDriver(ClockDriverOptions options)
-{
-    this->refuseAfterStart("setClockDriver()");
-    this->clockDriver_ = std::move(options);
 }
 
 std::expected<CycleHealth, Status> Cycle::health() const

@@ -73,8 +73,9 @@ endif()
 
 add_custom_target(
   hypha_ffi_cargo ALL
-  COMMAND ${CARGO_EXECUTABLE} build ${HYPHA_CARGO_PACKAGE_FLAGS} ${HYPHA_FFI_PROFILE_FLAG} --locked
-          ${HYPHA_CARGO_TARGET_FLAGS} --target-dir "${HYPHA_CARGO_TARGET_DIR}"
+  COMMAND ${CARGO_EXECUTABLE} build ${HYPHA_CARGO_PACKAGE_FLAGS} ${HYPHA_FFI_CARGO_FEATURE_FLAGS}
+          ${HYPHA_FFI_PROFILE_FLAG} --locked ${HYPHA_CARGO_TARGET_FLAGS}
+          --target-dir "${HYPHA_CARGO_TARGET_DIR}"
   WORKING_DIRECTORY "${HYPHA_FFI_CRATES}"
   BYPRODUCTS ${HYPHA_CARGO_BYPRODUCTS}
   COMMENT "Building the hypha Rust C ABI, the message generator and the tools"

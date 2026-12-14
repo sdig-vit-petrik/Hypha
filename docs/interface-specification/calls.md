@@ -52,6 +52,11 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 
 ## Rules that apply to every call
 
+- The header gates three groups of declarations: `HYPHA_FEATURE_REPLAY` (simulated time and
+  the clock driver), `HYPHA_FEATURE_TESTING` (`hypha_step_cycle_*`) and `HYPHA_FEATURE_GRAPH`
+  (`hypha_graph_*`). It defines all three unless `HYPHA_VEHICLE` is defined. A program
+  linked to the vehicle build of the library defines `HYPHA_VEHICLE`; the CMake targets do
+  it for a build with the option `HYPHA_VEHICLE`.
 - Pointers may be null. Each function checks and returns
   `InvalidArgument`, or does nothing when it returns no status; it does not
   dereference blindly. Only `Ok` means an output parameter was filled.
@@ -163,9 +168,10 @@ process, not to one node:
   node keeps its reading, and destroying a node never turns simulated time off.
   A library built without `hypha_ffi`'s default-on `replay` feature (the vehicle build,
   `--no-default-features`) has no simulated time. There, `HYPHA_USE_SIM_TIME=1` fails
-  node creation with `NotAvailable` before the node opens the bus. Each of
-  `hypha_clock_{enable,set,advance}_sim_time`, `hypha_cycle_set_clock_driver` and
-  `hypha_cycle_expect_participant` returns `NotAvailable`. `hypha_last_error` says why.
+  node creation with `NotAvailable` before the node opens the bus, and `hypha_last_error`
+  says why. The library does not export `hypha_clock_{enable,disable,set,advance}_sim_time`,
+  `hypha_cycle_set_clock_driver` or `hypha_cycle_expect_participant`, and the header does
+  not declare them under `-DHYPHA_VEHICLE`.
 - Stop signals. SIGINT and SIGTERM ask every node of the process to stop
   (`hypha_node_ok`). The first `hypha_node_create` of a process installs the handler
   for both signals (`crates/hypha_sys/src/signal.rs`), so every SDK and tool on
@@ -227,8 +233,8 @@ ordinary subscribers, queued cycle inputs and publishers of `tf2_msgs/TFMessage`
 
 The `hypha_step_cycle_*` functions drive a cycle that was not started
 (`testing::StepHarness`). `hypha_ffi`'s default-on `testing` feature holds them. A
-library built without it (`--no-default-features`) leaves the harness out, still exports each, so an application
-that uses ports links, and each returns `NotAvailable` before it reads an argument. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
+library built without it (`--no-default-features`) has none of them, and the header does not
+declare them under `-DHYPHA_VEHICLE`. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
 outputs, with no node and no bus. `hypha_step_cycle_begin` opens a step and returns its token, which the
 same image and emission calls take as a live cycle's, until `hypha_step_cycle_end`.
 

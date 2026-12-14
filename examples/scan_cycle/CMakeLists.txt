@@ -43,9 +43,10 @@ install(DIRECTORY config/ DESTINATION "${CMAKE_INSTALL_DATADIR}/hypha-examples/s
 
 # Three levels, one file each (README.md): the control law alone, the step through
 # hypha::testing::StepHarness, and the started cycle on the bus. Built with GoogleTest
-# when it is found; inside the hypha tree, only when the tree builds its tests.
+# when it is found; inside the hypha tree, only when the tree builds its tests. Not against
+# a vehicle build, which has no step harness and no simulated time.
 set(SCAN_CYCLE_TESTS ON)
-if(DEFINED HYPHA_BUILD_TESTS AND NOT HYPHA_BUILD_TESTS)
+if(HYPHA_VEHICLE OR (DEFINED HYPHA_BUILD_TESTS AND NOT HYPHA_BUILD_TESTS))
   set(SCAN_CYCLE_TESTS OFF)
 endif()
 if(SCAN_CYCLE_TESTS)

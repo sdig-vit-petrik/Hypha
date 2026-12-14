@@ -13,13 +13,13 @@ name = "hypha_ffi"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["replay", "testing"]
-# Simulated time on /clock, the replay lockstep and the /clock driver. Without it each of
-# their C functions refuses with NotAvailable.
+default = ["replay", "testing", "graph"]
+# Simulated time on /clock, the replay lockstep and the /clock driver.
 replay = ["dep:hypha_replay"]
-# The headless step harness (`hypha::testing::StepHarness`). Without it each of its C functions
-# refuses with NotAvailable.
+# The headless step harness (`hypha::testing::StepHarness`).
 testing = ["hypha_node/testing"]
+# Bus discovery snapshots (`hypha_graph_*`, `hypha::listNodes()`, `hypha::listTopics()`).
+graph = []
 
 [dependencies]
 hypha_node = { path = "../hypha_node" }

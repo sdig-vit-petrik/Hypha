@@ -98,6 +98,7 @@ inline std::expected<RawSubscriber, Status> subscribeRawOfType(
     return RawSubscriber(std::move(*attached));
 }
 
+#if defined(HYPHA_FEATURE_GRAPH)
 /// @return Every process the node registry knows about, alive or dead.
 inline std::vector<NodeInfo> listNodes()
 {
@@ -116,5 +117,6 @@ inline std::expected<std::vector<TopicInfo>, Status> listTopics()
     }
     return backend::listTopics(node);
 }
+#endif
 
 }  // namespace hypha

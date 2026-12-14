@@ -26,6 +26,11 @@ prefix_with_name = true
 args = "vertical"
 must_use = ""
 
+[defines]
+"feature = replay" = "HYPHA_FEATURE_REPLAY"
+"feature = testing" = "HYPHA_FEATURE_TESTING"
+"feature = graph" = "HYPHA_FEATURE_GRAPH"
+
 [parse]
 # The C types live in this crate; hypha_node holds plain Rust types and the logic.
 parse_deps = true
