@@ -78,6 +78,9 @@ CASES = [
     ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh", "./scripts/check-vehicle.sh"]),
     ("crates/hypha_node/src/node.rs", ["./scripts/check-vehicle.sh"], []),
     ("scripts/check-vehicle.sh", ["./scripts/check-vehicle.sh"], []),
+    ("crates/hypha-cxx/src/runtime.cpp", ["./scripts/check-vehicle.sh"], []),
+    ("crates/hypha-cxx/CMakeLists.txt", ["./scripts/check-vehicle.sh"], []),
+    ("crates/hypha-cxx/test/test_cycle_node.cpp", [], ["./scripts/check-vehicle.sh"]),
     ("apps/hypha_tools/src/main.rs", [], ["./scripts/check-vehicle.sh"]),
     (
         "crates/hypha_shm/src/ring.rs",

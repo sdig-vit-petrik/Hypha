@@ -23,7 +23,8 @@ The rules (AGENTS.md, Verification):
 - The lock-free parts of hypha_shm (ring.rs, masks.rs) and their loom models:
   scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
 - The files the Kani proofs cover, and the proofs and runner themselves: scripts/kani.sh.
-- A crate of the library (hypha_ffi and what it depends on): scripts/check-vehicle.sh.
+- A crate of the library (hypha_ffi and what it depends on), shipped C++ of the SDK, or a
+  CMake file the HYPHA_VEHICLE build reads: scripts/check-vehicle.sh.
 - Shipped C++ of the SDK (include/, src/, base/include/), its .clang-tidy and the
   script: scripts/clang-tidy.sh, after the build.
 - A file that every build reads (the toolchain, the lock file, the root manifests,
@@ -55,6 +56,16 @@ TEST_HYPHA = "build/crates/hypha-cxx/test_hypha"
 # The C++ that scripts/clang-tidy.sh judges, and its configuration and runner.
 TIDY_SHIPPED = (f"{CXX}/include/", f"{CXX}/src/", f"{CXX}/base/include/")
 TIDY = (f"{CXX}/.clang-tidy", "scripts/clang-tidy.sh")
+# Beside the shipped C++: what the HYPHA_VEHICLE build of the SDK reads (scripts/check-vehicle.sh).
+VEHICLE_SDK = (
+    "CMakeLists.txt",
+    f"{CXX}/CMakeLists.txt",
+    f"{CXX}/cmake/hyphaConfig.cmake.in",
+    "crates/hypha_ffi/CMakeLists.txt",
+    "crates/hypha_msggen/CMakeLists.txt",
+    "examples/scan_cycle/CMakeLists.txt",
+    "test/package_consumer/CMakeLists.txt",
+)
 GTEST_SUITE = re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST)\(\s*(\w+)\s*,", re.M)
 # The files scripts/loom.sh model-checks, and the model and runner themselves.
 LOOM = (
@@ -303,7 +314,7 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
         test_name = f"test_{own_test.group(1).replace('-', '_')}.py" if own_test else ""
         if own_test and (REPO / "scripts" / test_name).is_file():
             out.add(f"python3 -I scripts/{test_name}", rel)
-        if rel == "scripts/check-vehicle.sh":
+        if rel == "scripts/check-vehicle.sh" or rel in VEHICLE_SDK or rel.startswith(TIDY_SHIPPED):
             out.add("./scripts/check-vehicle.sh", rel)
         if rel.startswith("fuzz/"):
             out.add("cargo check --locked --manifest-path fuzz/Cargo.toml", rel)

@@ -11,7 +11,10 @@
 #      crates/hypha_ffi/vehicle-symbols.txt — no replay, step-harness or graph stubs;
 #   3. under -DHYPHA_VEHICLE the C header hides replay, step-harness and graph declarations;
 #   4. a C program linked to it reports host time and gets NotAvailable when a node starts
-#      with HYPHA_USE_SIM_TIME=1, with the reason in hypha_last_error.
+#      with HYPHA_USE_SIM_TIME=1, with the reason in hypha_last_error;
+#   5. the CMake build with -DHYPHA_VEHICLE=ON builds and installs the C++ SDK: the installed
+#      library and the SDK archive hold no gated function, the install holds no testing
+#      header, and test/package_consumer and examples/scan_cycle build against it (#906).
 # The build has its own target directory, so the default library stays as it is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -117,4 +120,64 @@ EOF
 cc -std=c11 -Wall -Werror -I crates/hypha_ffi/include "$work/probe.c" \
   -L "$TARGET_DIR/debug" -lhypha_ffi -Wl,-rpath,"$PWD/$TARGET_DIR/debug" -o "$work/probe"
 "$work/probe"
-echo "OK: the vehicle build exports $(wc -l < "$VEHICLE_SYMBOLS") kernel symbols with no replay, step-harness or graph exports."
+
+# The C functions of the default build that the vehicle build leaves out.
+gated="$(comm -23 \
+  <(awk '$2 ~ /^hypha_/ { print $2 }' crates/hypha_ffi/exported-symbols.txt | LC_ALL=C sort -u) \
+  <(awk '{ print $2 }' "$VEHICLE_SYMBOLS" | LC_ALL=C sort -u))"
+if [[ -z "$gated" ]]; then
+  echo "FAIL: ${VEHICLE_SYMBOLS} leaves out no function of exported-symbols.txt" >&2
+  exit 1
+fi
+# Fail when file $2 names a gated function: $1 says what the file is.
+refuse_gated() {
+  local found
+  found="$(nm "$2" 2>/dev/null | awk '{ sub(/^_/, "", $NF); print $NF }' | LC_ALL=C sort -u \
+    | comm -12 - <(printf '%s\n' "$gated"))"
+  if [[ -n "$found" ]]; then
+    echo "FAIL: $1 names functions the vehicle build leaves out:" >&2
+    echo "$found" >&2
+    exit 1
+  fi
+}
+
+# The CMake build of the C++ SDK, on the library built above (the same cargo target directory).
+export CARGO_TARGET_DIR="$PWD/$TARGET_DIR"
+readonly SDK_BUILD="build/vehicle"
+prefix="$work/prefix"
+if ! { cmake -S . -B "$SDK_BUILD" -DCMAKE_BUILD_TYPE=Debug -DHYPHA_VEHICLE=ON \
+          -DCMAKE_INSTALL_PREFIX="$prefix" \
+        && cmake --build "$SDK_BUILD" --parallel \
+        && cmake --install "$SDK_BUILD"; } > "$work/cmake.log" 2>&1; then
+  tail -n 40 "$work/cmake.log" >&2
+  echo "FAIL: the HYPHA_VEHICLE build of the C++ SDK" >&2
+  exit 1
+fi
+
+installed_library="$(find "$prefix" -name 'libhypha_ffi*' -type f -print -quit)"
+archive="$(find "$prefix" -name 'libhypha_cxx.a' -type f -print -quit)"
+if [[ -z "$installed_library" || -z "$archive" ]]; then
+  echo "FAIL: the vehicle install holds no libhypha_ffi or no libhypha_cxx.a" >&2
+  exit 1
+fi
+refuse_gated "the installed vehicle library" "$installed_library"
+refuse_gated "the C++ SDK of the vehicle build" "$archive"
+if [[ -e "$prefix/include/hypha/testing.h" || -e "$prefix/include/hypha/testing" ]]; then
+  echo "FAIL: the vehicle install holds a testing header" >&2
+  exit 1
+fi
+
+# An application and an example build against the install; the example adds no test there.
+for consumer in test/package_consumer examples/scan_cycle; do
+  name="$(basename "$consumer")"
+  if ! { cmake -S "$consumer" -B "$work/$name" -DCMAKE_PREFIX_PATH="$prefix" \
+          && cmake --build "$work/$name" --parallel; } > "$work/$name.log" 2>&1; then
+    tail -n 40 "$work/$name.log" >&2
+    echo "FAIL: $consumer against the vehicle install" >&2
+    exit 1
+  fi
+done
+"$work/package_consumer/hypha_package_consumer"
+refuse_gated "hypha_scan_cycle of the vehicle build" "$work/scan_cycle/hypha_scan_cycle"
+
+echo "OK: the vehicle build exports $(wc -l < "$VEHICLE_SYMBOLS" | tr -d ' ') kernel symbols with no replay, step-harness or graph exports, and its C++ SDK builds and installs."

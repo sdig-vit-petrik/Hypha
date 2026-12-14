@@ -126,6 +126,10 @@ if(HYPHA_BUILD_TESTING_MCAP)
   install(FILES "${HYPHA_TESTING_MCAP_ARCHIVE}" DESTINATION ${CMAKE_INSTALL_LIBDIR})
   install(FILES "${HYPHA_TESTING_MCAP_HEADER_DIR}/hypha/testing/mcap_reader.h"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hypha/testing)
+elseif(HYPHA_VEHICLE)
+  # A vehicle build has no step harness: its install holds no testing header.
+  install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    PATTERN "testing.h" EXCLUDE PATTERN "testing" EXCLUDE)
 else()
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     PATTERN "mcap_*.h" EXCLUDE)
