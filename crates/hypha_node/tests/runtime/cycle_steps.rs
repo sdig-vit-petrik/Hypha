@@ -208,6 +208,54 @@ fn a_failed_step_sends_nothing_and_gives_its_loans_back() {
     assert_eq!(cycle.health().output_successes, 2);
 }
 
+/// FM-05: sends are not atomic. A step stages one message on each of two outputs; the second
+/// output has no free loan, so its message is dropped at the reserve and refused at the dispatch,
+/// after the first was sent. The run fails with that error, the first message reached its
+/// subscriber, and the second did not (`docs/execution-model/cycles.md` section 6.3).
+#[test]
+fn a_send_that_fails_after_an_earlier_output_was_sent_fails_the_run_and_withdraws_nothing() {
+    use safe::HYPHA_RUN_REASON_RUNTIME_FAILED as FAILED;
+    let bus = Bus::new("emit_partial");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (first_topic, second_topic) = (
+        format!("/{}", hypha_testkit::unique_name("emit_first")),
+        format!("/{}", hypha_testkit::unique_name("emit_second")),
+    );
+    let first = bus.publisher(&first_topic, 0, 1);
+    let second = bus.publisher(&second_topic, 0, 1);
+    let first_reader = bus.subscriber(&first_topic, 16);
+    let second_reader = bus.subscriber(&second_topic, 16);
+    // The only loan of the second output is held outside the step, so its reserve finds none.
+    let held = safe::publisher_loan_frame(&second, 8).expect("the second output's only loan");
+    let cycle = stepping(set, MS, |step| {
+        step.emit(0, &[1]).expect("the first message");
+        step.emit(1, &[2]).expect("the second message is dropped, not refused");
+        CallbackAction::Continue
+    });
+    cycle.output(set, first, 1);
+    cycle.output(set, second, 1);
+    cycle.commit(set);
+
+    let report = run(set, 60_000 * MS);
+    assert_eq!((report.reason, report.status), (FAILED, Error::PoolExhausted as i32));
+    let health = cycle.health();
+    assert_eq!(
+        (
+            health.iterations,
+            health.output_attempts,
+            health.output_successes,
+            health.output_failures
+        ),
+        (1, 2, 1, 1)
+    );
+    let first_frames: Vec<Vec<u8>> =
+        std::iter::from_fn(|| receive(&first_reader)).map(|frame| frame.0).collect();
+    assert_eq!(first_frames, [vec![1_u8]], "the first output was sent and is not withdrawn");
+    assert!(receive(&second_reader).is_none(), "the second output was not sent");
+    drop(held);
+}
+
 #[test]
 fn staged_bytes_leave_unchanged_in_staging_order_stamped_with_the_step_time() {
     // Empty, one byte and a longer payload, three messages a step on three loans.
