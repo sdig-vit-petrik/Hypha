@@ -182,8 +182,9 @@ pub(crate) const CYCLE_STATE_SIZE: u32 = {
 ///
 /// `silence_ms` is required on an enabled input, advisory or not, unless `unsupervised`
 /// is set, and refused with it; `silence_ms = 0` is an input with no time limit, as the
-/// tag is. `stagnation_ms` is read when `check_stagnation` is set. A limit is 1 ms to one
-/// hour. A key the request does not allow and a limit out of range are `InvalidArgument`;
+/// tag is. `stagnation_ms` is read when `check_stagnation` is set. A limit is 0 (no check)
+/// or 1 ms to one hour. A key the request does not allow and a limit out of range are
+/// `InvalidArgument`;
 /// a declared limit that is missing is `NotAvailable`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
