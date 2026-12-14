@@ -311,7 +311,7 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 id = "NFR-02"
 tests = ["run:miri", "run:loom", "run:asan", "run:tsan"]
 evidence = "Rust core; `unsafe` forbidden by lint level outside the modules `docs/rust-style.md` lists (House rules); sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport, the node-free `hypha_node` and `hypha_sdk` tests, and the `hypha_shm` ring and masks, those under 32 seeds); `scripts/loom.sh` (loom models of the `hypha_shm` ring, masks and wake-up flag, `docs/architecture/shm-transport.md` §6.6); `scripts/sanitize.sh` (C++ tests)"
-gap = "Miri and the sanitizers are not in CI; Miri cannot run a node, `hypha_ffi` or `hypha_sys` (#894)."
+gap = "Miri cannot run a node, `hypha_ffi`, or a test that maps a file or spawns a process; those parts have the sanitizer runs only. Miri, loom and the sanitizers run weekly in `.github/workflows/memory-models.yml`, not on a pull request."
 
 [[requirement]]
 id = "NFR-03"
@@ -351,7 +351,7 @@ tests = [
   "run:kani",
 ]
 evidence = "Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder); `scripts/kani.sh` (Kani proofs that the frame header, the wire reader, the span conversion and the first deadline, rewind and idle paths of the period kernel never panic or overflow, for every input up to each proof's size)"
-gap = "Fuzzing is not in CI and runs by hand (#894)."
+gap = "Each fuzz target runs one minute a week in `.github/workflows/memory-models.yml`, not on a pull request."
 
 [[requirement]]
 id = "NFR-09"
@@ -363,7 +363,7 @@ evidence = "`waitset_runs`: a failure the caller reports for a work item ends th
 id = "NFR-10"
 tests = ["run:coverage"]
 evidence = "`scripts/coverage.sh` (`--fail-under-lines 80` per crate)"
-gap = "The coverage gate runs by hand; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have none (#894)."
+gap = "The coverage gates run weekly in `.github/workflows/memory-models.yml`, not on a pull request; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have no percentage gate."
 
 [[requirement]]
 id = "NFR-11"
