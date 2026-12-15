@@ -694,6 +694,7 @@ mod tests {
 
     /// A bell enrolls once: asking again takes no second place of the process's few.
     #[test]
+    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
     fn a_bell_enrolled_again_takes_no_second_place() {
         let (path, file) = bell_file("enroll_again");
         let mut bell = Bell::map(&file).expect("map");
