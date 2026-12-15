@@ -74,7 +74,7 @@ pub use crate::schema::{
 pub use crate::subscriber::{Sample, Subscriber};
 pub use crate::transport::{GraphWatch, Steady, Transport};
 pub use crate::waitset::{
-    Dispatcher, EventOutcome, Listener, Pace, Progression, StopHandle, Trigger, WaitSet,
+    Bell, Dispatcher, EventOutcome, Listener, Pace, Progression, StopHandle, Trigger, WaitSet,
 };
 pub use crate::wake::failed_notifications;
 
@@ -96,6 +96,8 @@ const _: () = assert_send::<Loan>();
 const _: () = assert_send::<Sample>();
 const _: () = assert_send::<StopHandle>();
 const _: () = assert_sync::<StopHandle>();
+const _: () = assert_send::<Bell>();
+const _: () = assert_sync::<Bell>();
 
 #[cfg(test)]
 mod test_log;

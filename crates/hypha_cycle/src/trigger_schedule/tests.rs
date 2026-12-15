@@ -630,5 +630,6 @@ fn a_stamp_mapping_that_overflows_is_none() {
     assert_eq!(monotonic_of_stamp(100, i64::MAX, -1), None);
 }
 
+mod bell;
 mod deadline;
 mod open_loop;

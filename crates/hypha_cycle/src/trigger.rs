@@ -50,6 +50,11 @@ pub enum TriggerStep {
     /// A step at the instant the step itself asked for: every trigger port is empty and
     /// none reads stale, since the wake-up was designed and not a silence.
     Deadline,
+    /// A step that the cycle's own bell rang ([`TriggerSchedule::ring`]): every trigger port
+    /// is empty and none reads stale, since a ring is a wake-up and not a silence.
+    ///
+    /// [`TriggerSchedule::ring`]: crate::trigger_schedule::TriggerSchedule::ring
+    Bell,
 }
 
 impl TriggerStep {
@@ -63,6 +68,12 @@ impl TriggerStep {
     #[must_use]
     pub const fn is_deadline(self) -> bool {
         matches!(self, Self::Deadline)
+    }
+
+    /// Whether this step runs on a ring of the cycle's bell.
+    #[must_use]
+    pub const fn is_bell(self) -> bool {
+        matches!(self, Self::Bell)
     }
 
     /// Whether trigger port `port` reads stale in this step.
