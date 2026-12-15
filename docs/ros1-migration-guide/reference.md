@@ -216,7 +216,7 @@ only 0 or 1.
 hypha has no equivalent for these. Stop and ask the user before you continue:
 
 - A transform lookup that waits: `waitForTransform`, `lookupTransform` with a timeout, or `canTransform`
-  in a loop. `hypha::TransformBuffer` lookups never wait ([section 10.7](application-node.md#107-tf-in-an-application)):
+  in a loop. `hypha::Transforms` lookups never wait ([section 10.7](application-node.md#107-tf-in-an-application)):
   the node holds its message until a later callback finds the transform, or drops it.
 - `dynamic_reconfigure`, or a parameter changed at run time. Parameters are read once at start.
 - `actionlib`.

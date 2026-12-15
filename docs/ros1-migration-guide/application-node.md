@@ -347,12 +347,11 @@ The facts of [cpp-api.md](../cpp-api.md) §10 apply. The TF tools below are in H
 `ports/hypha_companions` (#550); how they attach to a `hypha::Node` is that package's:
 
 - Dynamic transforms go to `/tf`: an `Output<tf2_msgs::TFMessage>` whose port table names `/tf`.
-- A static broadcaster sends on a latched `/tf_static`. A late subscriber gets only the last message,
-  so the broadcaster keeps every static transform it owns, by child frame, and sends the whole set each
-  time. `hypha::StaticTransformBroadcaster` does this: `statics.send(baseToLidar)` keeps the transform
-  and sends the set.
-- `hypha::TransformBuffer` looks a transform up at a message stamp. The run fills it from `/tf` and
-  `/tf_static`; a lookup never waits:
+- A static transform goes to a latched `/tf_static`. A late subscriber gets only the last message,
+  so the node keeps every static transform it owns, by child frame, and sends the whole set each
+  time on a latched `Output<tf2_msgs::TFMessage>`.
+- `hypha::Transforms` looks a transform up at a message stamp. It is a port of the node: the cycle
+  fills it from `/tf` and `/tf_static`, and a lookup never waits:
 
 ```cpp
 const std::optional<hypha::Time> stamp = hypha::fromRosTime(scan.header.stamp);
@@ -365,10 +364,11 @@ if (stamp.has_value()) {
 }
 ```
 
-The application creates the buffer in `setup()` and destroys it with itself, as the header requires, and
-joins any thread before that. Nothing is ingested unless the node runs. The buffer keeps 10 s of dynamic
-transforms per frame unless the constructor gets another duration. `hypha::Transforms` is a cycle's port;
-its lookup throws `std::logic_error` outside a step.
+A lookup outside a step throws `std::logic_error`. The port keeps 10 s of dynamic transforms per frame
+unless its constructor gets another duration.
+
+`hypha::TransformBuffer`, `hypha::TransformBroadcaster` and `hypha::StaticTransformBroadcaster` work on a
+`hypha::testing::Bus`. They are test helpers: a bus test uses them to send and check transforms.
 
 ### 10.8 A list of scalars in the parameter file
 
