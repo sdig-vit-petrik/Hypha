@@ -1,5 +1,5 @@
 //! The `/clock` flow control of `hypha play`, against a real player process.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod common;
 
@@ -127,7 +127,6 @@ fn spawn_player(path: &Path, extra: &[&str]) -> Child {
 /// Starts the player with `--clock`, its stdout going to `stdout`.
 fn spawn_player_with_stdout(path: &Path, extra: &[&str], stdout: Stdio) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(path)
@@ -273,7 +272,7 @@ fn the_player_waits_for_its_named_node_and_releases_each_chunk_after_its_answer(
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -323,7 +322,7 @@ fn a_participant_that_goes_quiet_stops_the_replay_and_is_named() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -350,7 +349,7 @@ fn a_participant_that_goes_quiet_stops_the_replay_and_is_named() {
     assert!(!status.success(), "a silent participant must fail the replay");
     assert!(stderr.contains(PARTICIPANT), "the error names the participant: {stderr}");
     assert!(stderr.contains("stopped reporting"), "the error says why: {stderr}");
-    assert!(stderr.contains("HYPHA_ENABLE_LOCKSTEP"), "the error names the open loop: {stderr}");
+    assert!(stderr.contains("HYPHA_OPEN_LOOP"), "the error names the open loop: {stderr}");
     let notice = format!("waiting for '{PARTICIPANT}'");
     assert!(stderr.contains(&notice), "the wait was named before the end: {stderr}");
 }
@@ -378,7 +377,7 @@ fn a_participant_that_reports_but_never_advances_stops_the_replay_and_is_named()
     assert!(!status.success(), "a participant that never advances must fail the replay");
     assert!(stderr.contains(PARTICIPANT), "the error names the participant: {stderr}");
     assert!(stderr.contains("does not advance"), "the error says why: {stderr}");
-    assert!(stderr.contains("HYPHA_ENABLE_LOCKSTEP"), "the error names the open loop: {stderr}");
+    assert!(stderr.contains("HYPHA_OPEN_LOOP"), "the error names the open loop: {stderr}");
 }
 
 #[test]
@@ -388,7 +387,7 @@ fn a_loop_restarts_the_participant_after_the_tail_of_its_pass_is_answered() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -451,7 +450,7 @@ fn without_clock_nothing_waits_for_a_participant_and_no_clock_is_published() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the observer's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -467,7 +466,6 @@ fn without_clock_nothing_waits_for_a_participant_and_no_clock_is_published() {
         .expect("a data subscriber");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -501,7 +499,7 @@ fn a_message_on_a_chunk_boundary_goes_out_before_the_clock_that_closes_it() {
     write_recording(&path, start, &messages);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -539,7 +537,7 @@ fn a_window_that_ends_off_the_chunk_grid_ends_the_clock_at_its_end() {
     write_recording(&path, start, &MESSAGES);
 
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
-    // A subscriber that declares no policy never creates the topic, so this test opens it first.
+    // This test opens the topic first.
     let data_md5 =
         hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let _data_opener = bus
@@ -656,9 +654,10 @@ fn a_loop_ends_each_pass_after_a_last_message_on_the_grid() {
     assert!(last_sent < closing, "the last message went out after the clock that closes it");
 }
 
-/// Starts an open-loop player (no `HYPHA_ENABLE_LOCKSTEP`) with `--clock`.
+/// Starts an open-loop player (`HYPHA_OPEN_LOOP=1`) with `--clock`.
 fn spawn_open_loop_player(path: &Path, extra: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_OPEN_LOOP", "1")
         .arg("play")
         .arg("--input")
         .arg(path)
@@ -670,8 +669,7 @@ fn spawn_open_loop_player(path: &Path, extra: &[&str]) -> Child {
         .expect("hypha_play")
 }
 
-/// The participant's data subscriber, on a topic this test opens first: a subscriber
-/// that declares no policy never creates it.
+/// The participant's data subscriber, on a topic this test opens first.
 fn open_data(bus: &BusNode) -> (hypha_sdk::RawPublisher, RawSubscriber) {
     open_topic(bus, DATA_TOPIC)
 }

@@ -1,11 +1,9 @@
 //! Replay on a Latest binding: an evicted sample that a step still to run could have
 //! selected is lost, and one that a retained sample before the cut supersedes is not.
-
+#![cfg(test)]
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "a failing test stops with its message"
+    reason = "test timestamps and counters are small known constants"
 )]
 
 use hypha_cycle::{

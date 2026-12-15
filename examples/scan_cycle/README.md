@@ -20,7 +20,7 @@ example for a node that computes at one rate over its inputs. For an event-drive
 
 | Rule | Here |
 |---|---|
-| A cycle node starts with `runNode` and nothing else | `src/scan_cycle.cpp`. `runNode` loads the file, refuses an unread key, publishes `~/state` and `~/introspection`, and returns the exit code: 0, 2 (usage), 78 (configuration refused), 75 (simulated time went back), 70 (anything else). |
+| A cycle node starts with `runNode` and nothing else | `src/scan_cycle.cpp`. `runNode` loads the file, refuses an unread key, publishes `~/state`, and returns the exit code: 0, 2 (usage), 78 (configuration refused), 75 (simulated time went back), 70 (anything else). |
 | Every tuning value comes from the file and is checked | The constructor reads `gain`, `fallback_setpoint` and `command_frame` with `required<T>(key, constraint)`. A missing or refused value stops the start with 78. No default hides in the code. |
 | Each input names its contract | The table below, and the comment at the top of `scan_cycle.h`. |
 | The step uses its `CycleTime` | `message.header.stamp = time.stamp`. The step reads no clock, so a live run and a replay give the same stamps. |
@@ -53,7 +53,7 @@ example for a node that computes at one rate over its inputs. For an event-drive
 | Level | Test | Needs | Proves |
 |---|---|---|---|
 | 1 | `test_command_law.cpp` | nothing | the arithmetic, and "no speed, no motion" |
-| 2 | `test_scan_cycle_step.cpp` | the parameter file | one case for each verdict of each input and for recovery: the command's value, its stamp and frame, and `inputsOk()` |
+| 2 | `test_scan_cycle_step.cpp` | the parameter file | one case for each verdict of each input and for recovery: the command's value, its stamp and frame, and `usable()` |
 | 3 | `test_scan_cycle_bus.cpp` | shared memory | the ports reach their topics; the capture judges silence at the limit; all 50 commands of the run arrive, in order, stamped with their deadlines; health follows the input |
 
 Level 2 is where a developer debugs: no bus, no timing, a step at a time the test

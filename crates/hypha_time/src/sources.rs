@@ -3,9 +3,6 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(unix)]
-use rustix::time::{ClockId, clock_gettime};
-
 use crate::{Duration, Time};
 
 /// A clock advanced by hand, for tests and playback.
@@ -45,6 +42,9 @@ impl SimulatedClock {
                 Ordering::Acquire,
             ) {
                 Ok(_) => return,
+                // COVERAGE: another thread advanced the clock between the load and the
+                // exchange, or the weak exchange failed without cause; the loop retries from
+                // the value it found. A test cannot make two threads collide on purpose.
                 Err(actual) => current = actual,
             }
         }
@@ -71,12 +71,7 @@ impl SimulatedClock {
 pub fn steady_now() -> Time {
     #[cfg(unix)]
     {
-        let reading = clock_gettime(ClockId::Monotonic);
-        let seconds = i128::from(reading.tv_sec);
-        let nanos = i128::from(reading.tv_nsec);
-        let total = seconds.saturating_mul(1_000_000_000).saturating_add(nanos);
-        let saturated_at = if total.is_negative() { i64::MIN } else { i64::MAX };
-        Time::from_nanos(i64::try_from(total).unwrap_or(saturated_at))
+        Time::from_nanos(hypha_sys::monotonic_nanos())
     }
     #[cfg(not(unix))]
     Time::ZERO

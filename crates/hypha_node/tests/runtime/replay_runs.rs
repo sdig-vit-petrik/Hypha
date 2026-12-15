@@ -2,7 +2,6 @@
 //! in bounded slices; a step judges and cuts its inputs by data time and stamps its outputs
 //! with its deadline; the drains of a turn; plain callbacks take no part in the lockstep
 //! (#153). The deadline windows are tested in `hypha_cycle` (`replay_steps`).
-#![expect(clippy::indexing_slicing, reason = "a test asserts on known values and fails loudly")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
@@ -11,7 +10,7 @@ use std::time::Duration;
 use hypha_core::message::EncodeInto as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
-use hypha_node::cycle::{HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE};
+use hypha_node::cycle::InputVerdict;
 use hypha_node::safe::{self, CallbackAction};
 
 use crate::common::step::{attach_timer, push, send_value};
@@ -94,7 +93,7 @@ fn a_replay_step_judges_and_cuts_its_input_by_data_time() {
     // (the sample's stamp, the verdict of the step at 1 s, its newest value) A sample sent at
     // 0.4 s and received at once is 600 ms old in data time at 1 s: stale under 500 ms.
     for (stamp, verdict, newest) in
-        [(400, HYPHA_CYCLE_VERDICT_STALE, None), (520, HYPHA_CYCLE_VERDICT_USABLE, Some(9))]
+        [(400, InputVerdict::Stale, None), (520, InputVerdict::Usable, Some(9))]
     {
         let bus =
             Bus::simulated_with("replay_age", 0, "[ports.inputs.replay_in]\nsilence_ms = 500\n");
@@ -291,7 +290,7 @@ fn an_in_process_producer_after_a_stepped_cycle_fits_a_queue_of_one_turn() {
     }
     let counts: Vec<(i64, usize)> =
         log(&seen).iter().map(|step| (step.scheduled / NANOS, step.samples)).collect();
-    assert_eq!(counts, [(100, 1), (200, 6)], "{:?}", cycle.binding(0).health);
+    assert_eq!(counts, [(100, 1), (200, 6)], "{:?}", cycle.binding(0));
 }
 
 #[test]
@@ -345,7 +344,7 @@ fn a_replay_node_is_on_the_progress_topic_before_any_clock_and_reads_no_report()
     let message = (
         ReplayProgress::TYPE_NAME,
         ReplayProgress::SCHEMA_HASH,
-        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION,
+        hypha_replay::rules::replay_progress::REPLAY_PROGRESS_DEFINITION,
     );
     let progress = observer.framework_publisher("/clock_progress", message);
     for (node, clock_nanos) in [("another_node", 500), (bus.name.as_str(), 900)] {

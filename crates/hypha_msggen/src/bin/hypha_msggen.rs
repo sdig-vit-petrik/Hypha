@@ -1,4 +1,4 @@
-//! `hypha_msggen`: generates C++ or Rust types from ROS `.msg` and `.srv` definitions
+//! `hypha_msggen`: generates C++ types from ROS `.msg` and `.srv` definitions
 //! for one package. Called by `hypha_generate_messages` in `CMake`, not by hand.
 
 use std::env;
@@ -8,16 +8,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use hypha_msgdef::parse::{parse_message, parse_service};
-use hypha_msgdef::resolve::{SpecSet, definition_text, message_identity, service_identity};
+use hypha_msgdef::resolve::{
+    SpecSet, definition_text_with_padding, message_identity, service_identity,
+};
 use hypha_msgdef::spec::{ServiceSpec, TypeName};
 use hypha_msggen::emit_cpp::emit_message_with_definition;
-use hypha_msggen::naming::camel_to_snake;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Language {
-    Cpp,
-    Rust,
-}
 
 struct Dependency {
     package: String,
@@ -33,11 +28,10 @@ struct Cli {
     base_dir: Option<PathBuf>,
     dependencies: Vec<Dependency>,
     out_dir: PathBuf,
-    language: Language,
 }
 
 const USAGE: &str = "usage: hypha_msggen --package <name> [--msg-dir <dir>] [--srv-dir <dir>] \
-[--base-dir <dir>] [--dependency <package>=<dir>...] --out-dir <dir> [--language cpp|rust]";
+[--base-dir <dir>] [--dependency <package>=<dir>...] --out-dir <dir>";
 
 /// A package name becomes a directory and a C++ namespace, so it holds no path.
 fn is_package_name(name: &str) -> bool {
@@ -62,7 +56,6 @@ fn parse_args() -> Result<Cli, Box<dyn Error>> {
     let mut base_dir = None;
     let mut dependencies = Vec::new();
     let mut out_dir = None;
-    let mut language = Language::Cpp;
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -82,14 +75,6 @@ fn parse_args() -> Result<Cli, Box<dyn Error>> {
             "--dependency" => {
                 let value = args.next().ok_or("--dependency needs a value")?;
                 dependencies.push(parse_dependency(&value)?);
-            }
-            "--language" => {
-                language = match args.next().as_deref() {
-                    Some("cpp") => Language::Cpp,
-                    Some("rust") => Language::Rust,
-                    Some(value) => return Err(format!("unsupported language '{value}'").into()),
-                    None => return Err("--language needs cpp or rust".into()),
-                };
             }
             "--out-dir" => {
                 out_dir = Some(PathBuf::from(args.next().ok_or("--out-dir needs a value")?));
@@ -125,7 +110,7 @@ fn parse_args() -> Result<Cli, Box<dyn Error>> {
             );
         }
     }
-    Ok(Cli { package, msg_dir, srv_dir, base_dir, dependencies, out_dir, language })
+    Ok(Cli { package, msg_dir, srv_dir, base_dir, dependencies, out_dir })
 }
 
 struct MessageSource {
@@ -187,6 +172,26 @@ fn read_definition(source: &MessageSource) -> Result<String, Box<dyn Error>> {
     Ok(fs::read_to_string(path).map_err(|error| format!("reading {}: {error}", path.display()))?)
 }
 
+/// Parses every `.srv` source. Its two halves are messages: a field of another type may hold
+/// one (`std_srvs/SetBoolRequest`), so a caller inserts them into the specs it resolves.
+fn parse_services(sources: &[MessageSource]) -> Result<Vec<ServiceSpec>, Box<dyn Error>> {
+    sources
+        .iter()
+        .map(|src| {
+            let text = read_definition(src)?;
+            parse_service(TypeName::new(&src.package, &src.name), &text)
+                .map_err(|error| format!("parsing {}: {error}", src.path.display()).into())
+        })
+        .collect()
+}
+
+fn insert_halves(specs: &mut SpecSet, services: &[ServiceSpec]) {
+    for service in services {
+        specs.insert(service.request.clone());
+        specs.insert(service.response.clone());
+    }
+}
+
 /// Parses every source into `specs` for resolution. `main` emits the owned sources only.
 fn parse_into_specs(specs: &mut SpecSet, sources: &[MessageSource]) -> Result<(), Box<dyn Error>> {
     for src in sources {
@@ -224,9 +229,10 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     // The package's existing definitions: read for resolution only, and not defined again.
     let mut base_sources = Vec::new();
+    let mut base_services = Vec::new();
     if let Some(base_dir) = &cli.base_dir {
         base_sources = discover_in_dir(&cli.package, base_dir, "msg")?;
-        let base_services = discover_in_dir(&cli.package, base_dir, "srv")?;
+        base_services = discover_in_dir(&cli.package, base_dir, "srv")?;
         refuse_redefinition(
             &cli,
             base_dir,
@@ -236,10 +242,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         )?;
     }
 
-    // Read for resolution only; their own package emits their headers.
+    // Read for resolution only, the halves of their services included; their own package
+    // emits their headers.
     let mut dependency_sources = Vec::new();
+    let mut dependency_services = Vec::new();
     for dependency in &cli.dependencies {
         dependency_sources.extend(discover_in_dir(&dependency.package, &dependency.dir, "msg")?);
+        dependency_services.extend(discover_in_dir(&dependency.package, &dependency.dir, "srv")?);
     }
 
     if sources.is_empty() && service_sources.is_empty() {
@@ -250,34 +259,23 @@ fn run() -> Result<(), Box<dyn Error>> {
     parse_into_specs(&mut specs, &sources)?;
     parse_into_specs(&mut specs, &base_sources)?;
     parse_into_specs(&mut specs, &dependency_sources)?;
-
-    let mut services: Vec<ServiceSpec> = Vec::new();
-    for src in &service_sources {
-        let type_name = TypeName::new(&src.package, &src.name);
-        let text = read_definition(src)?;
-        let service = parse_service(type_name, &text)
-            .map_err(|error| format!("parsing {}: {error}", src.path.display()))?;
-        specs.insert(service.request.clone());
-        specs.insert(service.response.clone());
-        services.push(service);
-    }
+    insert_halves(&mut specs, &parse_services(&base_services)?);
+    insert_halves(&mut specs, &parse_services(&dependency_services)?);
+    let services = parse_services(&service_sources)?;
+    insert_halves(&mut specs, &services);
 
     for src in &sources {
         let type_name = TypeName::new(&src.package, &src.name);
         let spec = specs.get(&type_name).ok_or_else(|| format!("{}: spec vanished", src.name))?;
         let md5 = message_identity(&specs, &type_name)?;
-        let def = definition_text(&specs, &type_name)?;
-        let generated = match cli.language {
-            Language::Cpp => emit_message_with_definition(spec, &md5, &def),
-            Language::Rust => hypha_msggen::emit_rust::emit_message(spec, &md5),
-        };
+        let def = definition_text_with_padding(&specs, &type_name)?;
+        let generated = emit_message_with_definition(spec, &md5, &def);
 
         let target_dir = package_dir(&cli, &src.package);
         fs::create_dir_all(&target_dir)
             .map_err(|error| format!("creating {}: {error}", target_dir.display()))?;
 
-        let stem = output_stem(cli.language, &src.name);
-        let out_path = target_dir.join(format!("{stem}.{}", extension(cli.language)));
+        let out_path = target_dir.join(format!("{}.h", src.name));
         fs::write(&out_path, generated)
             .map_err(|error| format!("writing {}: {error}", out_path.display()))?;
         println!("hypha_msggen: wrote {}", out_path.display());
@@ -333,27 +331,11 @@ fn generate_services(
         fs::create_dir_all(&target_dir)?;
         let name = &service.type_name.name;
         let halves = || [format!("{name}Request"), format!("{name}Response"), name.clone()];
-        let files: Vec<(String, String)> = match cli.language {
-            Language::Cpp => {
-                let identity = service_identity(specs, service)?;
-                let output = hypha_msggen::emit_cpp::emit_service(specs, service, &identity)?;
-                halves()
-                    .into_iter()
-                    .zip([output.request, output.response, output.service])
-                    .collect()
-            }
-            Language::Rust => {
-                let identity = service_identity(specs, service)?;
-                let output = hypha_msggen::emit_rust::emit_service(service, &identity);
-                halves()
-                    .into_iter()
-                    .zip([output.request, output.response, output.service])
-                    .collect()
-            }
-        };
+        let identity = service_identity(specs, service)?;
+        let output = hypha_msggen::emit_cpp::emit_service(specs, service, &identity)?;
+        let files = halves().into_iter().zip([output.request, output.response, output.service]);
         for (file_name, generated) in files {
-            let stem = output_stem(cli.language, &file_name);
-            let out_path = target_dir.join(format!("{stem}.{}", extension(cli.language)));
+            let out_path = target_dir.join(format!("{file_name}.h"));
             fs::write(&out_path, generated)?;
             println!("hypha_msggen: wrote {}", out_path.display());
         }
@@ -365,18 +347,4 @@ fn generate_services(
 /// `<out>/<package>`.
 fn package_dir(cli: &Cli, package: &str) -> PathBuf {
     cli.out_dir.join(package)
-}
-
-fn extension(language: Language) -> &'static str {
-    match language {
-        Language::Cpp => "h",
-        Language::Rust => "rs",
-    }
-}
-
-fn output_stem(language: Language, name: &str) -> String {
-    match language {
-        Language::Cpp => name.to_string(),
-        Language::Rust => camel_to_snake(name),
-    }
 }

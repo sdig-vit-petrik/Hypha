@@ -11,8 +11,12 @@ repository.workspace = true
 [dependencies]
 log = { workspace = true }
 hypha_time = { path = "../hypha_time" }
-rustix = { version = "1.1.4", default-features = false, features = ["std", "fs", "net"] }
+hypha_sys = { path = "../hypha_sys" }
 toml = { workspace = true }
+
+# Only the console test reads the flags of the shared descriptor (`fcntl`).
+[dev-dependencies]
+rustix = { version = "1.1.4", default-features = false, features = ["std", "fs"] }
 
 [lints]
 workspace = true

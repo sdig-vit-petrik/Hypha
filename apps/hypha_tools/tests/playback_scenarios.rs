@@ -1,18 +1,17 @@
 //! The playback scenarios that must always work (#149), with real binaries: `hypha play`, the
 //! C++ participant `replay_restart_peer` under `hypha launch unit`, and `hypha record`. Each
 //! scenario runs in the lockstep and, where it applies, in the open loop
-//! (no `HYPHA_ENABLE_LOCKSTEP`). Assertions are on counts and exit codes, never on host speed;
+//! (`HYPHA_OPEN_LOOP=1`). Assertions are on counts and exit codes, never on host speed;
 //! the wait limit only ends a run that never gets there.
-
-#![expect(clippy::expect_used, reason = "test setup must succeed")]
+#![cfg(test)]
 
 mod playback;
 
 use std::fmt::Write as _;
 
 use playback::{
-    Mode, PEER_NAME, Scratch, peer_units, player_exit, read, received, recorded, require_peer,
-    spawn_player, spawn_recorder, spawn_unit, wait_until, write_recording,
+    Mode, PEER_NAME, Scratch, await_state, peer_units, player_exit, read, received, recorded,
+    require_peer, spawn_player, spawn_recorder, spawn_unit, write_recording,
 };
 
 /// Messages in the short recording, and their spacing.
@@ -35,11 +34,11 @@ fn node_then_player(mode: Mode) {
     write_recording(&recording, COUNT, SPACING_MS);
     peer_units(&units, mode, "no", &[]);
     let _peer = spawn_unit(&units, "peer", &peer_out);
-    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    await_state("peer ready", || peer_ready(&peer_out), || read(&peer_out));
     let mut player = spawn_player(&recording, mode, &[], &player_out);
     assert_eq!(player_exit(&mut player, || read(&player_out)), Some(0), "{}", read(&player_out));
     let all = u64::from(COUNT);
-    wait_until("every message", || received(&peer_out) == all, || read(&peer_out));
+    await_state("every message", || received(&peer_out) == all, || read(&peer_out));
 }
 
 #[test]
@@ -68,7 +67,7 @@ fn player_then_node(mode: Mode) {
     let all = u64::from(COUNT);
     match mode {
         Mode::Lockstep => {
-            wait_until("every message", || received(&peer_out) == all, || read(&peer_out));
+            await_state("every message", || received(&peer_out) == all, || read(&peer_out));
         }
         Mode::OpenLoop => assert!(received(&peer_out) <= all, "{}", read(&peer_out)),
     }
@@ -97,13 +96,13 @@ fn slow_node(mode: Mode) {
     write_recording(&recording, COUNT, SPACING_MS);
     peer_units(&units, mode, "no", &[("HYPHA_TEST_STEP_MS", "30")]);
     let _peer = spawn_unit(&units, "peer", &peer_out);
-    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    await_state("peer ready", || peer_ready(&peer_out), || read(&peer_out));
     let mut player = spawn_player(&recording, mode, &[], &player_out);
     assert_eq!(player_exit(&mut player, || read(&player_out)), Some(0), "{}", read(&player_out));
     let all = u64::from(COUNT);
     match mode {
         Mode::Lockstep => {
-            wait_until("every message", || received(&peer_out) == all, || read(&peer_out));
+            await_state("every message", || received(&peer_out) == all, || read(&peer_out));
             let rate = read(&player_out);
             assert!(
                 rate.contains(&format!("set by '{PEER_NAME}'")),
@@ -140,9 +139,9 @@ fn loop_restarts_the_node(mode: Mode, with_recorder: bool) {
     let _recorder = with_recorder.then(|| spawn_recorder(&recorder_out, true));
     peer_units(&units, mode, "no", &[]);
     let _peer = spawn_unit(&units, "peer", &peer_out);
-    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    await_state("peer ready", || peer_ready(&peer_out), || read(&peer_out));
     let mut player = spawn_player(&recording, mode, &["--loop"], &player_out);
-    wait_until(
+    await_state(
         "two restarts",
         || {
             let rejoined = read(&peer_out).matches("first step, rejoined 1").count() >= 2;
@@ -184,13 +183,13 @@ fn killed_node_restarts(mode: Mode) {
     write_recording(&recording, 30, SPACING_MS);
     peer_units(&units, mode, "on-failure", &[("HYPHA_TEST_STEP_MS", "20")]);
     let peer = spawn_unit(&units, "peer", &peer_out);
-    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    await_state("peer ready", || peer_ready(&peer_out), || read(&peer_out));
     let mut player = spawn_player(&recording, mode, &[], &player_out);
-    wait_until("a first message", || received(&peer_out) > 0, || read(&peer_out));
+    await_state("a first message", || received(&peer_out) > 0, || read(&peer_out));
     let node = peer.node_pid().expect("the supervisor runs its node");
     let pid = nix::unistd::Pid::from_raw(node);
     nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).expect("kill the node");
-    wait_until(
+    await_state(
         "the restart",
         || read(&peer_out).matches("replay_restart_peer: ready").count() >= 2,
         || read(&peer_out),
@@ -214,9 +213,9 @@ fn a_node_killed_for_good_stops_the_lockstep_and_is_named_as_gone() {
     write_recording(&recording, 30, SPACING_MS);
     peer_units(&units, Mode::Lockstep, "no", &[("HYPHA_TEST_STEP_MS", "20")]);
     let peer = spawn_unit(&units, "peer", &peer_out);
-    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    await_state("peer ready", || peer_ready(&peer_out), || read(&peer_out));
     let mut player = spawn_player(&recording, Mode::Lockstep, &["--timeout", "1"], &player_out);
-    wait_until("a first message", || received(&peer_out) > 0, || read(&peer_out));
+    await_state("a first message", || received(&peer_out) > 0, || read(&peer_out));
     let node = peer.node_pid().expect("the supervisor runs its node");
     let pid = nix::unistd::Pid::from_raw(node);
     nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).expect("kill the node");
@@ -253,11 +252,11 @@ fn recorder_attached(sync: bool) {
     let recorder = spawn_recorder(&recorder_out, sync);
     peer_units(&units, Mode::Lockstep, "no", &[]);
     let _peer = spawn_unit(&units, "peer", &peer_out);
-    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    await_state("peer ready", || peer_ready(&peer_out), || read(&peer_out));
     let mut player = spawn_player(&recording, Mode::Lockstep, &[], &player_out);
     assert_eq!(player_exit(&mut player, || read(&player_out)), Some(0), "{}", read(&player_out));
     let all = u64::from(COUNT);
-    wait_until("every message", || received(&peer_out) == all, || read(&peer_out));
+    await_state("every message", || received(&peer_out) == all, || read(&peer_out));
     // The recorder finishes its file when it is stopped as Ctrl-C stops it.
     recorder.interrupt();
     let count = recorded(&recorder_out);
@@ -300,7 +299,7 @@ fn the_player_runs_as_a_launch_unit() {
     let mut text = read(&units);
     let _ = write!(
         text,
-        "\n[[units]]\nname = \"player\"\nexec = \"{}\"\nargs = [{}]\n[units.env]\nHYPHA_ENABLE_LOCKSTEP = \"1\"\n",
+        "\n[[units]]\nname = \"player\"\nexec = \"{}\"\nargs = [{}]\n",
         playback::HYPHA,
         quoted.join(", ")
     );
@@ -308,8 +307,8 @@ fn the_player_runs_as_a_launch_unit() {
     let _peer = spawn_unit(&units, "peer", &peer_out);
     let _player = spawn_unit(&units, "player", &player_out);
     let all = u64::from(COUNT);
-    wait_until("every message", || received(&peer_out) == all, || read(&peer_out));
-    wait_until(
+    await_state("every message", || received(&peer_out) == all, || read(&peer_out));
+    await_state(
         "the player's end",
         || read(&player_out).contains("effective rate"),
         || read(&player_out),

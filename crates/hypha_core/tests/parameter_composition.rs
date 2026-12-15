@@ -1,5 +1,5 @@
 //! Config-file composition: a top-level `include` key merges other TOML files.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::path::{Path, PathBuf};
 
@@ -99,14 +99,51 @@ fn a_root_scalar_overrides_a_key_of_a_nested_include() {
 }
 
 #[test]
-fn an_intermediate_include_does_not_override_its_own_includes() {
-    let fixture = Fixture::new("intermediate_refused");
-    fixture.write("c.toml", "rate_hz = 50\n");
-    fixture.write("b.toml", "include = [\"c.toml\"]\nrate_hz = 30\n");
+fn an_intermediate_include_overrides_its_own_includes() {
+    let fixture = Fixture::new("intermediate_overrides");
+    let c = fixture.write("c.toml", "rate_hz = 50\nkept = 1\n");
+    let b = fixture.write("b.toml", "include = [\"c.toml\"]\nrate_hz = 30\n");
+    let root = fixture.write("root.toml", "include = [\"b.toml\"]\n");
+    let params = load(&root);
+    assert_eq!(params.value("rate_hz"), Some(&ParamValue::Int(30)));
+    assert_eq!(params.value("kept"), Some(&ParamValue::Int(1)));
+    let replaced = params.overrides().first().expect("one override");
+    assert_eq!(
+        (replaced.winner.as_path(), replaced.overridden.as_path()),
+        (b.as_path(), c.as_path())
+    );
+}
+
+#[test]
+fn the_nearest_file_wins_over_two_levels_of_overrides() {
+    let fixture = Fixture::new("nearest_wins");
+    let c = fixture.write("c.toml", "[node]\nname = \"c\"\n[topic]\nin = \"/c\"\n");
+    let b = fixture
+        .write("b.toml", "include = [\"c.toml\"]\n[node]\nname = \"b\"\n[topic]\nin = \"/b\"\n");
+    let root = fixture.write("root.toml", "include = [\"b.toml\"]\n[topic]\nin = \"/root\"\n");
+    let params = load(&root);
+    assert_eq!(params.value("node.name"), Some(&ParamValue::Text("b".into())));
+    assert_eq!(params.value("topic.in"), Some(&ParamValue::Text("/root".into())));
+    let pairs: Vec<_> = params
+        .overrides()
+        .iter()
+        .map(|o| (o.key.as_str(), o.winner.clone(), o.overridden.clone()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [("node.name", b.clone(), c.clone()), ("topic.in", b.clone(), c), ("topic.in", root, b),]
+    );
+}
+
+#[test]
+fn an_intermediate_scalar_over_a_table_of_its_include_is_refused() {
+    let fixture = Fixture::new("intermediate_kind_conflict");
+    fixture.write("c.toml", "[drive]\nspeed = 2\n");
+    fixture.write("b.toml", "include = [\"c.toml\"]\ndrive = 1\n");
     let root = fixture.write("root.toml", "include = [\"b.toml\"]\n");
     let error = refused(&root);
-    assert_eq!(error.key, "rate_hz");
-    assert!(error.reason.contains("conflict"), "reason: {}", error.reason);
+    assert!(error.path.ends_with("b.toml"), "{}", error.path);
+    assert_eq!(error.key, "drive");
 }
 
 #[test]
@@ -370,4 +407,58 @@ fn a_file_shared_by_many_branches_within_the_file_limit_loads() {
     let params = load(&fixture.dir.join("n0.toml"));
     let found = params.names();
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// The `path` of the log sink `name`, as the file wrote it after loading.
+fn sink_path<'p>(params: &'p Parameters, name: &str) -> Option<&'p str> {
+    params.log_table()?.get("sink")?.get(name)?.get("path")?.as_str()
+}
+
+#[test]
+fn a_relative_sink_path_is_made_absolute_against_the_directory_of_its_file() {
+    let fixture = Fixture::new("sink_paths");
+    let source = "[log.sink]\nnote = 5\n[log.sink.file]\npath = 'out/run.log'\n\
+                  [log.sink.absolute]\npath = '/var/log/run.log'\n[log.sink.blank]\npath = ''\n\
+                  [log.sink.no_path]\nlevel = 'info'\n[log.sink.number]\npath = 7\n";
+    let root = fixture.write("sub/root.toml", source);
+    let params = load(&root);
+    let expected = fixture.dir.join("sub").join("out/run.log");
+    assert_eq!(sink_path(&params, "file"), expected.to_str());
+    assert_eq!(sink_path(&params, "absolute"), Some("/var/log/run.log"));
+    assert_eq!(sink_path(&params, "blank"), Some(""));
+    assert_eq!(sink_path(&params, "no_path"), None);
+    let sinks = params.log_table().and_then(|log| log.get("sink")).expect("the sink table");
+    assert_eq!(sinks.get("note").and_then(toml::Value::as_integer), Some(5));
+    assert_eq!(sinks.get("number").and_then(|sink| sink.get("path")?.as_integer()), Some(7));
+}
+
+/// A directory name that is not text cannot be made into a text path: the sink path stays as
+/// written. The macOS file system refuses such a name, so only Linux runs this.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sink_path_stays_as_written_when_its_directory_is_not_text() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new("sink_bytes");
+    let directory = fixture.dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    std::fs::create_dir_all(&directory).expect("create the directory with a non-text name");
+    let root = directory.join("root.toml");
+    std::fs::write(&root, "[log.sink.file]\npath = 'out/run.log'\n").expect("write the file");
+    let params = load(&root);
+    assert_eq!(sink_path(&params, "file"), Some("out/run.log"));
+}
+
+/// An environment value that is not text is refused, naming the variable.
+#[cfg(unix)]
+#[test]
+fn a_reference_to_a_variable_that_is_not_text_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new("env_bytes");
+    hypha_testkit::set_env("HYPHA_TEST_BYTES_K2", std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    let root = fixture.write("root.toml", "name = '${HYPHA_TEST_BYTES_K2}'\n");
+    let error = refused(&root);
+    hypha_testkit::remove_env("HYPHA_TEST_BYTES_K2");
+    assert_eq!(error.key, "name");
+    assert_eq!(error.reason, "environment variable `HYPHA_TEST_BYTES_K2` is not readable text");
 }

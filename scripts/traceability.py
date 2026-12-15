@@ -5,25 +5,46 @@ usage: scripts/traceability.py render [--verify]
        scripts/traceability.py report --output FILE [--nextest-junit FILE]...
                                       [--gtest-xml DIR] [--run NAME=pass|fail]...
                                       [--run MEASUREMENT=pass|limits-fail|fail]...
+                                      [--coverage FILE] [--branch-coverage FILE]
+       scripts/traceability.py uncovered COBERTURA
 
 render writes docs/traceability.md from docs/traceability.toml; with --verify it
 writes nothing and fails when the file differs. Both refuse a requirement of
 docs/requirements-specification.md without an entry, an entry without a requirement,
-and a test reference that names no test in the tree.
+and a test reference that names no test in the tree. A unit-test reference
+`unit:<crate>::<module path>::<test>` names one `#[test]` function of the crate's
+`src`, by the path nextest gives it. They also refuse a safety
+requirement (class SR) without failure modes, failure modes on another class, a
+failure mode that docs/failure-analysis.md does not list, and a failure mode of class
+C, R or F there that no safety requirement names, and a failure mode of class U there
+whose Covered by cell cites no assumption of use (`AoU-nn`).
 
 report writes the result of every requirement from the test results it is given: the
 JUnit files of cargo nextest, the directory of gtest XML files that ctest fills
 (build/gtest-xml), and the outcome of each whole run. A requirement counts as verified
 when every one of its references ran and none failed, or when its method is not a test
-and its evidence is stated.
+and its evidence is stated. It counts the safety requirements (class SR) apart. With
+--coverage, the Cobertura file of scripts/coverage.sh, it gives the line coverage of
+each crate of the vehicle build of libhypha_ffi (`cargo tree`), the item of
+docs/safety-manual.md; with --branch-coverage, the branch Cobertura file of the same script,
+their branch coverage. Coverage changes no exit status.
 
 A measurement run (rated_load, overload, overload_latency: `hypha load` of a workload)
 is reported but verifies no requirement yet, so no reference may name it. Its limits
 failing changes no exit status; the run itself failing (`fail`) does.
 
-Exit status: 0 done (report: every requirement verified), 1 the generated file differs,
-a measurement run failed, or a requirement is not verified for another reason than a
-test not yet written, 2 an
+uncovered lists each line of the item's `src` that no test ran and that no coverage mark
+covers. A mark is a comment `// COVERAGE: <reason>`. On a line of its own it covers its line
+and the lines below it, up to the first that is indented less; as the first line inside a
+block it covers the block whole, from the statement that opens it (a signature over several
+lines included) to the line that closes it. At the end of a line it covers that
+line and the lines indented more below it, up to the line that closes them. Code under a
+`#[cfg(test)]` module is left out, inline or in its own file. It also names each mark that covers no such line.
+
+Exit status: 0 done (report: every requirement verified; uncovered: every such line is
+marked), 1 the generated file differs,
+a measurement run or the `vehicle` run failed, a requirement is not verified for another reason than a test
+not yet written, a line no test ran has no mark, or a mark covers no such line, 2 an
 input is invalid, 3 (report) the only requirements not verified have no test yet and a
 recorded gap.
 """
@@ -47,9 +68,24 @@ REPO = Path(__file__).resolve().parents[1]
 SOURCE = REPO / "docs" / "traceability.toml"
 RENDERED = REPO / "docs" / "traceability.md"
 SPECIFICATION = REPO / "docs" / "requirements-specification.md"
+FAILURE_ANALYSIS = REPO / "docs" / "failure-analysis.md"
 RUST_ROOTS = ("crates", "apps")
 CXX_TEST_DIRS = ("crates/hypha-cxx/test", "crates/hypha-cxx/base/test")
-RUN_NAMES = ("check", "coverage", "miri", "fuzz", "asan", "tsan")
+RUN_NAMES = (
+    "check",
+    "vehicle",
+    "clang_tidy",
+    "coverage",
+    "miri",
+    "loom",
+    "kani",
+    "fuzz",
+    "asan",
+    "tsan",
+)
+# A run that no requirement names, but whose failure fails the qualification: the build
+# that is the item (docs/verification-plan.md §1).
+GATING_RUNS = ("vehicle",)
 # Runs that are reported with their outcome but are no reference of a requirement yet:
 # what each still lacks is its note.
 MEASUREMENT_NOTES = {
@@ -63,10 +99,19 @@ MEASUREMENT_OUTCOMES = {
     "limits-fail": "limits FAIL",
     "fail": "run FAIL",
 }
-ENTRY_KEYS = ("id", "tests", "evidence", "gap")
+ENTRY_KEYS = ("id", "failure_modes", "tests", "evidence", "gap")
+SAFETY_CLASS = "SR"
 METHOD_NAMES = {"T": "test", "A": "analysis", "I": "inspection", "D": "demonstration"}
 
-SPEC_ROW = re.compile(r"^\| \*\*((?:FSR|NFR)-\d+)\*\* \|.*\| ([TAID](?:, [TAID])*) \|\s*$")
+SPEC_ROW = re.compile(
+    r"^\| \*\*((?:FSR|NFR)-\d+)\*\* \|.*\| ([^|]+?) \| ([TAID](?:, [TAID])*) \|\s*$"
+)
+FAILURE_MODE_ROW = re.compile(r"^\| (FM-\w+) \|")
+# A failure mode that hypha contains, reports or ends in a fail-stop, also in part.
+RELIED_CLASS = re.compile(r"\b[CRF]\b")
+# A failure mode that hypha does not detect, also in part; the integrator covers it.
+UNDETECTED_CLASS = re.compile(r"\bU\b")
+ASSUMPTION_OF_USE = re.compile(r"\bAoU-\d+")
 GTEST_SUITE = re.compile(r"^\s*TEST(?:_F)?\(\s*(\w+)\s*,", re.MULTILINE)
 
 STATUS_OK = "pass"
@@ -88,6 +133,8 @@ class InputError(Exception):
 class Requirement:
     id: str
     methods: list[str]
+    safety_class: str = ""
+    failure_modes: list[str] = field(default_factory=list)
     tests: list[str] = field(default_factory=list)
     evidence: str = ""
     gap: str = ""
@@ -110,17 +157,24 @@ class Results:
     """Test results by name: nextest suites, gtest suites, whole runs."""
 
     rust: dict[str, Count] = field(default_factory=dict)
+    # Each unit test by '<crate>::<module path>::<test>', the name a unit reference gives.
+    unit: dict[str, Count] = field(default_factory=dict)
     gtest: dict[str, Count] = field(default_factory=dict)
     runs: dict[str, bool] = field(default_factory=dict)
     measurements: dict[str, str] = field(default_factory=dict)
+    # Per crate under crates/: lines of code, and those no test ran. None: not measured.
+    coverage: dict[str, Count] | None = None
+    # Per crate: branch outcomes, and those no test took. None: not measured.
+    branches: dict[str, Count] | None = None
 
 
 # --- the sources ---------------------------------------------------------------
 
 
-def load_methods(specification: Path) -> dict[str, list[str]]:
-    """The verification methods of each requirement, in the specification's order."""
-    methods: dict[str, list[str]] = {}
+def load_methods(specification: Path) -> dict[str, tuple[list[str], str]]:
+    """The verification methods and the class of each requirement, in the specification's
+    order."""
+    methods: dict[str, tuple[list[str], str]] = {}
     for line in specification.read_text(encoding="utf-8").splitlines():
         row = SPEC_ROW.match(line)
         if row is None:
@@ -128,13 +182,59 @@ def load_methods(specification: Path) -> dict[str, list[str]]:
         requirement_id = row.group(1)
         if requirement_id in methods:
             raise InputError(f"{specification.name}: {requirement_id} is stated twice")
-        methods[requirement_id] = row.group(2).split(", ")
+        methods[requirement_id] = (row.group(3).split(", "), row.group(2))
     if not methods:
         raise InputError(f"{specification.name}: no requirement row found")
     return methods
 
 
-def load_requirements(source: Path, methods: dict[str, list[str]]) -> list[Requirement]:
+def load_failure_modes(analysis: Path) -> dict[str, tuple[str, str]]:
+    """The class cell and the Covered by cell of each failure mode of the failure analysis."""
+    try:
+        text = analysis.read_text(encoding="utf-8")
+    except OSError as error:
+        raise InputError(f"{analysis.name}: {error}") from error
+    modes: dict[str, tuple[str, str]] = {}
+    for line in text.splitlines():
+        row = FAILURE_MODE_ROW.match(line)
+        if row is not None:
+            cells = line.split("|")
+            # | ID | ... | Class | Covered by |: the class is the third cell from the end.
+            modes[row.group(1)] = (
+                (cells[-3].strip(), cells[-2].strip()) if len(cells) >= 4 else ("", "")
+            )
+    if not modes:
+        raise InputError(f"{analysis.name}: no failure mode row found")
+    return modes
+
+
+def check_failure_modes(requirements: list[Requirement], modes: dict[str, tuple[str, str]]) -> None:
+    """Each safety requirement names failure modes the analysis lists, each failure mode
+    that hypha contains, reports or ends in a fail-stop has a safety requirement, and each
+    failure mode that hypha does not detect (class U) cites an assumption of use."""
+    errors: list[str] = []
+    named: set[str] = set()
+    for requirement in requirements:
+        is_safety = requirement.safety_class == SAFETY_CLASS
+        if is_safety and not requirement.failure_modes:
+            errors.append(f"{requirement.id}: class {SAFETY_CLASS} names no failure mode")
+        if not is_safety and requirement.failure_modes:
+            errors.append(f"{requirement.id}: failure modes on a requirement not of class SR")
+        for mode in requirement.failure_modes:
+            if mode not in modes:
+                errors.append(f"{requirement.id}: {mode} is not in {FAILURE_ANALYSIS.name}")
+        if is_safety:
+            named.update(requirement.failure_modes)
+    for mode, (safety_class, covered_by) in modes.items():
+        if RELIED_CLASS.search(safety_class) and mode not in named:
+            errors.append(f"{mode} (class {safety_class}) has no requirement of class SR")
+        if UNDETECTED_CLASS.search(safety_class) and not ASSUMPTION_OF_USE.search(covered_by):
+            errors.append(f"{mode} (class {safety_class}) cites no assumption of use (AoU-nn)")
+    if errors:
+        raise InputError("\n".join(errors))
+
+
+def load_requirements(source: Path, methods: dict[str, tuple[list[str], str]]) -> list[Requirement]:
     """The entries of the traceability source, one per requirement of the specification."""
     try:
         document = tomllib.loads(source.read_text(encoding="utf-8"))
@@ -161,15 +261,32 @@ def load_requirements(source: Path, methods: dict[str, list[str]]) -> list[Requi
             )
         seen.add(requirement_id)
         tests = entry.get("tests", [])
+        failure_modes = entry.get("failure_modes", [])
         evidence = entry.get("evidence", "")
         gap = entry.get("gap", "")
         tests_are_text = isinstance(tests, list) and all(isinstance(test, str) for test in tests)
         if not tests_are_text:
             raise InputError(f"{source.name}: {requirement_id}: tests is not a list of text")
+        modes_are_text = isinstance(failure_modes, list) and all(
+            isinstance(mode, str) for mode in failure_modes
+        )
+        if not modes_are_text:
+            raise InputError(
+                f"{source.name}: {requirement_id}: failure_modes is not a list of text"
+            )
         if not isinstance(evidence, str) or not isinstance(gap, str):
             raise InputError(f"{source.name}: {requirement_id}: evidence and gap are text")
+        requirement_methods, safety_class = methods[requirement_id]
         requirements.append(
-            Requirement(requirement_id, methods[requirement_id], tests, evidence, gap)
+            Requirement(
+                requirement_id,
+                requirement_methods,
+                safety_class,
+                failure_modes,
+                tests,
+                evidence,
+                gap,
+            )
         )
 
     for requirement_id in methods:
@@ -217,8 +334,46 @@ def cxx_suites(files: list[Path]) -> list[str]:
     return suites
 
 
+def module_path(source: Path, src: Path) -> list[str]:
+    """The module path of a source file under src: src/a/mod.rs and src/a.rs are ['a']."""
+    parts = list(source.relative_to(src).with_suffix("").parts)
+    if parts and parts[-1] in ("lib", "main", "mod"):
+        parts.pop()
+    return parts
+
+
+def unit_test_error(repo: Path, reference: str) -> str | None:
+    """Why 'unit:<crate>::<path>::<test>' names no #[test] function, or None."""
+    crate, _, path = reference.removeprefix("unit:").partition("::")
+    segments = path.split("::")
+    if not crate or not path or not all(segments):
+        return "not of the form unit:<crate>::<module path>::<test>"
+    crate_dir = rust_crate_dir(repo, crate)
+    if crate_dir is None:
+        return f"no crate '{crate}'"
+    *modules, name = segments
+    test_fn = re.compile(
+        r"#\[test\][^\n]*\n(?:\s*(?:#\[|//)[^\n]*\n)*\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+"
+        + re.escape(name)
+        + r"\s*\("
+    )
+    src = crate_dir / "src"
+    for source in sorted(src.rglob("*.rs")):
+        prefix = module_path(source, src)
+        if modules[: len(prefix)] != prefix:
+            continue
+        text = source.read_text(encoding="utf-8")
+        inline = modules[len(prefix) :]
+        has_modules = all(re.search(rf"\bmod\s+{re.escape(m)}\s*\{{", text) for m in inline)
+        if has_modules and test_fn.search(text):
+            return None
+    return f"no #[test] fn '{name}' in module '{'::'.join(modules)}' of {crate_dir.relative_to(repo)}/src"
+
+
 def reference_error(repo: Path, reference: str) -> str | None:
     """Why the reference names no test in the tree, or None when it names one."""
+    if reference.startswith("unit:"):
+        return unit_test_error(repo, reference)
     if reference.startswith("run:"):
         name = reference.removeprefix("run:")
         if name in MEASUREMENT_RUNS:
@@ -239,7 +394,7 @@ def reference_error(repo: Path, reference: str) -> str | None:
 
     parts = rust_reference_parts(reference)
     if parts is None:
-        return "not of the form <crate>/<binary>, cxx:<file> or run:<name>"
+        return "not of the form <crate>/<binary>, unit:<crate>::<path>, cxx:<file> or run:<name>"
     crate, pattern = parts
     crate_dir = rust_crate_dir(repo, crate)
     if crate_dir is None:
@@ -285,19 +440,31 @@ def render(requirements: list[Requirement]) -> str:
         "",
         "Each requirement of [requirements-specification.md](requirements-specification.md)",
         "and the evidence that verifies it. A test reference is `<crate>/<binary>` (a Rust",
-        "test binary under `<crate>/tests/`), `cxx:<file>` (a gtest source file of",
+        "test binary under `<crate>/tests/`), `unit:<crate>::<path>` (one unit test of the",
+        "crate, by its module path), `cxx:<file>` (a gtest source file of",
         "`crates/hypha-cxx`) or `run:<name>` (a whole run: `check.sh`, coverage, Miri,",
         "fuzzing, a sanitizer); `*` stands for any name. The gap column says what the stated",
         "method still lacks. `scripts/traceability.py report` writes the result of every",
         "row from a test run.",
+        "",
+        "A requirement of class SR is a software safety requirement. Its failure modes are",
+        "those of [failure-analysis.md](failure-analysis.md) it guards against. Every failure",
+        "mode of class C, R or F there has at least one.",
     ]
     sections = (("FSR", "Functional requirements"), ("NFR", "Non-functional requirements"))
     for prefix, title in sections:
-        lines += ["", f"## {title}", "", "| ID | Verified by | Gap |", "|---|---|---|"]
+        lines += [
+            "",
+            f"## {title}",
+            "",
+            "| ID | Failure modes | Verified by | Gap |",
+            "|---|---|---|---|",
+        ]
         for requirement in requirements:
             if requirement.id.startswith(prefix):
                 cell = verified_by_cell(requirement)
-                lines.append(f"| {requirement.id} | {cell} | {requirement.gap} |")
+                modes = ", ".join(requirement.failure_modes)
+                lines.append(f"| {requirement.id} | {modes} | {cell} | {requirement.gap} |")
     return "\n".join(lines) + "\n"
 
 
@@ -322,6 +489,9 @@ def read_nextest_junit(path: Path, results: Results) -> None:
                 continue
             failed = case.find("failure") is not None or case.find("error") is not None
             count.add(Count(1, 1 if failed else 0))
+            if "::" not in name:
+                unit = results.unit.setdefault(f"{name}::{case.get('name', '')}", Count())
+                unit.add(Count(1, 1 if failed else 0))
 
 
 def read_gtest_xml(directory: Path, results: Results) -> None:
@@ -338,6 +508,247 @@ def read_gtest_xml(directory: Path, results: Results) -> None:
                     continue
                 failed = case.find("failure") is not None
                 count.add(Count(1, 1 if failed else 0))
+
+
+def read_coverage(path: Path, results: Results) -> None:
+    """The lines of each crate's `src` in a Cobertura file, as a `Count`: `run` the lines,
+    `failed` the lines no test ran."""
+    results.coverage = {}
+    for unit in parse_xml(path).iter("class"):
+        parts = Path(unit.get("filename", "")).parts
+        if len(parts) < 3 or parts[0] != "crates" or parts[2] != "src":
+            continue
+        count = results.coverage.setdefault(parts[1], Count())
+        lines = unit.find("lines")
+        for line in [] if lines is None else lines.iter("line"):
+            count.add(Count(1, 1 if line.get("hits", "0") == "0" else 0))
+
+
+def read_branches(path: Path, results: Results) -> None:
+    """The branch outcomes of each crate's `src` in a Cobertura file of `--branch`, as a
+    `Count`: `run` the outcomes, `failed` those no test took."""
+    results.branches = {}
+    for unit in parse_xml(path).iter("class"):
+        parts = Path(unit.get("filename", "")).parts
+        if len(parts) < 3 or parts[0] != "crates" or parts[2] != "src":
+            continue
+        count = results.branches.setdefault(parts[1], Count())
+        lines = unit.find("lines")
+        for line in [] if lines is None else lines.iter("line"):
+            taken = re.search(r"\((\d+)/(\d+)\)", line.get("condition-coverage", ""))
+            if taken is not None:
+                outcomes = int(taken.group(2))
+                count.add(Count(outcomes, outcomes - int(taken.group(1))))
+
+
+def item_crates() -> list[str] | None:
+    """The crates of this tree in the vehicle build of libhypha_ffi, or None when cargo
+    cannot say."""
+    command = ["cargo", "tree", "--locked", "-p", "hypha_ffi", "--no-default-features"]
+    command += ["-e", "normal", "--prefix", "none"]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, cwd=REPO, check=False)  # noqa: S603
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    crates = {line.split()[0] for line in done.stdout.splitlines() if f"({REPO / 'crates'}" in line}
+    return sorted(crates)
+
+
+def coverage_lines(results: Results, crates: list[str] | None) -> list[str]:
+    lines = ["", "## Structural coverage", ""]
+    if results.coverage is None:
+        return [*lines, "Not measured: no coverage file was given."]
+    if crates is None:
+        return [*lines, "Not reported: `cargo tree` did not name the crates of the item."]
+    lines += [
+        "Coverage (`scripts/coverage.sh`) of the crates of the vehicle build of",
+        "`libhypha_ffi`. Lines: the Rust tests and the C++ tests, which load the library.",
+        "Branches: the Rust tests alone, on the nightly compiler. Each line no test runs",
+        "carries a `// COVERAGE:` mark with its reason (`scripts/traceability.py uncovered`).",
+        "",
+        "| Crate | Lines | Not run by a test | Line coverage | Branch coverage |",
+        "|---|---|---|---|---|",
+    ]
+    total, branches = Count(), Count()
+    for crate in crates:
+        count = results.coverage.get(crate, Count())
+        total.add(count)
+        branch = None if results.branches is None else results.branches.get(crate, Count())
+        if branch is not None:
+            branches.add(branch)
+        lines.append(
+            f"| {crate} | {count.run} | {count.failed} | {percent(count)} | {branch_text(branch)} |"
+        )
+    item_branches = None if results.branches is None else branches
+    lines.append(
+        f"| the item | {total.run} | {total.failed} | {percent(total)} | {branch_text(item_branches)} |"
+    )
+    return lines
+
+
+def branch_text(count: Count | None) -> str:
+    if count is None:
+        return "not measured"
+    if count.run == 0:
+        return "no branches"
+    return f"{percent(count)} ({count.run - count.failed}/{count.run})"
+
+
+MARK = re.compile(r"//\s*COVERAGE:\s*\S")
+TEST_CFG = re.compile(r"^#\[cfg\(.*\btest\b.*\)\]")
+
+
+def indent(text: str) -> int:
+    return len(text) - len(text.lstrip())
+
+
+def block_opener(source: list[str], number: int, level: int) -> tuple[set[int], int] | None:
+    """The lines of the statement that opens the block whose first line is `number`, and its
+    indent; None when that line does not open a block. A signature written over several
+    lines (`fn f(`, its parameters, `) -> T {`, or a `where` clause and a `{` alone) counts
+    whole: its region starts at its first line."""
+    above = number - 1
+    while above >= 1 and not source[above - 1].strip():
+        above -= 1
+    if above < 1:
+        return None
+    opener = source[above - 1]
+    if not opener.rstrip().endswith("{") or indent(opener) >= level:
+        return None
+    top = indent(opener)
+    lines = {above}
+    line_number = above
+    text = opener.strip()
+    while text.startswith((")", "{", "where")) and line_number > 1:
+        line_number -= 1
+        line = source[line_number - 1]
+        if not line.strip() or indent(line) < top or (text == "{" and indent(line) == top):
+            break
+        lines.add(line_number)
+        text = line.strip() if indent(line) == top else ")"
+    return lines, top
+
+
+def marked_lines(source: list[str]) -> tuple[set[int], dict[int, set[int]]]:
+    """The 1-based lines of `source` left out of the check: those under a test module, and
+    those a mark covers. Also the lines each mark covers, by the mark's line."""
+    left_out: set[int] = set()
+    marks: dict[int, set[int]] = {}
+    in_test = False
+    for number, text in enumerate(source, start=1):
+        if TEST_CFG.match(text):
+            in_test = True
+        if in_test:
+            left_out.add(number)
+            if text.startswith("}"):
+                in_test = False
+            continue
+        match = MARK.search(text)
+        if match is None:
+            continue
+        own_line = not text[: match.start()].strip()
+        level = indent(text)
+        covered = {number}
+        # An own-line mark that is the first line of a block covers the block whole: the
+        # statement that opens it, where its region starts, and the line that closes it.
+        opener = block_opener(source, number, level) if own_line else None
+        if opener is not None:
+            covered |= opener[0]
+        for below, line in enumerate(source[number:], start=number + 1):
+            if not line.strip():
+                covered.add(below)
+                continue
+            if indent(line) < level or (not own_line and indent(line) == level):
+                closes = line.strip()[:1] in "})]"
+                if not own_line and indent(line) == level and closes:
+                    covered.add(below)
+                if opener is not None and indent(line) == opener[1] and closes:
+                    covered.add(below)
+                break
+            covered.add(below)
+        marks[number] = covered
+        left_out |= covered
+    return left_out, marks
+
+
+TEST_MOD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+
+
+def test_only(crates: list[str]) -> list[str]:
+    """The source paths, as `crates/...` prefixes, of the modules declared under
+    `#[cfg(test)]`: a file `name.rs` and a directory `name/` beside the declaring module."""
+    prefixes: list[str] = []
+    for crate in crates:
+        for file in sorted((REPO / "crates" / crate / "src").rglob("*.rs")):
+            lines = file.read_text(encoding="utf-8").splitlines()
+            base = (
+                file.parent
+                if file.name in ("lib.rs", "main.rs", "mod.rs")
+                else file.with_suffix("")
+            )
+            for number, text in enumerate(lines):
+                if not TEST_CFG.match(text.strip()):
+                    continue
+                following = (
+                    line for line in lines[number + 1 :] if not line.strip().startswith("#[")
+                )
+                declared = TEST_MOD.match(next(following, ""))
+                if declared is not None:
+                    module = (base / declared.group(1)).relative_to(REPO).as_posix()
+                    prefixes += [f"{module}.rs", f"{module}/"]
+    return prefixes
+
+
+def uncovered_lines(path: Path, crates: list[str]) -> tuple[list[str], list[str]]:
+    """The lines of the item no test ran and no mark covers, and the marks that cover no
+    such line, each as `file:line`."""
+    missed: dict[str, set[int]] = {}
+    for unit in parse_xml(path).iter("class"):
+        name = unit.get("filename", "")
+        parts = Path(name).parts
+        if len(parts) < 3 or parts[0] != "crates" or parts[1] not in crates or parts[2] != "src":
+            continue
+        lines = unit.find("lines")
+        for line in [] if lines is None else lines.iter("line"):
+            if line.get("hits", "0") == "0":
+                missed.setdefault(name, set()).add(int(line.get("number", "0")))
+    tests = tuple(test_only(crates))
+    unmarked: list[str] = []
+    stale: list[str] = []
+    for name in sorted(name for name in missed if not name.startswith(tests)):
+        source = (REPO / name).read_text(encoding="utf-8").splitlines()
+        left_out, marks = marked_lines(source)
+        unmarked += [f"{name}:{number}" for number in sorted(missed[name] - left_out)]
+    for crate in crates:
+        for file in sorted((REPO / "crates" / crate / "src").rglob("*.rs")):
+            name = file.relative_to(REPO).as_posix()
+            if name.startswith(tests):
+                continue
+            _, marks = marked_lines(file.read_text(encoding="utf-8").splitlines())
+            hit = missed.get(name, set())
+            stale += [f"{name}:{mark}" for mark, covered in marks.items() if not covered & hit]
+    return unmarked, stale
+
+
+def command_uncovered(arguments: argparse.Namespace) -> int:
+    crates = item_crates()
+    if crates is None:
+        raise InputError("cargo tree did not name the crates of the item")
+    unmarked, stale = uncovered_lines(Path(arguments.cobertura), crates)
+    for place in stale:
+        print(f"{place}: this mark covers no line that no test ran; remove it")
+    for place in unmarked:
+        print(f"{place}: no test runs this line and no `// COVERAGE:` mark covers it")
+    print(f"uncovered: {len(unmarked)} unmarked, {len(stale)} stale marks")
+    return 1 if unmarked or stale else 0
+
+
+def percent(count: Count) -> str:
+    if count.run == 0:
+        return "no lines"
+    return f"{100 * (count.run - count.failed) / count.run:.1f} %"
 
 
 def read_run(argument: str, results: Results) -> None:
@@ -360,6 +771,10 @@ def reference_count(repo: Path, reference: str, results: Results) -> Count:
         name = reference.removeprefix("run:")
         if name in results.runs:
             total.add(Count(1, 0 if results.runs[name] else 1))
+        return total
+
+    if reference.startswith("unit:"):
+        total.add(results.unit.get(reference.removeprefix("unit:"), Count()))
         return total
 
     if reference.startswith("cxx:"):
@@ -474,6 +889,12 @@ def build_report(
 
     lines += ["", "## Result", ""]
     lines.append(f"- {len(requirements)} requirements.")
+    safety = [r.id for r in requirements if r.safety_class == SAFETY_CLASS]
+    safety_open = [rid for rid in safety if rid in open_ids]
+    lines.append(
+        f"- {len(safety)} safety requirements (class SR), {len(safety) - len(safety_open)} "
+        f"verified; not verified: {', '.join(safety_open) or 'none'}."
+    )
     lines.append(f"- {by_test} verified by tests that ran and passed.")
     lines.append(f"- {stated} verified by analysis, inspection or demonstration, as stated.")
     lines.append(f"- {len(open_ids)} not verified: {', '.join(open_ids) or 'none'}.")
@@ -494,6 +915,8 @@ def build_report(
         outcome = MEASUREMENT_OUTCOMES.get(results.measurements.get(name, ""), "not run")
         lines.append(f"| {name} | {outcome}, {MEASUREMENT_NOTES[name]} |")
 
+    lines += coverage_lines(results, item_crates() if results.coverage is not None else None)
+
     lines += [
         "",
         "## Requirements",
@@ -502,15 +925,17 @@ def build_report(
         "`not run` a reference has no result; `no test` the method is a test and none is",
         "named; `stated` verified by another method, see the evidence; `no evidence` none.",
         "",
-        "| ID | Method | Status | Tests run | Failed | Gap |",
-        "|---|---|---|---|---|---|",
+        "| ID | Class | Failure modes | Method | Status | Tests run | Failed | Gap |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for requirement in requirements:
         run = sum(count.run for count in counts_of[requirement.id])
         failed = sum(count.failed for count in counts_of[requirement.id])
         method = ", ".join(METHOD_NAMES[letter] for letter in requirement.methods)
         lines.append(
-            f"| {requirement.id} | {method} | {statuses[requirement.id]} | {run} | {failed} "
+            f"| {requirement.id} | {requirement.safety_class} "
+            f"| {', '.join(requirement.failure_modes)} | {method} "
+            f"| {statuses[requirement.id]} | {run} | {failed} "
             f"| {requirement.gap} |"
         )
 
@@ -536,6 +961,7 @@ def load_checked(repo: Path) -> list[Requirement]:
     methods = load_methods(repo / SPECIFICATION.relative_to(REPO))
     requirements = load_requirements(repo / SOURCE.relative_to(REPO), methods)
     check_references(repo, requirements)
+    check_failure_modes(requirements, load_failure_modes(repo / FAILURE_ANALYSIS.relative_to(REPO)))
     return requirements
 
 
@@ -564,6 +990,10 @@ def command_report(arguments: argparse.Namespace) -> int:
         read_gtest_xml(Path(arguments.gtest_xml), results)
     for argument in arguments.run:
         read_run(argument, results)
+    if arguments.coverage is not None:
+        read_coverage(Path(arguments.coverage), results)
+    if arguments.branch_coverage is not None:
+        read_branches(Path(arguments.branch_coverage), results)
 
     text, open_count, regressions = build_report(REPO, requirements, results)
     Path(arguments.output).write_text(text, encoding="utf-8")
@@ -574,8 +1004,10 @@ def command_report(arguments: argparse.Namespace) -> int:
 
 def exit_status(open_count: int, regressions: int, results: Results) -> int:
     """The report's exit status. A measurement run whose limits failed changes nothing:
-    it ran on no reference platform; one that failed to run is a failure."""
-    if regressions > 0 or "fail" in results.measurements.values():
+    it ran on no reference platform; one that failed to run is a failure, as is a failed
+    run of GATING_RUNS."""
+    failed_gate = any(results.runs.get(name) is False for name in GATING_RUNS)
+    if regressions > 0 or failed_gate or "fail" in results.measurements.values():
         return 1
     if open_count > 0:
         return EXIT_ONLY_KNOWN_GAPS
@@ -592,11 +1024,17 @@ def main() -> int:
     report_parser.add_argument("--nextest-junit", action="append", default=[])
     report_parser.add_argument("--gtest-xml")
     report_parser.add_argument("--run", action="append", default=[])
+    report_parser.add_argument("--coverage")
+    report_parser.add_argument("--branch-coverage")
+    uncovered_parser = commands.add_parser("uncovered")
+    uncovered_parser.add_argument("cobertura")
     arguments = parser.parse_args()
 
     try:
         if arguments.command == "render":
             return command_render(arguments)
+        if arguments.command == "uncovered":
+            return command_uncovered(arguments)
         return command_report(arguments)
     except InputError as error:
         print(error, file=sys.stderr)

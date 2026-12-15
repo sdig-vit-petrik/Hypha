@@ -1,4 +1,5 @@
 //! MD5: the RFC 1321 known-answer suite, padding boundaries and ROS 1 message identity.
+#![cfg(test)]
 
 use std::fmt::Write as _;
 
@@ -344,7 +345,6 @@ fn a_type_shared_by_many_paths_is_hashed_once() {
 
 /// The identity of `definition_text` as `type_name`, computed by the resolver so the refusal
 /// keeps its reason.
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn resolver_result(type_name: &str, definition_text: &str) -> Result<String, ResolveError> {
     let (package, name) = type_name.split_once('/').expect("type name has a package");
     let root = TypeName::new(package, name);

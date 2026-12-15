@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::fmt::Write as _;
 
 use crate::md5::md5_hex;
 use crate::spec::{
@@ -237,6 +238,27 @@ fn render_body(spec: &MessageSpec) -> String {
     constants.chain(fields).collect::<Vec<_>>().join("\n")
 }
 
+/// Renders a message body with its private padding and CRC directives in wire position.
+fn render_body_with_padding(spec: &MessageSpec) -> String {
+    let mut lines: Vec<String> = spec.constants.iter().map(constant_line).collect();
+    for field_index in 0..=spec.fields.len() {
+        lines.extend(
+            spec.padding.iter().filter(|padding| padding.after_fields == field_index).map(
+                |padding| {
+                    format!("##@Padding {} {}", padding.field.render_type(), padding.field.name)
+                },
+            ),
+        );
+        if let Some(crc) = spec.crc.as_ref().filter(|crc| crc.field_index == field_index) {
+            lines.push(format!("##@CRC {}", crc.function));
+        }
+        if let Some(field) = spec.fields.get(field_index) {
+            lines.push(format!("{} {}", field.render_type(), field.name));
+        }
+    }
+    lines.join("\n")
+}
+
 /// One constant as a definition-text line, `type NAME=value`.
 fn constant_line(constant: &Constant) -> String {
     format!("{} {}={}", constant.constant_type.render(), constant.name, constant.value)
@@ -262,6 +284,28 @@ pub fn definition_text(specs: &SpecSet, root: &TypeName) -> Result<String, Resol
         let body = walk.bodies.get(type_name).map_or("", String::as_str);
         format!("\n{separator}\nMSG: {}\n{body}", type_name.full())
     }));
+    Ok(text)
+}
+
+/// The runtime definition text for `root`, including private padding and CRC annotations.
+///
+/// The annotations remain comments to ROS 1, so they do not change the message's fields or
+/// identity. Use [`definition_text`] for a canonical ROS 1 definition without extensions.
+///
+/// # Errors
+///
+/// Returns the same errors as [`definition_text`].
+pub fn definition_text_with_padding(
+    specs: &SpecSet,
+    root: &TypeName,
+) -> Result<String, ResolveError> {
+    let (root_spec, walk) = checked_walk(specs, root)?;
+    let separator = "=".repeat(SEPARATOR_WIDTH);
+    let mut text = render_body_with_padding(root_spec);
+    for type_name in &walk.order {
+        let body = specs.get(type_name).map_or_else(String::new, render_body_with_padding);
+        let _ = write!(text, "\n{separator}\nMSG: {}\n{body}", type_name.full());
+    }
     Ok(text)
 }
 
@@ -310,18 +354,18 @@ fn expanded_count(specs: &SpecSet, root: &TypeName, known: &mut HashMap<TypeName
         return *count;
     }
     let mut count: u64 = 1;
-    if let Some(spec) = specs.get(root) {
-        for field in &spec.fields {
-            let FieldType::Message(nested) = &field.field_type else {
-                continue;
-            };
-            let instances = match field.multiplicity {
-                Multiplicity::Fixed(length) => u64::try_from(length).unwrap_or(u64::MAX),
-                Multiplicity::Unit | Multiplicity::Variable => 1,
-            };
-            let nested_count = expanded_count(specs, nested, known);
-            count = count.saturating_add(instances.saturating_mul(nested_count));
-        }
+    // `checked_walk` has refused a type with no definition, so every type here has fields.
+    let fields = specs.get(root).map_or(&[][..], |spec| spec.fields.as_slice());
+    for field in fields {
+        let FieldType::Message(nested) = &field.field_type else {
+            continue;
+        };
+        let instances = match field.multiplicity {
+            Multiplicity::Fixed(length) => u64::try_from(length).unwrap_or(u64::MAX),
+            Multiplicity::Unit | Multiplicity::Variable => 1,
+        };
+        let nested_count = expanded_count(specs, nested, known);
+        count = count.saturating_add(instances.saturating_mul(nested_count));
     }
     known.insert(root.clone(), count);
     count
@@ -396,9 +440,13 @@ fn identity_of(
             continue;
         }
         if stack.len() > type_count {
+            // COVERAGE: `definition_text` refuses every cycle before this walk starts, so the
+            // stack never outgrows the number of types; it would stop with `Cycle`.
             return Err(ResolveError::Cycle { at: top });
         }
         let Some(spec) = specs.get(&top) else {
+            // COVERAGE: `definition_text` refuses a missing type before this walk starts;
+            // it would stop with `MissingType`.
             return Err(ResolveError::MissingType { missing: top.clone(), referenced_by: top });
         };
         if let Some(child) =
@@ -411,6 +459,8 @@ fn identity_of(
         identities.insert(top, identity);
         stack.pop();
     }
+    // COVERAGE: the loop stores the identity of `root` before its stack empties; a miss
+    // here would answer `MissingType` for the root.
     identities.get(root).cloned().ok_or_else(|| ResolveError::MissingType {
         missing: root.clone(),
         referenced_by: root.clone(),

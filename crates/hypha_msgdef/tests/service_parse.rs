@@ -4,7 +4,6 @@ use hypha_msgdef::parse::{ServiceParseError, parse_service};
 use hypha_msgdef::spec::{FieldType, TypeName};
 
 #[test]
-#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn service_splits_request_and_response() {
     let service = parse_service(
         TypeName::new("demo_msgs", "Add"),
@@ -35,7 +34,6 @@ fn service_requires_exactly_one_separator() {
 
 /// Each refusal of a service text names its half and keeps the message error (#193).
 #[test]
-#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn a_refused_service_names_the_separator_or_the_half() {
     let separators = parse_service(TypeName::new("demo_msgs", "Add"), "int64 a\n").unwrap_err();
     assert_eq!(

@@ -6,10 +6,9 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 use hypha_tools::intercept_doc::{OverrideSpec, RelayState};
-use hypha_tools::msg_patch::{
-    Radix, ScalarValue, format_value, index_slots, integer_width, read_scalar,
-};
+use hypha_tools::msg_patch::index_slots;
 use hypha_tools::msg_reflect::MessageSchema;
+use hypha_tools::msg_scalar::{Radix, ScalarValue, format_value, integer_width, read_scalar};
 use hypha_tools::theme::{ACCENT, ACCENT2, ERR, FG, MUTED, OK, ON_ACCENT, SURFACE, WARN};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout as Split, Rect};
@@ -561,7 +560,7 @@ fn override_mark(view: &InterceptView, path: &str) -> &'static str {
 
 fn scalar_text(type_name: &str, wire: &[u8]) -> String {
     match read_scalar(type_name, wire) {
-        Ok(ScalarValue::Text(bytes)) => format!("\"{}\"", hypha_tools::msg_patch::escape(&bytes)),
+        Ok(ScalarValue::Text(bytes)) => format!("\"{}\"", hypha_tools::msg_scalar::escape(&bytes)),
         Ok(value) => format_value(&value, Radix::Dec),
         Err(_) => "–".to_owned(),
     }

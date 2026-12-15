@@ -111,8 +111,7 @@ pub(super) fn value_usable_within(
         return false;
     }
     let age = now_nanos.saturating_sub(transport_sent_nanos);
-    let has_limit = silence_nanos != 0;
-    !has_limit || age <= silence_nanos
+    !crate::supervision::beyond_limit(age, silence_nanos)
 }
 
 /// The accepted count that `clock` admits, less the samples a reader rejected. A replay
@@ -139,10 +138,12 @@ mod tests {
         // (silence limit, sent, now, usable)
         let rows = [
             (500, 600, 1_000, true),
-            (500, 500, 1_000, true),  // the limit is inclusive
-            (500, 499, 1_000, false), // past the limit
-            (0, 1, 1_000_000, true),  // a zero limit keeps every earlier value
-            (0, 1_001, 1_000, false), // sent after the instant
+            (500, 500, 1_000, true),       // the limit is inclusive
+            (500, 499, 1_000, false),      // past the limit
+            (0, 1, 1_000_000, true),       // a zero limit keeps every earlier value
+            (0, 1_001, 1_000, false),      // sent after the instant
+            (500, 1_001, 1_000, false),    // sent after the instant, with a limit
+            (500, u64::MAX, 1_000, false), // a corrupt stamp is never fresh
         ];
         for (silence, sent, now, usable) in rows {
             assert_eq!(value_usable_within(silence, sent, now), usable, "{silence} {sent} {now}");

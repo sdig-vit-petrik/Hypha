@@ -1,5 +1,4 @@
 //! The rules of a node's application checks: replace per owner, bounds, names, levels.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use super::*;
 

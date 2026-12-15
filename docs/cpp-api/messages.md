@@ -16,34 +16,10 @@ It is gone, with no forwarding header: drop `hypha_msgs/` from each include
 (`<hypha_msgs/hypha_msgs/NodeState.h>` becomes `<hypha_msgs/NodeState.h>`) and remove any
 include directory added to reach the short path.
 
-`sensor_msgs` companions: the SDK installs the header-only helpers ROS 1 ships beside the
-messages, at the same paths:
-
-- `<sensor_msgs/point_cloud2_iterator.h>`: `PointCloud2Modifier`, `PointCloud2Iterator<T>`,
-  `PointCloud2ConstIterator<T>`;
-- `<sensor_msgs/image_encodings.h>`: the encoding names, `bitDepth`, `numChannels`, `isColor`,
-  `isMono`, `isBayer`, `hasAlpha`;
-- `<sensor_msgs/distortion_models.h>`.
-
-They are ROS 1 `ros/common_msgs` tag 1.13.2 (BSD 3-Clause) in
-`crates/hypha-cxx/upstream/common_msgs`, unchanged except for edits marked `hypha port:` (the
-iterators take a view, `PointCloud2Iterator` a `hypha::Loan<PointCloud2>`, and access a field with `std::memcpy`). `vendor.toml` holds each file's
-SHA-256; `python3 -I scripts/vendor.py verify` (run by `./check.sh`) checks them.
-
-`*it` and `it[i]` of a `PointCloud2ConstIterator<T>` give a `T`. Of a `PointCloud2Iterator<T>`
-they give a `hypha::UnalignedRef<T>` (`hypha/unaligned.h`), which converts to `T` and takes
-`=`, `+=`, `++` and the like, so `*it = 1.0F`, `float x = *it`, `it[1]`, `++it` and
-`it != it.end()` work as in ROS, at any alignment. What does not: a `T&` or `T*` to an element
-(`float& r = *it`, `&*it`); `std::max(*it, 1.0F)` on a mutable iterator (write
-`std::max<float>`); `printf("%f", *it)` (read into a `float` first). `auto v = *it` on a mutable
-iterator is the reference, not a copy.
-
-Left out: `fill_image.h`, `point_field_conversion.h`, and `point_cloud_conversion.h` (it needs
-the deprecated `sensor_msgs/PointCloud`). There is no `camera_info_manager` (it needs a
-`NodeHandle`, a service and a URL scheme): `hypha::readCameraInfo()` and
-`hypha::writeCameraInfo()` of the companion `<hypha/camera_info.h>` read and write the
-calibration in TOML (section 9, *Camera calibration*).
-`crates/hypha-cxx/test/test_sensor_msgs_companions.cpp` tests the companions.
+The header-only helpers ROS 1 ships beside `sensor_msgs` (`point_cloud2_iterator.h`,
+`image_encodings.h`, `distortion_models.h`) are not in the SDK (#550). Hypha-playground's
+`ports/hypha_companions` has them at the ROS paths, with the iterators taking a `hypha::View` and a
+`hypha::Loan`.
 
 Your own messages: one `hypha_generate_messages()` call per package generates its `.msg`
 and `.srv` files into an INTERFACE library of the package's name; linking it brings the
@@ -57,7 +33,9 @@ target_link_libraries(app PRIVATE hypha::sdk app_msgs)
 ```
 
 `DEPENDS` names a standard package or one an earlier call declared. Never copy or regenerate a
-standard package.
+standard package. A `.srv` generates its halves, `Srv::Request` and `Srv::Response`, as plain messages with
+the MD5 ROS gives each half: an application sends them on a request topic and a reply topic, and a
+field of another message may hold one (`std_srvs/SetBoolRequest request`).
 
 `MSG_DIR` and `SRV_DIR` are read with their subdirectories, as rosidl reads a ROS 2 package's
 `msg/<topic>/Name.msg`. The type name is the file name alone, so a name found in two

@@ -80,14 +80,13 @@ fn ignore_listed_keys(
 }
 
 /// Read `path` and merge the files it includes. `stack` holds the canonical paths of
-/// the files that lead to `path`, root first. The root file overrides its includes at
-/// any depth; any other duplicate is refused.
+/// the files that lead to `path`, root first. Each file overrides its own includes at
+/// any depth, so the nearest file wins; a key set by two includes of one file is refused.
 fn read_composed(
     path: &Path,
     stack: &mut Vec<PathBuf>,
     sources: &mut Sources,
 ) -> Result<Table, ParameterLoadError> {
-    let is_root = stack.len() == 1;
     let path_text = path.display().to_string();
     let source = std::fs::read_to_string(path).map_err(|error| read_error(&path_text, &error))?;
     let mut table = parse_table(&source, &path_text)?;
@@ -102,11 +101,7 @@ fn read_composed(
         let included = read_included(include, directory, &path_text, stack, sources)?;
         merge_tables(&mut merged, included, "", &path_text)?;
     }
-    if is_root {
-        overlay_root(&mut merged, table.clone(), "", path, sources)?;
-    } else {
-        merge_tables(&mut merged, table.clone(), "", &path_text)?;
-    }
+    overlay_file(&mut merged, table.clone(), "", path, sources)?;
     // Recorded after the includes: the value this file writes is the one that stays.
     record_origins(&table, "", path, &mut sources.origins);
     sources.unused.extend(unused.into_iter().map(|entry| (entry, path.to_path_buf())));
@@ -158,39 +153,37 @@ fn record_origins(table: &Table, prefix: &str, file: &Path, origins: &mut Origin
     }
 }
 
-/// Overlay the root file's own `root` table on `merged`, its includes. A root scalar or
-/// list replaces the same key and is recorded as an override. A change of kind is refused.
-fn overlay_root(
+/// Overlay a file's own `own` table on `merged`, its includes. Its scalar or list
+/// replaces the same key and is recorded as an override. A change of kind is refused.
+fn overlay_file(
     merged: &mut Table,
-    root: Table,
+    own: Table,
     prefix: &str,
-    root_file: &Path,
+    file: &Path,
     sources: &mut Sources,
 ) -> Result<(), ParameterLoadError> {
-    let root_text = root_file.display().to_string();
-    for (key, value) in root {
+    let file_text = file.display().to_string();
+    for (key, value) in own {
         let full_key = join_parameter_key(prefix, &key);
         let Some(existing) = merged.get_mut(&key) else {
             merged.insert(key, value);
             continue;
         };
-        let both_tables = existing.is_table() && value.is_table();
-        if both_tables {
-            let (Value::Table(existing_table), Value::Table(root_table)) = (existing, value) else {
-                return Err(load_error(&root_text, &full_key, "conflicts with an included file"));
-            };
-            overlay_root(existing_table, root_table, &full_key, root_file, sources)?;
-            continue;
-        }
-        let existing_kind = value_kind(existing);
-        let same_kind = existing_kind == value_kind(&value) && existing_kind != ValueKind::Table;
-        if !same_kind {
-            return Err(load_error(&root_text, &full_key, "conflicts with an included file"));
+        let (existing, value) = match (existing, value) {
+            (Value::Table(existing_table), Value::Table(own_table)) => {
+                overlay_file(existing_table, own_table, &full_key, file, sources)?;
+                continue;
+            }
+            pair => pair,
+        };
+        // Two tables took the arm above, so a kind that matches is a scalar or a list.
+        if value_kind(existing) != value_kind(&value) {
+            return Err(load_error(&file_text, &full_key, "conflicts with an included file"));
         }
         let overridden = sources.origins.get(&full_key).cloned().unwrap_or_default();
         sources.overrides.push(ParameterOverride {
             key: full_key,
-            winner: root_file.to_path_buf(),
+            winner: file.to_path_buf(),
             overridden,
         });
         *existing = value;
@@ -198,7 +191,7 @@ fn overlay_root(
     Ok(())
 }
 
-/// The shape of a TOML value, for the root overlay.
+/// The shape of a TOML value, for the overlay of a file on its includes.
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum ValueKind {
     Scalar,
@@ -240,6 +233,8 @@ fn absolutize_sink_paths(table: &mut Table, directory: &Path) {
         }
         let joined = directory.join(text.as_str());
         let Ok(absolute) = std::path::absolute(&joined) else {
+            // COVERAGE: `absolute` fails only for an empty path (the joined path is never
+            // empty) or a lost working directory; the sink path then stays as written.
             continue;
         };
         let Some(absolute_text) = absolute.to_str() else {
@@ -438,6 +433,8 @@ fn scalar_value(value: &Value, path: &str, key: &str) -> Result<ParamValue, Para
         Value::Float(number) => Ok(ParamValue::Float(*number)),
         Value::Boolean(flag) => Ok(ParamValue::Bool(*flag)),
         Value::Datetime(_) => Err(load_error(path, key, "date-time values are not supported")),
+        // COVERAGE: both callers match tables and arrays first; this arm only completes the
+        // match and would refuse the value as "not a scalar".
         Value::Table(_) | Value::Array(_) => Err(load_error(path, key, "not a scalar")),
     }
 }

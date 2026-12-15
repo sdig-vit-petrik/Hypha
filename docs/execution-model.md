@@ -54,11 +54,10 @@ What follows from this:
   the last sample when the publisher's `WaitSet` hears the graph event that a subscriber
   creation fires (`hypha/hk/graph/v1`), or when the publisher sends again. Schema records
   need no run: an endpoint writes its record when it opens.
-- Attachments freeze during a run. Create subscriptions and cycles before `run()`; one
-  created during a run is refused with `InvalidState`. Timers are the exception: a
-  callback may create a timer on host time or on the node's own simulated clock (not on a
-  clock the node does not own), and may `cancel()` and `reset()` one
-  ([cpp-api.md](cpp-api.md) §3).
+- Attachments may change during a run, on the run's thread, between two work items or
+  inside one: a callback may create or detach a subscription, a timer or a cycle. The
+  change takes effect at the next work item the run asks for. A cycle whose step is open
+  cannot be destroyed (`InvalidState`).
 - One thread per node. A slow callback delays every other callback of the node. Work
   that must not wait goes to a thread you create, with your own locking, or to another
   process.
@@ -71,16 +70,16 @@ On host time, hypha uses two clocks on purpose so a system clock step never move
 timer, silence limit, or fallback. Under simulated time, every schedule and stamp reads
 the simulated clock.
 
-| Concern | Host time | Simulated time | Rust type (`hypha_time`) |
-|---|---|---|---|
-| `hypha::now()`, message & log stamps | UTC wall clock | Simulated clock | `FrameworkTime` |
-| Replay cuts, simulated deadlines | — | Simulated clock | `FrameworkTime` |
-| `steadyNow()`, `runFor` limit, callback timing | `CLOCK_MONOTONIC` | `CLOCK_MONOTONIC` | `MonotonicTime` |
-| Transport send time, sample age, host timers & fallbacks | `CLOCK_MONOTONIC` | Simulated clock | `MonotonicTime` (host) / `FrameworkTime` (sim) |
+| Concern | Host time | Simulated time |
+|---|---|---|
+| `hypha::now()`, message & log stamps | UTC wall clock | Simulated clock |
+| Replay cuts, simulated deadlines | — | Simulated clock |
+| `steadyNow()`, `runFor` limit, callback timing | `CLOCK_MONOTONIC` | `CLOCK_MONOTONIC` |
+| Transport send time, sample age, host timers & fallbacks | `CLOCK_MONOTONIC` | Simulated clock |
 
-In the Rust core, `MonotonicTime` and `FrameworkTime` have no cross-domain comparison or
-subtraction. A host trigger maps a framework stamp onto the monotonic clock through one
-function: `MonotonicTime::from_framework_stamp(steady, wall, stamp)`.
+The Rust core keeps both clocks as `hypha_time::Time` nanoseconds. A host trigger maps a
+framework stamp onto the monotonic clock in one private function of the trigger schedule
+(`hypha_cycle`): `steady - max(wall - stamp, 0)`.
 
 ```cpp
 hypha::Node node("my_node");
@@ -138,10 +137,10 @@ against the batch, so corrupt traffic is bounded like valid traffic.
 
 The slow-callback budget is the one limit a node sets in its file: `slow_callback_ms` in
 `[log]` (0 to 3600000). It replaces the default of every callback of the node; 0 writes no
-line and keeps the counter against the default. The line names the callback:
+line and keeps the count in the run report against the default. The line names the callback:
 `hypha: callback of topic '/sensing/lidar/points' took 46 ms, budget 10 ms, 9 warnings
 suppressed` (or `of timer 100 ms`, `of cycle 'ekf'`). The count is
-`node.slow_callbacks`, and `slow_callbacks` of one run's report. Only timers, host-time
+`slow_callbacks` of one run's report. Only timers, host-time
 cycles and subscriptions are timed; a replay cycle on simulated time and a triggered cycle
 are not, so simulated time never makes a callback slow. A 10 Hz timer or cycle is judged
 against its 100 ms period, so a 45 ms step logs nothing.
@@ -154,10 +153,6 @@ dispatch with `InvalidState`:
 
 - Schema lookups: resolve before the run (Rust `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
   also inside a callback.
-- Waiting service calls (FSR-43; the Rust SDK's `call_and_wait` of the tools). In a
-  callback, call `call(request, onResult)`; `onResult` runs at a later turn, never inside
-  `call()` ([cpp-api.md](cpp-api.md) §8). A server's handler also runs on the run thread; it answers
-  there or defers the request to a thread that may wait.
 
 ## Parts
 

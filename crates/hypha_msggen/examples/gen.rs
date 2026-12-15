@@ -21,6 +21,8 @@ fn main() {
             field(FieldType::Time, Multiplicity::Unit, "stamp"),
             field(FieldType::Text, Multiplicity::Unit, "frame_id"),
         ],
+        padding: vec![],
+        crc: None,
     };
     let point = MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Point"),
@@ -34,6 +36,8 @@ fn main() {
             field(FieldType::Float64, Multiplicity::Unit, "y"),
             field(FieldType::Float64, Multiplicity::Fixed(3), "extra"),
         ],
+        padding: vec![],
+        crc: None,
     };
     let path = MessageSpec {
         type_name: TypeName::new("nav_msgs", "Path"),
@@ -51,6 +55,8 @@ fn main() {
             ),
             field(FieldType::Duration, Multiplicity::Unit, "timeout"),
         ],
+        padding: vec![],
+        crc: None,
     };
     print!("{}", emit_message(&header, "2176decaecbce78abc3b96ef049fabed"));
     print!("{}", emit_message(&point, "4a842b65f413084dc2b10fb484ea7f17"));

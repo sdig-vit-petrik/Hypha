@@ -1,7 +1,7 @@
 //! Removing the shared memory of the bus domains nobody uses: the rules of `hypha clean`.
 //!
-//! A domain is kept while one of its nodes lives (iceoryx2's node monitor tells it, and
-//! a node of another user or in an undefined state counts as living), or while its run
+//! A domain is kept while one of its nodes lives (the backend's node liveness tells it, and
+//! a node of another user counts as living), or while its run
 //! lives: under a prefix, the process whose id follows the prefix in the domain's name
 //! (a test domain is `t_<pid of its run>_...`). Every resource of any other matching
 //! domain is removed; nothing is killed.
@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use hypha_iceoryx2::host_resources::{self, NodeLiveness, Resource};
+use crate::backend::host_resources::{self, NodeLiveness, Resource};
 
 /// The domains a clean covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,12 +27,12 @@ impl DomainSelection {
     /// # Errors
     /// A message that names the refused prefix.
     pub fn prefix(prefix: &str) -> Result<Self, String> {
-        if hypha_iceoryx2::domain::is_domain_name(prefix) {
+        if crate::backend::domain::is_domain_name(prefix) {
             return Ok(Self::Prefix(prefix.to_owned()));
         }
         Err(format!(
             "'{prefix}' is not a domain prefix: use [a-z][a-z0-9_]*, at most {} characters",
-            hypha_iceoryx2::domain::MAX_DOMAIN_LENGTH
+            crate::backend::domain::MAX_DOMAIN_LENGTH
         ))
     }
 
@@ -66,8 +66,6 @@ pub enum KeepReason {
     },
     /// One of its nodes belongs to another user, so whether it lives is unknown.
     NodeInaccessible,
-    /// One of its nodes is in an undefined state, so whether it lives is unknown.
-    NodeUndefined,
     /// The run whose process id follows the prefix lives.
     RunAlive(u32),
 }
@@ -84,9 +82,6 @@ impl fmt::Display for KeepReason {
             }
             Self::NodeInaccessible => {
                 formatter.write_str("a node of another user, which this user cannot check")
-            }
-            Self::NodeUndefined => {
-                formatter.write_str("a node in an undefined state, which may still live")
             }
             Self::RunAlive(pid) => write!(formatter, "its run, pid {pid}, is alive"),
         }
@@ -157,6 +152,9 @@ pub fn clean(selection: &DomainSelection) -> CleanReport {
     let mut report = CleanReport::default();
     let resources = match host_resources::host_resources() {
         Ok(resources) => resources,
+        // COVERAGE: this runs only when the kernel refuses to read /dev/shm or one of its
+        // entries, which no test can cause; the clean then reports the message as its one
+        // failure and removes nothing.
         Err(message) => {
             report.failures.push(message);
             return report;
@@ -179,6 +177,9 @@ pub fn clean(selection: &DomainSelection) -> CleanReport {
                 }
                 report.failures.extend(failures);
             }
+            // COVERAGE: the backend refuses a domain only for a name that is no domain name, and
+            // every name here came from a resource name the backend accepted; if it refused, the
+            // clean would report the message under the domain and go on with the next one.
             Err(message) => report.failures.push(format!("{}: {message}", domain_label(&domain))),
         }
     }
@@ -194,15 +195,13 @@ fn keep_reason(selection: &DomainSelection, domain: &str) -> Result<Option<KeepR
     Ok(nodes.into_iter().find_map(|node| match node {
         NodeLiveness::Alive { name, pid } => Some(KeepReason::NodeAlive { name, pid }),
         NodeLiveness::Inaccessible => Some(KeepReason::NodeInaccessible),
-        NodeLiveness::Undefined => Some(KeepReason::NodeUndefined),
         NodeLiveness::Dead => None,
     }))
 }
 
 /// The bytes of shared memory the domain `domain` (empty for the domain "none") has
-/// written: the blocks its shared-memory objects hold, not the size they reserve. A
-/// domain with no objects holds 0. `None` on a system that does not tell it (every
-/// system but Linux, whose objects are sparse `/dev/shm` files).
+/// written: the blocks its shared-memory files hold, not the size they reserve. A
+/// domain with no files holds 0.
 ///
 /// # Errors
 /// A message for a domain name that is not one, or for an object that cannot be read.
@@ -234,7 +233,6 @@ mod tests {
             ),
             (KeepReason::NodeAlive { name: String::new(), pid: None }, "node a node is alive"),
             (KeepReason::NodeInaccessible, "a node of another user, which this user cannot check"),
-            (KeepReason::NodeUndefined, "a node in an undefined state, which may still live"),
         ];
         for (reason, expected) in cases {
             assert_eq!(reason.to_string(), expected);
@@ -283,5 +281,32 @@ mod tests {
         assert_eq!(report.outcome(), CleanOutcome::Kept);
         report.failures.push("cannot remove x".to_owned());
         assert_eq!(report.outcome(), CleanOutcome::Failed);
+    }
+
+    /// A domain whose node directory cannot be read may have a live node: the clean keeps it,
+    /// and removes it once the directory reads.
+    #[test]
+    fn a_domain_whose_nodes_cannot_be_listed_is_kept_until_they_can() {
+        use super::clean;
+
+        let domain = format!("t_clean_unreadable_{}", std::process::id());
+        let directory = std::path::Path::new(crate::backend::domain::SHARED_MEMORY_ROOT)
+            .join(format!("hypha-{domain}"));
+        std::fs::create_dir_all(&directory).expect("the domain directory");
+        // `nodes` is a file, so listing it fails with "not a directory".
+        std::fs::write(directory.join("nodes"), b"").expect("the nodes file");
+        let selection = DomainSelection::Exact(domain.clone());
+        let kept = clean(&selection);
+        let expected = KeptDomain { domain: domain.clone(), reason: KeepReason::NodeInaccessible };
+        assert_eq!(kept.kept, [expected]);
+        assert_eq!(kept.outcome(), CleanOutcome::Kept);
+        assert!(directory.exists(), "a kept domain is not touched");
+
+        std::fs::remove_file(directory.join("nodes")).expect("remove the nodes file");
+        std::fs::create_dir(directory.join("nodes")).expect("the nodes directory");
+        let removed = clean(&selection);
+        assert_eq!(removed.removed, [RemovedDomain { domain, resources: 1 }]);
+        assert_eq!(removed.outcome(), CleanOutcome::Removed);
+        assert!(!directory.exists());
     }
 }

@@ -1,5 +1,5 @@
 // testing::StepHarness runs a step with no node and no bus, backed by the library's
-// headless cycle (HyphaStepCycle).
+// step cycle (HyphaStepCycle).
 
 #include "hypha/config.h"
 #include "hypha/cycle_node.h"
@@ -85,7 +85,7 @@ TEST(StepHarness, AStepCollectsTheSentMessagesInOrderAndTheNextStepClearsThem)
     EXPECT_TRUE(harness.sent(relay.command).empty());
 }
 
-TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTimeUntilClearSent)
+TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTime)
 {
     Relay                       relay;
     hypha::testing::StepHarness harness{relay};
@@ -111,18 +111,15 @@ TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTimeUntilClearSent)
     EXPECT_EQ(all[2].step.nanos(), 30);
     EXPECT_EQ(harness.sent(relay.command).size(), 1U) << "sent() is still the last step's";
 
-    // A step that throws after sending keeps what it sent, as a started cycle would.
+    // A step that throws sends nothing, as a started cycle's would not.
     relay.throws = true;
     EXPECT_THROW(stepAt(40), std::runtime_error);
     relay.throws = false;
-    EXPECT_EQ(harness.allSent(relay.command).size(), 4U);
-
-    harness.clearSent();
-    EXPECT_TRUE(harness.allSent(relay.command).empty());
-    EXPECT_TRUE(harness.sent(relay.command).empty());
+    EXPECT_EQ(harness.allSent(relay.command).size(), 3U);
+    EXPECT_TRUE(harness.sent(relay.command).empty()) << "the throwing step is the last step";
     stepAt(50);
-    ASSERT_EQ(harness.allSent(relay.command).size(), 1U);
-    EXPECT_EQ(harness.allSent(relay.command).front().step.nanos(), 50);
+    ASSERT_EQ(harness.allSent(relay.command).size(), 4U);
+    EXPECT_EQ(harness.allSent(relay.command).back().step.nanos(), 50);
 }
 
 TEST(StepHarness, AStepKeepsThePerStepBound)
@@ -131,6 +128,9 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
     hypha::testing::StepHarness harness{relay};
     relay.sends = 3;
     EXPECT_THROW(harness.step(relay), std::runtime_error);
+    EXPECT_TRUE(harness.sent(relay.command).empty()) << "the step failed, so it sent nothing";
+    relay.sends = 2;
+    harness.step(relay);
     EXPECT_EQ(harness.sent(relay.command).size(), 2U);
 }
 
@@ -203,19 +203,16 @@ TEST(StepHarness, SetValuesAnswerLikeACapture)
     EXPECT_EQ(relay.speed.verdict(), hypha::InputVerdict::NeverArrived);
     EXPECT_THROW(static_cast<void>(*relay.speed), hypha::InputNotUsable);
     EXPECT_THROW(static_cast<void>(relay.speed.lastKnown()), std::logic_error);
-    EXPECT_FALSE(relay.inputsOk());
 
     harness.set(relay.speed, Float64{2.5});
     EXPECT_TRUE(relay.speed.usable());
     EXPECT_EQ(relay.speed.verdict(), hypha::InputVerdict::Usable);
     EXPECT_DOUBLE_EQ(relay.speed->data, 2.5);
     EXPECT_FALSE(relay.speed.stale());
-    EXPECT_TRUE(relay.inputsOk());
 
     harness.setStagnant(relay.speed, true);
     EXPECT_TRUE(relay.speed.stagnant());
     EXPECT_TRUE(relay.speed.usable()) << "stagnation does not make a value unusable";
-    EXPECT_FALSE(relay.inputsOk());
     harness.setStagnant(relay.speed, false);
 
     harness.setStale(relay.speed);
@@ -224,7 +221,6 @@ TEST(StepHarness, SetValuesAnswerLikeACapture)
     EXPECT_FALSE(relay.speed.usable());
     EXPECT_THROW(static_cast<void>(*relay.speed), hypha::InputNotUsable);
     EXPECT_DOUBLE_EQ(relay.speed.lastKnown().data, 2.5) << "lastKnown() keeps the last value";
-    EXPECT_FALSE(relay.inputsOk());
 
     harness.setStale(relay.marks);
     EXPECT_TRUE(relay.marks.stale());
@@ -580,13 +576,11 @@ TEST_F(DeliverFixture, DeliveredArrivalsGoToOneStepAndThePortGoesStaleByItsNewes
     EXPECT_TRUE(queued.seen.empty());
     EXPECT_EQ(queued.sawVerdict, InputVerdict::Usable);
     EXPECT_FALSE(queued.queue.stale());
-    EXPECT_TRUE(queued.inputsOk());
 
     harness.step(queued, stepAt(newest + kLimitNanos + 1));
     EXPECT_TRUE(queued.seen.empty());
     EXPECT_EQ(queued.sawVerdict, InputVerdict::Stale);
     EXPECT_TRUE(queued.queue.stale());
-    EXPECT_FALSE(queued.inputsOk());
 
     // A new delivery ends the staleness.
     const int64_t later = kStartNanos + 500'000'000;
@@ -666,9 +660,9 @@ class ReadsTheClock final : public hypha::CycleNode
 
 }  // namespace
 
-// The harness passes the step its CycleTime and does not move the framework clock. A test
-// of code that calls hypha::now() sets simulated time to the step's time itself.
-TEST(StepHarness, NowInAStepIsTheStepTimeWhenTheTestSetsSimulatedTime)
+// A step reads its own time: hypha::now() is the step's CycleTime::now, with or without
+// simulated time in the process.
+TEST(StepHarness, NowInAStepIsTheStepTime)
 {
     ReadsTheClock               node;
     hypha::testing::StepHarness harness{node};
@@ -676,14 +670,12 @@ TEST(StepHarness, NowInAStepIsTheStepTimeWhenTheTestSetsSimulatedTime)
     const hypha::CycleTime      second = stepAt(kStartNanos + kLimitNanos);
 
     harness.step(node, first);
-    EXPECT_NE(node.clock, first.now.nanos());
-
-    ASSERT_TRUE(hypha::enableSimTime(first.now));
-    harness.step(node, first);
     EXPECT_EQ(node.clock, first.now.nanos());
-    ASSERT_TRUE(hypha::setSimTime(second.now));
+
+    ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(kStartNanos + 7 * kLimitNanos)));
     harness.step(node, second);
-    EXPECT_EQ(node.clock, second.now.nanos());
+    EXPECT_EQ(node.clock, second.now.nanos()) << "the process's simulated time does not reach it";
+    EXPECT_EQ(hypha::now().nanos(), kStartNanos + 7 * kLimitNanos) << "and is back after it";
     ASSERT_TRUE(hypha::disableSimTime());
 }
 

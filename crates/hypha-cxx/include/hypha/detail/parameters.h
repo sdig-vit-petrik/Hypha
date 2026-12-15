@@ -98,32 +98,32 @@ std::optional<T> convertConfigValue(const HyphaConfigValue& value)
 [[noreturn]] void reportMalformedParameter(const std::string& name);
 
 /// A missing list, index or field is NotAvailable; a wrong kind is InvalidArgument.
-Status listReadStatus(HyphaParamResult result);
+Status listReadStatus(::HyphaStatus result);
 
 /// @brief Read the scalar parameter @p name into @p out. A value of another type, or out of
-///        the range of T, is MALFORMED and leaves @p out unchanged.
+///        the range of T, is INVALID_ARGUMENT and leaves @p out unchanged; a missing one is
+///        NOT_AVAILABLE.
 template <typename T>
-HyphaParamResult
-readParameterValue(const std::string& name, T& out, const HyphaConfig* own = nullptr)
+::HyphaStatus readParameterValue(const std::string& name, T& out, const HyphaConfig* own = nullptr)
 {
-    using Read = std::pair<HyphaParamResult, HyphaConfigValue>;
+    using Read = std::pair<::HyphaStatus, HyphaConfigValue>;
     const Read              read = backend::readConfigValue(name, own);
-    const HyphaParamResult  result = read.first;
+    const ::HyphaStatus     result = read.first;
     const HyphaConfigValue& stored = read.second;
-    if (result != HYPHA_PARAM_RESULT_OK) {
+    if (result != HYPHA_STATUS_OK) {
         return result;
     }
     const std::optional<T> converted = convertConfigValue<T>(stored);
     if (!converted) {
-        return HYPHA_PARAM_RESULT_MALFORMED;
+        return HYPHA_STATUS_INVALID_ARGUMENT;
     }
     out = *converted;
-    return HYPHA_PARAM_RESULT_OK;
+    return HYPHA_STATUS_OK;
 }
 
 /// @brief Read element @p index of the list @p name, or its @p field, as readParameterValue.
 template <typename T>
-HyphaParamResult readListValue(
+::HyphaStatus readListValue(
     const std::string& name,
     size_t             index,
     const std::string& field,
@@ -131,19 +131,19 @@ HyphaParamResult readListValue(
     const HyphaConfig* own = nullptr
 )
 {
-    using Read = std::pair<HyphaParamResult, HyphaConfigValue>;
+    using Read = std::pair<::HyphaStatus, HyphaConfigValue>;
     const Read              read = backend::readListConfigValue(name, index, field, own);
-    const HyphaParamResult  result = read.first;
+    const ::HyphaStatus     result = read.first;
     const HyphaConfigValue& stored = read.second;
-    if (result != HYPHA_PARAM_RESULT_OK) {
+    if (result != HYPHA_STATUS_OK) {
         return result;
     }
     const std::optional<T> converted = convertConfigValue<T>(stored);
     if (!converted) {
-        return HYPHA_PARAM_RESULT_MALFORMED;
+        return HYPHA_STATUS_INVALID_ARGUMENT;
     }
     out = *converted;
-    return HYPHA_PARAM_RESULT_OK;
+    return HYPHA_STATUS_OK;
 }
 
 /// @brief Number of elements in the TOML array `name`. A missing name is NotAvailable, a
@@ -167,9 +167,9 @@ std::expected<T, Status> paramListAt(
         ConfigValueType<T>,
         "ConfigView element reads take bool, an integer, float, double or std::string"
     );
-    T                      value{};
-    const HyphaParamResult result = readListValue<T>(name, index, field, value, own);
-    if (result != HYPHA_PARAM_RESULT_OK) {
+    T                   value{};
+    const ::HyphaStatus result = readListValue<T>(name, index, field, value, own);
+    if (result != HYPHA_STATUS_OK) {
         return std::unexpected(listReadStatus(result));
     }
     return value;
@@ -202,13 +202,13 @@ std::string expectedKindText()
     }
 }
 
-std::string storedValueText(const std::pair<HyphaParamResult, HyphaConfigValue>& read);
+std::string storedValueText(const std::pair<::HyphaStatus, HyphaConfigValue>& read);
 
 template <typename T>
 std::string
 arrayElementRefusal(const std::string& list, size_t index, const HyphaConfig* own = nullptr)
 {
-    const std::pair<HyphaParamResult, HyphaConfigValue> read =
+    const std::pair<::HyphaStatus, HyphaConfigValue> read =
         backend::readListConfigValue(list, index, std::string{}, own);
     return "hypha: parameter '" + list + "[" + std::to_string(index) + "]': expected "
          + expectedKindText<T>() + ", found " + storedValueText(read);

@@ -9,9 +9,8 @@ One include gives you the whole API:
 #include <hypha/hypha.h>
 ```
 
-The optional robotics companions (`DiagnosticUpdater`, the PointCloud2 helpers) are in
-`companions/`: built on the public SDK, with no C ABI of their own, and included one by one
-(`#include <hypha/diagnostic_updater.h>`).
+The robotics helpers (TF, `DiagnosticUpdater`, the PointCloud2 iterators) are application
+code on this SDK: Hypha-playground's `ports/hypha_companions` has them (#550).
 
 Documentation:
 

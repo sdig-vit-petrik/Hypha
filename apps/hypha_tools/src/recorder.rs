@@ -1,7 +1,9 @@
 //! Pure core of `hypha record`: writes MCAP containers with schemas, channels, and message records.
 
 use crate::stream::{stream_title, type_label};
-use hypha_sdk::QosPolicy;
+use hypha_sdk::msgdef::definition::parse_definition;
+use hypha_sdk::msgdef::resolve::{definition_text, definition_text_with_padding, message_identity};
+use hypha_sdk::msgdef::spec::TypeName;
 use mcap::records::MessageHeader;
 use mcap::{Compression, WriteOptions, Writer};
 use std::collections::BTreeMap;
@@ -18,17 +20,11 @@ pub const ROS1_SCHEMA_ENCODING: &str = "ros1msg";
 /// Key for MD5 hash in channel metadata. `hypha_testing_mcap::MD5_METADATA_KEY`, the
 /// golden-sample reader's copy, must stay equal to it.
 pub const MD5_METADATA_KEY: &str = "md5sum";
-/// Channel metadata keys of the stream's service policy: its name, the publishers and the
-/// subscribers it admits, and the deepest queue a subscriber may ask for. A recording
-/// without them plays with no policy declared.
-pub const QOS_NAME_KEY: &str = "hypha.qos.name";
-/// See [`QOS_NAME_KEY`].
-pub const QOS_MAX_PUBLISHERS_KEY: &str = "hypha.qos.maxPublishers";
-/// See [`QOS_NAME_KEY`].
-pub const QOS_MAX_SUBSCRIBERS_KEY: &str = "hypha.qos.maxSubscribers";
-/// See [`QOS_NAME_KEY`].
-pub const QOS_MAX_DEPTH_KEY: &str = "hypha.qos.maxDepth";
-
+/// Channel metadata key for Hypha's runtime-only definition extensions.
+///
+/// The MCAP `ros1msg` schema stays canonical; this metadata lets playback restore the
+/// private wire-layout and checksum information without adding it to ROS fields or identity.
+pub const RUNTIME_DEFINITION_METADATA_KEY: &str = "hypha.ros1.runtime_definition";
 /// Chunk compression of an MCAP recording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum McapCompression {
@@ -58,9 +54,6 @@ pub struct RecordSample<'a> {
     pub log_time_nanos: u64,
     /// Transport send time mapped into UTC, in the same epoch.
     pub publish_time_nanos: u64,
-    /// The service policy of the sample's stream, when it is known. It is written to the
-    /// channel the first time the stream is seen.
-    pub policy: Option<&'a QosPolicy>,
 }
 
 /// One MCAP channel: the stream of one schema on one topic.
@@ -71,6 +64,8 @@ struct ChannelState {
     messages: u64,
     /// The channel's type as a line names it, `type (md5 start)`.
     label: String,
+    /// The normalized runtime definition used to restore private annotations on playback.
+    runtime_definition: Option<String>,
 }
 
 /// What a recording holds of one channel.
@@ -99,9 +94,8 @@ type ChannelKey = (String, String);
 
 /// MCAP recorder managing channels, schemas, and thread-safe chunked recording.
 pub struct Recorder {
+    /// `None` once finished.
     writer: Option<Writer<BufWriter<File>>>,
-    opened: bool,
-    error: String,
     state: RecorderState,
 }
 
@@ -112,95 +106,92 @@ struct RecorderState {
 }
 
 impl Recorder {
-    /// Creates a new `Recorder` opening the destination file with default (LZ4) compression.
-    pub fn new<P: AsRef<Path>>(path: P) -> Self {
+    /// Creates the destination file with the default (LZ4) compression.
+    ///
+    /// # Errors
+    /// Why the file or its MCAP header cannot be written.
+    pub fn create<P: AsRef<Path>>(path: P) -> Result<Self, String> {
         Self::with_compression(path, McapCompression::Lz4)
     }
 
-    /// A recorder that failed to open, with the reason.
-    fn failed(error: String) -> Self {
-        Self { writer: None, opened: false, error, state: RecorderState::default() }
-    }
-
-    /// Creates a new `Recorder` with specified compression algorithm.
-    pub fn with_compression<P: AsRef<Path>>(path: P, compression: McapCompression) -> Self {
-        let file_res = File::create(path.as_ref());
-        match file_res {
-            Ok(file) => {
-                let buf = BufWriter::new(file);
-                let mut write_options = WriteOptions::new().profile(MCAP_PROFILE);
-                write_options = match compression {
-                    McapCompression::Zstd => write_options.compression(Some(Compression::Zstd)),
-                    McapCompression::None => write_options.compression(None),
-                    McapCompression::Lz4 => write_options.compression(Some(Compression::Lz4)),
-                };
-
-                match Writer::with_options(buf, write_options) {
-                    Ok(writer) => Self {
-                        writer: Some(writer),
-                        opened: true,
-                        error: String::new(),
-                        state: RecorderState::default(),
-                    },
-                    Err(e) => Self::failed(e.to_string()),
-                }
-            }
-            Err(e) => Self::failed(e.to_string()),
-        }
-    }
-
-    /// Whether the writer was successfully opened.
-    #[must_use]
-    pub fn is_open(&self) -> bool {
-        self.opened
-    }
-
-    /// Returns error message if `is_open()` is false.
-    #[must_use]
-    pub fn open_error(&self) -> &str {
-        &self.error
+    /// Creates the destination file with `compression`.
+    ///
+    /// # Errors
+    /// Why the file or its MCAP header cannot be written.
+    pub fn with_compression<P: AsRef<Path>>(
+        path: P,
+        compression: McapCompression,
+    ) -> Result<Self, String> {
+        let file = File::create(path.as_ref()).map_err(|error| error.to_string())?;
+        let options = WriteOptions::new().profile(MCAP_PROFILE).compression(match compression {
+            McapCompression::Zstd => Some(Compression::Zstd),
+            McapCompression::None => None,
+            McapCompression::Lz4 => Some(Compression::Lz4),
+        });
+        let writer = Writer::with_options(BufWriter::new(file), options)
+            .map_err(|error| error.to_string())?;
+        Ok(Self { writer: Some(writer), state: RecorderState::default() })
     }
 
     /// Records a single sample, declaring schema and channel if its stream, the topic and the
     /// MD5, is first seen. One topic with two schemas is two channels.
-    pub fn record(&mut self, sample: &RecordSample<'_>) -> bool {
+    ///
+    /// # Errors
+    /// Why the sample was refused: a finished recorder, an invalid definition, a second
+    /// runtime definition for one stream, or the writer's error.
+    pub fn record(&mut self, sample: &RecordSample<'_>) -> Result<(), String> {
+        const FINISHED: &str = "the recorder has been finished";
+        if self.writer.is_none() {
+            return Err(FINISHED.to_string());
+        }
+        let (schema_definition, runtime_definition) =
+            match normalize_runtime_definition(sample.data_type, sample.md5, sample.definition) {
+                Ok(definition) => definition,
+                Err(cause) => {
+                    return Err(format!(
+                        "invalid {} definition for {}: {cause}",
+                        ROS1_SCHEMA_ENCODING, sample.data_type
+                    ));
+                }
+            };
         let Some(ref mut writer) = self.writer else {
-            return false;
+            return Err(FINISHED.to_string());
         };
 
         let state = &mut self.state;
         let key = (sample.topic.to_owned(), sample.md5.to_ascii_lowercase());
         let (channel_id, sequence) = if let Some(ts) = state.channels.get_mut(&key) {
+            if ts.runtime_definition != runtime_definition {
+                return Err(format!(
+                    "topic '{}' has conflicting runtime definition metadata for MD5 {}",
+                    sample.topic, sample.md5
+                ));
+            }
             let seq = ts.sequence;
             ts.sequence = ts.sequence.saturating_add(1);
             ts.messages = ts.messages.saturating_add(1);
             (ts.channel_id, seq)
         } else {
-            let Ok(schema_id) = writer.add_schema(
-                sample.data_type,
-                ROS1_SCHEMA_ENCODING,
-                sample.definition.as_bytes(),
-            ) else {
-                return false;
-            };
+            let schema_id = writer
+                .add_schema(sample.data_type, ROS1_SCHEMA_ENCODING, schema_definition.as_bytes())
+                .map_err(|error| error.to_string())?;
 
             let mut metadata = BTreeMap::new();
             metadata.insert(MD5_METADATA_KEY.to_string(), sample.md5.to_owned());
-            if let Some(policy) = sample.policy {
-                write_policy(&mut metadata, policy);
+            if let Some(definition) = &runtime_definition {
+                metadata.insert(RUNTIME_DEFINITION_METADATA_KEY.to_owned(), definition.clone());
             }
 
-            let Ok(channel_id) =
-                writer.add_channel(schema_id, sample.topic, ROS1_MESSAGE_ENCODING, &metadata)
-            else {
-                return false;
-            };
+            let channel_id = writer
+                .add_channel(schema_id, sample.topic, ROS1_MESSAGE_ENCODING, &metadata)
+                .map_err(|error| error.to_string())?;
 
             state.channel_order.push(key.clone());
             let label = type_label(sample.data_type, sample.md5);
-            state
-                .channels
-                .insert(key, ChannelState { channel_id, sequence: 1, messages: 1, label });
+            state.channels.insert(
+                key,
+                ChannelState { channel_id, sequence: 1, messages: 1, label, runtime_definition },
+            );
 
             (channel_id, 0)
         };
@@ -212,7 +203,7 @@ impl Recorder {
             publish_time: sample.publish_time_nanos,
         };
 
-        writer.write_to_known_channel(&header, sample.bytes).is_ok()
+        writer.write_to_known_channel(&header, sample.bytes).map_err(|error| error.to_string())
     }
 
     /// Finalizes the MCAP file, writing the summary section and footer. Only the first
@@ -249,92 +240,50 @@ impl Recorder {
     }
 }
 
-/// Writes `policy` under the `QOS_*` keys of a channel's metadata.
-fn write_policy(metadata: &mut BTreeMap<String, String>, policy: &QosPolicy) {
-    metadata.insert(QOS_NAME_KEY.to_owned(), policy.name.clone());
-    metadata.insert(QOS_MAX_PUBLISHERS_KEY.to_owned(), policy.max_publishers.to_string());
-    metadata.insert(QOS_MAX_SUBSCRIBERS_KEY.to_owned(), policy.max_subscribers.to_string());
-    metadata.insert(QOS_MAX_DEPTH_KEY.to_owned(), policy.max_depth.to_string());
-}
-
-/// The service policy a channel's metadata holds: `Ok(None)` when it holds none of the
-/// `QOS_*` keys, and an error when the keys are partial, not numbers, or not a policy.
+/// Keeps private annotations out of the MCAP ROS schema while retaining them for Hypha playback.
 ///
 /// # Errors
-/// A message that names the first key that is missing or malformed.
-pub fn read_policy(metadata: &BTreeMap<String, String>) -> Result<Option<QosPolicy>, String> {
-    let keys = [QOS_NAME_KEY, QOS_MAX_PUBLISHERS_KEY, QOS_MAX_SUBSCRIBERS_KEY, QOS_MAX_DEPTH_KEY];
-    let present = keys.iter().filter(|key| metadata.contains_key(**key)).count();
-    if present == 0 {
-        return Ok(None);
+/// A malformed extended definition, unresolved dependency, or MD5 mismatch.
+pub(crate) fn normalize_runtime_definition(
+    data_type: &str,
+    md5: &str,
+    definition: &str,
+) -> Result<(String, Option<String>), String> {
+    let has_runtime_annotation = definition.lines().any(|line| {
+        let line = line.trim();
+        ["##@Padding", "##@CRC"].iter().any(|annotation| {
+            line.strip_prefix(annotation)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        })
+    });
+    if !has_runtime_annotation {
+        return Ok((definition.to_owned(), None));
     }
-    let value = |key: &str| -> Result<&str, String> {
-        metadata.get(key).map(String::as_str).ok_or_else(|| format!("'{key}' is missing"))
-    };
-    let count = |key: &str| -> Result<usize, String> {
-        value(key)?.parse::<usize>().map_err(|_| format!("'{key}' is not a count"))
-    };
-    let policy = QosPolicy::new(
-        value(QOS_NAME_KEY)?,
-        count(QOS_MAX_PUBLISHERS_KEY)?,
-        count(QOS_MAX_SUBSCRIBERS_KEY)?,
-        count(QOS_MAX_DEPTH_KEY)?,
-    );
-    policy.validate()?;
-    Ok(Some(policy))
+
+    let (package, name) = data_type
+        .split_once('/')
+        .filter(|(package, name)| {
+            !package.is_empty() && !name.is_empty() && !package.contains('/') && !name.contains('/')
+        })
+        .ok_or_else(|| format!("`{data_type}` is not a `package/Name` type"))?;
+    let root = TypeName::new(package, name);
+    let specs = parse_definition(&root, definition).map_err(|error| error.to_string())?;
+    if !specs.values().any(|spec| !spec.padding.is_empty() || spec.crc.is_some()) {
+        return Ok((definition.to_owned(), None));
+    }
+    let canonical = definition_text(&specs, &root).map_err(|error| error.to_string())?;
+    let actual_md5 = message_identity(&specs, &root).map_err(|error| error.to_string())?;
+    if !actual_md5.eq_ignore_ascii_case(md5) {
+        return Err(format!("the definition hashes to {actual_md5}, not to {md5}"));
+    }
+    let runtime = definition_text_with_padding(&specs, &root).map_err(|error| error.to_string())?;
+    Ok((canonical, Some(runtime)))
 }
 
 impl Drop for Recorder {
     fn drop(&mut self) {
         if let Err(error) = self.finish() {
             eprintln!("hypha record: {error}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn metadata(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
-    }
-
-    /// The metadata of a complete policy: `twist`, 2 publishers, 4 subscribers, depth 100.
-    const WHOLE: [(&str, &str); 4] = [
-        (QOS_NAME_KEY, "twist"),
-        (QOS_MAX_PUBLISHERS_KEY, "2"),
-        (QOS_MAX_SUBSCRIBERS_KEY, "4"),
-        (QOS_MAX_DEPTH_KEY, "100"),
-    ];
-
-    /// [`WHOLE`] with one key replaced.
-    fn with(key: &str, value: &str) -> BTreeMap<String, String> {
-        let mut map = metadata(&WHOLE);
-        map.insert(key.to_owned(), value.to_owned());
-        map
-    }
-
-    #[test]
-    fn the_policy_keys_read_back_what_was_written() {
-        let policy = QosPolicy::new("twist", 2, 4, 100);
-        let mut written = BTreeMap::new();
-        write_policy(&mut written, &policy);
-        assert_eq!(read_policy(&written), Ok(Some(policy.clone())));
-        assert_eq!(read_policy(&metadata(&WHOLE)), Ok(Some(policy)));
-        assert_eq!(read_policy(&BTreeMap::new()), Ok(None), "no key: no policy");
-    }
-
-    #[test]
-    fn a_partial_or_malformed_policy_is_refused() {
-        let refused = [
-            ("a key missing", metadata(&WHOLE[..3])),
-            ("a count not a number", with(QOS_MAX_PUBLISHERS_KEY, "two")),
-            ("a depth beyond the bound", with(QOS_MAX_DEPTH_KEY, "100000")),
-            ("a name that is no policy name", with(QOS_NAME_KEY, "bad name")),
-        ];
-        for (case, input) in refused {
-            assert!(read_policy(&input).is_err(), "{case}");
         }
     }
 }

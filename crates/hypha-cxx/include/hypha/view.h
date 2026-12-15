@@ -67,7 +67,7 @@ class ViewAccess;
 }  // namespace detail
 
 /// @brief Shared ownership of a View<M>, as `M::ConstPtr` of a message: `msg->width`,
-///        `msg->data[i]`, `msg->data.size()`, `*msg` for sensor_msgs::PointCloud2ConstIterator.
+///        `msg->data[i]`, `msg->data.size()`, `*msg`.
 ///        Copies share one view. A subscriber callback or a cycle step that receives one
 ///        reads the message where it arrived, after one CRC check, with no copy.
 ///
@@ -78,8 +78,7 @@ class ViewAccess;
 /// std::span or pointer taken out of it lives no longer than the ViewPtr it came from. To
 /// keep the data, keep hypha::toMessage(*view). Do not read a ViewPtr on another thread before its
 /// callback or step returns: that return may move its bytes. The bytes are not aligned (the ROS 1
-/// encoding has no padding): sensor_msgs::PointCloud2ConstIterator reads them with
-/// std::memcpy; read the numbers of `data` in any other way with std::memcpy too.
+/// encoding has no padding): read the numbers of `data` with std::memcpy.
 template <ViewableMessage M>
 class ViewPtr
 {

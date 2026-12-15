@@ -3,7 +3,7 @@
 use crate::cli::{connect, stop_on_signals};
 use clap::Parser;
 use clap::error::ErrorKind;
-use hypha_sdk::clock_barrier::LOCKSTEP_VARIABLE;
+use hypha_sdk::clock_barrier::OPEN_LOOP_VARIABLE;
 use hypha_tools::play_session::{PlaySessionConfig, SyncConfig, run_play_session};
 use hypha_tools::player::Player;
 use hypha_tools::replay_sync::{
@@ -154,7 +154,7 @@ fn parse_args(args: &[String], lockstep: bool) -> Result<Option<Cli>, ()> {
         // Open loop: nothing paces a replay at max, and no participant is waited for.
         if cli.pace == Some(Pace::Max) {
             eprintln!(
-                "hypha play: --rate max needs the replay lockstep ({LOCKSTEP_VARIABLE}=1); in the open loop nothing would pace the replay"
+                "hypha play: --rate max needs the replay lockstep ({OPEN_LOOP_VARIABLE} unset); in the open loop nothing would pace the replay"
             );
             ok = false;
         }
@@ -166,7 +166,7 @@ fn parse_args(args: &[String], lockstep: bool) -> Result<Option<Cli>, ()> {
         for (given, flag) in lockstep_flags {
             if given {
                 eprintln!(
-                    "hypha play: {flag} takes effect only in the replay lockstep ({LOCKSTEP_VARIABLE}=1)"
+                    "hypha play: {flag} takes effect only in the replay lockstep ({OPEN_LOOP_VARIABLE} unset)"
                 );
                 ok = false;
             }
@@ -216,11 +216,13 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let player = Player::new(&cli.input);
-    if !player.is_open() {
-        eprintln!("hypha play: cannot open '{}': {}", cli.input, player.open_error());
-        return ExitCode::FAILURE;
-    }
+    let player = match Player::open(&cli.input) {
+        Ok(player) => player,
+        Err(error) => {
+            eprintln!("hypha play: cannot open '{}': {error}", cli.input);
+            return ExitCode::FAILURE;
+        }
+    };
 
     println!("Playing back '{}' (rate: {pace}, loop: {})...", cli.input, cli.loop_playback);
     for topic in &cli.topics {
@@ -228,7 +230,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     }
     if cli.publish_clock && !lockstep {
         println!(
-            "hypha play: open loop: /clock and the data follow --rate, and no node is waited for; {LOCKSTEP_VARIABLE}=1 for the whole launch plays in the lockstep"
+            "hypha play: open loop: /clock and the data follow --rate, and no node is waited for ({OPEN_LOOP_VARIABLE}=1); without it the whole launch plays in the lockstep"
         );
     }
 
@@ -261,7 +263,6 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::{Cli, parse_args};
     use clap::Parser as _;

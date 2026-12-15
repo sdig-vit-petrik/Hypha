@@ -92,6 +92,20 @@ pub fn config_unread_keys(config: &HyphaConfig, prefix: &str) -> String {
     config.parameters.unread_keys_under(prefix).join("\n")
 }
 
+/// Whether every key of `config` was read or ignored: the end of start-up checks it, so a key
+/// that is misspelt or in the wrong table stops the node instead of being ignored.
+///
+/// # Errors
+/// The text `unread parameter(s): a, b`, the unread keys in sorted order, when any key is
+/// unread. `node.name` and ignored keys are not unread.
+pub fn config_check_unread(config: &HyphaConfig) -> Result<(), String> {
+    let unread = config_unread_keys(config, "");
+    if unread.is_empty() {
+        return Ok(());
+    }
+    Err(format!("unread parameter(s): {}", unread.replace('\n', ", ")))
+}
+
 /// Where `key`, which `config` does not set, is set instead: `found in [height_filter]`,
 /// `found at the top level`, or empty text when `key` is set or no scope sets that name.
 /// Marks nothing as read.
@@ -117,6 +131,8 @@ pub fn config_resolve_key(config: &HyphaConfig, key: &str) -> Result<String, Err
     }
     let resolved = match parameters.origin_of(key) {
         Some(directory) => directory.join(name),
+        // COVERAGE: every parameter value comes from a file, and a file records the origin of each of
+        // its keys; a value without one would resolve against the working directory.
         None => Path::new(name).to_path_buf(),
     };
     resolved.to_str().map(str::to_owned).ok_or(Error::InvalidArgument)

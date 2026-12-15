@@ -29,19 +29,12 @@ namespace hypha {
 /// ViewPtr<M> per sample, the bytes the step's input holds, with no copy. A ViewPtr kept
 /// past the step owns a copy of its bytes from the step's end, which is logged.
 ///
-/// A step examines at most perStep() samples (default HYPHA_DEFAULT_ARRIVALS_PER_STEP).
-/// A perStep() above the maxDepth of the port's policy is refused, at compile time when
-/// it can be, else by std::invalid_argument.
+/// A step examines at most perStep() samples (default HYPHA_DEFAULT_ARRIVALS_PER_STEP). A
+/// perStep() above 256, the deepest subscriber queue, fails start() with InvalidArgument.
 template <typename M>
 class Arrivals final : public Input<M>
 {
     using Base = Input<M>;
-
-    /// False when the default perStep() exceeds the maxDepth of QosOf<M>.
-    template <typename... Options>
-    static constexpr bool defaultPerStepFits =
-        detail::hasTag<PerStep, Options...> || detail::hasTag<Qos, Options...>
-        || HYPHA_DEFAULT_ARRIVALS_PER_STEP <= QosOf<M>::value.maxDepth;
 
   public:
     /// @brief What samples() holds per sample: an M, or a ViewPtr for a View.
@@ -49,14 +42,9 @@ class Arrivals final : public Input<M>
 
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <ArrivalsOption... Options>
-    Arrivals(detail::OwnerRef owner, std::string name, Options... options)
-        : Arrivals(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
+    Arrivals(detail::OwnerRef owner, const std::string& name, Options... options)
+        : Arrivals(owner, name, detail::settingsOf<detail::InputSettings>(options...))
     {
-        static_assert(
-            defaultPerStepFits<Options...>,
-            "hypha: the default perStep of an Arrivals port exceeds the maxDepth of "
-            "QosOf<M>::value; give the port a perStep() within it"
-        );
     }
 
     /// @brief A port on a topic that code fixes. It has no table, so no limit keys.
@@ -71,11 +59,6 @@ class Arrivals final : public Input<M>
               true
           )
     {
-        static_assert(
-            defaultPerStepFits<Options...>,
-            "hypha: the default perStep of an Arrivals port exceeds the maxDepth of "
-            "QosOf<M>::value; give the port a perStep() within it"
-        );
     }
 
     /// @brief A port on a topic that code fixes, with its limit keys in `[ports.inputs.<name>]`.
@@ -90,11 +73,6 @@ class Arrivals final : public Input<M>
               true
           )
     {
-        static_assert(
-            defaultPerStepFits<Options...>,
-            "hypha: the default perStep of an Arrivals port exceeds the maxDepth of "
-            "QosOf<M>::value; give the port a perStep() within it"
-        );
     }
 
     /// @brief The usable messages that arrived for this step, oldest first.
@@ -106,7 +84,7 @@ class Arrivals final : public Input<M>
   private:
     friend class testing::StepHarness;
 
-    Arrivals(Cycle& owner, std::string name, detail::InputSettings settings)
+    Arrivals(Cycle& owner, const std::string& name, detail::InputSettings settings)
         : Base(owner, Base::portTopic(name, settings), name, settings, true)
     {
     }
@@ -134,18 +112,20 @@ class Arrivals final : public Input<M>
         return this->bindSource(cycle, true);
     }
 
-    void bindHeadless(HyphaStepCycle* cycle) override
+#if defined(HYPHA_FEATURE_TESTING)
+    void bindHeadless(HyphaStepCycle* cycle, detail::HeadlessBinder binder) override
     {
         const size_t budget = this->settings_.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
         this->samples_.reserve(budget);
         this->decoded_.reserve(budget);
-        this->bindInputHeadless(cycle, true);
+        this->bindInputHeadless(cycle, binder, true);
     }
+#endif
 
-    ::HyphaStatus capture(const HyphaCycleImage* image) override
+    ::HyphaStatus capture(HyphaStep image) override
     {
-        HyphaCycleBindingView view{};
-        const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
+        HyphaInputState     view = detail::emptyInputState();
+        const ::HyphaStatus status = hypha_cycle_image_binding(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }
@@ -153,14 +133,14 @@ class Arrivals final : public Input<M>
         if (read != HYPHA_STATUS_OK) {
             return read;
         }
-        this->heldReport_ = view.held;
+        this->heldReport_ = view.capture;
         return this->captureSupervision(image, view);
     }
 
     /// A sample that does not decode is reported to the library and left out.
-    ::HyphaStatus captureSamples(const HyphaCycleImage* image, HyphaCycleBindingView& view)
+    ::HyphaStatus captureSamples(HyphaStep image, HyphaInputState& view)
     {
-        const size_t sampleCount = view.health.capture.sample_count;
+        const size_t sampleCount = view.capture.sample_count;
         // Decode into the second buffer: a failed capture keeps the previous batch whole.
         if (this->decoded_.size() < sampleCount) {
             this->decoded_.resize(sampleCount);
@@ -184,7 +164,7 @@ class Arrivals final : public Input<M>
             ++kept;
         }
         const std::expected<InputVerdict, ::HyphaStatus> mapped =
-            detail::verdictFromRaw(view.health.capture.verdict);
+            detail::verdictFromRaw(view.capture.verdict);
         if (!mapped.has_value()) {
             return mapped.error();
         }
@@ -195,7 +175,7 @@ class Arrivals final : public Input<M>
     }
 
     /// Pushes the alive value of the newest sample, or the last one when this step has none.
-    ::HyphaStatus captureSupervision(const HyphaCycleImage* image, HyphaCycleBindingView& view)
+    ::HyphaStatus captureSupervision(HyphaStep image, HyphaInputState& view)
     {
         const std::span<const Sample> batch = this->samples();
         const bool                    sawSample = !batch.empty();

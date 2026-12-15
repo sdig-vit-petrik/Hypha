@@ -1,0 +1,19 @@
+# The demo route of custom.toml with a key the demo bridge does not read. The gateway
+# refuses it at start with exit code 78 (test/exit_codes.cmake).
+
+[cycle]
+rate_hz = 100
+
+[[routes]]
+name = "demo_door_command_in"
+direction = "in"
+shm_topic = "/train/demo_door_command"
+msg_type = "train_msgs/DoorCommand"
+endpoint = { kind = "demo_bus", channel = 1, typo = 1 }
+endianness = "be"
+dataset_size = 8
+
+[[routes.fields]]
+msg = "door_id"
+offset = 0
+type = "u16"

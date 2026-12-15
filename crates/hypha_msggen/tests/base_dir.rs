@@ -1,8 +1,7 @@
 //! `--base-dir`: the definitions a package already has (a package of the SDK that an
 //! application adds to). They resolve the added definitions' field types and are never
 //! emitted; a definition of a name the package has is refused.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

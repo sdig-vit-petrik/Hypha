@@ -1,8 +1,9 @@
 //! Tests for the one-unit supervisor behind `hypha launch unit`.
-
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-#![expect(clippy::arithmetic_side_effects, reason = "a failing test stops with its message")]
+#![cfg(test)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test counts and durations are small known constants"
+)]
 
 use hypha_tools::launch_supervisor::{
     RestartDecision, describe_exit, exit_code_for, restart_decision,
@@ -385,14 +386,7 @@ fn alive(pid: i32) -> bool {
 
 #[cfg(target_os = "linux")]
 fn gone_within(pid: i32, limit: Duration) -> bool {
-    let started = std::time::Instant::now();
-    while started.elapsed() < limit {
-        if !alive(pid) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    false
+    hypha_testkit::wait_until(limit, || !alive(pid))
 }
 
 #[cfg(target_os = "linux")]

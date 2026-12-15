@@ -1,5 +1,5 @@
 //! Size-based rotation of a file sink.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 
@@ -241,5 +241,71 @@ fn every_line_survives_rotation_whole_and_once_body() -> TestResult {
     assert!(!sibling(&path, 4).exists(), "no file beyond rotation_count");
     assert_eq!(health().write_failures, 0);
     assert_eq!(health().lines_written, total as u64);
+    Ok(())
+}
+
+#[test]
+fn a_sink_whose_directory_vanished_after_a_roll_fails_its_next_line() -> TestResult {
+    in_own_process(
+        "a_sink_whose_directory_vanished_after_a_roll_fails_its_next_line",
+        a_sink_whose_directory_vanished_after_a_roll_fails_its_next_line_body,
+    )
+}
+
+/// A roll closes the file and the next line opens it again: with the directory gone, that
+/// open fails, and the line counts as a write failure, not as written.
+fn a_sink_whose_directory_vanished_after_a_roll_fails_its_next_line_body() -> TestResult {
+    let dir = temp_dir("rotation_vanished")?;
+    configure(&dir, 1)?;
+    let module = register_module("m")?;
+    for number in 1..=LINES_PER_FILE {
+        write(module, Level::Info, &numbered_line(number));
+    }
+    assert!(sibling(&dir.join("r.log"), 1).exists(), "the last line rolled the file");
+    let before = health();
+    assert_eq!((before.write_failures, before.lines_written), (0, LINES_PER_FILE as u64));
+    std::fs::remove_dir_all(&dir)?;
+    write(module, Level::Info, &numbered_line(LINES_PER_FILE + 1));
+    let after = health();
+    assert_eq!(after.write_failures, 1, "the open of the sink failed");
+    assert_eq!(after.lines_written, before.lines_written, "the line reached no target");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[cfg_attr(miri, ignore = "Miri outlasts the 10 s roll retry period it assumes")]
+fn the_warning_of_a_failed_roll_reaches_the_console_and_counts_where_a_sink_cannot_take_it()
+-> TestResult {
+    in_own_process(
+        "the_warning_of_a_failed_roll_reaches_the_console_and_counts_where_a_sink_cannot_take_it",
+        the_warning_of_a_failed_roll_reaches_the_console_and_counts_where_a_sink_cannot_take_it_body,
+    )
+}
+
+/// Sink `a` cannot roll. Sink `b` is `/dev/full` at `warn`, so the warning cannot be written
+/// there, and the console takes warnings, so the warning reaches it.
+#[cfg(target_os = "linux")]
+fn the_warning_of_a_failed_roll_reaches_the_console_and_counts_where_a_sink_cannot_take_it_body()
+-> TestResult {
+    let dir = temp_dir("rotation_warning_targets")?;
+    std::fs::create_dir(sibling(&dir.join("r.log"), 1))?;
+    std::os::unix::fs::symlink("/dev/full", dir.join("full.log"))?;
+    let source = "[log]\nconsole = true\nconsole_level = \"warn\"\n\
+                  [log.sink.a]\npath = \"r.log\"\nrotation_mb = 1\nrotation_count = 1\n\
+                  [log.sink.b]\npath = \"full.log\"\nlevel = \"warn\"\n";
+    let prepared = prepare(&log_table(source)?, &parameter_file(&dir))
+        .map_err(|error| format!("{error:?}"))?;
+    commit(prepared).expect("commit");
+    let module = register_module("m")?;
+    for number in 1..=LINES_PER_FILE {
+        write(module, Level::Info, &numbered_line(number));
+    }
+    let counts = health();
+    // One failure for the roll of `a`, one for the warning that `b` could not take. The
+    // lines reached `a`; the warning reached the console, which counts as one more line.
+    assert_eq!(counts.write_failures, 2);
+    assert_eq!(counts.lines_written, (LINES_PER_FILE as u64).saturating_add(1));
+    assert_eq!(counts.console_lines_dropped, 0, "the warning was written to standard error");
     Ok(())
 }

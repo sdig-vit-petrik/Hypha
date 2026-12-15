@@ -18,6 +18,7 @@
 #include "hypha/topic.h"
 #include "hypha_base/clock.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -44,7 +45,8 @@ class Node;
 /// on the topic instead.
 ///
 /// A topic with `*` is a pattern: `*` is a whole segment (`/a/*`), `**` only the last
-/// one (`/a/**`). It resolves once, at creation, to the topics that exist then.
+/// one (`/a/**`). It reads the topics that match when it is created, and those created later, which
+/// it joins at a receive after the registry changed.
 template <typename M>
 class Subscriber
 {
@@ -89,26 +91,24 @@ class Subscriber
     /// @throws std::runtime_error when the library refuses the read.
     uint64_t missingSequences() const
     {
-        return this->handle ? this->handle->missingSequences() : 0U;
+        return this->state().loss.sequence;
     }
 
-    /// @brief The counters of this subscriber. Any thread may read them while the node runs.
+    /// @brief The state of this subscriber: its losses by cause and the counters of its
+    ///        transport. Any thread may read it while the node runs. All zero for a disabled
+    ///        subscriber.
     /// @throws std::runtime_error when the library refuses the read.
-    SubscriberMetrics metrics() const
+    InputState state() const
     {
-        return this->handle ? this->handle->counters() : SubscriberMetrics{};
+        return this->handle ? this->handle->state() : InputState{};
     }
 
   private:
     friend class Node;
 
-    /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
-    Subscriber(
-        const detail::TopicSource&      source,
-        Callback                        callback,
-        const detail::EndpointSettings& settings
-    )
+    /// @throws ConfigError when its port table is missing or refused; StatusError for any
+    ///         other refusal.
+    Subscriber(const detail::TopicSource& source, Callback callback, std::size_t queueSize)
         : shared(std::make_shared<State>())
     {
         const std::string topic = source.resolveOrThrow();
@@ -122,10 +122,8 @@ class Subscriber
         }
         this->shared->topicName = topic;
         this->handle = std::make_shared<backend::SubscriberHandle>(require(
-            backend::subscribeWithQos<M>(
-                topic,
-                backend::declaredSubscriberOptions(backend::policyOf<M>(settings.qos), 0),
-                MessageForwarder{this->shared}
+            backend::subscribeMessages<M>(
+                topic, backend::subscriberOptions(queueSize), MessageForwarder{this->shared}
             ),
             source.describe()
         ));

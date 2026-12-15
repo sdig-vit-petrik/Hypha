@@ -1,5 +1,5 @@
 //! Recorder drops (a sample it cannot write) and losses (a sample the transport overwrote).
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 // The helpers of `common` that the other replay tests use are unused here.
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
@@ -67,6 +67,13 @@ fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<C
 fn publisher(bus: &BusNode) -> hypha_sdk::RawPublisher {
     let md5 = md5_from_definition(DATA_TYPE, DEFINITION).expect("MD5");
     bus.publish_raw(TOPIC, DATA_TYPE, &md5, "").expect("a publisher")
+}
+
+/// Send `signal` (`-STOP`, `-CONT`) to `child`.
+fn signal(child: &Child, signal: &str) {
+    let status =
+        Command::new("kill").arg(signal).arg(child.id().to_string()).status().expect("kill runs");
+    assert!(status.success(), "kill {signal} {}", child.id());
 }
 
 fn stderr_text(child: &mut Child) -> String {
@@ -154,12 +161,17 @@ fn an_observer_that_loses_samples_reports_them_once_and_exits_one() {
     let path = output_path("loss");
     let (mut recorder, mut stdout) = spawn_recorder(&path, &[]);
 
+    // The first sample admits the recorder; then the recorder is stopped while the flood
+    // fills its queue of 32, so it loses samples whatever the speed of either side.
+    assert!(output.publish(&FLOOD_PAYLOAD), "the first sample");
+    signal(&recorder, "-STOP");
     let mut accepted = 0_usize;
     for _ in 0..FLOOD_MESSAGES {
         if output.publish(&FLOOD_PAYLOAD) {
             accepted = accepted.saturating_add(1);
         }
     }
+    signal(&recorder, "-CONT");
     assert!(accepted > FLOOD_MESSAGES / 2, "the flood reached {TOPIC}: {accepted} accepted");
     std::thread::sleep(OBSERVE_AFTER_FLOOD);
     let status = stop(&mut recorder);

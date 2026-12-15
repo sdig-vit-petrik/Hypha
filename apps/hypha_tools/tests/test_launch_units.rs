@@ -1,7 +1,5 @@
 //! Tests for launch units file parsing, validation, and topological sorting.
-
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
-#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_tools::launch_units::{
     DEFAULT_HISTORY_LIMIT, RestartPolicy, expand_unit_env, is_valid_launch_name, parse_units_file,

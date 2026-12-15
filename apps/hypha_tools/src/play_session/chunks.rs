@@ -14,15 +14,18 @@ impl Session<'_> {
             if self.pace_to(boundary)? == Flow::Halt {
                 return Ok(Flow::Halt);
             }
+            let released = Instant::now();
             if self.barrier(boundary)? == Flow::Halt {
                 return Ok(Flow::Halt);
             }
-            // No node follows the wall clock in the lockstep, so a late barrier is a pause.
-            // An open-loop playback catches up, since its nodes follow the schedule.
+            // No node follows the wall clock in the lockstep: the nodes work on a chunk while
+            // the next one's pace runs, so a chunk takes the longer of the two. The next one
+            // is due a chunk after this one was released, not after its barrier ended. An
+            // open-loop playback catches up, since its nodes follow the schedule.
             if self.in_lockstep()
                 && let Some(factor) = self.config.pace.factor()
             {
-                self.schedule.absorb_late(boundary, Instant::now(), factor);
+                self.schedule.absorb_late(boundary, released, factor);
             }
             self.account_data(boundary);
             self.in_chunk.clear();

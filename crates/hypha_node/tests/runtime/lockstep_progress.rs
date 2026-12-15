@@ -2,7 +2,6 @@
 //! `/clock` sample with its send time, after the outputs of its steps, never before a
 //! deadline it names has stepped. The report's fields are computed in `hypha_cycle`
 //! (`replay_progress`).
-#![expect(clippy::indexing_slicing, reason = "a test asserts on known values and fails loudly")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -207,13 +206,13 @@ fn report(name: &str, clock_nanos: u64) -> Vec<u8> {
 
 #[test]
 fn a_progress_input_keeps_one_report_of_each_publisher_and_counts_a_burst_past_its_depth() {
-    // iceoryx2 gives each publisher connection its own queue, so a depth bounds the unread
+    // `hypha_shm` gives each publisher its own ring, so a depth bounds the unread
     // reports of one publisher, not of all of them.
     let bus = Bus::new("progress_premise");
     let message = (
         ReplayProgress::TYPE_NAME,
         ReplayProgress::SCHEMA_HASH,
-        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION,
+        hypha_replay::rules::replay_progress::REPLAY_PROGRESS_DEFINITION,
     );
     let drain = |input: &HyphaSubscriber| {
         (std::iter::from_fn(|| receive(input)).count(), input.missing_sequences())
@@ -323,7 +322,20 @@ fn progress_never_names_a_clock_whose_deadline_is_not_stepped_while_the_waitset_
         }));
         for index in 1..=SAMPLES {
             publish_clock(&node.clock, BASE + index * PERIOD);
-            check();
+            if index == SAMPLES {
+                // The runner reports the last sample before this loop drains it, as a loaded
+                // host may order them (#897): its step is logged, then one more turn ends.
+                let at = i64::try_from(BASE + index * PERIOD).expect("the last deadline");
+                while !log(&seen).iter().any(|step| step.scheduled == at) {
+                    std::hint::spin_loop();
+                }
+                let turns = node.bus.sweeps();
+                while node.bus.sweeps() <= turns {
+                    std::hint::spin_loop();
+                }
+            }
+            // A report drained here may be the last one: the node sends each report once.
+            newest = check().or(newest);
         }
         // The last sample is reported once its deadline has stepped.
         let last = BASE + SAMPLES * PERIOD;

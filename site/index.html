@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0f0c17" />
+    <meta name="description" content="Hypha is shared-memory middleware for C++23 robotics nodes on one host. No master, no broker. Autoware measured on Hypha and on ROS 2." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Set the theme before the first paint: the stored choice, else the system's.
+      ;(() => {
+        const stored = localStorage.getItem('hypha-theme')
+        const light = stored ? stored === 'light' : matchMedia('(prefers-color-scheme: light)').matches
+        document.documentElement.dataset.theme = light ? 'light' : 'dark'
+      })()
+    </script>
+    <title>Hypha: a quiet data plane for robots</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

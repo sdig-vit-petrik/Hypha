@@ -22,7 +22,7 @@ Inside a release line only fixes are made. These do not change:
 | The wire frame format | [interface-specification.md](interface-specification.md), wire frame |
 | The recording format (MCAP layout and metadata) | [tools.md](tools.md) |
 | Source compatibility of the public C++ headers: an application that built against one patch release builds against the next | `crates/hypha-cxx/include/` |
-| The requirements and the assumptions of use | [requirements-specification.md](requirements-specification.md), [failure-analysis.md](failure-analysis.md) §4 |
+| The requirements and the assumptions of use | [requirements-specification.md](requirements-specification.md), [safety-manual.md](safety-manual.md) §7 |
 
 A fix that cannot keep one of these starts a new release line.
 
@@ -38,9 +38,14 @@ mix two lines in one domain.
 | Rust | One exact version, 1.89.0, the `channel` of `rust-toolchain.toml`. It is the MSRV, `rust-version` of `Cargo.toml`: the highest `rust-version` of the dependencies |
 | Builder image | `docker/Dockerfile`, which installs exactly these |
 
-macOS is a development platform with no guarantee. `.github/workflows/ci.yml` defines the
-gate on amd64 for pushes and pull requests, and a nightly run of the arm64 C++ suite and the
-qualification. CI minutes are limited, so the workflow is switched off and the owner
+macOS 14.4 or later is a development platform with no guarantee. `.github/workflows/ci.yml` defines the
+gate on amd64. A push or a pull request runs only the checks its change needs, as
+`scripts/affected.py` names them; a file that every build reads (the toolchain, `Cargo.lock`,
+the root manifests, `build.sh`, `test.sh`, `docker/`) runs the whole `test.sh`. A push whose
+base is not in the history runs the whole gate. Nightly on `develop` and on demand the gate
+runs `check.sh` and `test.sh` in full, with the arm64 C++ suite; the qualification runs on
+demand. The macOS build runs when Rust code or its toolchain changed. A draft pull request
+runs no gate; marking it ready runs it. CI minutes are limited, so the workflow is switched off and the owner
 enables it for a run; the gate that counts is the local one, `./check.sh` and
 `./test.sh --clean`, in the builder image.
 
@@ -56,7 +61,7 @@ enables it for a run; the gate that counts is the local one, `./check.sh` and
 4. The release notes, `docs/releases/X.Y.Z.md`, reviewed in the release's pull request:
    a summary; the breaking changes and the upgrade; the changes, with their issues; the
    known open defects; whether an assumption of use
-   ([failure-analysis.md](failure-analysis.md) §4) changed; the requirements the
+   ([safety-manual.md](safety-manual.md) §7) changed; the requirements the
    qualification did not verify; the platforms tested by hand. The tag and the GitHub
    release are made in one step, never a bare tag, with this file as the text and the
    qualification report attached:

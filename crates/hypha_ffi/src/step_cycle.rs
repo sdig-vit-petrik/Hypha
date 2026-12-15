@@ -1,134 +1,83 @@
 //! The C ABI of a headless step cycle (`hypha::testing::StepHarness`), thin wrappers over
-//! `hypha_node::safe::HyphaStepCycle`. Gated behind the default-on `testing` Cargo feature so
-//! deployment builds with `--no-default-features` export no test-only symbols.
+//! `hypha_node::safe::HyphaStepCycle`. Compiled only with the `testing` feature; a vehicle
+//! build (`--no-default-features`) omits the harness completely.
 
-use std::os::raw::{c_char, c_void};
-
-use hypha_node::safe::{
-    HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create,
-};
-use hypha_node::status::{Error, HyphaStatus};
-use hypha_node::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleImage,
-};
+use crate::HyphaStatus;
+use crate::cycle::{HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload};
+use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
+pub use hypha_node::safe::HyphaStepCycle;
+use hypha_node::safe::{HyphaConfig, StepInputSpec, StepOutputSpec, step_cycle_create};
 
 use crate::boundary::{
-    borrow_bytes, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard, write_out,
+    borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, require_size,
+    take_box, try_guard, write_out,
 };
+use crate::cycle::close_steps_of_harness;
+use hypha_node::last_error::refuse;
 
-mod services;
-
-pub use services::{
-    HYPHA_STEP_REQUEST_DEFERRED, HYPHA_STEP_REQUEST_FAILED, HYPHA_STEP_REQUEST_QUEUED,
-    HYPHA_STEP_REQUEST_REFUSED, HYPHA_STEP_REQUEST_REPLIED, HyphaStepRequestState,
-    HyphaStepRequestStateCallback, HyphaStepSentCallback, hypha_step_cycle_bind_service,
-    hypha_step_cycle_deliver_request, hypha_step_cycle_feed_call, hypha_step_cycle_request_state,
-    hypha_step_cycle_sent_calls,
-};
-
-/// One encoded payload slice passed into a headless step input.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HyphaStepPayload {
-    /// Serialized ROS 1 payload bytes; may be null only when `len` is 0.
-    pub data: *const u8,
-    /// Byte length of `data`.
-    pub len: usize,
-}
-
-/// Declaration of one input binding of a [`HyphaStepCycle`].
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HyphaStepInputSpec {
-    /// Capture options (mode, max samples per step, advisory/optional health flag).
-    pub options: HyphaCycleBindingOptions,
-    /// Table name under `[ports.inputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
-    pub port_name: *const c_char,
-    /// Byte length of `port_name`.
-    pub port_name_len: usize,
-    /// Nonzero when the port reads its topic from `[ports.inputs.<name>]`.
-    pub from_param: u8,
-    /// Nonzero when the port is tagged `optionalTopic`.
-    pub optional_topic: u8,
-    /// Nonzero when the port is tagged `unsupervised`.
-    pub unsupervised: u8,
-}
-
-/// Declaration of one output binding of a [`HyphaStepCycle`].
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HyphaStepOutputSpec {
-    /// Maximum messages the output may send in one step (`perStep`).
-    pub max_messages_per_step: u32,
-    /// Table name under `[ports.outputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
-    pub port_name: *const c_char,
-    /// Byte length of `port_name`.
-    pub port_name_len: usize,
-    /// Nonzero when the output reads its topic from `[ports.outputs.<name>]`.
-    pub from_param: u8,
-    /// Nonzero when the output is tagged `optionalTopic`.
-    pub optional_topic: u8,
-}
-
-/// One step of a headless test: run it with `image`, `emission`, `at_deadline` and `context`;
-/// return 1 when it succeeded, 0 when it threw or failed.
-pub type HyphaStepCycleStep = Option<
-    extern "C" fn(
-        image: *const HyphaCycleImage,
-        emission: *mut HyphaCycleEmission,
-        at_deadline: u8,
-        context: *mut c_void,
-    ) -> u8,
->;
-
-/// Receives one encoded output payload from the last headless step, borrowed for the callback.
-pub type HyphaStepBytesCallback =
-    Option<extern "C" fn(bytes: *const u8, len: usize, context: *mut c_void)>;
-
-/// Create a headless cycle named `cycle_name` (`cycle_name_len` UTF-8 bytes) for a step test,
-/// with no node and no bus. `config` is null or a live configuration handle. `triggered` is
-/// nonzero for a triggered cycle (which allows `setDeadline()`).
-///
-/// `*out` (null on refusal) is owned by the caller and freed with `hypha_step_cycle_destroy`.
-/// `InvalidArgument`: null `out`, non-UTF-8 name.
+/// Write the index and the enabled flag of a bind to its two outputs.
 ///
 /// # Safety
-/// `config` is null or live for the call. `cycle_name` holds `cycle_name_len` bytes.
-/// `out` is null or writable.
+/// Each output is null or writable storage for one value.
+unsafe fn write_pair(
+    out_index: *mut u32,
+    out_enabled: *mut u8,
+    index: u32,
+    enabled: u8,
+) -> Result<(), HyphaStatus> {
+    // SAFETY: as the caller guarantees.
+    unsafe { write_out(out_index, index) }?;
+    // SAFETY: as above.
+    unsafe { write_out(out_enabled, enabled) }
+}
+
+/// Create a headless cycle for a step test, with no node and no bus. `config` is null or a
+/// live configuration handle. `triggered` is 1 for a triggered cycle (which allows
+/// `setDeadline()`) and 0 for a rate cycle; any other value is `InvalidArgument`.
+///
+/// `*out` (null on refusal) is owned by the caller and freed with `hypha_step_cycle_destroy`.
+/// `InvalidArgument`: null `out`, or a `triggered` that is not 0 or 1.
+///
+/// # Safety
+/// `config` is null or live for the call. `out` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_create(
     config: *const HyphaConfig,
-    cycle_name: *const c_char,
-    cycle_name_len: usize,
     triggered: u8,
     out: *mut *mut HyphaStepCycle,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_create", || {
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let config = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
-        let cycle = unsafe { borrow_str(cycle_name, cycle_name_len) }?;
-        let created = Box::new(step_cycle_create(config, cycle, triggered != 0));
+        let created = Box::new(step_cycle_create(config, flag(triggered, "triggered")?));
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Box::into_raw(created)) }
     })
 }
 
-/// Destroy `cycle` and all its fed inputs, outputs and services. Null is accepted.
+/// Destroy `cycle` and all its fed inputs and outputs; a step it has open ends with it. Null
+/// does nothing. A destroy never fails. A library built without the `testing` feature hands out
+/// no handle, so a non-null `cycle` is never valid there.
 ///
 /// # Safety
 /// `cycle` is null or a live handle that no thread uses during the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) -> HyphaStatus {
-    try_guard(|| {
-        drop(unsafe { take_box(cycle) });
-        Ok(())
-    })
+pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) {
+    close_steps_of_harness(cycle);
+    // SAFETY: `cycle` is null or a handle this library made with `Box::into_raw`, and the
+    // caller gives it up here (`# Safety` of this function).
+    drop(unsafe { take_box(cycle) });
 }
 
 /// Bind an input port described by `spec` to `cycle`. `*out_index` receives its binding index;
 /// `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 ///
 /// `InvalidArgument`, `InvalidTopic`, or `InvalidSchema` for a malformed optional port table
-/// (with reason recorded in `hypha_last_error`).
+/// (with reason recorded in `hypha_last_error`). `InvalidArgument` also for a flag of `spec`,
+/// or its `options.optional`, that is not 0 or 1.
 ///
 /// # Safety
 /// `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
@@ -140,30 +89,32 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
     out_index: *mut u32,
     out_enabled: *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
-        unsafe {
-            write_out(out_index, 0)?;
-            write_out(out_enabled, 0)?;
-        }
+    try_guard("hypha_step_cycle_bind_input", || {
+        // SAFETY: both outputs are null or writable (`# Safety` of this function).
+        unsafe { write_pair(out_index, out_enabled, 0, 0) }?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
+        // SAFETY: `spec` is null or points to an initialised value (`# Safety` of this function).
         let raw = unsafe { read_in(spec) }?;
+        // SAFETY: `spec` is readable with its name bytes: `port_name` points to
+        // `port_name_len` bytes (`# Safety` of this function).
         let port_name = unsafe { borrow_str(raw.port_name, raw.port_name_len) }?;
         let (index, enabled) = cycle.bind_input(StepInputSpec {
-            options: raw.options,
+            options: raw.options.try_into()?,
             port_name,
-            from_param: raw.from_param != 0,
-            optional_topic: raw.optional_topic != 0,
-            unsupervised: raw.unsupervised != 0,
+            from_param: flag(raw.from_param, "spec.from_param")?,
+            optional_topic: flag(raw.optional_topic, "spec.optional_topic")?,
+            unsupervised: flag(raw.unsupervised, "spec.unsupervised")?,
         })?;
-        unsafe {
-            write_out(out_index, index)?;
-            write_out(out_enabled, u8::from(enabled))
-        }
+        // SAFETY: as above.
+        unsafe { write_pair(out_index, out_enabled, index, u8::from(enabled)) }
     })
 }
 
 /// Bind an output port described by `spec` to `cycle`. `*out_index` receives its output index;
 /// `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
+/// `InvalidArgument` for a flag of `spec` that is not 0 or 1.
 ///
 /// # Safety
 /// `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
@@ -175,77 +126,92 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
     out_index: *mut u32,
     out_enabled: *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
-        unsafe {
-            write_out(out_index, 0)?;
-            write_out(out_enabled, 0)?;
-        }
+    try_guard("hypha_step_cycle_bind_output", || {
+        // SAFETY: both outputs are null or writable (`# Safety` of this function).
+        unsafe { write_pair(out_index, out_enabled, 0, 0) }?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
+        // SAFETY: `spec` is null or points to an initialised value (`# Safety` of this function).
         let raw = unsafe { read_in(spec) }?;
+        // SAFETY: `spec` is readable with its name bytes: `port_name` points to
+        // `port_name_len` bytes (`# Safety` of this function).
         let port_name = unsafe { borrow_str(raw.port_name, raw.port_name_len) }?;
         let (index, enabled) = cycle.bind_output(StepOutputSpec {
             max_messages_per_step: raw.max_messages_per_step,
             port_name,
-            from_param: raw.from_param != 0,
-            optional_topic: raw.optional_topic != 0,
+            from_param: flag(raw.from_param, "spec.from_param")?,
+            optional_topic: flag(raw.optional_topic, "spec.optional_topic")?,
         })?;
-        unsafe {
-            write_out(out_index, index)?;
-            write_out(out_enabled, u8::from(enabled))
-        }
+        // SAFETY: as above.
+        unsafe { write_pair(out_index, out_enabled, index, u8::from(enabled)) }
     })
 }
 
-/// Run one headless step at framework time `now_nanos`. `step` receives the frozen
-/// `HyphaCycleImage`, mutable `HyphaCycleEmission`, `at_deadline` flag and `context`, and
-/// returns 1 on success or 0 on failure.
-///
-/// Returns any latched emission error (such as `ResourceLimit` past `perStep`), even if `step`
-/// caught it and returned 1. `InvalidArgument` for null `cycle` or null `step`.
+/// The payloads `output` sent in the last step of `cycle`. `InvalidArgument` for a null
+/// `cycle` or an unknown `output`.
 ///
 /// # Safety
-/// `cycle` is live; `step` is callable with `context`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_step_cycle_step(
-    cycle: *mut HyphaStepCycle,
-    now_nanos: i64,
-    step: HyphaStepCycleStep,
-    context: *mut c_void,
-) -> HyphaStatus {
-    try_guard(|| {
-        let cycle = unsafe { handle_mut(cycle) }?;
-        let step = step.ok_or(Error::InvalidArgument)?;
-        cycle.step(now_nanos, |image, emission, at_deadline| {
-            let image_ptr = std::ptr::from_ref(image).cast::<HyphaCycleImage>();
-            let emission_ptr = std::ptr::from_mut(emission).cast::<HyphaCycleEmission>();
-            step(image_ptr, emission_ptr, u8::from(at_deadline), context) != 0
-        })?;
-        Ok(())
-    })
-}
-
-/// Call `on_message` for each encoded payload that output `output` sent in the last step, in
-/// send order. Bytes are borrowed for the callback only.
-///
-/// `InvalidArgument`: null `cycle`, null `on_message`, or unknown `output`.
-///
-/// # Safety
-/// `cycle` is live; `on_message` is callable with `context`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_step_cycle_sent_outputs(
+/// `cycle` is null or a live handle that nothing writes while the result lives.
+unsafe fn sent_of<'a>(
     cycle: *const HyphaStepCycle,
     output: u32,
-    on_message: HyphaStepBytesCallback,
-    context: *mut c_void,
+) -> Result<&'a [Vec<u8>], HyphaStatus> {
+    // SAFETY: as the caller guarantees.
+    let handle = unsafe { handle_ref(cycle) }?;
+    handle
+        .sent_outputs(output)
+        .map_err(|error| refuse(HyphaStatus::from(error), "the output is unknown"))
+}
+
+/// How many encoded payloads output `output` sent in the last step, to `*out` (zero first).
+/// `InvalidArgument`: a null `cycle` or `out`, or an unknown `output`.
+///
+/// # Safety
+/// `cycle` is a live handle. `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_step_cycle_sent_count(
+    cycle: *const HyphaStepCycle,
+    output: u32,
+    out: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
-        let cycle = unsafe { handle_ref(cycle) }?;
-        let on_message = on_message.ok_or(Error::InvalidArgument)?;
-        for bytes in cycle.sent_outputs(output)? {
-            let ptr = if bytes.is_empty() { std::ptr::null() } else { bytes.as_ptr() };
-            on_message(ptr, bytes.len(), context);
-        }
-        Ok(())
+    try_guard("hypha_step_cycle_sent_count", || {
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, 0) }?;
+        // SAFETY: `cycle` is a live handle (`# Safety` of this function).
+        let sent = unsafe { sent_of(cycle, output) }?;
+        // SAFETY: as above.
+        unsafe { write_out(out, sent.len()) }
+    })
+}
+
+/// The encoded payload number `index` that output `output` sent in the last step, in send
+/// order, as a `HyphaStepPayload` in `*out` (cleared first). The bytes belong to the harness
+/// and stay valid until the next `hypha_step_cycle_begin` or `hypha_step_cycle_destroy`; an
+/// empty payload has a null `data` and a zero `len`. `InvalidArgument`: a null `cycle` or
+/// `out`, an unknown `output`, or an `index` past the count.
+///
+/// # Safety
+/// `cycle` is a live handle. `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_step_cycle_sent_message(
+    cycle: *const HyphaStepCycle,
+    output: u32,
+    index: usize,
+    out: *mut HyphaStepPayload,
+) -> HyphaStatus {
+    try_guard("hypha_step_cycle_sent_message", || {
+        let none = HyphaStepPayload { data: std::ptr::null(), len: 0 };
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, none) }?;
+        // SAFETY: `cycle` is a live handle (`# Safety` of this function).
+        let sent = unsafe { sent_of(cycle, output) }?;
+        let bytes = sent
+            .get(index)
+            .ok_or_else(|| refuse(HyphaStatus::InvalidArgument, "the index is past the count"))?;
+        let data = if bytes.is_empty() { std::ptr::null() } else { bytes.as_ptr() };
+        // SAFETY: as above.
+        unsafe { write_out(out, HyphaStepPayload { data, len: bytes.len() }) }
     })
 }
 
@@ -260,16 +226,20 @@ pub unsafe extern "C" fn hypha_step_cycle_deadline(
     out_armed: *mut u8,
     out_nanos: *mut i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_deadline", || {
+        // SAFETY: `cycle` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let cycle = unsafe { handle_ref(cycle) }?;
         let (armed, nanos) = match cycle.deadline() {
             Some(at) => (1u8, at),
             None => (0u8, 0i64),
         };
-        unsafe {
-            write_out(out_armed, armed)?;
-            write_out(out_nanos, nanos)
-        }
+        // SAFETY: `out_armed` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_armed, armed) }?;
+        // SAFETY: `out_nanos` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_nanos, nanos) }
     })
 }
 
@@ -285,6 +255,7 @@ pub const HYPHA_STEP_SET_STAGNANT: u32 = 3;
 pub const HYPHA_STEP_SET_NOT_STAGNANT: u32 = 4;
 
 /// Borrow `count` payload slices from `payloads` (may be null when `count` is 0).
+/// `InvalidArgument` for a null `payloads` with a `count`, or a `count` no slice can have.
 ///
 /// # Safety
 /// `payloads` must point to `count` valid `HyphaStepPayload` entries when `count > 0`.
@@ -292,15 +263,9 @@ unsafe fn borrow_payloads<'a>(
     payloads: *const HyphaStepPayload,
     count: usize,
 ) -> Result<Vec<&'a [u8]>, HyphaStatus> {
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    if payloads.is_null() {
-        return Err(HyphaStatus::InvalidArgument);
-    }
     // SAFETY: Caller guarantees `payloads` points to `count` initialized entries.
-    let items = unsafe { std::slice::from_raw_parts(payloads, count) };
-    let mut borrowed = Vec::with_capacity(count);
+    let items = unsafe { borrow_slice(payloads, count) }?;
+    let mut borrowed = Vec::with_capacity(items.len());
     for item in items {
         let bytes = if item.len == 0 {
             &[][..]
@@ -326,10 +291,16 @@ pub unsafe extern "C" fn hypha_step_cycle_input_silence(
     binding: u32,
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_input_silence", || {
+        // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_silence_nanos, 0) }?;
+        // SAFETY: `cycle` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let cycle = unsafe { handle_ref(cycle) }?;
         let nanos = cycle.input_silence_nanos(binding)?;
+        // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_silence_nanos, nanos) }
     })
 }
@@ -353,14 +324,21 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
     sent_nanos: i64,
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_deliver_input", || {
         if !out_silence_nanos.is_null() {
+            // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of
+            // this function).
             unsafe { write_out(out_silence_nanos, 0) }?;
         }
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
+        // SAFETY: `payloads` holds `count` valid payload slices (`# Safety` of this function).
         let slices = unsafe { borrow_payloads(payloads, count)? };
         let nanos = cycle.deliver_input(binding, &slices, sent_nanos)?;
         if !out_silence_nanos.is_null() {
+            // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of
+            // this function).
             unsafe { write_out(out_silence_nanos, nanos) }?;
         }
         Ok(())
@@ -368,12 +346,14 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
 }
 
 /// Apply one direct input state action (`HYPHA_STEP_SET_*`) to input `binding` and write the
-/// resulting binding view to `out_view` (when non-null). `payloads` / `count` are read only
-/// for `HYPHA_STEP_SET_USABLE`.
+/// resulting state of the binding to `*out_state`, as `hypha_cycle_image_binding` writes it,
+/// when `out_state` is not null. The caller owns `*out_state` and sets its `size` to
+/// `sizeof(HyphaInputState)`; a wrong `size` is `InvalidArgument` and the action is not
+/// applied. `payloads` / `count` are read only for `HYPHA_STEP_SET_USABLE`.
 ///
 /// # Safety
 /// `cycle` is live; `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`;
-/// `out_view` is null or writable.
+/// `out_state` is null or one writable `HyphaInputState` whose `size` is initialised.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_set_input(
     cycle: *mut HyphaStepCycle,
@@ -381,12 +361,20 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
     action: u32,
     payloads: *const HyphaStepPayload,
     count: usize,
-    out_view: *mut HyphaCycleBindingView,
+    out_state: *mut HyphaInputState,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_set_input", || {
+        if !out_state.is_null() {
+            // SAFETY: `out_state` is readable for its `size` (`# Safety` of this function).
+            unsafe { require_size(out_state, INPUT_STATE_SIZE) }?;
+        }
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
         let view = match action {
             HYPHA_STEP_SET_USABLE => {
+                // SAFETY: `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`
+                // (`# Safety` of this function).
                 let slices = unsafe { borrow_payloads(payloads, count)? };
                 cycle.set_input_usable(binding, &slices)?
             }
@@ -396,8 +384,9 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
             HYPHA_STEP_SET_NOT_STAGNANT => cycle.set_input_stagnant(binding, false)?,
             _ => return Err(HyphaStatus::InvalidArgument),
         };
-        if !out_view.is_null() {
-            unsafe { write_out(out_view, view) }?;
+        if !out_state.is_null() {
+            // SAFETY: `out_state` is non-null and writable (`# Safety` of this function).
+            unsafe { write_out(out_state, view.into()) }?;
         }
         Ok(())
     })

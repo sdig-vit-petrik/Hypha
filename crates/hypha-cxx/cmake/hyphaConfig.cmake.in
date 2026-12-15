@@ -1,6 +1,8 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+# ON for a vehicle build: no simulated time, replay, step harness or bus listing.
+set(HYPHA_VEHICLE @HYPHA_VEHICLE@)
 find_dependency(Threads)
 
 # The C ABI library, beside the SDK headers.
@@ -11,6 +13,9 @@ if(NOT TARGET hypha::ffi)
     INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
     INTERFACE_LINK_LIBRARIES "Threads::Threads;${CMAKE_DL_LIBS};m"
   )
+  if(HYPHA_VEHICLE)
+    set_property(TARGET hypha::ffi APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS HYPHA_VEHICLE)
+  endif()
 endif()
 
 # The message generator and the .msg definitions it resolves against.
@@ -32,6 +37,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/hyphaNode.cmake")
 # hypha_add_test(): a test in a bus domain of its own.
 include("${CMAKE_CURRENT_LIST_DIR}/hyphaTesting.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/hyphaTargets.cmake")
+# hypha::gateway for user-built fieldbus gateways; absent without HYPHA_BUILD_APPS.
+include("${CMAKE_CURRENT_LIST_DIR}/hyphaGatewayTargets.cmake" OPTIONAL)
 # hypha::<tool> for each installed command line tool; absent without HYPHA_BUILD_APPS.
 include("${CMAKE_CURRENT_LIST_DIR}/hyphaTools.cmake" OPTIONAL)
 

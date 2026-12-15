@@ -1,6 +1,6 @@
 //! Emitting the decode method.
 
-use super::{base_type, field_ident, fixed_width, is_signed_byte, is_unsigned_byte};
+use super::{base_type, field_ident, is_signed_byte, is_unsigned_byte};
 use crate::put;
 use hypha_msgdef::spec::{Field, FieldType, MessageSpec, Multiplicity};
 
@@ -49,7 +49,7 @@ fn min_element_bytes(field_type: &FieldType) -> usize {
     match field_type {
         // A string is a four byte count and then its bytes.
         FieldType::Text => 4,
-        other => fixed_width(other).unwrap_or(0),
+        other => other.width().unwrap_or(0),
     }
 }
 

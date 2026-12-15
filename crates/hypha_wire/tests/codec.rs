@@ -22,7 +22,6 @@ fn truncated_scalar_read_is_an_error() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn read_bool_reads_every_nonzero_byte_as_true() {
     for byte in 0..=u8::MAX {
         let buf: [u8; 1] = [byte];
@@ -43,7 +42,6 @@ fn read_bool_on_an_empty_buffer_is_truncated() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn read_after_error_can_be_retried_with_more_data() {
     let short: [u8; 4] = [3, 0, 0, 0];
     let mut reader = Reader::new(&short);

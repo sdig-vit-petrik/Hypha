@@ -6,7 +6,8 @@
 # dependency (normal, dev, build); "-" means none. A crate of LEAF_CRATES depends
 # on no workspace crate. A package of ONLY_RULES depends on the workspace crates it
 # names alone. A package under apps/ may depend on the workspace crates of APP_CRATES
-# only, and on those of APP_DEV_CRATES as a dev-dependency. Without an argument the
+# only, and on those of APP_DEV_CRATES as a dev-dependency; APP_EXCEPTIONS names the
+# one further crate a single application may use. Without an argument the
 # metadata of this workspace is read; a file argument checks that metadata instead
 # (the fixture test).
 set -euo pipefail
@@ -15,33 +16,44 @@ cd "$(dirname "$0")/.."
 
 # crate          packages that may depend on it
 RULES=(
-    "hypha_iceoryx2 hypha_node"
-    "hypha_sys      hypha_node"
+    "hypha_shm      hypha_node"
+    "hypha_sys      hypha_time hypha_log hypha_shm hypha_node"
     "hypha_ffi      -"
-    "hypha_node     hypha_ffi hypha_sdk hypha_tools"
-    "hypha_sdk      hypha_tools hypha_ros_bridge"
-    "hypha_cycle    hypha_node hypha_ffi"
+    "hypha_node     hypha_replay hypha_ffi hypha_sdk hypha_tools"
+    "hypha_sdk      hypha_tools hypha_ros_bridge hypha_gateway"
+    "hypha_cycle    hypha_node hypha_replay hypha_ffi hypha_fieldbus"
+    "hypha_fieldbus hypha_gateway"
     "hypha_testing_mcap -"
+    "hypha_replay   hypha_ffi hypha_sdk hypha_node"
 )
+# hypha_node takes hypha_replay as a dev-dependency only, for its runtime tests: a normal
+# dependency would close a cycle with hypha_replay -> hypha_node, which cargo refuses.
 # Leaf crates depend on no workspace crate.
 LEAF_CRATES=(
     "hypha_msgdef"
     "hypha_sys"
     "hypha_testing_mcap"
     "hypha_testkit"
-    "hypha_time"
     "hypha_wire"
 )
 # package        the workspace crates it may depend on (a dev-dependency: after "dev:")
 ONLY_RULES=(
-    "hypha_cycle    hypha_core hypha_msgs hypha_time hypha_wire dev:hypha_msgdef"
-    "hypha_sdk      hypha_node dev:hypha_testkit"
+    "hypha_cycle    hypha_core hypha_time hypha_wire"
+    "hypha_fieldbus hypha_cycle hypha_msgdef hypha_wire"
+    "hypha_sdk      hypha_node hypha_replay dev:hypha_testkit"
+    "hypha_replay   hypha_core hypha_cycle hypha_msgs hypha_node hypha_time hypha_wire dev:hypha_msgdef"
+    "hypha_shm      hypha_core hypha_msgdef hypha_sys hypha_time hypha_wire dev:hypha_testkit dev:hypha_log"
 )
 # The workspace crates an application or tool may use: the Rust SDK hypha_sdk, and
 # the test helpers. A tool's test may take hypha_node as a dev-dependency, to stand up
-# what the SDK has not, such as a service server.
+# what the SDK has not.
 APP_CRATES=("hypha_sdk" "hypha_testkit")
 APP_DEV_CRATES=("hypha_node")
+# application    the one further workspace crate it may depend on
+# The gateway holds the route manifest and the translation plans of hypha_fieldbus (#847).
+APP_EXCEPTIONS=(
+    "hypha_gateway  hypha_fieldbus"
+)
 
 if [[ $# -ge 1 ]]; then
     metadata="$(cat "$1")"
@@ -75,6 +87,10 @@ for rule in "${ONLY_RULES[@]}"; do
     echo "  $package depends on: ${allowed}"
 done
 echo "  apps/*: workspace crates ${APP_CRATES[*]}, as a dev-dependency ${APP_DEV_CRATES[*]}"
+for rule in "${APP_EXCEPTIONS[@]}"; do
+    read -r package allowed <<< "$rule"
+    echo "  $package (apps/) also: ${allowed}"
+done
 
 failures=0
 while read -r package dependency kind manifest; do
@@ -117,6 +133,12 @@ while read -r package dependency kind manifest; do
         permitted=false
         for name in "${APP_CRATES[@]}"; do
             if [[ "$dependency" == "$name" ]]; then
+                permitted=true
+            fi
+        done
+        for rule in "${APP_EXCEPTIONS[@]}"; do
+            read -r app allowed <<< "$rule"
+            if [[ "$package" == "$app" && "$dependency" == "$allowed" ]]; then
                 permitted=true
             fi
         done

@@ -26,7 +26,7 @@ time. Destroy the `Node` after `run()` returns. A worker thread that publishes, 
 - One subscription's surviving samples arrive in FIFO order. Order across topics or processes is not
   defined, so correlated data carries its acquisition stamp.
 - A failed notification after a sent sample degrades a diagnostic; it is not a failed publish, and a
-  retry would duplicate a visible sample. It is logged and counted (`transport.failed_notifications`);
+  retry would duplicate a visible sample. It is logged and counted (`hypha_shm::failed_notifications`, Rust only);
   the sample waits for the topic's next notification.
 - An undecodable cycle input sample ([features.md](../features.md)) logs `hypha: cycle '<cycle>' input
   '<port>' (<topic>): a sample did not decode as <type>; dropped (<n> so far)`. A `Latest` keeps its

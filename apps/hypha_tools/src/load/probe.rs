@@ -55,7 +55,6 @@ pub fn read_header(payload: &[u8]) -> Option<(u64, u64)> {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a test fails on the first refused step")]
 mod tests {
     use super::*;
 

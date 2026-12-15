@@ -26,7 +26,6 @@ CORE_RUST_CRATES = {
     "crates/hypha_runtime/",
     "crates/hypha_log/",
     "crates/hypha_sys/",
-    "crates/hypha_iceoryx2/",
     "crates/hypha_node/",
     "crates/hypha_ffi/",
 }
@@ -48,16 +47,19 @@ def code_lines(path: pathlib.Path) -> int:
 
 
 core_rust_code = core_rust_raw = 0
-cxx_core_code = cxx_comp_code = cxx_test_code = msggen_code = cxx_raw = 0
+cxx_core_code = cxx_test_code = msggen_code = cxx_raw = 0
 apps_code = apps_raw = 0
+ffi_tests = ffi_src = 0
 
 for p in files:
     if not (p.endswith(exts) or p.endswith("CMakeLists.txt")):
         continue
-    if p.startswith("crates/hypha-cxx/upstream/"):
-        continue
     path = pathlib.Path(p)
     n = path.read_bytes().count(b"\n")
+    if p.startswith("crates/hypha_ffi/tests/") and p.endswith(".rs"):
+        ffi_tests += n
+    elif p.startswith("crates/hypha_ffi/src/") and p.endswith(".rs"):
+        ffi_src += n
     if p.startswith("docs/"):
         docs += n
     elif p.startswith("examples/"):
@@ -78,9 +80,7 @@ for p in files:
             core_rust_raw += n
         elif p.startswith("crates/hypha-cxx/"):
             cxx_raw += n
-            if p.startswith("crates/hypha-cxx/companions/"):
-                cxx_comp_code += c
-            elif "/testing/" in p or p.endswith("/testing.h"):
+            if "/testing/" in p or p.endswith("/testing.h"):
                 cxx_test_code += c
             else:
                 cxx_core_code += c
@@ -110,18 +110,20 @@ soft_ratchet = len(re.findall(r'^\s+"[^"]+":\s+\d+,', ratchet_src.split("SOFT_RA
 top_pct = (100.0 * top_tests / tests) if tests else 0.0
 core_pct = (100.0 * core_tests / tests) if tests else 0.0
 ratio = (tests / prod) if prod else 0.0
-cxx_total_code = cxx_core_code + cxx_comp_code + cxx_test_code + msggen_code
+cxx_total_code = cxx_core_code + cxx_test_code + msggen_code
 
 print("Hypha Repository Health")
 print("=======================")
 print(f"Core Rust:    {core_rust_code:,} code ({core_rust_raw:,} raw)  [Tier-1 crates behind libhypha_ffi]")
 print(
     f"C++ SDK:      {cxx_total_code:,} code ({cxx_raw:,} raw)  "
-    f"[core={cxx_core_code:,}, companions={cxx_comp_code:,}, testing={cxx_test_code:,}, msggen={msggen_code:,}]"
+    f"[core={cxx_core_code:,}, testing={cxx_test_code:,}, msggen={msggen_code:,}]"
 )
 print(f"Apps & SDK:   {apps_code:,} code ({apps_raw:,} raw)  [hypha_tools, hypha_ros_bridge, hypha_sdk]")
 print(f"All tracked:  prod={prod:,}  tests={tests:,} (ratio {ratio:.2f}x)  docs={docs:,}  examples={examples:,}")
 print(f"Test pyramid: top layers (ffi/cxx/tools)={top_pct:.0f}%  pure core={core_pct:.0f}%  (target: invert upward)")
+ffi_ratio = (ffi_tests / ffi_src) if ffi_src else 0.0
+print(f"FFI tests:    {ffi_ratio:.2f}x their source  (target: boundary contracts only; node behaviour in hypha_node/tests/runtime)")
 print(f"Ratchet debt: {prod_ratchet} prod files (>800 LOC), {soft_ratchet} test/doc monoliths")
 print(f"Public API:   {abi_fns} C ABI functions, {cxx_headers} public C++ headers")
 agents_note = "  [WARN: >120 lines]" if agents_lines > 120 else ""
@@ -137,4 +139,11 @@ if shutil.which("gh"):
         n_prs = len(json.loads(res.stdout))
         wip_note = "  [WARN: >5 WIP PRs]" if n_prs > 5 else ""
         print(f"Open PR WIP:  {n_prs} open against develop{wip_note}")
+    res = subprocess.run(
+        ["gh", "api", "repos/{owner}/{repo}/actions/workflows/memory-models.yml/runs?per_page=1",
+         "--jq", '.workflow_runs[0] | "\\(.conclusion // .status) \\(.created_at[:10])"'],
+        capture_output=True, text=True, check=False,
+    )
+    last = res.stdout.strip() if res.returncode == 0 and res.stdout.strip() != "null" else "no run"
+    print(f"Miri & loom:  {last}  [weekly, .github/workflows/memory-models.yml]")
 PY

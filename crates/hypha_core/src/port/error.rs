@@ -25,8 +25,6 @@ pub enum PortError {
     NotAvailable,
     /// A fixed endpoint or command limit was reached.
     ResourceLimit,
-    /// An endpoint requested static service settings that do not match.
-    QosMismatch,
     /// The topic name is empty or the transport refused it.
     InvalidTopic,
     /// The arguments cannot be used together.
@@ -40,6 +38,14 @@ pub enum PortError {
     /// The domain's shared files cannot be used by this process: another user owns them,
     /// or this process sees other mounts.
     InvalidState,
+    /// A callback of a registration of the dispatcher failed the run. `status` is the
+    /// dispatcher's own number for the failure; the transport does not read it.
+    Callback {
+        /// The registration whose callback failed; zero when it belongs to none.
+        attachment: u64,
+        /// The status number the dispatcher gave the failure.
+        status: i32,
+    },
 }
 
 impl core::error::Error for PortError {}
@@ -56,7 +62,6 @@ impl fmt::Display for PortError {
             Self::Disconnected => write!(out, "the endpoint is closed"),
             Self::NotAvailable => write!(out, "the requested endpoint is not available"),
             Self::ResourceLimit => write!(out, "the endpoint resource limit was reached"),
-            Self::QosMismatch => write!(out, "the endpoint QoS does not match the service"),
             Self::InvalidTopic => write!(out, "the topic name was refused"),
             Self::InvalidArgument => write!(out, "the arguments cannot be used together"),
             Self::Timeout => write!(out, "the operation timed out"),
@@ -64,6 +69,9 @@ impl fmt::Display for PortError {
             Self::InvalidDomain => write!(out, "the selected domain name is not valid"),
             Self::InvalidState => {
                 write!(out, "the domain's shared files cannot be used by this process")
+            }
+            Self::Callback { attachment, status } => {
+                write!(out, "a callback of attachment {attachment} failed with status {status}")
             }
         }
     }

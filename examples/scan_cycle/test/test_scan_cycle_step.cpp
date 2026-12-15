@@ -83,7 +83,7 @@ TEST_F(ScanCycleStep, ASpeedThatNeverArrivedCommandsNoMotion)
     const Command command = this->stepOnce(kStart);
     EXPECT_EQ(this->node->speed.verdict(), InputVerdict::NeverArrived);
     EXPECT_DOUBLE_EQ(command.twist.linear.x, 0.0);
-    EXPECT_FALSE(this->node->inputsOk());
+    EXPECT_FALSE(this->node->speed.usable());
     EXPECT_EQ(this->node->noSpeedSteps(), 1U);
 }
 
@@ -93,7 +93,7 @@ TEST_F(ScanCycleStep, AUsableSpeedIsControlledTowardsTheFallbackSetpoint)
     const Command command = this->stepOnce(kStart + 10 * kMilli);
     EXPECT_EQ(this->node->speed.verdict(), InputVerdict::Usable);
     EXPECT_DOUBLE_EQ(command.twist.linear.x, 3.0);  // (10 - 4) * 0.5
-    EXPECT_TRUE(this->node->inputsOk());
+    EXPECT_TRUE(this->node->speed.usable());
     EXPECT_EQ(this->node->noSpeedSteps(), 0U);
 }
 
@@ -116,13 +116,13 @@ TEST_F(ScanCycleStep, ASilentSpeedCommandsNoMotionOnceItsLimitHasPassed)
     // At the limit, inclusive: still usable.
     const Command atLimit = this->stepOnce(kStart + kSpeedLimit);
     EXPECT_DOUBLE_EQ(atLimit.twist.linear.x, 3.0);
-    EXPECT_TRUE(this->node->inputsOk());
+    EXPECT_TRUE(this->node->speed.usable());
 
     const Command pastLimit = this->stepOnce(kStart + kSpeedLimit + 1);
     EXPECT_EQ(this->node->speed.verdict(), InputVerdict::Stale);
     EXPECT_TRUE(this->node->speed.stale());
     EXPECT_DOUBLE_EQ(pastLimit.twist.linear.x, 0.0);
-    EXPECT_FALSE(this->node->inputsOk());
+    EXPECT_FALSE(this->node->speed.usable());
     // The value is still held; the step must not use it.
     EXPECT_TRUE(this->node->speed.has());
     EXPECT_DOUBLE_EQ(this->node->speed.lastKnown().data, 4.0);
@@ -138,7 +138,7 @@ TEST_F(ScanCycleStep, ANewSpeedAfterSilenceRecoversInTheSameStep)
     const Command recovered = this->stepOnce(silent + 10 * kMilli);
     EXPECT_EQ(this->node->speed.verdict(), InputVerdict::Usable);
     EXPECT_DOUBLE_EQ(recovered.twist.linear.x, 2.0);  // (10 - 6) * 0.5
-    EXPECT_TRUE(this->node->inputsOk());
+    EXPECT_TRUE(this->node->speed.usable());
 }
 
 TEST_F(ScanCycleStep, ASpeedThatIsNotFiniteCommandsNoMotion)
@@ -160,7 +160,7 @@ TEST_F(ScanCycleStep, AUsableSetpointReplacesTheFallback)
     EXPECT_DOUBLE_EQ(command.twist.linear.x, 4.0);  // (12 - 4) * 0.5
 }
 
-TEST_F(ScanCycleStep, ASilentSetpointFallsBackAndDoesNotDegradeTheHealth)
+TEST_F(ScanCycleStep, ASilentSetpointFallsBack)
 {
     this->harness->deliver(this->node->setpoint, Float64{12.0}, Time::fromNanos(kStart));
     const int64_t later = kStart + kSetpointLimit + kMilli;
@@ -168,8 +168,6 @@ TEST_F(ScanCycleStep, ASilentSetpointFallsBackAndDoesNotDegradeTheHealth)
     const Command command = this->stepOnce(later);
     EXPECT_EQ(this->node->setpoint.verdict(), InputVerdict::Stale);
     EXPECT_DOUBLE_EQ(command.twist.linear.x, 3.0);  // the fallback, 10
-    // advisory: a stale setpoint is not a fault of the node.
-    EXPECT_TRUE(this->node->inputsOk());
 }
 
 TEST_F(ScanCycleStep, ASetpointThatNeverArrivedFallsBack)
@@ -178,5 +176,4 @@ TEST_F(ScanCycleStep, ASetpointThatNeverArrivedFallsBack)
     const Command command = this->stepOnce(kStart + kMilli);
     EXPECT_EQ(this->node->setpoint.verdict(), InputVerdict::NeverArrived);
     EXPECT_DOUBLE_EQ(command.twist.linear.x, 3.0);
-    EXPECT_TRUE(this->node->inputsOk());
 }

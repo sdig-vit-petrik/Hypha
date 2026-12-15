@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-labelledby="t d">
   <title id="t">Hypha</title>
-  <desc id="d">One host under a night sky with mountains. Inside it, C++ and Rust nodes are joined by glowing mycelium threads to one iceoryx2 shared-memory segment, with no broker in between. hypha_ros_bridge connects the bus to a ROS 1 graph outside the host, and the Foxglove bridge streams it over a WebSocket to a developer laptop running Foxglove.</desc>
+  <desc id="d">One host under a night sky with mountains. Inside it, C++ and Rust nodes are joined by glowing mycelium threads to hypha_shm shared memory, with no broker in between. hypha_ros_bridge connects the bus to a ROS 1 graph outside the host, and the Foxglove bridge streams it over a WebSocket to a developer laptop running Foxglove.</desc>
   <defs>
     <radialGradient id="sky" cx="0.7" cy="0.2" r="1">
       <stop offset="0" stop-color="#211b33"/>
@@ -157,7 +157,7 @@
     </g>
 
     <!-- shared-memory segment with loaned slots -->
-    <text x="615" y="308" class="mono" font-size="11" fill="#b48cff" text-anchor="middle">iceoryx2 shared memory</text>
+    <text x="615" y="308" class="mono" font-size="11" fill="#b48cff" text-anchor="middle">hypha_shm shared memory</text>
     <rect x="500" y="318" width="230" height="48" rx="10" fill="#1a1626" stroke="#b48cff" stroke-width="2" filter="url(#glow)"/>
     <g>
       <rect x="514" y="329" width="20" height="26" rx="3" fill="#2a2440"/>

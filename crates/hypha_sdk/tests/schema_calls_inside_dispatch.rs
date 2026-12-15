@@ -1,11 +1,10 @@
 //! Schema resolution from a dispatcher callback is refused with `InvalidState`, even for
 //! a hash the node resolved before the run.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hypha_node::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_sdk::{
     BusNode, Delivery, ResolvedSchema, SchemaError, SubscriberOptions, WaitSet,
     schema_hash_from_md5,
@@ -70,7 +69,7 @@ fn a_callback_refuses_resolve_hash_even_for_a_known_hash() {
     let resolved = resolved.expect("the callback ran inside the run");
     assert_eq!(
         resolved,
-        Err(SchemaError::Unknown(HyphaStatus::InvalidState as i32)),
+        Err(SchemaError::Unknown(Error::InvalidState as i32)),
         "resolve_hash never answers inside a callback, even from what it already knows"
     );
 }

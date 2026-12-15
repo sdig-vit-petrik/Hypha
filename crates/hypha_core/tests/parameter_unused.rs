@@ -1,6 +1,6 @@
 //! Keys set on purpose and not read: the file's top-level `unused` list and
 //! `Parameters::ignore` keep them out of the unread keys, and nothing else does (#119).
-#![expect(clippy::unwrap_used, clippy::expect_used, reason = "test setup must succeed")]
+#![cfg(test)]
 
 mod common;
 

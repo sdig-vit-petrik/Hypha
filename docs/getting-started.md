@@ -16,7 +16,8 @@ system on the same host. `test.sh` then removes the test domains that no process
 
 The library name carries the ABI revision from the file `abi.revision`:
 `libhypha_ffi.so.<revision>` on Linux (also its SONAME), `libhypha_ffi.<revision>.dylib` on
-macOS. A binary runs only with the revision it was built against.
+macOS. A binary runs only with the revision it was built against. macOS needs version 14.4
+or later, for the wake-up call of the transport.
 
 ## Use the SDK
 
@@ -28,9 +29,13 @@ cmake -S test/package_consumer -B build/consumer -DCMAKE_PREFIX_PATH=/path/to/hy
 cmake --build build/consumer
 ```
 
-`./install.sh [prefix]` installs the SDK and the CLI tools without the examples. The CMake
+`./install.sh [prefix]` installs the SDK and the CLI tools without the examples. It keeps the list of its
+files in `<prefix>/share/hypha/install_manifest.txt` and removes a file of the previous install
+that the new one no longer holds, so no stale header stays in the prefix. The CMake
 options `HYPHA_BUILD_APPS` and `HYPHA_BUILD_EXAMPLES` (both `ON`) add the tools and the
-examples to the build and the install.
+examples to the build and the install. The option `HYPHA_VEHICLE` (`OFF`) builds the vehicle
+library and SDK: no simulated time, no replay, no `testing::StepHarness`, no `listNodes()`
+or `listTopics()`, and no tests, tools or examples.
 
 Add a node with `hypha_add_node()`. It links `hypha::sdk` and sets the RPATH, so the
 installed binary finds `libhypha_ffi`:
@@ -72,7 +77,7 @@ stale shared memory: an old segment keeps its old limits while anything uses it.
 
 - A starting node reclaims the dead runs of its own name and of every dead CLI tool node
   (`_hyphacli_<tool>`). If it cannot reclaim its own name, it does not start.
-- Any other dead node keeps its resources until a node of its name starts again.
+- Any other dead node keeps its resources until a node of its name starts again. On Linux, a node that adds a publisher or subscriber to a stream also frees the entries of every dead node of that stream.
 - For a stuck process or a dead node whose name never returns, stop the domain and clean it.
   `hypha clean` kills nothing ([tools.md](tools.md)):
 

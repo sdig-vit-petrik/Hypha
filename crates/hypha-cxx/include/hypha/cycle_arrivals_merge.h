@@ -134,6 +134,7 @@ void visitArrivalsInOrder(StampFn&& stampOf, Visitor&& visit, const Arrivals<Mes
     for (size_t visited = 0; visited < total; ++visited) {
         std::optional<Key> earliest = detail::findEarliest<Key>(batches, stampOf, last, Ports{});
         // Keys are distinct and totally ordered, so an unvisited sample always remains.
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): set while one remains.
         detail::visitEarliest(batches, visit, *earliest, Ports{});
         last = std::move(earliest);
     }

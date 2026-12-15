@@ -91,26 +91,4 @@ TEST(StepWithoutABus, AnOutputThatSentNothingHasNoMessage)
     EXPECT_TRUE(harness.sent(controller.command).empty());
 }
 
-TEST(StepWithoutABus, InputsOkFollowsTheSetVerdictAndFaults)
-{
-    Controller                  controller;
-    hypha::testing::StepHarness harness{controller};
-    harness.set(controller.speed, std_msgs::Float64{1.0});
-    harness.set(controller.setpoints, {});
-    EXPECT_TRUE(controller.inputsOk());
-
-    harness.setStagnant(controller.speed, true);
-    EXPECT_TRUE(controller.speed.stagnant());
-    EXPECT_FALSE(controller.speed.stale());
-    EXPECT_FALSE(controller.inputsOk()) << "a stagnant input is not ok";
-
-    harness.setStagnant(controller.speed, false);
-    harness.setStale(controller.speed);
-    EXPECT_TRUE(controller.speed.stale());
-    EXPECT_FALSE(controller.inputsOk()) << "a stale input is not ok";
-
-    harness.setNeverArrived(controller.speed);
-    EXPECT_FALSE(controller.inputsOk()) << "an input that never arrived is not ok";
-}
-
 }  // namespace

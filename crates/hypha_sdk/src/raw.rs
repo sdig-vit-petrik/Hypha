@@ -14,11 +14,10 @@ pub use hypha_node::safe::is_cli_node_name;
 pub use hypha_node::safe::topic_matches_pattern;
 pub use publisher::RawPublisher;
 
-use crate::QosPolicy;
 use crate::ffi;
 use crate::loan::{RawSubscriber, StreamSubscribeError, subscribe_on, subscribe_stream_on};
 use crate::options::{PublisherOptions, SubscriberOptions};
-use crate::status::numbered_error;
+use crate::status::named_error;
 
 /// One process registered on the bus.
 #[derive(Debug, Clone)]
@@ -50,8 +49,111 @@ pub struct TopicInfo {
     pub subscribed: bool,
     /// How many subscribers exist outside the caller.
     pub subscribers: usize,
-    /// The service policy the stream was created with, `None` when it cannot be read.
-    pub policy: Option<QosPolicy>,
+    /// The node of each publisher outside the caller, sorted; empty for a node the registry
+    /// no longer names.
+    pub publisher_nodes: Vec<String>,
+    /// The node of each subscriber outside the caller, sorted.
+    pub subscriber_nodes: Vec<String>,
+    /// The subscribers outside the caller that a publisher of the stream has not admitted
+    /// yet: each waits for the shared memory its queue needs.
+    pub waiting_subscribers: usize,
+}
+
+/// One health check of a node, as `~/state` carries it (`hypha_msgs/NodeCheck`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthCheck {
+    /// The name, such as `gateway/routes`.
+    pub name: String,
+    /// The severity: [`Self::OK`], [`Self::WARN`], [`Self::ERROR`] or [`Self::STALE`].
+    pub level: u8,
+    /// The message. The node bounds its length.
+    pub message: String,
+}
+
+impl HealthCheck {
+    /// The check holds.
+    pub const OK: u8 = 0;
+    /// The check holds, with a remark.
+    pub const WARN: u8 = 1;
+    /// The check failed.
+    pub const ERROR: u8 = 2;
+    /// The checked input is silent or stagnant.
+    pub const STALE: u8 = 3;
+}
+
+/// The largest `~/state` report, in serialized bytes, as the C++ SDK bounds it.
+const STATE_PAYLOAD_BOUND: usize = 65_536;
+
+/// The publisher of a node's own report on `~/state` (`hypha_msgs/NodeState`): its health
+/// checks and the log engine's losses. An application publishes it about once a second.
+pub struct StateReport {
+    publisher: RawPublisher,
+    buffer: Vec<u8>,
+}
+
+impl StateReport {
+    /// Publish the state of `node` now. False when the report is above its bound or the
+    /// transport refuses it.
+    #[must_use]
+    pub fn publish(&mut self, node: &BusNode) -> bool {
+        use crate::message::EncodeInto;
+        let state = ffi::node_state(&node.node);
+        self.buffer.resize(state.encoded_len(), 0);
+        state.encode_into(&mut self.buffer).is_ok() && self.publisher.publish(&self.buffer)
+    }
+}
+
+/// `nanos` of the framework clock as a ROS time, or `None` outside its range.
+fn ros_stamp(nanos: i64) -> Option<crate::RosTime> {
+    const SECOND: u64 = 1_000_000_000;
+    let nanos = u64::try_from(nanos).ok()?;
+    let secs = u32::try_from(nanos.checked_div(SECOND)?).ok()?;
+    let nsecs = u32::try_from(nanos.checked_rem(SECOND)?).ok()?;
+    Some(crate::RosTime::new(secs, nsecs))
+}
+
+/// The largest diagnostics array, in bytes.
+const DIAGNOSTICS_PAYLOAD_BOUND: usize = 262_144;
+
+/// The publisher of a node's diagnostics on `~/diagnostics`
+/// (`diagnostic_msgs/DiagnosticArray`). The detail is for a person or a recorder, so a
+/// node builds and sends an array only while [`DiagnosticsReport::wanted`] holds.
+pub struct DiagnosticsReport {
+    publisher: RawPublisher,
+    buffer: Vec<u8>,
+    sequence: u32,
+}
+
+impl DiagnosticsReport {
+    /// Whether a subscriber would receive an array now. True when the transport cannot
+    /// tell.
+    #[must_use]
+    pub fn wanted(&self) -> bool {
+        self.publisher.subscriber_count() != Some(0)
+    }
+
+    /// Publish `status` as one array, stamped with the framework clock. False when the
+    /// array is above its bound of 256 KiB, the clock is outside the range of a ROS time, or
+    /// the transport refuses it.
+    #[must_use]
+    pub fn publish(&mut self, status: Vec<crate::msgs::diagnostic_msgs::DiagnosticStatus>) -> bool {
+        use crate::message::EncodeInto;
+        use crate::msgs::diagnostic_msgs::DiagnosticArray;
+        use crate::msgs::std_msgs::Header;
+        // A clock outside the range of a ROS time stamps nothing: the array is not sent.
+        let Some(stamp) = ros_stamp(crate::clock::now_nanos()) else {
+            return false;
+        };
+        let header = Header { seq: self.sequence, stamp, frame_id: String::new() };
+        let array = DiagnosticArray { header, status };
+        self.buffer.resize(array.encoded_len(), 0);
+        let sent =
+            array.encode_into(&mut self.buffer).is_ok() && self.publisher.publish(&self.buffer);
+        if sent {
+            self.sequence = self.sequence.wrapping_add(1);
+        }
+        sent
+    }
 }
 
 /// A session on the bus: the handle every endpoint is made from.
@@ -67,9 +169,10 @@ impl BusNode {
     /// # Errors
     /// Returns a message when the library refuses the session.
     pub fn new(name: &str) -> Result<Self, String> {
-        ffi::node_create(name, None, None)
+        // A tool follows /clock, and `hypha play` reads the replay progress.
+        ffi::node_create(hypha_replay::source(), name, None, None)
             .map(|node| Self { node })
-            .map_err(|error| numbered_error(format!("cannot join the bus as '{name}'"), error))
+            .map_err(|error| named_error(format!("cannot join the bus as '{name}'"), error))
     }
 
     /// The node name: the name given to [`BusNode::new`].
@@ -83,9 +186,19 @@ impl BusNode {
     /// Subscribes to a literal topic or a wildcard pattern (`"**"`).
     ///
     /// A `*` must be a whole segment, and `**` must be the last one. It names no schema, so
-    /// it reads every stream of each matching topic, one per schema, that exists when it is
-    /// created; it is refused for a topic nobody has opened yet. A `depth` of zero keeps as
-    /// many samples as the topic's service policy allows.
+    /// it reads every stream of each matching topic, one per schema. A wildcard reads the
+    /// streams that exist when it is created and joins each matching stream created later,
+    /// at a later read; with no match yet it is still accepted. A literal topic reads the
+    /// streams that exist when it is created and joins no later one; it is refused
+    /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps the
+    /// default queue, [`crate::DEFAULT_QUEUE`] samples; a depth above [`crate::MAX_QUEUE`]
+    /// is refused.
+    ///
+    /// The subscriber reads a publisher's frames from its admission on: frames sent before
+    /// do not reach it and are not counted as loss. The admission is at once, unless the
+    /// publisher's reservation is refused. To receive the first frames, wait until
+    /// `state().read().transport.waiting_publishers` is 0 before the publisher starts (`docs/architecture/shm-transport.md` §6.5). Every
+    /// other subscribe call of a `BusNode` follows the same rule.
     /// # Errors
     /// Returns a message when the library refuses the subscription.
     pub fn subscribe_raw(
@@ -96,7 +209,7 @@ impl BusNode {
         self.subscribe_raw_with_options(topic_pattern, SubscriberOptions::default().keeping(depth))
     }
 
-    /// Subscribes with explicit queue and notification `QoS`, as
+    /// Subscribes with explicit options (the queue depth), as
     /// [`BusNode::subscribe_raw`] does.
     ///
     /// # Errors
@@ -130,8 +243,8 @@ impl BusNode {
     /// no definition is read too. A stream that does not exist is `NotAvailable`.
     ///
     /// # Errors
-    /// [`StreamSubscribeError::SlotsTaken`] when other tools hold every observer slot of the
-    /// stream, and a message when the library refuses the subscription otherwise.
+    /// [`StreamSubscribeError::SlotsTaken`] when the stream holds the subscribers a topic
+    /// admits, and a message when the library refuses the subscription otherwise.
     pub fn subscribe_raw_stream(
         &self,
         topic: &str,
@@ -163,7 +276,7 @@ impl BusNode {
         self.publish_raw_configured(topic, data_type, md5, definition, PublisherOptions::default())
     }
 
-    /// Publishes with explicit latch and notification `QoS`.
+    /// Publishes with explicit options (latch, payload limit, loans).
     ///
     /// # Errors
     /// Returns a message when the library refuses the publication.
@@ -178,16 +291,67 @@ impl BusNode {
         let payload = options
             .checked_max_payload()
             .map_err(|cause| format!("cannot publish '{topic}': {cause}"))?;
-        let request =
-            options.policy.clone().map_or(ffi::QosRequest::Undeclared, ffi::QosRequest::Declared);
         let settings = ffi::PublisherSettings {
             latch: options.latch,
-            loaned_samples: 0,
-            declaration: ffi::Declaration { request, payload, initial_payload: 0 },
+            ..ffi::PublisherSettings::bounded_by(payload)
         };
-        ffi::publish_with_qos(&self.node, topic, data_type, md5, definition, settings)
+        ffi::publish(&self.node, topic, data_type, md5, definition, settings)
             .map(|publisher| RawPublisher { publisher })
-            .map_err(|error| numbered_error(format!("publish failed for '{topic}'"), error))
+            .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
+    }
+
+    /// Report the health checks of `owner`, replacing what `owner` reported before; an empty
+    /// slice removes them. `~/state` carries them from its next reading. A check of level
+    /// [`HealthCheck::ERROR`] or [`HealthCheck::STALE`] marks the node degraded.
+    ///
+    /// # Errors
+    /// Returns a message for an empty or too long name, an unknown level, or more checks
+    /// than a node holds. A refusal leaves the checks of `owner` as they were.
+    pub fn set_checks(&self, owner: u64, checks: &[HealthCheck]) -> Result<(), String> {
+        let rows = checks
+            .iter()
+            .map(|check| ffi::check_row(&check.name, check.level, &check.message))
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|rows| ffi::node_set_checks(&self.node, owner, rows));
+        rows.map_err(|error| named_error("cannot report the checks", error))
+    }
+
+    /// Open the node's own report on `~/state`. A CLI tool node has none.
+    ///
+    /// # Errors
+    /// Returns a message when the library refuses the publication.
+    pub fn state_report(&self) -> Result<StateReport, String> {
+        use crate::msgs::hypha_msgs::NodeState;
+        let definition = ffi::node_state_definition()
+            .map_err(|error| named_error("cannot publish '~/state'", error))?;
+        let options = PublisherOptions::default().bounded(STATE_PAYLOAD_BOUND);
+        self.publish_raw_configured(
+            "~/state",
+            NodeState::TYPE_NAME,
+            NodeState::SCHEMA_HASH,
+            &definition,
+            options,
+        )
+        .map(|publisher| StateReport { publisher, buffer: Vec::new() })
+    }
+
+    /// The publisher of this node's diagnostics on `~/diagnostics`.
+    ///
+    /// # Errors
+    /// Returns a message when the library refuses the publication.
+    pub fn diagnostics_report(&self) -> Result<DiagnosticsReport, String> {
+        use crate::msgs::diagnostic_msgs::DiagnosticArray;
+        let definition = ffi::diagnostics_definition()
+            .map_err(|error| named_error("cannot publish '~/diagnostics'", error))?;
+        let options = PublisherOptions::default().bounded(DIAGNOSTICS_PAYLOAD_BOUND);
+        self.publish_raw_configured(
+            "~/diagnostics",
+            DiagnosticArray::TYPE_NAME,
+            DiagnosticArray::SCHEMA_HASH,
+            &definition,
+            options,
+        )
+        .map(|publisher| DiagnosticsReport { publisher, buffer: Vec::new(), sequence: 0 })
     }
 
     /// Whether this session has not been asked to stop.

@@ -38,6 +38,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 HOME = Path.home()
+# Where rustup and cargo keep the toolchains; the builder image moves both out of HOME.
+RUSTUP_HOME = Path(os.environ.get("RUSTUP_HOME") or HOME / ".rustup")
+CARGO_HOME = Path(os.environ.get("CARGO_HOME") or HOME / ".cargo")
 # Every pull request body follows it: gh pr create/edit take the body from a file that has
 # its section headings and an issue reference.
 PR_TEMPLATE = REPO / ".github" / "PULL_REQUEST_TEMPLATE.md"
@@ -65,8 +68,8 @@ BUILTIN_READ_ONLY = (
     Path("/proc"),
     Path("/sys"),
     Path("/etc"),
-    HOME / ".cargo",
-    HOME / ".rustup",
+    CARGO_HOME,
+    RUSTUP_HOME,
 )
 
 # Files that make up the fence. No agent edits them; the owner does.
@@ -609,7 +612,7 @@ def command_rule(words: list[str], is_subagent: bool) -> str | None:
 def toolchain_installed(name: str) -> bool:
     """Whether rustup has `name` (`1.98.0`, `nightly`). True when that cannot be told."""
     try:
-        installed = [entry.name for entry in (HOME / ".rustup" / "toolchains").iterdir()]
+        installed = [entry.name for entry in (RUSTUP_HOME / "toolchains").iterdir()]
     except OSError:
         return True
     return any(entry == name or entry.startswith(name + "-") for entry in installed)
@@ -806,16 +809,13 @@ def pre_tool(call: Call) -> None:
 
 # --- after an edit -----------------------------------------------------
 
-ALLOW_WITHOUT_REASON = re.compile(r"#!?\[allow\((?!.*\breason\s*=)")
-UNSAFE_BLOCK = re.compile(r"\bunsafe\s*\{")
-UNWRAP = re.compile(r"\.unwrap\(\)|\.expect\(")
 THREAD_SPAWN = re.compile(r"\bthread::(spawn|Builder)\b")
 ENV_VAR = re.compile(r"\benv::var(_os)?\b")
 EXTERN_C_FN = re.compile(r'\bextern\s+"C"\s+fn\b')
 ENV_VAR_ALLOWLIST = frozenset(
     {
         "crates/hypha_core/src/parameters_load.rs",
-        "crates/hypha_iceoryx2/src/domain.rs",
+        "crates/hypha_shm/src/domain.rs",
         "crates/hypha_node/src/node.rs",
         "crates/hypha_node/src/replay_restart.rs",
     }
@@ -864,17 +864,8 @@ def rust_findings(path: Path, inserted: str | None) -> list[str]:
         if inserted is not None and text.strip() and text.strip() not in inserted:
             continue
         code = text.split("//", 1)[0]
-        if ALLOW_WITHOUT_REASON.search(code):
-            findings.append(
-                f'{number}: #[allow] without `reason = "..."`; use #[expect(.., reason)]'
-            )
-        if UNSAFE_BLOCK.search(code):
-            window = "\n".join(lines[max(0, number - 7) : number])
-            if "SAFETY:" not in window:
-                findings.append(f"{number}: `unsafe` block without a `// SAFETY:` comment above it")
+        # Reasonless allows, undocumented unsafe and unwrap are clippy lints (Cargo.toml).
         shipped = not in_test_tree and number < first_test_line
-        if shipped and UNWRAP.search(code):
-            findings.append(f"{number}: unwrap()/expect() in shipped code; return the error")
         if shipped and in_crate_src and THREAD_SPAWN.search(code):
             findings.append(
                 f"{number}: crates/*/src/ must not spawn OS threads (use WaitSet / apps/)"

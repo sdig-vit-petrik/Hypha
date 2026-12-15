@@ -3,8 +3,6 @@
 // below equal to the guide: copy them from it, without its `#include` lines and `main`.
 
 #include "hypha/hypha.h"
-#include "hypha/tf/transform_buffer.h"
-#include "hypha/worker.h"
 #include "hypha_log/hypha_log.h"  // test_hypha defines HYPHA_NO_LOGGING; hypha.h includes it
 
 #include <geometry_msgs/PoseStamped.h>
@@ -29,8 +27,8 @@ class Locator final : public hypha::ApplicationNode
     {
     }
 
-    // Create every subscription, publisher, timer and transform buffer here, and
-    // nowhere else. The members hold them.
+    // Create every subscription, publisher and timer here, and nowhere else. The members
+    // hold them.
     void setup(hypha::Node& node) override
     {
         this->scan_ = node.subscribe<sensor_msgs::PointCloud2>(
@@ -39,7 +37,6 @@ class Locator final : public hypha::ApplicationNode
         this->pose_ = node.advertise<geometry_msgs::PoseStamped>("pose");  // [ports.outputs.pose]
         this->timer_ =
             node.timer(hypha::Duration::fromMillis(100), hypha::bind<&Locator::onTick>(*this));
-        this->tf_ = hypha::TransformBuffer(node);  // a member like the others, assigned here
     }
 
   private:
@@ -48,7 +45,11 @@ class Locator final : public hypha::ApplicationNode
         geometry_msgs::PoseStamped pose;
         pose.header = scan->header;
         pose.pose.position.x = this->gain_ * static_cast<double>(scan->width);  // the node's logic
-        this->pose_.publishOrWarn(pose);  // a refusal is logged: topic, status, once a second
+        if (!this->pose_.publish(pose)) {
+            HYPHA_LOG_WARN_THROTTLE(
+                1.0, "pose not sent: {}", this->pose_.lastPublishStatus().name()
+            );
+        }
     }
 
     void onTick()
@@ -60,7 +61,6 @@ class Locator final : public hypha::ApplicationNode
     hypha::Subscriber<sensor_msgs::PointCloud2>  scan_;
     hypha::Publisher<geometry_msgs::PoseStamped> pose_;
     hypha::Timer                                 timer_;
-    hypha::TransformBuffer                       tf_;
 };
 
 sensor_msgs::PointCloud2 readFromDevice();  // the driver's blocking read, with a timeout
@@ -104,7 +104,8 @@ class LidarNode final : public hypha::ApplicationNode
                 return;
             }
             next += std::chrono::milliseconds(100);  // ros::Rate rate(10)
-        } while (hypha::sleepUntil(stop, next));  // false: the node stopped
+            std::this_thread::sleep_until(next);
+        } while (!stop.stop_requested());  // the node stopped
     }
 
     hypha::Publisher<sensor_msgs::PointCloud2> points_;

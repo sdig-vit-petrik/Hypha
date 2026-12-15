@@ -21,27 +21,20 @@ macro_rules! same_as_node {
     };
 }
 
-/// Freshness verdict: no sample admitted since the binding was created.
-pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 = 0;
-same_as_node!(HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, cycle::types);
-
-/// The newest admitted sample is within the silence limit (for a latest binding with
-/// none retained, its held sample). A queued binding with no new sample is usable.
-pub const HYPHA_CYCLE_VERDICT_USABLE: u32 = 1;
+/// Freshness verdict: the newest admitted sample is within the silence limit (for a latest
+/// binding with none retained, its held sample). A queued binding with no new sample is
+/// usable. The three verdict codes are those of the `hypha_msgs/RequiredInput` verdict.
+pub const HYPHA_CYCLE_VERDICT_USABLE: u32 = 0;
 same_as_node!(HYPHA_CYCLE_VERDICT_USABLE, cycle::types);
 
-/// The newest admitted sample is older than the silence limit or stamped after the
-/// capture clock.
+/// Freshness verdict: no sample admitted since the binding was created.
+pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 = 1;
+same_as_node!(HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, cycle::types);
+
+/// Freshness verdict: the newest admitted sample is older than the silence limit or stamped
+/// after the capture clock.
 pub const HYPHA_CYCLE_VERDICT_STALE: u32 = 2;
 same_as_node!(HYPHA_CYCLE_VERDICT_STALE, cycle::types);
-
-/// Fault bit: the input is stale, its newest sample older than the silence limit.
-pub const HYPHA_FAULT_STALE: u32 = 1;
-same_as_node!(HYPHA_FAULT_STALE, cycle::types);
-
-/// Fault bit: the alive counter unchanged within the stagnation limit.
-pub const HYPHA_FAULT_STAGNANT: u32 = 2;
-same_as_node!(HYPHA_FAULT_STAGNANT, cycle::types);
 
 /// The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration`.
 pub const HYPHA_DEFAULT_ARRIVALS_PER_STEP: usize = 8;
@@ -65,41 +58,20 @@ same_as_node!(HYPHA_PORT_TOPIC_OPTIONAL, param_topic);
 
 /// `HyphaConfigValue::kind` of a boolean.
 pub const HYPHA_CONFIG_VALUE_BOOL: u32 = 0;
-same_as_node!(HYPHA_CONFIG_VALUE_BOOL, parameter_parse);
 
 /// `HyphaConfigValue::kind` of a whole number.
 pub const HYPHA_CONFIG_VALUE_INT: u32 = 1;
-same_as_node!(HYPHA_CONFIG_VALUE_INT, parameter_parse);
 
 /// `HyphaConfigValue::kind` of a number with a fraction.
 pub const HYPHA_CONFIG_VALUE_FLOAT: u32 = 2;
-same_as_node!(HYPHA_CONFIG_VALUE_FLOAT, parameter_parse);
 
 /// `HyphaConfigValue::kind` of text.
 pub const HYPHA_CONFIG_VALUE_TEXT: u32 = 3;
-same_as_node!(HYPHA_CONFIG_VALUE_TEXT, parameter_parse);
 
 /// The SDK default of `HyphaSubscriberOptions::no_publisher_warning_after_nanos`; the
 /// ABI value zero disables the warning.
 pub const HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS: u64 = 5_000_000_000;
 same_as_node!(HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, subscriber);
-
-/// `HyphaSubscriberCounters.other_schemas` before the other streams of the subscriber's
-/// topic were checked, and for a subscriber of no single stream.
-pub const HYPHA_NOT_CHECKED: u64 = u64::MAX;
-same_as_node!(HYPHA_NOT_CHECKED, subscriber);
-
-/// What the callback asks the run loop to do next.
-pub const HYPHA_ACTION_CONTINUE: u32 = 0;
-same_as_node!(HYPHA_ACTION_CONTINUE, waitset);
-
-/// Stop the run and report a requested stop.
-pub const HYPHA_ACTION_STOP: u32 = 1;
-same_as_node!(HYPHA_ACTION_STOP, waitset);
-
-/// Stop the run and report a failure.
-pub const HYPHA_ACTION_FAIL: u32 = 2;
-same_as_node!(HYPHA_ACTION_FAIL, waitset);
 
 /// Why a run returned.
 pub const HYPHA_RUN_REASON_STOPPED: u32 = 0;
@@ -117,48 +89,14 @@ same_as_node!(HYPHA_RUN_REASON_RUNTIME_FAILED, waitset);
 pub const HYPHA_RUN_REASON_DEADLINE: u32 = 3;
 same_as_node!(HYPHA_RUN_REASON_DEADLINE, waitset);
 
-/// A subscription that runs when its subscriber receives a sample.
-pub const HYPHA_ATTACH_SUBSCRIPTION: u32 = 0;
-same_as_node!(HYPHA_ATTACH_SUBSCRIPTION, waitset::registrations);
+/// A work item of a run: one sample of a subscription.
+pub const HYPHA_WORK_SAMPLE: u32 = 1;
 
-/// A periodic registration on framework time, owned by the `WaitSet`.
-pub const HYPHA_ATTACH_TIMER: u32 = 2;
-same_as_node!(HYPHA_ATTACH_TIMER, waitset::registrations);
+/// A work item of a run: one due period of a timer.
+pub const HYPHA_WORK_TIMER: u32 = 2;
 
-/// `hypha_client_call` sent the request, or holds it until a server appears: one outcome
-/// follows.
-pub const HYPHA_CALL_SENT: u32 = 0;
-same_as_node!(HYPHA_CALL_SENT, service);
+/// The run is over: `HyphaWork::report` tells how.
+pub const HYPHA_WORK_END: u32 = 3;
 
-/// `hypha_client_call` refused: the client has its limit of calls in flight.
-pub const HYPHA_CALL_BUSY: u32 = 1;
-same_as_node!(HYPHA_CALL_BUSY, service);
-
-/// `hypha_client_call` refused: the request is above the service's bound.
-pub const HYPHA_CALL_TOO_LARGE: u32 = 2;
-same_as_node!(HYPHA_CALL_TOO_LARGE, service);
-
-/// The outcome of a call: the server answered.
-pub const HYPHA_CALL_ANSWERED: u32 = 0;
-same_as_node!(HYPHA_CALL_ANSWERED, service);
-
-/// The server refused, or left the request unanswered.
-pub const HYPHA_CALL_REFUSED: u32 = 1;
-same_as_node!(HYPHA_CALL_REFUSED, service);
-
-/// No live server of the stream until the timeout.
-pub const HYPHA_CALL_NO_SERVER: u32 = 2;
-same_as_node!(HYPHA_CALL_NO_SERVER, service);
-
-/// Nothing was sent: the transport refused the request.
-pub const HYPHA_CALL_NOT_SENT: u32 = 3;
-same_as_node!(HYPHA_CALL_NOT_SENT, service);
-
-/// The server crashed or left, failed while it handled the call, or its answer did not
-/// verify.
-pub const HYPHA_CALL_SERVER_LOST: u32 = 4;
-same_as_node!(HYPHA_CALL_SERVER_LOST, service);
-
-/// No answer within the timeout.
-pub const HYPHA_CALL_TIMEOUT: u32 = 5;
-same_as_node!(HYPHA_CALL_TIMEOUT, service);
+/// A work item of a run: one step of a cycle.
+pub const HYPHA_WORK_STEP: u32 = 4;

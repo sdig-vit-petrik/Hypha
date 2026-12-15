@@ -1,6 +1,5 @@
 //! A refused frame must return an error rather than look like an empty queue.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_sdk::{BusNode, SubscriberOptions};
 use hypha_testkit::unique_name;

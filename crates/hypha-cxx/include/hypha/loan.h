@@ -152,8 +152,8 @@ class GapStream
 ///        one that outlives its Output, finds another generation, or no emission.
 struct LentLink
 {
-    HyphaCycleEmission* emission{nullptr};
-    uint64_t            generation{0};
+    HyphaStep emission{0};
+    uint64_t  generation{0};
 };
 
 }  // namespace detail
@@ -312,7 +312,7 @@ class Loan
     /// True while a cycle loan's step still holds it.
     bool liveInStep() const
     {
-        return this->link_ && this->link_->emission != nullptr
+        return this->link_ && this->link_->emission != 0
             && this->link_->generation == this->generation_;
     }
 

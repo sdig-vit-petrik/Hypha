@@ -8,31 +8,35 @@
 //! Two more tests kill a publisher that holds a frame it has not sent: one that keeps a
 //! single loan, and one that stands for a cycle between the two sends of one step.
 //!
-//! The peer is `tests/support/kill_peer.rs`. The tests need writable iceoryx2
-//! shared-memory paths (`/dev/shm`, `/tmp/iceoryx2`), outside a sandbox.
+//! The peer is `tests/support/kill_peer.rs`. The tests need writable
+//! shared-memory paths (`/dev/shm` on Linux, `/tmp` on macOS), outside a sandbox.
+#![cfg(test)]
 
-#![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
+#[path = "support/pulled_run.rs"]
+mod pulled_run;
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
-    CycleSnapshots, CycleStepHandler, EmissionView, HYPHA_CYCLE_VERDICT_STALE,
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode, HyphaCycleTime,
-    HyphaInputSupervisionRequest, ImageView,
+    HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaInputSupervisionRequest, InputState,
+    InputVerdict,
 };
 use hypha_node::safe;
-use hypha_node::safe::CallbackAction;
-use hypha_sdk::{BusNode, RawPublisher, RawSubscriber};
+use hypha_sdk::{BusNode, RawPublisher, RawSubscriber, WaitSet};
 use hypha_testkit::unique_name;
+use pulled_run::run_pulled;
 
 const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
 const SURVIVOR_TAG: u8 = b's';
 const DEADLINE: Duration = Duration::from_secs(10);
-/// More frames than a publisher's segment has slots (547 for the `default` policy), so
+/// More frames than a publisher's segment has slots (37 for a first port of one default queue), so
 /// a slot that a killed reader kept for ever would show as a refused publish.
 const FRAMES_AFTER_THE_KILL: u64 = 2000;
+/// The short runs of the housekeeping a new subscriber may wait for its admission.
+const ADMISSION_RUNS: u32 = 2000;
+const ADMISSION_RUN: Duration = Duration::from_millis(5);
 
 /// A running peer and the pipe it reports on.
 struct Peer {
@@ -82,6 +86,15 @@ impl Survivors {
     fn new(bus: &BusNode, topic: &str) -> Self {
         let publisher = bus.publish_raw(topic, "test/Bytes", MD5, "").expect("publisher");
         let subscriber = bus.subscribe_raw(topic, 0).expect("subscriber");
+        // A subscriber reads from its admission on (shm-transport §6.5): the node's
+        // housekeeping admits it before the first frame is sent.
+        let mut housekeeping = WaitSet::new(bus).expect("the node's WaitSet");
+        let admitted = (0..ADMISSION_RUNS).any(|_| {
+            assert!(housekeeping.run_for(ADMISSION_RUN).ok(), "a run of the housekeeping");
+            subscriber.state().read().transport.waiting_publishers == 0
+        });
+        assert!(admitted, "the publisher admitted the subscriber in {ADMISSION_RUNS} runs");
+        drop(housekeeping);
         Self {
             publisher,
             subscriber,
@@ -141,12 +154,14 @@ impl Survivors {
         self.drain();
         let expected: Vec<u64> = (0..self.next_to_send).collect();
         assert_eq!(self.survivor_frames, expected, "the surviving publisher's frames");
-        let metrics = self.subscriber.metrics().expect("metrics");
-        let rejections: Vec<&(String, u64)> = metrics
-            .iter()
-            .filter(|(name, value)| name.starts_with("integrity.") && *value != 0)
-            .collect();
-        assert!(rejections.is_empty(), "the subscriber rejected frames: {rejections:?}");
+        let counters = self.subscriber.state().read().transport;
+        let rejections = [
+            counters.invalid_frame,
+            counters.corrupt_payload,
+            counters.schema_mismatch,
+            counters.not_newer,
+        ];
+        assert_eq!(rejections, [0; 4], "the subscriber rejected frames: {counters:?}");
     }
 }
 
@@ -282,20 +297,6 @@ const COMPLETE_STEPS: u64 = 3;
 const SILENCE_MILLIS: u64 = 200;
 const CONSUMER_PERIOD: Duration = Duration::from_millis(10);
 
-/// A step that reads nothing: the test reads the cycle's bindings between the runs.
-struct EmptyStep;
-
-impl CycleStepHandler for EmptyStep {
-    fn step(
-        &mut self,
-        _image: &ImageView<'_>,
-        _time: &HyphaCycleTime,
-        _emission: &mut EmissionView<'_, '_>,
-    ) -> CallbackAction {
-        CallbackAction::Continue
-    }
-}
-
 /// A node whose parameter file gives the input ports `first` and `second` a silence limit.
 fn consumer_node() -> std::sync::Arc<safe::HyphaNode> {
     let dir = std::env::temp_dir().join(unique_name("hypha_kill_step"));
@@ -306,7 +307,12 @@ fn consumer_node() -> std::sync::Arc<safe::HyphaNode> {
          [ports.inputs.second]\nsilence_ms = {SILENCE_MILLIS}\n"
     );
     std::fs::write(&file, limits).expect("parameter file");
-    let node = safe::node_create(&unique_name("kill_step_consumer"), file.to_str(), None);
+    let node = safe::node_create(
+        hypha_replay::source(),
+        &unique_name("kill_step_consumer"),
+        file.to_str(),
+        None,
+    );
     std::fs::remove_dir_all(&dir).expect("remove the parameter directory");
     node.expect("node")
 }
@@ -328,28 +334,20 @@ fn bind_supervised_input(
         expected_md5: Some(MD5),
         definition: "",
     };
-    let settings = safe::SubscriberSettings {
-        depth: 8,
-        no_publisher_warning_after_nanos: 0,
-        request: hypha_node::safe::QosRequest::Undeclared,
-    };
+    let settings = safe::SubscriberSettings { depth: 8, no_publisher_warning_after_nanos: 0 };
     let subscriber = safe::subscribe_typed(node, topic, &identity, settings).expect("subscriber");
     let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
     let source = source.expect("input source");
     let latest = HyphaCycleBindingOptions {
-        mode: HyphaCycleInputMode::Latest as u32,
+        mode: HyphaCycleInputMode::Latest,
         max_samples_per_iteration: 0,
-        optional: 0,
+        optional: false,
     };
     let binding = safe::cycle_bind_input(set, cycle, &source, &latest).expect("input bound");
-    // The function reads the node and the port name from its own arguments.
     let request = HyphaInputSupervisionRequest {
-        node: std::ptr::null(),
-        name: std::ptr::null(),
-        name_len: 0,
-        unsupervised: 0,
-        check_stagnation: 0,
-        takes_topic: 0,
+        unsupervised: false,
+        check_stagnation: false,
+        takes_topic: false,
     };
     let attached = safe::cycle_bind_input_supervision(set, cycle, node, &request, port, binding);
     assert!(attached.expect("supervision bound").is_some(), "the silence limit of '{port}'");
@@ -376,14 +374,11 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     let node = consumer_node();
     let lease = safe::node_default_waitset(&node).expect("waitset");
     let set = lease.waitset().expect("the lent waitset");
-    let snapshots = std::sync::Arc::new(std::sync::OnceLock::new());
-    let kept = std::sync::Arc::clone(&snapshots);
-    let adopt = move |_, held: &std::sync::Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> {
-        kept.get_or_init(|| std::sync::Arc::clone(held));
-        Box::new(EmptyStep)
-    };
     let period = u64::try_from(CONSUMER_PERIOD.as_nanos()).expect("a short period");
-    let cycle = safe::cycle_create(set, "consumer", period, Some(adopt)).expect("cycle created");
+    let cycle = safe::cycle_create(set, "consumer", period).expect("cycle created");
+    let snapshots = safe::cycle_snapshots(set, cycle).expect("the snapshots of the cycle");
+    // The steps read nothing: the test reads the cycle's bindings between the runs.
+    let steps = std::sync::atomic::AtomicUsize::new(0);
     let first_source = bind_supervised_input(&node, set, cycle, &first_topic, "first");
     let second_source = bind_supervised_input(&node, set, cycle, &second_topic, "second");
     safe::cycle_commit(set, cycle).expect("cycle committed");
@@ -402,17 +397,17 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     assert_eq!(counters(&mut second_reader), sent_second, "the second output of the whole steps");
 
     // What the cycle has: the same frames, and then both inputs stale, with no failure.
-    let held = snapshots.get().expect("the cycle's snapshots");
-    let binding = |index| safe::cycle_binding(held, index).expect("a bound input");
-    let stale =
-        |view: &HyphaCycleBindingView| view.health.capture.verdict == HYPHA_CYCLE_VERDICT_STALE;
+    let held = &snapshots;
+    let binding = |index: usize| safe::cycle_state(held).inputs.swap_remove(index);
+    let capture = |view: &InputState| view.capture.unwrap_or_default();
+    let stale = |view: &InputState| capture(view).verdict == InputVerdict::Stale;
     let started = Instant::now();
     loop {
-        let report = safe::waitset_run(set, Some(CONSUMER_PERIOD)).expect("run");
+        let report = run_pulled(set, Some(CONSUMER_PERIOD), &steps);
         assert_eq!(report.status, 0, "a dead producer fails no step of its consumer");
         let (first, second) = (binding(0), binding(1));
-        let all_arrived = first.held.received_total == COMPLETE_STEPS.saturating_add(1)
-            && second.held.received_total == COMPLETE_STEPS;
+        let all_arrived = capture(&first).received_total == COMPLETE_STEPS.saturating_add(1)
+            && capture(&second).received_total == COMPLETE_STEPS;
         if all_arrived && stale(&first) && stale(&second) {
             break;
         }
@@ -421,7 +416,7 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     assert_eq!(first_reader.missing_sequences().expect("count"), 0);
     assert_eq!(second_reader.missing_sequences().expect("count"), 0);
     assert_eq!(counters(&mut second_reader), Vec::<u64>::new(), "nothing arrives after the kill");
-    let health = safe::cycle_health(held);
+    let health = safe::cycle_state(held).health;
     assert_eq!(health.callback_failures, 0, "no step of the consumer failed");
 
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");

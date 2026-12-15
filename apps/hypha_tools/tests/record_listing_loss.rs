@@ -1,11 +1,8 @@
 //! What a listing of the domain costs a recorder that follows a 1 kHz topic while the graph is
 //! quiet: the samples that overrun its queue while the loop is away. A measurement: it prints
 //! the count and bounds it loosely, as the machine decides how many listings fit.
-#![expect(
-    clippy::expect_used,
-    clippy::print_stdout,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
+#![expect(clippy::print_stdout, reason = "diagnostics report the failing case")]
 
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;

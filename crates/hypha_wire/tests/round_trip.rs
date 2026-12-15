@@ -1,9 +1,5 @@
 //! A sealed frame carrying codec-written payload round-trips through the codec.
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 use hypha_wire::codec::Reader;
 use hypha_wire::frame::{FrameMetadata, ParseError, seal, verify};

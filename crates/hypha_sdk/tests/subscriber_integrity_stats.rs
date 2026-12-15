@@ -1,24 +1,22 @@
 //! The integrity rejection counters a subscriber keeps.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber, SubscriberOptions};
 use hypha_testkit::unique_name;
 
-/// The `integrity.*` metrics of one subscriber: the frames it refused, by reason.
+/// The rejection counters of one subscriber: the frames it refused, by reason.
 struct Integrity {
     invalid_frame: u64,
     corrupt_payload: u64,
     schema_mismatch: u64,
-    sequence_gap: u64,
-    invalid_timestamp: u64,
+    not_newer: u64,
 }
 
 fn assert_no_rejections(stats: &Integrity, context: &str) {
     assert_eq!(stats.invalid_frame, 0, "{context}: invalid_frame");
     assert_eq!(stats.corrupt_payload, 0, "{context}: corrupt_payload");
     assert_eq!(stats.schema_mismatch, 0, "{context}: schema_mismatch");
-    assert_eq!(stats.sequence_gap, 0, "{context}: sequence_gap");
-    assert_eq!(stats.invalid_timestamp, 0, "{context}: invalid_timestamp");
+    assert_eq!(stats.not_newer, 0, "{context}: not_newer");
 }
 
 struct Fixture {
@@ -45,17 +43,12 @@ impl Fixture {
     }
 
     fn stats(&self) -> Integrity {
-        let list = self.subscriber.metrics().expect("metrics");
-        let value = |name: &str| {
-            let found = list.iter().find(|(metric, _)| metric == name);
-            found.map(|(_, value)| *value).expect("an integrity metric")
-        };
+        let counters = self.subscriber.state().read().transport;
         Integrity {
-            invalid_frame: value("integrity.invalid_frame"),
-            corrupt_payload: value("integrity.corrupt_payload"),
-            schema_mismatch: value("integrity.schema_mismatch"),
-            sequence_gap: value("integrity.sequence_gap"),
-            invalid_timestamp: value("integrity.invalid_timestamp"),
+            invalid_frame: counters.invalid_frame,
+            corrupt_payload: counters.corrupt_payload,
+            schema_mismatch: counters.schema_mismatch,
+            not_newer: counters.not_newer,
         }
     }
 }

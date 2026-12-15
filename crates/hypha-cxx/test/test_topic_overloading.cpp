@@ -144,10 +144,11 @@ Command command(double target)
 }
 
 /// True when a subscriber refused no frame.
-bool refusedNothing(const hypha::SubscriberMetrics& metrics)
+bool refusedNothing(const hypha::InputState& state)
 {
-    return metrics.sequenceGap == 0 && metrics.invalidFrame == 0 && metrics.corruptPayload == 0
-        && metrics.schemaMismatch == 0 && metrics.invalidTimestamp == 0;
+    const hypha::InputTransport& transport = state.transport;
+    return transport.notNewer == 0 && transport.invalidFrame == 0 && transport.corruptPayload == 0
+        && transport.schemaMismatch == 0;
 }
 
 /// Runs short slices of simulated time until @p done holds, or fails after a generous
@@ -307,8 +308,6 @@ TEST_F(OverloadingFixture, EachInputOfTheNameHasItsOwnVerdictAndItsOwnSilence)
     EXPECT_FALSE(cycle.latest.has());
     EXPECT_EQ(cycle.latest.received(), 0U);
     EXPECT_EQ(cycle.arrivalsVerdict, hypha::InputVerdict::Usable);
-    EXPECT_FALSE(cycle.inputsOk())
-        << "the input that never arrived makes the cycle's inputs not ok";
 
     // One Reading arrives: the Latest is usable, with the value of the Reading.
     ASSERT_TRUE(readingPublisher.publish(reading(5)));
@@ -451,8 +450,8 @@ class MigratingCycle final : public hypha_test::StepCycle
 
 // Two versions of one type name coexist on one topic: each subscriber reads its own, nothing
 // is refused. When version 1's publisher leaves, the input of version 1 goes stale, the node
-// keeps running, and after the no-publisher delay (5 s) the log names its version and the one
-// that is published. A version 1 publisher that comes back is read again.
+// keeps running, and after the no-publisher delay (5 s) the log says its stream has no
+// publisher. A version 1 publisher that comes back is read again.
 TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissingOneIsTold)
 {
     std::vector<int> secondVersion;
@@ -477,10 +476,7 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
     }));
     EXPECT_EQ(secondVersion, std::vector<int>{20});
     EXPECT_EQ(cycle.reading.received(), 1U) << "version 1 reads version 1 alone";
-    EXPECT_TRUE(refusedNothing(v2Reader.metrics()));
-    ASSERT_TRUE(runUntil(*this->node, [&v2Reader] {
-        return v2Reader.metrics().otherSchemas == 1U;
-    })) << "the reader of version 2 shows version 1 published beside it";
+    EXPECT_TRUE(refusedNothing(v2Reader.state()));
 
     ::testing::internal::CaptureStderr();
     v1.reset();
@@ -491,10 +487,7 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     const std::string log = ::testing::internal::GetCapturedStderr();
-    const std::string line =
-        "hypha: topic '" + this->topic
-        + "' has publishers, none of type hypha_test/Reading (581e4b1b): published are "
-          "hypha_test/Reading (f79835de)";
+    const std::string line = "hypha: no publisher connected to topic '" + this->topic + "'";
     EXPECT_NE(log.find(line), std::string::npos) << log;
     EXPECT_EQ(log.find(line), log.rfind(line)) << "said once: " << log;
     EXPECT_EQ(log.find("refused a frame"), std::string::npos) << log;
@@ -513,73 +506,4 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
         return cycle.lastValue == 11;
     }));
     EXPECT_EQ(cycle.verdict, hypha::InputVerdict::Usable);
-}
-
-/// A cycle whose Latest of version 1 has no time limit.
-class UnlimitedCycle final : public hypha_test::StepCycle
-{
-  public:
-    explicit UnlimitedCycle(const std::string& topic)
-        : hypha_test::StepCycle("unlimited_cycle")
-        , reading(*this, "reading", hypha::Topic{topic}, hypha::unsupervised)
-    {
-    }
-
-    hypha::Latest<Reading> reading;
-    hypha::InputVerdict    verdict{hypha::InputVerdict::NeverArrived};
-    std::optional<int>     lastValue;
-
-    void step(const hypha::CycleTime&) override
-    {
-        this->verdict = this->reading.verdict();
-        if (this->reading.usable()) {
-            this->lastValue = (*this->reading).value;
-        }
-    }
-};
-
-// A migration gone wrong: the peer of a node is replaced by one built from version 2. An
-// input with no time limit stays usable on the last value of version 1, so its verdict
-// tells nothing; the subscriber counters show that another version is what is published
-// now.
-TEST_F(OverloadingFixture, APublisherReplacedByAnotherVersionIsShownBesideAnUnlimitedInput)
-{
-    const std::string unlimitedTopic = testTopic("/unlimited");
-    std::vector<int>  plain;
-    auto v1 = std::optional(hypha::Node().advertise<Reading>(hypha::Topic{unlimitedTopic}));
-    auto plainReader = hypha::Node().subscribe<Reading>(
-        hypha::Topic{unlimitedTopic}, [&plain](const hypha::MessagePtr<Reading>& message) {
-            plain.push_back(message->value);
-        }
-    );
-    EXPECT_FALSE(plainReader.metrics().otherSchemas.has_value()) << "not checked before a run";
-    UnlimitedCycle cycle(unlimitedTopic);
-    cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node).has_value());
-
-    ASSERT_TRUE(v1->publish(reading(7)));
-    ASSERT_TRUE(runUntil(*this->node, [&] {
-        return cycle.lastValue == 7 && !plain.empty();
-    }));
-    v1.reset();
-    auto      v2 = hypha::Node().advertise<ReadingV2>(hypha::Topic{unlimitedTopic});
-    ReadingV2 heavier;
-    heavier.value = 8;
-    const auto shown = [&plainReader] {
-        return plainReader.metrics().otherSchemas == 1U;
-    };
-    ASSERT_TRUE(runUntil(*this->node, [&] {
-        static_cast<void>(v2.publish(heavier));
-        return shown();
-    }));
-
-    EXPECT_EQ(cycle.verdict, hypha::InputVerdict::Usable) << "no limit: the old value stays usable";
-    EXPECT_EQ(cycle.lastValue, 7);
-    EXPECT_EQ(plain, std::vector<int>{7});
-    const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
-    ASSERT_TRUE(state.has_value());
-    EXPECT_EQ(state->inputs[0].verdict, hypha_msgs::RequiredInput::USABLE);
-    ASSERT_EQ(state->inputs.size(), 1U);
-    EXPECT_EQ(state->inputs[0].md5, "581e4b1bda6a172aa19e1038a38e01eb");
-    EXPECT_TRUE(refusedNothing(plainReader.metrics()));
 }

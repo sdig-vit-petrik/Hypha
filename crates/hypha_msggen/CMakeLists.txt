@@ -32,8 +32,9 @@ add_custom_target(hypha_msggen_cargo
   BYPRODUCTS "${HYPHA_MSGGEN_BIN}"
   VERBATIM)
 add_dependencies(hypha_msggen_cargo hypha_ffi_cargo)
-if(HYPHA_RUST_TARGET)
-  # The generator runs on the build machine, so it is built for the host, not the target.
+if(HYPHA_RUST_TARGET OR HYPHA_VEHICLE)
+  # The generator runs on the build machine, so it is built for the host, not the target
+  # (and separately from a --no-default-features vehicle build of hypha_ffi).
   # Its path is the same host path as above; no BYPRODUCTS here, to avoid declaring it twice.
   add_custom_target(hypha_msggen_host_cargo
     COMMAND ${CARGO_EXECUTABLE} build -p hypha_msggen ${HYPHA_MSGGEN_PROFILE_FLAG} --locked

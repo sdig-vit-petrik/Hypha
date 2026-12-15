@@ -6,13 +6,12 @@
 //! stamp in ms over 10.
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
+    reason = "test step counts and timestamps are small known constants"
 )]
 
 use std::sync::Arc;
 
-use hypha_node::cycle::{HyphaCycleBindingHealth, HyphaCycleBindingOptions, HyphaCycleInputMode};
+use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode, InputState};
 use hypha_node::safe::{self, CallbackAction, Error};
 
 use crate::common::step::{push, send_value};
@@ -24,7 +23,7 @@ const NANOS: i64 = 1_000_000;
 const OK: i32 = 0;
 const GAP: i32 = Error::SequenceGap as i32;
 const LATEST: HyphaCycleBindingOptions =
-    HyphaCycleBindingOptions { mode: Latest as u32, max_samples_per_iteration: 1, optional: 0 };
+    HyphaCycleBindingOptions { mode: Latest, max_samples_per_iteration: 1, optional: false };
 
 /// A queued (`Arrivals`) binding that takes up to `per_step` samples a step.
 fn queued(per_step: usize) -> HyphaCycleBindingOptions {
@@ -47,7 +46,26 @@ struct Input {
 type Chunk = (Vec<(usize, i64)>, i64);
 
 /// What a case gave: the status of each run, the binding's health and the steps.
-type Replayed = (Vec<i32>, HyphaCycleBindingHealth, Vec<Seen>);
+type Replayed = (Vec<i32>, Health, Vec<Seen>);
+
+/// The losses of a binding: the history's, those and the transport's, and the work policy's.
+#[derive(Debug, Clone, Copy)]
+struct Health {
+    lost: u64,
+    overrun: u64,
+    work_limit: u64,
+}
+
+impl From<InputState> for Health {
+    fn from(input: InputState) -> Self {
+        let loss = input.loss;
+        Self {
+            lost: loss.overflow,
+            overrun: loss.overflow + loss.sequence,
+            work_limit: loss.work_limit,
+        }
+    }
+}
 
 /// Replay `chunks` into `input` from a first clock at `start` ms; the step at `reject` ms
 /// rejects the newest sample of that binding as undecodable.
@@ -85,7 +103,7 @@ fn replay_into(input: Input, start: i64, chunks: &[Chunk], reject: Option<(i64, 
         set_clock(close * NANOS);
         statuses.push(run_status(set, 5 * MS));
     }
-    (statuses, cycle.binding(0).health, log(&seen))
+    (statuses, Health::from(cycle.binding(0)), log(&seen))
 }
 
 /// [`replay_into`] with one publisher, a 100 ms cycle and chunks of `(stamps, close)`.
@@ -212,7 +230,7 @@ fn a_latest_input_sized_for_its_chunks_takes_the_newest_sample_before_each_deadl
     for (case, queue, start, chunks, newest) in cases {
         let (statuses, health, steps) = replay(LATEST, queue, start, &chunks);
         assert!(all_ok(&statuses), "{case}: {statuses:?} {health:?}");
-        assert_eq!((health.capture.lost_total, health.overrun_total), (0, 0), "{case}: {health:?}");
+        assert_eq!((health.lost, health.overrun), (0, 0), "{case}: {health:?}");
         let values: Vec<Option<u8>> = steps.iter().map(|step| step.newest).collect();
         assert_eq!(values, newest, "{case}");
     }
@@ -271,11 +289,7 @@ fn a_queued_input_takes_every_sample_its_queue_and_per_step_admit() {
     for (case, per_step, queue, start, chunks, expected, (lost, dropped), steps) in cases {
         let (statuses, health, seen) = replay(queued(per_step), queue, start, &chunks);
         assert_eq!(statuses, expected, "{case}: {health:?}");
-        assert_eq!(
-            (health.capture.lost_total, health.work_limit_drops_total),
-            (lost, dropped),
-            "{case}: {health:?}"
-        );
+        assert_eq!((health.lost, health.work_limit), (lost, dropped), "{case}: {health:?}");
         assert_eq!(taken(&seen), steps, "{case}");
     }
 }
@@ -315,8 +329,7 @@ fn the_first_period_of_a_cycle_longer_than_its_queue_takes_every_frame_its_histo
         let input = Input { bind: queued(per_step), queue, period_ms: 200, publishers: 1 };
         let (statuses, health, steps) = replay_into(input, start, &of_one(&chunks), None);
         assert_eq!(statuses, expected, "{case}: {health:?}");
-        let counted =
-            (health.capture.lost_total, health.overrun_total, health.work_limit_drops_total);
+        let counted = (health.lost, health.overrun, health.work_limit);
         assert_eq!(counted, counts, "{case}: {health:?}");
         assert_eq!(
             steps.iter().map(|step| (step.scheduled / NANOS, step.samples)).collect::<Vec<_>>(),
@@ -334,7 +347,7 @@ fn a_lost_sample_fails_a_replay_step_and_is_counted() {
     early.extend(every_10_ms(200, 280));
     let (statuses, health, steps) = replay(LATEST, 10, 10, &[(early, 109), (vec![290, 300], 210)]);
     assert_eq!(statuses, [OK, GAP]);
-    assert_eq!((health.capture.lost_total, health.overrun_total), (1, 1), "{health:?}");
+    assert_eq!((health.lost, health.overrun), (1, 1), "{health:?}");
     assert_eq!(taken(&steps).iter().map(|step| step.2).collect::<Vec<_>>(), [None, None]);
     // #247: all 11 frames of a first chunk reach a queue of 10 before any turn. The loss is
     // counted for a publisher that came after the subscriber, whose first frame was owed to
@@ -349,7 +362,7 @@ fn a_lost_sample_fails_a_replay_step_and_is_counted() {
             let (statuses, health, steps) = replay_into(input, start, &[chunk], None);
             let case = format!("publisher {publisher} from {start}");
             assert_eq!(statuses, [expected], "{case}: {health:?}");
-            assert_eq!(health.overrun_total, overrun, "{case}: {health:?}");
+            assert_eq!(health.overrun, overrun, "{case}: {health:?}");
             assert_eq!(
                 steps.iter().map(|step| (step.scheduled / NANOS, step.samples)).collect::<Vec<_>>(),
                 [(100, taken_at_100)],
@@ -366,16 +379,12 @@ fn a_rejection_by_a_queued_co_reader_loses_the_sample_before_it_for_latest() {
     let chunks = [(vec![80, 90], 109), (vec![180, 190], 210), (vec![300, 305], 310)];
     let input = |queue| Input { bind: LATEST, queue, period_ms: 100, publishers: 1 };
     let (statuses, health, steps) = replay_into(input(8), 10, &of_one(&chunks), Some((200, 1)));
-    assert_eq!((statuses, health.overrun_total), (vec![OK; 3], 0), "{health:?}");
+    assert_eq!((statuses, health.overrun), (vec![OK; 3], 0), "{health:?}");
     let values = |steps: &[Seen]| steps.iter().map(|step| step.newest).collect::<Vec<_>>();
     assert_eq!(values(&steps), [Some(9), Some(19), Some(18)]);
     let (statuses, health, steps) = replay_into(input(2), 10, &of_one(&chunks), Some((200, 1)));
     assert_eq!(statuses, [OK, OK, GAP], "{health:?}");
-    assert_eq!(
-        (health.capture.lost_total, health.overrun_total),
-        (1, 1),
-        "180 is lost: {health:?}"
-    );
+    assert_eq!((health.lost, health.overrun), (1, 1), "180 is lost: {health:?}");
     assert_eq!(values(&steps), [Some(9), Some(19), None]);
 }
 
@@ -393,7 +402,7 @@ fn two_publishers_on_one_input_are_drained_and_delivered_in_stamp_order() {
     chunks.push((Vec::new(), 210));
     let input = Input { bind: queued(64), queue: 5, period_ms: 200, publishers: 2 };
     let (statuses, health, steps) = replay_into(input, 10, &chunks, None);
-    assert!(all_ok(&statuses) && health.overrun_total == 0, "{statuses:?} {health:?}");
+    assert!(all_ok(&statuses) && health.overrun == 0, "{statuses:?} {health:?}");
     // 10..190 of publisher 0 and the 12 samples of publisher 1.
     assert_eq!(
         steps.iter().map(|step| (step.scheduled / NANOS, step.samples)).collect::<Vec<_>>(),
@@ -427,7 +436,7 @@ fn a_replay_loss_fails_the_run_unless_the_input_is_advisory_and_is_always_counte
     // A four-deep queue: sixteen sends stamped after the deadlines that ran overflow it.
     // (case, binding, the run's status)
     let required = |mode, per_step| options(mode, per_step);
-    let advisory = HyphaCycleBindingOptions { optional: 1, ..queued(64) };
+    let advisory = HyphaCycleBindingOptions { optional: true, ..queued(64) };
     for (case, bind, expected) in [
         ("a required queued input", required(Queued, 64), GAP),
         ("a required latest input", required(Latest, 1), GAP),
@@ -439,7 +448,7 @@ fn a_replay_loss_fails_the_run_unless_the_input_is_advisory_and_is_always_counte
         let input = Input { bind, queue: 4, period_ms: 20, publishers: 1 };
         let (statuses, health, _) = replay_into(input, 0, &chunks, None);
         assert_eq!(statuses.last(), Some(&expected), "{case}: {health:?}");
-        assert!(health.overrun_total > 0, "{case}: the losses are counted, never silent");
+        assert!(health.overrun > 0, "{case}: the losses are counted, never silent");
         assert!(hypha_log::health().lines_written > lines, "{case}: the loss is written");
     }
 }

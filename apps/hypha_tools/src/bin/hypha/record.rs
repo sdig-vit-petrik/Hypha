@@ -5,7 +5,7 @@
 use crate::cli::{connect, parse_cli};
 use clap::Parser;
 use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamKey, StreamSelector};
-use hypha_tools::following::Following;
+use hypha_tools::following::{Following, IDLE_WAIT};
 use hypha_tools::record_session::RecorderSession;
 use hypha_tools::record_sync::SyncParticipant;
 use hypha_tools::recorder::{McapCompression, Recorder};
@@ -13,11 +13,10 @@ use hypha_tools::stream::{follow_error_text, follower_title};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Pending samples one followed topic may buffer: zero, which the transport reads as the
-/// largest depth the topic's service policy admits. An observer may lose samples.
+/// default queue of 32 samples. An observer may lose samples.
 const SUBSCRIPTION_DEPTH: usize = 0;
 /// How often a recorder looks for samples a stream sent before it was followed, so that it
 /// tells them as they are found.
@@ -27,10 +26,10 @@ const LOSS_REPORT_INTERVAL: Duration = Duration::from_secs(10);
 /// Samples written per pass, so one busy topic cannot hold the loop open and
 /// leave a stop request unnoticed.
 const DRAIN_BUDGET_PER_PASS: usize = 512;
-/// The idle wait of a `--sync` recorder, which must answer each chunk promptly.
-const SYNC_IDLE_WAIT: Duration = Duration::from_micros(200);
-/// The idle wait of a recorder that only observes the bus.
-const IDLE_WAIT: Duration = Duration::from_millis(2);
+/// The longest a `--sync` recorder blocks: the interval of its announcement to a player. A
+/// `/clock` sample or a report of the replay ends the wait sooner, so each chunk is answered
+/// at once.
+const SYNC_IDLE_WAIT: Duration = Duration::from_millis(100);
 
 /// Command line of `hypha record`.
 #[derive(Debug, Parser)]
@@ -93,11 +92,13 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let recorder = Recorder::with_compression(&output, compression);
-    if !recorder.is_open() {
-        eprintln!("hypha record: cannot open '{output}': {}", recorder.open_error());
-        return ExitCode::FAILURE;
-    }
+    let recorder = match Recorder::with_compression(&output, compression) {
+        Ok(recorder) => recorder,
+        Err(error) => {
+            eprintln!("hypha record: cannot open '{output}': {error}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     println!("Recording to '{output}' (compression: {compression:?})...");
 
@@ -106,7 +107,10 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     // A replay's participants are opened before the follower lists topics, so the
     // recorder is ready for the first chunk once it prints the follow line below.
     let mut sync = if sync_requested {
-        match SyncParticipant::open(&bus, nodes) {
+        match SyncParticipant::open(&bus, nodes).and_then(|participant| {
+            participant.arm(&bus)?;
+            Ok(participant)
+        }) {
             Ok(participant) => Some(participant),
             Err(error) => {
                 eprintln!("hypha record: --sync: {error}");
@@ -216,8 +220,7 @@ impl LossWatch {
                 let title = follower_title(follower, bus, &stream);
                 eprintln!(
                     "hypha record: {title}: {count} samples lost: they overran the recorder's \
-                     queue, which is the topic policy's maxDepth; raise maxDepth in the topic's \
-                     QoS policy, or record with --sync beside hypha play --clock"
+                     queue of 32 samples; record with --sync beside hypha play --clock"
                 );
                 self.lost.insert(stream, (title, count));
             }
@@ -293,7 +296,7 @@ fn record(
             });
             let Some(sample) = next else { break };
             drained = drained.saturating_add(1);
-            record_one(session, follower, &sample);
+            record_one(session, &sample);
             if sync.is_some() && session.failure().is_some() {
                 break;
             }
@@ -326,8 +329,12 @@ fn record(
             eprintln!("hypha record: cannot read lost samples: {error}");
             return true;
         }
-        if drained == 0 {
-            thread::sleep(idle_wait);
+        // A full pass left samples queued: read on. Otherwise block until a stream sends.
+        if drained < DRAIN_BUDGET_PER_PASS
+            && let Err(error) = follower.wait(bus, idle_wait)
+        {
+            eprintln!("hypha record: {error}");
+            return true;
         }
     }
 
@@ -363,16 +370,10 @@ fn follow_new_streams(
     Ok(())
 }
 
-/// Records one received sample, with the service policy its stream was followed under. A
-/// frame the library cannot present is skipped.
-fn record_one(
-    session: &mut RecorderSession<'_>,
-    follower: &Following,
-    sample: &hypha_sdk::ReceivedSample,
-) {
+/// Records one received sample. A frame the library cannot present is skipped.
+fn record_one(session: &mut RecorderSession<'_>, sample: &hypha_sdk::ReceivedSample) {
     if let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) {
-        let policy = follower.policy(&StreamKey::of(&identity));
-        session.on_sample(&identity, bytes, policy);
+        session.on_sample(&identity, bytes);
     }
 }
 
@@ -398,7 +399,7 @@ fn answer_chunk(
     // A stream that came before the chunk's data is followed before the chunk is answered.
     follow_new_streams(bus, follower, true, &mut None)?;
     while let Some(sample) = follower.next_sample()? {
-        record_one(session, follower, &sample);
+        record_one(session, &sample);
     }
     if let Some(cause) = session.failure() {
         return Err(cause.to_owned());

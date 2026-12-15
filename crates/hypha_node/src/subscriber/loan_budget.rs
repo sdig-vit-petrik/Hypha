@@ -26,6 +26,8 @@ impl LoanBudget {
                 Ordering::Acquire,
             ) {
                 Ok(_) => return true,
+                // COVERAGE: the budget is reserved on the thread of one receive and the weak
+                // exchange fails only when another thread changes it in between, a lost race.
                 Err(observed) => current = observed,
             }
         }
@@ -41,6 +43,8 @@ impl LoanBudget {
                 Ordering::Acquire,
             ) {
                 Ok(_) => return,
+                // COVERAGE: a release fails the weak exchange only when another thread changes
+                // the count in between, a lost race.
                 Err(observed) => current = observed,
             }
         }

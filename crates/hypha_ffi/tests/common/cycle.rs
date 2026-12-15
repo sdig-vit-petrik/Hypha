@@ -1,45 +1,25 @@
 //! The raw cycle calls the boundary tests repeat: create, bind, commit and read back. A
 //! changed C signature is absorbed here.
-#![allow(clippy::expect_used, reason = "a refused setup call is a test failure")]
 
-use std::ffi::c_void;
 use std::ptr;
 
-use hypha_ffi::waitset::{
-    HYPHA_ACTION_CONTINUE, HyphaCallbackResult, HyphaWaitSetRunReport, hypha_waitset_run,
-};
+use hypha_ffi::waitset::HyphaWaitSetRunReport;
 use hypha_ffi::*;
 
 use super::c_text;
 
-/// The answer of a step that goes on.
-pub(crate) const CONTINUE: HyphaCallbackResult =
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 };
-
-/// A step that does nothing.
-pub(crate) extern "C" fn empty_step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    _emission: *mut HyphaCycleEmission,
-    _context: *mut c_void,
-) -> HyphaCallbackResult {
-    CONTINUE
-}
-
 /// `hypha_cycle_create` on `waitset`: its status and the handle it wrote.
 ///
 /// # Safety
-/// `waitset` is null or live; `context` outlives the cycle as `step` and `release` expect.
+/// `waitset` is null or live.
 pub(crate) unsafe fn try_create(
     waitset: *mut HyphaWaitSet,
     name: &str,
     period_nanos: u64,
-    step: HyphaCycleStep,
-    context: *mut c_void,
-    release: HyphaContextRelease,
 ) -> (HyphaStatus, *mut HyphaCycle) {
     let name = c_text(name);
     let mut cycle = ptr::null_mut();
+    let mut id = 0;
     // SAFETY: the handles are live, as the caller promises.
     let status = unsafe {
         hypha_cycle_create(
@@ -47,16 +27,14 @@ pub(crate) unsafe fn try_create(
             name.as_ptr(),
             name.as_bytes().len(),
             period_nanos,
-            step,
-            context,
-            release,
             &raw mut cycle,
+            &raw mut id,
         )
     };
     (status, cycle)
 }
 
-/// A cycle that `step` runs with `context`, which the test releases itself.
+/// A cycle of `waitset`.
 ///
 /// # Safety
 /// As [`try_create`].
@@ -64,13 +42,31 @@ pub(crate) unsafe fn create(
     waitset: *mut HyphaWaitSet,
     name: &str,
     period_nanos: u64,
-    step: HyphaCycleStep,
-    context: *mut c_void,
 ) -> *mut HyphaCycle {
     // SAFETY: the handles are live, as the caller promises.
-    let (status, cycle) = unsafe { try_create(waitset, name, period_nanos, step, context, None) };
+    let (status, cycle) = unsafe { try_create(waitset, name, period_nanos) };
     assert_eq!(status, HyphaStatus::Ok, "cycle '{name}'");
     cycle
+}
+
+/// One host step of `cycle` outside a run: `work` runs between its begin and its end, on the
+/// token of the step and its time, and returns what the step answers. The status the step
+/// gives the run: `Ok`, or the status that fails it.
+///
+/// # Safety
+/// `cycle` is a live handle, and no run of its `WaitSet` is open.
+pub(crate) unsafe fn tick(
+    cycle: *mut HyphaCycle,
+    work: impl FnOnce(HyphaStep, &HyphaCycleTime) -> HyphaStatus,
+) -> HyphaStatus {
+    // SAFETY: as the caller promises.
+    let (step, start) = match unsafe { cycle_tick_open(cycle, 0) } {
+        Ok(opened) => opened,
+        Err(status) => return status,
+    };
+    let answer = start.time.map_or(HyphaStatus::Ok, |time| work(step, &time.into()));
+    // SAFETY: as the caller promises.
+    unsafe { cycle_tick_close(cycle, step, answer) }
 }
 
 /// An input source of `waitset` over `subscriber`; null is an unwired input.
@@ -136,39 +132,71 @@ pub(crate) unsafe fn commit(cycle: *mut HyphaCycle) {
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
 }
 
+/// The caller's `size` for `HyphaCycleState`.
+pub(crate) fn head_size() -> u32 {
+    u32::try_from(size_of::<HyphaCycleState>()).expect("the struct is small")
+}
+
+/// The caller's `size` for `HyphaInputState`.
+pub(crate) fn input_size() -> u32 {
+    u32::try_from(size_of::<HyphaInputState>()).expect("the struct is small")
+}
+
+/// The state of `cycle`: its head and one state per input, read in the two calls the contract
+/// gives (the count first, then the entries).
+///
+/// # Safety
+/// `cycle` is live.
+pub(crate) unsafe fn state(cycle: *const HyphaCycle) -> (HyphaCycleState, Vec<HyphaInputState>) {
+    let mut head = HyphaCycleState { size: head_size(), ..Default::default() };
+    // SAFETY: the handles are live, as the caller promises; a null `inputs` has capacity 0.
+    let counted = unsafe { hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 0) };
+    let mut inputs = vec![
+        HyphaInputState { size: input_size(), ..Default::default() };
+        head.input_count as usize
+    ];
+    assert_eq!(counted, if inputs.is_empty() { HyphaStatus::Ok } else { HyphaStatus::TooLarge });
+    // SAFETY: `inputs` holds `capacity` initialised entries.
+    let read =
+        unsafe { hypha_cycle_state(cycle, &raw mut head, inputs.as_mut_ptr(), inputs.len()) };
+    assert_eq!(read, HyphaStatus::Ok);
+    (head, inputs)
+}
+
 /// The health of `cycle`.
 ///
 /// # Safety
 /// `cycle` is live.
 pub(crate) unsafe fn health(cycle: *const HyphaCycle) -> HyphaCycleHealth {
-    let mut health = HyphaCycleHealth::default();
-    // SAFETY: the handles are live, as the caller promises.
-    assert_eq!(unsafe { hypha_cycle_health(cycle, &raw mut health) }, HyphaStatus::Ok);
-    health
+    // SAFETY: as the caller promises.
+    unsafe { state(cycle) }.0.health
 }
 
 /// Binding `index` of `cycle` as the last finished step saw it.
 ///
 /// # Safety
 /// `cycle` is live.
-pub(crate) unsafe fn binding(cycle: *const HyphaCycle, index: u32) -> HyphaCycleBindingView {
-    let mut view = HyphaCycleBindingView::default();
-    // SAFETY: the handles are live, as the caller promises.
-    assert_eq!(unsafe { hypha_cycle_binding(cycle, index, &raw mut view) }, HyphaStatus::Ok);
-    view
+pub(crate) unsafe fn binding(cycle: *const HyphaCycle, index: usize) -> HyphaInputState {
+    // SAFETY: as the caller promises.
+    unsafe { state(cycle) }.1[index]
 }
 
-/// Binding `index` of `image` in a step, or the refusal.
+/// A `HyphaInputState` with its `size` set, as the caller of a state call passes it.
+pub(crate) fn sized_input() -> HyphaInputState {
+    HyphaInputState { size: input_size(), ..Default::default() }
+}
+
+/// Binding `index` of the image of `step`, or the refusal.
 ///
 /// # Safety
-/// `image` is null or the image of the running step.
+/// Always safe to call; the step is checked.
 pub(crate) unsafe fn image_binding(
-    image: *const HyphaCycleImage,
+    step: HyphaStep,
     index: u32,
-) -> Result<HyphaCycleBindingView, HyphaStatus> {
-    let mut view = HyphaCycleBindingView::default();
+) -> Result<HyphaInputState, HyphaStatus> {
+    let mut view = sized_input();
     // SAFETY: the handles are live, as the caller promises.
-    match unsafe { hypha_cycle_image_binding(image, index, &raw mut view) } {
+    match unsafe { hypha_cycle_image_binding(step, index, &raw mut view) } {
         HyphaStatus::Ok => Ok(view),
         refused => Err(refused),
     }
@@ -179,11 +207,8 @@ pub(crate) unsafe fn image_binding(
 /// # Safety
 /// `waitset` is live.
 pub(crate) unsafe fn run(waitset: *mut HyphaWaitSet, nanos: u64) -> HyphaWaitSetRunReport {
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
     // SAFETY: the handles are live, as the caller promises.
-    assert_eq!(unsafe { hypha_waitset_run(waitset, nanos, &raw mut report) }, HyphaStatus::Ok);
-    report
+    unsafe { super::pull::run_idle(waitset, nanos) }
 }
 
 /// Run `waitset` in 10 ms slices until `done` holds; false when only a hang would end it.
@@ -202,24 +227,16 @@ pub(crate) unsafe fn run_until(waitset: *mut HyphaWaitSet, mut done: impl FnMut(
     true
 }
 
-extern "C" fn no_interval(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {
-    CONTINUE
-}
-
 /// How many more registrations `waitset` takes: timers are attached up to the limit, then
 /// detached again.
 ///
 /// # Safety
 /// `waitset` is live and not running.
 pub(crate) unsafe fn spare_registrations(waitset: *mut HyphaWaitSet) -> usize {
-    let record = super::attach::timer(1_000_000_000, Some(no_interval), ptr::null_mut(), None);
     let mut accepted = Vec::new();
     loop {
-        let mut id = 0;
-        // SAFETY: `waitset` is live by the caller; `record` and `id` are locals.
-        let status = unsafe {
-            hypha_ffi::waitset::hypha_waitset_attach(waitset, &raw const record, &raw mut id)
-        };
+        // SAFETY: `waitset` is live by the caller.
+        let (status, id) = unsafe { super::pull::attach_timer(waitset, 1_000_000_000) };
         if status == HyphaStatus::ResourceLimit {
             break;
         }

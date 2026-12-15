@@ -15,18 +15,17 @@ hypha record [--topics <pattern>...]
 It follows every topic that matches a `--topics` name or pattern (`*` is one segment, a trailing `**`
 the rest; default `**`) and writes an MCAP file with chunk compression `lz4` (default), `zstd` or `none`.
 Each topic's schema is recorded with the data, so a recording decodes later without the node that sent
-it. Each channel also keeps its stream's service policy in four metadata keys: `hypha.qos.name`,
-`hypha.qos.maxPublishers`, `hypha.qos.maxSubscribers` and `hypha.qos.maxDepth`. A recording without them
-(made before these keys) plays with no policy declared.
+it. The recorder writes no `hypha.qos.*` channel metadata; the player ignores those keys in an older
+recording.
 
-Losses without `--sync`: the recorder is an observer, and each topic is subscribed with depth 0,
-which the transport reads as the deepest queue the topic's policy admits (32 under `default`). When a
+Losses without `--sync`: the recorder is an ordinary subscriber with the default queue of 32 samples
+on each topic. When a
 topic overruns that queue, its oldest samples are lost; the subscriber counts the missed sequence numbers,
 so a loss is not a sample the recorder dropped.
 
 - Every 10 s and at the end it reads each topic's cumulative count, and when it grew prints `hypha record:
-  <topic>: <n> samples lost: ...` on standard error, naming the remedy (a larger `maxDepth` in the topic's
-  policy, or `--sync`).
+  <topic>: <n> samples lost: ...` on standard error, naming the remedy (`--sync` beside `hypha play
+  --clock`).
 - Under `Recorded messages:` it lists each such topic as `  <topic> lost <n> samples` and exits 1: the
   recording is incomplete.
 - A sample that cannot be recorded is dropped with one warning per topic. That is not a loss and does not
@@ -51,9 +50,17 @@ since 1970-01-01: the time its publisher gave it. On host time that is the sende
 carries its step's time, the wall time when the step started, not its trigger sample's stamp); in a
 simulated-time replay it is the replayed timeline. A vehicle recording replayed in simulation and
 recorded again therefore keeps the vehicle's times: inputs exactly, cycle outputs as their simulated step
-time, which differs from the vehicle's by the vehicle step's wake-up delay. A frame without a framework
-stamp is dropped and reported. A recording of a looping replay holds each pass with the same times, in
-receive order; replay one pass with `--start-utc`/`--end-utc`. Payload sensor stamps are unchanged.
+time, which differs from the vehicle's by the vehicle step's wake-up delay. A recording of a looping replay holds each pass with the same times, in
+receive order; replay one pass with `--start-utc`/`--end-utc`. A pass that starts after the recording does first sends the last `/tf_static` before its start, stamped at the start, since a recording holds it once. Payload sensor stamps are unchanged.
+
+A frame sent before the first `/clock` by a node on simulated time (a latched `/map` sent at start)
+has no framework stamp. An observing recorder holds such frames, up to 64 MiB of payload, and writes them
+at the stamp of the first frame that has one, before that frame, in arrival order. That stamp is the
+recording's start on the framework timeline: a replay publishes them first, and a `McapReplay` delivers
+them in the first step. Name `/clock` in `--topics` (or record `**`) so that the first stamp is the first
+`/clock`; otherwise it is the first frame of any recorded topic. Frames that no stamp ever follows are not
+written: one warning per stream at the end, `no frame with a framework send time was recorded`. A `--sync`
+recording holds nothing: a frame without a stamp fails it, since a chunk must hold every frame.
 
 One channel per stream. The recorder follows streams, not names.
 
@@ -62,20 +69,19 @@ One channel per stream. The recorder follows streams, not names.
   recorded from when it was followed, and the recording says how much it sent before ("What a late stream
   sent before it was followed", above). The recorder says `hypha record: following <n> more stream(s), <m>
   in all` on standard error.
-- Each channel carries its stream's `hypha.qos.*` keys, so a recording made now differs from one made
-  before these keys in its channel metadata only. With several channels the MCAP library writes its
+- With several channels the MCAP library writes its
   summary records in hash-map order, so runs differ in record order, not content.
 - Counts under `Recorded messages:` and loss lines are per stream: `<topic> [<type> (<md5 start>)]` for a
   topic of several streams, `<topic>` for one.
 - Under `--sync` a second stream is no failure, since each stream is its own channel: the recorder follows
   a stream that came before a chunk's data before it answers the chunk. A stream that appears during a
   chunk is followed when the chunk is answered, so its first samples are missing: `--sync` fails, naming
-  the stream and the count. A stream that refuses the recorder's subscription (other tools hold its
-  observer slots) fails a `--sync` recording at once, naming stream and limit; an observer says so on
-  standard error and records its other streams.
+  the stream and the count. A stream that refuses the recorder's subscription (it holds its 64
+  subscribers) fails a `--sync` recording at once, naming stream and limit; without `--sync` the
+  recorder says so on standard error and records its other streams.
 - By name: `--topics <name>` and `--sync`'s wait for "every `--topics` entry has a publisher" are met by a
   stream of any schema.
-- A sample that cannot be recorded (schema unresolved, no framework stamp) is dropped and reported once
+- A sample that cannot be recorded (schema unresolved, no framework stamp in a `--sync` recording) is dropped and reported once
   per stream, and fails a `--sync` recording. The recorder never silently writes a stream without a
   definition.
 
@@ -90,15 +96,8 @@ hypha play [--input <file.mcap>] [--rate <factor|max>] [--loop] [--clock]
 It replays in recorded timestamp order, paced on the recording's timeline scaled by `--rate` (a factor,
 or `max` for no pacing). Every replayed topic notifies, so a callback subscriber wakes per sample.
 
-- Policies: the player declares each channel's recorded policy when it publishes the topic, so a node
-  that declares the same policy finds the topic in either start order. A recording without the policy
-  keys: a topic the player opens first is created with `default` (`maxDepth` 32), and a node that starts
-  later and declares another policy for it is refused with `QosMismatch`: start the nodes first, or map
-  the type to `default` (cpp-api.md §7). A typed `Image` or `PointCloud2` reader declares its policy too
-  (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
-  topic whose service a publisher opened keeps that service's queue (8 by default). A subscriber cannot
-  create the service: it waits until the topic is published, and the player then publishes it with 8 and
-  says so. A recorded policy that the bus already holds under other limits is refused with `QosMismatch`.
+- Start order: every topic has one shape (cpp-api.md §7), so player and nodes start in any order. Each
+  subscriber keeps its own queue, independent of a node's per-step budget and of the player.
 - Several streams: two channels of one topic (two types or versions) replay on two streams: one
   publisher per topic and MD5 (two channels of one MD5 share it), so a typed subscriber receives exactly
   its version's frames, in order. Under `--clock` chunk and queue rules count each stream alone: a chunk
@@ -166,14 +165,14 @@ at each chunk boundary, and sets each message's UTC before publishing its payloa
 payloads are left out so they cannot replace that timeline. Select enough data before the incident to
 initialize application state, with the required input topics. Payload bytes are preserved.
 
-Two modes, one rule. For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. The open
-loop is the default. For a deterministic replay, set `HYPHA_ENABLE_LOCKSTEP=1` for the whole launch.
+Two modes, one rule. For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. The
+deterministic lockstep is the default. For a playback that waits for no node, set
+`HYPHA_OPEN_LOOP=1` for the whole launch.
 
-- Without `HYPHA_ENABLE_LOCKSTEP` (or with `0` or `false`) the replay is an open-loop playback
-  like `ros2 bag play`. With `--clock` the player prints `hypha play: open loop: /clock and the data
-  follow --rate, and no node is waited for; HYPHA_ENABLE_LOCKSTEP=1 for the whole launch plays in the
-  lockstep`, publishes each chunk on the `--rate`
-  schedule and `/clock` once per boundary, and reads no `/clock_progress`: no start barrier, no
+- With `HYPHA_OPEN_LOOP=1` the replay is an open-loop playback like `ros2 bag play`. With
+  `--clock` the player prints `hypha play: open loop: /clock and the data follow --rate, and no
+  node is waited for (HYPHA_OPEN_LOOP=1); without it the whole launch plays in the lockstep`,
+  publishes each chunk on the `--rate` schedule and `/clock` once per boundary, and reads no `/clock_progress`: no start barrier, no
   acknowledgement, no resend, no chunk split for a subscriber queue, no wait for a restart after
   `--loop`.
 - `--rate max` is refused in the open loop, since nothing would pace it, and so are `--nodes`, `--settle`

@@ -4,7 +4,7 @@
 //! received header against its payload and the topic it arrived on.
 use core::fmt;
 
-use crc_fast::{CrcAlgorithm, Digest, crc32_iscsi};
+use crate::crc32c::{crc32c, crc32c_append};
 
 /// Frame magic. It changes when the header layout changes: `IOX7` (0.4.0) added
 /// `payload_len`, so a frame of `IOX6` (0.2.0, 0.3.0) is refused as another magic. The
@@ -12,6 +12,10 @@ use crc_fast::{CrcAlgorithm, Digest, crc32_iscsi};
 pub const FRAME_MAGIC: u32 = 0x3758_4F49;
 
 /// The longest payload a frame can carry: `payload_len` is a `u32`.
+#[expect(
+    clippy::as_conversions,
+    reason = "const item on 32-bit and 64-bit targets where u32::MAX fits in usize"
+)]
 pub const MAX_PAYLOAD_LEN: usize = u32::MAX as usize;
 
 /// The topic a frame is sealed for, as the start value of its CRC. The topic name is
@@ -25,21 +29,13 @@ impl TopicCode {
     /// The code of the topic `name`: the CRC-32C of its bytes.
     #[must_use]
     pub fn of(name: &str) -> Self {
-        Self(crc32_iscsi(name.as_bytes()))
+        Self(crc32c(name.as_bytes()))
     }
 }
 
 /// Flag set on every sample of a latched publisher. A subscriber that joins
 /// after a sample was sent receives that sample only when this flag is set.
 pub const FLAG_LATCHED: u32 = 1;
-
-/// Flag set on a service response that refuses its request. The payload is the reason,
-/// UTF-8.
-pub const FLAG_REFUSED: u32 = 2;
-
-/// Flag set on a service response whose server failed while it handled the request (a
-/// handler that threw, a step that failed). The payload is the reason, UTF-8.
-pub const FLAG_FAILED: u32 = 4;
 
 /// Metadata stored in a frame header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +52,7 @@ pub struct FrameMetadata {
     pub framework_sent_nanos: u64,
 }
 
-/// The header of one sample, sent as the iceoryx2 user header.
+/// The header of one sample, sent in front of its payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameHeader {
     /// Must equal [`FRAME_MAGIC`].
@@ -70,6 +66,91 @@ pub struct FrameHeader {
     pub payload_len: u32,
     /// CRC-32C over the magic, the flags, the metadata, `payload_len` and the payload.
     pub crc: u32,
+}
+
+impl FrameHeader {
+    /// The bytes of a stored header: every field, little-endian.
+    pub const ENCODED_LEN: usize = 56;
+
+    /// Write the header into the first [`Self::ENCODED_LEN`] bytes of `out`: magic, flags,
+    /// the five metadata fields, the CRC and `payload_len`. A shorter `out` takes the fields
+    /// that fit whole.
+    pub fn write_to(&self, out: &mut [u8]) {
+        // Destructured in full: a field added to the header does not compile until it is
+        // stored here and read in `read_from`.
+        let Self { magic, flags, metadata, payload_len, crc } = *self;
+        let FrameMetadata {
+            schema_hash,
+            publisher_id,
+            sequence,
+            transport_sent_nanos,
+            framework_sent_nanos,
+        } = metadata;
+        let mut rest = put_whole(out, magic.to_le_bytes());
+        rest = put_whole(rest, flags.to_le_bytes());
+        for field in
+            [schema_hash, publisher_id, sequence, transport_sent_nanos, framework_sent_nanos]
+        {
+            rest = put_whole(rest, field.to_le_bytes());
+        }
+        rest = put_whole(rest, crc.to_le_bytes());
+        put_whole(rest, payload_len.to_le_bytes());
+    }
+
+    /// The header [`Self::write_to`] stored at the front of `bytes`. A field that `bytes` is
+    /// too short to hold reads as zero, and [`verify`] refuses such a header by its magic or
+    /// its CRC.
+    #[must_use]
+    pub fn read_from(bytes: &[u8]) -> Self {
+        let (magic, rest) = take(bytes);
+        let (flags, rest) = take(rest);
+        let (schema_hash, rest) = take(rest);
+        let (publisher_id, rest) = take(rest);
+        let (sequence, rest) = take(rest);
+        let (transport_sent_nanos, rest) = take(rest);
+        let (framework_sent_nanos, rest) = take(rest);
+        let (crc, rest) = take(rest);
+        let (payload_len, _) = take(rest);
+        Self {
+            magic: u32::from_le_bytes(magic),
+            flags: u32::from_le_bytes(flags),
+            metadata: FrameMetadata {
+                schema_hash: u64::from_le_bytes(schema_hash),
+                publisher_id: u64::from_le_bytes(publisher_id),
+                sequence: u64::from_le_bytes(sequence),
+                transport_sent_nanos: u64::from_le_bytes(transport_sent_nanos),
+                framework_sent_nanos: u64::from_le_bytes(framework_sent_nanos),
+            },
+            payload_len: u32::from_le_bytes(payload_len),
+            crc: u32::from_le_bytes(crc),
+        }
+    }
+}
+
+// The stored header is the covered fields and the CRC.
+const _: () = assert!(
+    FrameHeader::ENCODED_LEN == COVERED_HEADER_LEN + size_of::<u32>(),
+    "the stored header length disagrees with the fields of the header"
+);
+
+/// Write `bytes` at the front of `rest` when they fit whole, and return the bytes after them.
+fn put_whole<const N: usize>(rest: &mut [u8], bytes: [u8; N]) -> &mut [u8] {
+    match rest.split_first_chunk_mut::<N>() {
+        Some((head, tail)) => {
+            *head = bytes;
+            tail
+        }
+        None => &mut [],
+    }
+}
+
+/// The first `N` bytes of `bytes` and the bytes after them; zeros and nothing when `bytes`
+/// is shorter.
+fn take<const N: usize>(bytes: &[u8]) -> ([u8; N], &[u8]) {
+    match bytes.split_first_chunk::<N>() {
+        Some((head, tail)) => (*head, tail),
+        None => ([0; N], &[]),
+    }
 }
 
 /// Errors raised while parsing a frame.
@@ -165,6 +246,25 @@ pub fn seal(topic: TopicCode, metadata: FrameMetadata, flags: u32, payload: &[u8
     FrameHeader { crc: integrity_code(topic, &unsealed, payload), ..unsealed }
 }
 
+/// Build the header of a payload of `payload_len` bytes whose standalone checksum is
+/// `payload_crc` (`crate::crc32c::crc32c(payload)`), for a send on `topic`. Produces the
+/// exact same [`FrameHeader`] as [`seal`] without re-reading the payload bytes.
+#[must_use]
+pub fn seal_with_payload_crc(
+    topic: TopicCode,
+    metadata: FrameMetadata,
+    flags: u32,
+    payload_len: usize,
+    payload_crc: u32,
+) -> FrameHeader {
+    let payload_len_u32 = u32::try_from(payload_len).unwrap_or(u32::MAX);
+    let unsealed =
+        FrameHeader { magic: FRAME_MAGIC, flags, metadata, payload_len: payload_len_u32, crc: 0 };
+    let header_crc = header_integrity_code(topic, &unsealed);
+    let crc = crate::crc32c::crc32c_combine(header_crc, payload_crc, payload_len);
+    FrameHeader { crc, ..unsealed }
+}
+
 /// The message bytes of a frame whose transport slice is `slice`: its first
 /// `header.payload_len` bytes, or none when the header claims more than the slice holds,
 /// so a reader that has not verified the frame never sees bytes no CRC covered. [`verify`]
@@ -203,11 +303,15 @@ pub fn verify<'a>(
 /// `payload_len`, little-endian.
 const COVERED_HEADER_LEN: usize = 52;
 
-/// CRC-32C that starts from the topic code and runs over the little-endian magic,
-/// flags, metadata fields and `payload_len`, then the payload. The header bytes go in one
-/// call (the CRC of a concatenation is that of its parts in order): each call has a fixed
-/// cost, and a frame pays it twice, not eight times.
-fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32 {
+// The fields `integrity_code` puts in the buffer fill it exactly, so `put` never truncates a
+// field and the CRC never covers a byte that no field wrote.
+const _: () = assert!(
+    COVERED_HEADER_LEN == 2 * size_of::<u32>() + 5 * size_of::<u64>() + size_of::<u32>(),
+    "the covered header length disagrees with the fields the CRC covers"
+);
+
+/// CRC-32C starting from `topic` over the 52 covered header bytes.
+fn header_integrity_code(topic: TopicCode, header: &FrameHeader) -> u32 {
     let m = header.metadata;
     let mut covered = [0_u8; COVERED_HEADER_LEN];
     let mut rest = put(&mut covered, header.magic.to_le_bytes());
@@ -218,19 +322,24 @@ fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32
         rest = put(rest, field.to_le_bytes());
     }
     put(rest, header.payload_len.to_le_bytes());
-    // CRC-32C (CRC-32/ISCSI) continued from `topic.0`: the register is its complement.
-    let mut digest = Digest::new_with_init_state(CrcAlgorithm::Crc32Iscsi, u64::from(!topic.0));
-    digest.update(&covered);
-    digest.update(payload);
-    // A 32-bit CRC in the low half of the u64.
-    let [b0, b1, b2, b3, ..] = digest.finalize().to_le_bytes();
-    u32::from_le_bytes([b0, b1, b2, b3])
+    crc32c_append(topic.0, &covered)
 }
 
-/// Write `bytes` at the front of `rest` and return the bytes after them. The caller sizes
-/// the buffer for every field, so a field never falls off its end.
+/// CRC-32C that starts from the topic code and runs over the little-endian magic,
+/// flags, metadata fields and `payload_len`, then the payload. The header bytes go in one
+/// call (the CRC of a concatenation is that of its parts in order): each call has a fixed
+/// cost, and a frame pays it twice, not eight times.
+fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32 {
+    crc32c_append(header_integrity_code(topic, header), payload)
+}
+
+/// Write `bytes` at the front of `rest` and return the bytes after them. The buffer holds
+/// every field (`COVERED_HEADER_LEN`, checked at compile time), so a field never falls off
+/// its end.
 fn put<const N: usize>(rest: &mut [u8], bytes: [u8; N]) -> &mut [u8] {
     let (head, tail) = rest.split_at_mut(rest.len().min(N));
-    head.copy_from_slice(bytes.get(..head.len()).unwrap_or_default());
+    for (slot, byte) in head.iter_mut().zip(bytes) {
+        *slot = byte;
+    }
     tail
 }

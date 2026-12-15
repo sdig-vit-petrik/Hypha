@@ -8,7 +8,6 @@
 #include "hypha/detail/report.h"
 #include "hypha/loan.h"
 #include "hypha/options.h"
-#include "hypha/qos.h"
 #include "hypha/raw.h"
 #include "hypha/status.h"
 #include "hypha/view.h"
@@ -37,47 +36,14 @@ struct MessageTraits<View<M>>
     using ConstPtr = ViewPtr<M>;
 };
 
-/// @brief The policy a typed endpoint of messages @p M declares: its Qos option, or
-///        QosOf<M>::value.
-template <typename M>
-Qos policyOf(const std::optional<Qos>& option)
-{
-    if (option.has_value()) {
-        return *option;
-    }
-    return QosOf<M>::value;
-}
-
-/// @brief The payload bound a publisher passes: the maxPayloadDynamic() option, or that of
-///        @p policy. Zero is growable.
-inline uint64_t payloadBoundOf(const hypha::detail::EndpointSettings& settings, const Qos& policy)
-{
-    if (settings.maxPayloadDynamic.has_value()) {
-        return *settings.maxPayloadDynamic;
-    }
-    return policy.maxPayloadDynamic;
-}
-
-/// @brief The options of a typed publisher of @p M that holds @p loanedSamples loans at
-///        once (zero: the library's default).
-template <typename M>
-HyphaPublisherOptions
+/// @brief The options of a typed publisher that holds @p loanedSamples loans at once (zero:
+///        the library's default). Without a maxPayloadDynamic() option it is growable.
+inline HyphaPublisherOptions
 typedPublisherOptions(const hypha::detail::EndpointSettings& settings, uint32_t loanedSamples)
 {
-    const Qos             policy = policyOf<M>(settings.qos);
-    HyphaPublisherOptions options{};
-    options.latch = settings.latch ? 1 : 0;
+    HyphaPublisherOptions options =
+        publisherOptions(settings.latch, settings.maxPayloadDynamic.value_or(0));
     options.loaned_samples = loanedSamples;
-    options.qos = hypha::detail::declaredQos(policy, payloadBoundOf(settings, policy));
-    return options;
-}
-
-/// @brief The options of a subscriber that declares @p policy and asks for a queue of
-///        @p depth samples. Zero is the deepest queue the policy allows.
-inline HyphaSubscriberOptions declaredSubscriberOptions(const Qos& policy, size_t depth)
-{
-    HyphaSubscriberOptions options = defaultSubscriberQos(depth);
-    options.qos = hypha::detail::declaredQos(policy, 0);
     return options;
 }
 
@@ -88,9 +54,9 @@ class PublisherHandle
   public:
     PublisherHandle() = default;
 
-    PublisherHandle(std::string topic, const HyphaPublisherOptions& qos)
-        : raw(hypha::backend::publishRawWithQos(
-              topic, codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>(), qos
+    PublisherHandle(const std::string& topic, const HyphaPublisherOptions& options)
+        : raw(hypha::backend::publishRaw(
+              topic, codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>(), options
           ))
     {
     }
@@ -263,22 +229,22 @@ struct TypedSampleHandler<View<M>>
 };
 
 template <typename M>
-std::expected<SubscriberHandle, Status> subscribeWithQos(
+std::expected<SubscriberHandle, Status> subscribeMessages(
     const std::string&                                                        topic,
-    const HyphaSubscriberOptions&                                             qos,
+    const HyphaSubscriberOptions&                                             options,
     std::function<void(const typename MessageTraits<M>::ConstPtr&, uint64_t)> callback
 )
 {
     TypedSampleHandler<M> handler{
         std::move(callback), std::make_shared<hypha::detail::RecurringFault>()
     };
-    return hypha::backend::subscribeTypedWithQos(
+    return hypha::backend::attachSubscription(
         topic,
-        codec::dataType<M>(),
         std::move(handler),
+        std::string(codec::dataType<M>()),
         codec::md5Sum<M>(),
         codec::definition<M>(),
-        qos
+        options
     );
 }
 

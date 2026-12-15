@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 pub(super) const WAIT_NOTICE: Duration = Duration::from_secs(1);
 
 /// The closing advice of every message that ends a lockstep wait.
-pub(super) const LOCKSTEP_ADVICE: &str = "only nodes with a rate or triggered cycle on simulated time take part in the lockstep; a system the lockstep cannot run plays in the open loop, without HYPHA_ENABLE_LOCKSTEP (replay-flow-control.md §4.6)";
+pub(super) const LOCKSTEP_ADVICE: &str = "only nodes with a rate or triggered cycle on simulated time take part in the lockstep; a system the lockstep cannot run plays in the open loop, with HYPHA_OPEN_LOOP=1 (replay-flow-control.md §4.6)";
 
 /// One wait of the player for the acknowledgements of one `/clock` value.
 pub(super) struct AckWait {
@@ -132,7 +132,6 @@ pub(super) fn missing_reason(node: &str, runs: bool) -> String {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a missing message is a failed test")]
 mod tests {
     use super::{AckWait, Participants, WAIT_NOTICE, missing_reason};
     use std::time::{Duration, Instant};
@@ -187,7 +186,7 @@ mod tests {
         );
         assert!(message.contains("'b' reports 999 ns"), "{message}");
         assert!(message.contains("no rate cycle as its delay element"), "{message}");
-        assert!(message.contains("HYPHA_ENABLE_LOCKSTEP"), "{message}");
+        assert!(message.contains("HYPHA_OPEN_LOOP"), "{message}");
     }
 
     #[test]

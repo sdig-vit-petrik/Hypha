@@ -12,7 +12,6 @@ string md5
 uint8 verdict
 uint64 age_nanos
 bool stagnant
-bool ignored
 uint64 dropped
 uint64 rejected
 uint64 undecodable

@@ -4,7 +4,6 @@
 /// The session: the process node, its default WaitSet and the run loop.
 
 #include "hypha/backend/abi.h"
-#include "hypha/backend/callbacks.h"
 #include "hypha/backend/text_readers.h"
 #include "hypha/hypha_ffi.h"
 #include "hypha/raw.h"

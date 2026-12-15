@@ -1,8 +1,11 @@
 //! What a binding reports of its held value, plus headless step-test state helpers.
 
+#[cfg(feature = "testing")]
 use std::sync::Arc;
 
-use super::{BindingCapture, CycleHistory, HistorySample, InputVerdict};
+use super::{BindingCapture, InputVerdict};
+#[cfg(feature = "testing")]
+use super::{CycleHistory, HistorySample};
 
 /// The facts of one binding's held report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +35,11 @@ impl BindingCapture {
             supervision.set_stale(true);
         }
     }
+}
 
+/// The direct state controls of the headless step harness (the `testing` feature).
+#[cfg(feature = "testing")]
+impl BindingCapture {
     /// Update the capture preview to usable with an optional held sample before the next step.
     pub(crate) fn preview_usable(&mut self, held: Option<Arc<HistorySample>>) {
         self.verdict = InputVerdict::Usable;

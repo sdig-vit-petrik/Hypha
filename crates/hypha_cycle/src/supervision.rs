@@ -1,7 +1,9 @@
-//! Silence and stagnation checks of one supervised input. Owned by `BindingCapture`.
+//! Silence and stagnation checks of one supervised input: the one supervisor of a cycle
+//! binding (owned by `BindingCapture`) and of a gateway route (`hypha_fieldbus`).
 //!
-//!
-//! All times are the cycle's scheduling nanoseconds; only differences are used.
+//! One rule decides both checks, [`beyond_limit`]: an input is faulted only once more than
+//! its limit has passed, so the limit itself still holds. All times are framework
+//! nanoseconds; only differences are used.
 
 /// Bit set in `faults()` when the input is stale: its newest sample was sent longer
 /// than the silence limit ago, or none arrived for that long since the start.
@@ -22,7 +24,6 @@ pub struct SupervisionLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Supervision {
     limits: SupervisionLimits,
-    ignored: bool,
     start_nanos: Option<i64>,
     now_nanos: i64,
     last_received: u64,
@@ -39,7 +40,6 @@ impl Supervision {
     pub const fn new(limits: SupervisionLimits) -> Self {
         Self {
             limits,
-            ignored: false,
             start_nanos: None,
             now_nanos: 0,
             last_received: 0,
@@ -103,18 +103,7 @@ impl Supervision {
         self.alive_changed_nanos = Some(self.now_nanos);
     }
 
-    /// Override the fault. The fault bits of `faults()` do not change.
-    pub const fn set_ignored(&mut self, ignored: bool) {
-        self.ignored = ignored;
-    }
-
-    /// Whether the fault is overridden.
-    #[must_use]
-    pub const fn ignored(&self) -> bool {
-        self.ignored
-    }
-
-    /// The real fault condition as a bit mask of `FAULT_*`, also when ignored.
+    /// The fault condition as a bit mask of `FAULT_*`.
     #[must_use]
     pub fn faults(&self) -> u32 {
         let stale_bit = if self.stale { FAULT_STALE } else { 0 };
@@ -132,28 +121,71 @@ impl Supervision {
         u64::try_from(self.now_nanos.saturating_sub(changed)).unwrap_or(0)
     }
 
-    /// Whether a fault counts: a fault is present and not ignored.
+    /// Whether a fault is present.
     #[must_use]
     pub fn faulted(&self) -> bool {
-        self.faults() != 0 && !self.ignored
+        self.faults() != 0
     }
 
-    fn stagnant(&self) -> bool {
+    /// Whether the alive value stood unchanged beyond the stagnation limit at `now_nanos`:
+    /// for a reader that asks between captures. Never while the input is stale.
+    #[must_use]
+    pub fn stagnant_at(&self, now_nanos: i64) -> bool {
         if self.forced_faults & FAULT_STAGNANT != 0 {
             return true;
         }
-        let has_limit = self.limits.stagnation_nanos != 0;
         let Some(changed) = self.alive_changed_nanos else {
             return false;
         };
-        let checked = has_limit && self.ever_accepted && !self.stale;
-        checked && elapsed_at_least(self.now_nanos, changed, self.limits.stagnation_nanos)
+        let checked = self.ever_accepted && !self.stale;
+        checked
+            && elapsed_since(changed, now_nanos)
+                .is_some_and(|elapsed| beyond_limit(elapsed, self.limits.stagnation_nanos))
+    }
+
+    fn stagnant(&self) -> bool {
+        self.stagnant_at(self.now_nanos)
     }
 }
 
-/// Whether `limit_nanos` or more passed from `since_nanos` to `now_nanos`; never for a
-/// clock that went back.
-fn elapsed_at_least(now_nanos: i64, since_nanos: i64, limit_nanos: u64) -> bool {
-    let elapsed = now_nanos.saturating_sub(since_nanos);
-    u64::try_from(elapsed).is_ok_and(|elapsed| elapsed >= limit_nanos)
+/// The one edge of silence and stagnation: whether `elapsed_nanos` is beyond `limit_nanos`.
+/// The limit itself still holds, and a zero limit is no check.
+#[must_use]
+pub const fn beyond_limit(elapsed_nanos: u64, limit_nanos: u64) -> bool {
+    limit_nanos != 0 && elapsed_nanos > limit_nanos
+}
+
+/// The nanoseconds from `since_nanos` to `now_nanos`; `None` for a clock that went back.
+#[must_use]
+pub fn elapsed_since(since_nanos: i64, now_nanos: i64) -> Option<u64> {
+    u64::try_from(now_nanos.saturating_sub(since_nanos)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{beyond_limit, elapsed_since};
+
+    #[test]
+    fn an_input_is_faulted_only_beyond_its_limit() {
+        // (elapsed, limit, faulted)
+        let cases: [(u64, u64, bool); 6] = [
+            (0, 0, false),
+            (u64::MAX, 0, false),
+            (49, 50, false),
+            (50, 50, false),
+            (51, 50, true),
+            (u64::MAX, 1, true),
+        ];
+        for (elapsed, limit, faulted) in cases {
+            assert_eq!(beyond_limit(elapsed, limit), faulted, "{elapsed} of {limit}");
+        }
+    }
+
+    #[test]
+    fn a_clock_that_went_back_has_no_elapsed_time() {
+        assert_eq!(elapsed_since(10, 25), Some(15));
+        assert_eq!(elapsed_since(10, 10), Some(0));
+        assert_eq!(elapsed_since(10, 9), None);
+        assert_eq!(elapsed_since(i64::MIN, i64::MAX), Some(i64::MAX.unsigned_abs()));
+    }
 }

@@ -8,7 +8,6 @@ use hypha_wire::frame::{FrameMetadata, seal};
 use libfuzzer_sys::fuzz_target;
 
 const EXPECTED_HASH: u64 = 7;
-const NOW: u64 = 1_000;
 const PUBLISHERS: usize = 4;
 
 fn sequence(code: u8) -> u64 {
@@ -21,8 +20,8 @@ fn sequence(code: u8) -> u64 {
 
 fn sent(control: u8, code: u8) -> u64 {
     match (control >> 5) & 3 {
-        0 | 1 => u64::from(code).min(NOW) * 4,
-        2 => NOW + 1,
+        0 | 1 => u64::from(code) * 4,
+        2 => 1_001,
         _ => u64::MAX,
     }
 }
@@ -71,14 +70,12 @@ fuzz_target!(|input: &[u8]| {
             Err(FrameRejection::CorruptPayload)
         } else if other_schema {
             Err(FrameRejection::SchemaMismatch)
-        } else if sent > NOW {
-            Err(FrameRejection::Future)
         } else if !newer {
             Err(FrameRejection::Sequence)
         } else {
             Ok(sent)
         };
-        let result = validator.validate(topic(), &header, &payload, NOW);
+        let result = validator.validate(topic(), &header, &payload);
         assert_eq!(result, expected, "{header:?}");
         if result.is_ok() {
             last_accepted[publisher] = Some(sequence);
@@ -90,8 +87,7 @@ fuzz_target!(|input: &[u8]| {
     let counted = stats.invalid_frame
         + stats.corrupt_payload
         + stats.schema_mismatch
-        + stats.sequence_gap
-        + stats.invalid_timestamp;
+        + stats.not_newer;
     assert_eq!(counted, refused, "{stats:?}");
 });
 

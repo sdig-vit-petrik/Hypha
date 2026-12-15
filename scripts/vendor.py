@@ -6,8 +6,7 @@ usage: scripts/vendor.py verify
 
 verify checks, offline, every file of <upstream>/<repository>/ against the SHA-256 of its
 manifest <upstream>/<repository>/vendor.toml and refuses a file the manifest does not list,
-for each upstream directory of the SDK: crates/hypha-cxx/upstream, and
-crates/hypha_msgs/upstream, whose manifests name a `root`: the files sit in
+for crates/hypha_msgs/upstream, whose manifests name a `root`: the files sit in
 crates/hypha_msgs/msg among messages of other origins, so only the listed files are checked
 there. ./check.sh runs it.
 
@@ -34,8 +33,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The vendored files of the C++ SDK.
-SDK_UPSTREAM = ROOT / "crates" / "hypha-cxx" / "upstream"
 # The manifests of the definitions placed in crates/hypha_msgs/msg (their `root`); a
 # repository there is named hypha_msgs/<directory> on the command line.
 MSGS_UPSTREAM = ROOT / "crates" / "hypha_msgs" / "upstream"
@@ -243,7 +240,7 @@ def vendor(directory: Path, additions: list[str], origin: str | None) -> Manifes
     return manifest
 
 
-UPSTREAMS = (SDK_UPSTREAM, MSGS_UPSTREAM)
+UPSTREAMS = (MSGS_UPSTREAM,)
 
 
 def main(argv: list[str]) -> int:
@@ -255,8 +252,7 @@ def main(argv: list[str]) -> int:
     vendor_parser = commands.add_parser("vendor", help="fetch a repository's listed files")
     vendor_parser.add_argument(
         "repository",
-        help="the directory name under crates/hypha-cxx/upstream/,\n"
-        "or hypha_msgs/<directory> for crates/hypha_msgs/upstream/<directory>",
+        help="hypha_msgs/<directory> for crates/hypha_msgs/upstream/<directory>",
     )
     vendor_parser.add_argument("--add", action="append", default=[], metavar="PATH")
     vendor_parser.add_argument("--from", dest="origin", metavar="URL|DIR")
@@ -276,11 +272,13 @@ def main(argv: list[str]) -> int:
             if failed:
                 return EXIT_FAILED
         else:
-            if arguments.repository.startswith(MSGS_PREFIX):
-                directory = MSGS_UPSTREAM / arguments.repository.removeprefix(MSGS_PREFIX)
-            else:
-                directory = SDK_UPSTREAM / arguments.repository
-            if arguments.repository == "" or not directory.is_dir():
+            name = arguments.repository.removeprefix(MSGS_PREFIX)
+            directory = MSGS_UPSTREAM / name
+            if (
+                not arguments.repository.startswith(MSGS_PREFIX)
+                or name == ""
+                or not directory.is_dir()
+            ):
                 raise VendorError(f"{arguments.repository}: not a vendored repository")
             manifest = vendor(directory, arguments.add, arguments.origin)
             print(f"{arguments.repository}: {len(manifest.files)} files at {manifest.commit}")

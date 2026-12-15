@@ -1,5 +1,5 @@
 //! `/clock_progress` has one service limit for the whole domain.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
@@ -12,7 +12,6 @@ use hypha_tools::replay_bus::progress_subscriber;
 /// node is created, so the tools' own bus nodes are created before this runs.
 fn sim_time_node(name: &str) -> BusNode {
     hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-    hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", "1");
     BusNode::new(name).expect("a simulated-time node after the tools' endpoints")
 }
 

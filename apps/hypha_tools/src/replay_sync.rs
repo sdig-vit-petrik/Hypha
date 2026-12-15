@@ -24,7 +24,6 @@ pub const DEFAULT_SETTLE: Duration = Duration::from_secs(2);
 /// How long a node may report nothing before the replay stops, unless `--timeout` says otherwise.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
-const NANOS_PER_SECOND: u64 = 1_000_000_000;
 const NANOS_PER_MILLISECOND: u64 = 1_000_000;
 
 /// How the replay is paced on the wall clock.
@@ -142,23 +141,6 @@ pub fn encode_progress(report: &Progress) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The resolved definition of `rosgraph_msgs/Clock`, which a `/clock` publisher retains.
-pub const CLOCK_DEFINITION: &str = "time clock\n";
-
-/// The `rosgraph_msgs/Clock` payload for `log_time_nanos`.
-///
-/// # Errors
-/// Returns a message when the seconds do not fit the `u32` of a ROS time.
-pub fn clock_payload(log_time_nanos: u64) -> Result<[u8; 8], String> {
-    let out_of_range = || "UTC timestamp exceeds the ROS clock range".to_string();
-    let secs = u32::try_from(log_time_nanos / NANOS_PER_SECOND).map_err(|_| out_of_range())?;
-    let nsecs = u32::try_from(log_time_nanos % NANOS_PER_SECOND).map_err(|_| out_of_range())?;
-    let clock = hypha_sdk::msgs::rosgraph_msgs::Clock { clock: hypha_sdk::RosTime { secs, nsecs } };
-    let mut bytes = [0; 8];
-    clock.encode_into(&mut bytes).map_err(|_| out_of_range())?;
-    Ok(bytes)
-}
-
 /// The chunk boundaries of a replay pass, by the rule of `docs/replay-flow-control.md`
 /// §4.3: a chunk closed at `T` holds every message stamped at or before `T`, except at the
 /// first instant of a pass, whose `/clock` is the start barrier.
@@ -234,7 +216,6 @@ impl ChunkPlan {
 #[cfg(test)]
 #[expect(
     clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "a failing test stops with its message"
+    reason = "test timestamps and counters are small known constants"
 )]
 mod tests;

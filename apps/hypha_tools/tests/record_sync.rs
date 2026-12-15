@@ -1,5 +1,5 @@
 //! `hypha record --sync` against a real player and a real recorder process.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod common;
 
@@ -99,7 +99,6 @@ fn wait_until_following(stdout: &mut BufReader<ChildStdout>) -> bool {
 /// once it has subscribed.
 fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<ChildStdout>) {
     let mut recorder = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("record")
         .args(["--sync", "--topics", OUTPUT_TOPIC, "--compression", "none"])
         .args(extra)
@@ -120,27 +119,15 @@ fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<C
 
 /// Returns once another process subscribes to `topic`. Panics after [`RUN_LIMIT`].
 fn wait_until_subscribed(bus: &BusNode, topic: &str) {
-    let began = Instant::now();
-    loop {
+    let subscribed = hypha_testkit::wait_until(RUN_LIMIT, || {
         let topics = bus.list_topics().expect("the topic list");
-        let mut subscribed = false;
-        for info in &topics {
-            let topic_has_subscriber = info.name == topic && info.subscribed;
-            if topic_has_subscriber {
-                subscribed = true;
-            }
-        }
-        if subscribed {
-            return;
-        }
-        assert!(began.elapsed() < RUN_LIMIT, "nothing subscribed to {topic} within {RUN_LIMIT:?}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        topics.iter().any(|info| info.name == topic && info.subscribed)
+    });
+    assert!(subscribed, "nothing subscribed to {topic} within {RUN_LIMIT:?}");
 }
 
 fn spawn_player(input: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(input)
@@ -535,8 +522,8 @@ fn a_stream_that_appears_during_a_chunk_fails_the_sync_recording() {
     std::fs::remove_file(&input).expect("remove the input");
 }
 
-/// A stream that exists and refuses the recorder's subscription (its observer slots are taken
-/// by other tools) fails a `--sync` recording, naming the stream and the limit; outside `--sync`
+/// A stream that exists and refuses the recorder's subscription (its 64 subscriber slots are
+/// taken by other subscribers) fails a `--sync` recording, naming the stream and the limit; outside `--sync`
 /// the recorder says so and records its other topics (H2a and L2).
 #[test]
 fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings() {
@@ -557,7 +544,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
         .expect("another output");
     let hash = hypha_sdk::schema_hash_from_md5(&md5).expect("hash");
     let tools = BusNode::new("rs_other_tools").expect("other tools");
-    let observers: Vec<_> = (0..hypha_sdk::UNDECLARED_SUBSCRIBER_SLOTS)
+    let observers: Vec<_> = (0..hypha_sdk::MAX_SUBSCRIBERS)
         .map(|_| {
             tools
                 .subscribe_raw_stream(OUTPUT_TOPIC, hash, hypha_sdk::SubscriberOptions::default())
@@ -568,7 +555,6 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     // --sync: it fails at once, naming the stream and the limit.
     let sync_path = recording_path("output_refused_sync");
     let output = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .args(["record", "--sync", "--topics", OUTPUT_TOPIC, "--compression", "none", "-o"])
         .arg(&sync_path)
         .output()
@@ -576,7 +562,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains(OUTPUT_TOPIC) && text.contains("observer slots") && text.contains("--sync"),
+        text.contains(OUTPUT_TOPIC) && text.contains("subscriber slots") && text.contains("--sync"),
         "{text}"
     );
     assert!(!text.contains("cannot list"), "a refusal is not a listing failure: {text}");
@@ -584,7 +570,6 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     // Without --sync: the refusal is told, and the other topic is recorded.
     let path = recording_path("output_refused");
     let mut recorder = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .args(["record", "--topics", OUTPUT_TOPIC, other_topic, "--compression", "none", "-o"])
         .arg(&path)
         .stdout(Stdio::piped())
@@ -603,7 +588,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     let errors = stderr_text(&mut recorder);
     drop(observers);
     assert!(status.success(), "{errors}");
-    assert!(errors.contains("observer slots") && errors.contains(OUTPUT_TOPIC), "{errors}");
+    assert!(errors.contains("subscriber slots") && errors.contains(OUTPUT_TOPIC), "{errors}");
     let messages = read_messages(&path);
     assert!(
         messages.iter().any(|(topic, _)| topic == other_topic),

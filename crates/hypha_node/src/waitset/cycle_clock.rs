@@ -1,0 +1,144 @@
+//! Timer cycles of a `WaitSet`: the view a [`CycleClock`] gets of the dispatcher while it
+//! decides the next step, and the clock of a rate cycle on host time.
+
+use hypha_cycle::timer_schedule::{Wake, callback_deadline};
+
+use super::dispatch::{CallbackDispatcher, fail_with};
+use super::{AttachmentId, Progression, Registration, Target};
+use crate::cycle::{Cycle, DrainClock};
+use crate::node::HyphaNode;
+use crate::status::Error;
+use crate::timeline::{ClockTurn, CycleClock, StepRequest};
+
+/// The dispatcher as one timer cycle sees it while its clock decides the cycle's due steps.
+pub struct StepRunner<'r, 'a> {
+    dispatcher: &'r mut CallbackDispatcher<'a>,
+    attachment: AttachmentId,
+    cycle: &'a Cycle,
+}
+
+impl<'a> StepRunner<'_, 'a> {
+    /// The cycle the clock steps.
+    #[must_use]
+    pub const fn cycle(&self) -> &'a Cycle {
+        self.cycle
+    }
+
+    /// The node of the `WaitSet`.
+    #[must_use]
+    pub const fn node(&self) -> &'a HyphaNode {
+        self.dispatcher.node
+    }
+
+    /// End the run with `status`.
+    pub fn fail(&mut self, status: impl Into<Error>) -> Progression {
+        fail_with(self.attachment, status)
+    }
+
+    /// Drain the cycle's inputs into their histories, on simulated time.
+    ///
+    /// # Errors
+    /// The status of the drain.
+    pub fn drain_inputs(&self) -> Result<(), Error> {
+        crate::cycle::drain_inputs(self.cycle, DrainClock::Simulated)
+    }
+
+    /// Report the cycle's time base up to `cut_nanos`, the newest deadline its clock has
+    /// counted, with an input bound of `bound_nanos`.
+    pub fn report_time_base(&self, cut_nanos: i64, bound_nanos: u64) {
+        crate::cycle::report_time_base(self.cycle, cut_nanos, bound_nanos);
+    }
+}
+
+impl<'a> CallbackDispatcher<'a> {
+    /// Call `run` on the clock of the timer cycle `attachment`, with the view the clock gets
+    /// of the dispatcher, and return the cycle with its result. The registrations are taken
+    /// out of the dispatcher for the call, so the clock holds its own state and the
+    /// dispatcher at once; nothing reaches them through the dispatcher meanwhile.
+    ///
+    /// # Errors
+    /// The decision that ends the run: a registration that is gone or of another kind.
+    pub(super) fn with_clock<R>(
+        &mut self,
+        attachment: AttachmentId,
+        run: impl FnOnce(&mut dyn CycleClock, &mut StepRunner<'_, 'a>) -> R,
+    ) -> Result<(&'a Cycle, R), Progression> {
+        let mut registrations = std::mem::take(self.registrations);
+        let own = registrations.iter_mut().find(|registration| registration.id == attachment);
+        let outcome = match own {
+            Some(Registration { target: Target::Cycle { cycle, clock }, .. }) => {
+                match self.cycle(*cycle) {
+                    Ok(cycle) => {
+                        let mut steps = StepRunner { dispatcher: self, attachment, cycle };
+                        Ok((cycle, run(&mut **clock, &mut steps)))
+                    }
+                    // COVERAGE: a cycle is removed only with its WaitSet, so the cycle of an
+                    // attached timer is always found; a missing one fails the run.
+                    Err(status) => Err(fail_with(attachment, status)),
+                }
+            }
+            // COVERAGE: `Due::Cycle` is built from a cycle registration in the same turn;
+            // another kind fails the run with InvalidState.
+            _ => Err(fail_with(attachment, Error::InvalidState)),
+        };
+        *self.registrations = registrations;
+        outcome
+    }
+}
+
+/// The clock of a rate cycle on host time: one step per expired period, for its deadline.
+pub(super) struct HostRate {
+    cadence: hypha_time::Cadence,
+    /// False until the first run turn re-anchors the timer, so the time before the first
+    /// run is not counted as missed.
+    run_anchored: bool,
+    /// The deadline and the missed periods of the step the last observation found due.
+    due: Option<(i64, u64)>,
+}
+
+impl HostRate {
+    pub(super) const fn new(cadence: hypha_time::Cadence, run_anchored: bool) -> Self {
+        Self { cadence, run_anchored, due: None }
+    }
+}
+
+impl CycleClock for HostRate {
+    fn observe(
+        &mut self,
+        now: hypha_time::Time,
+        _node: &HyphaNode,
+        cycle: &Cycle,
+    ) -> Result<bool, Error> {
+        self.due = None;
+        let scheduled =
+            super::dispatch::anchor_at_first_run(&mut self.cadence, &mut self.run_anchored, now);
+        // COVERAGE: the host clock goes back only when the system time is set back, which a
+        // test cannot do; the run then ends with ClockRewound.
+        let advance = crate::clock::observe_period(&mut self.cadence, now, || {
+            format!("cycle '{}'", cycle.name())
+        })?;
+        if advance.fired() == 0 {
+            return Ok(false);
+        }
+        // The step learns the deadline it runs for, as the argument of its call (#281).
+        let deadline = callback_deadline(scheduled, advance.missed, self.cadence.period().nanos())
+            .ok_or(Error::InvalidState)?;
+        self.due = Some((deadline, advance.missed));
+        Ok(true)
+    }
+
+    fn next_step(&mut self, _steps: &mut StepRunner<'_, '_>) -> ClockTurn {
+        let Some((deadline_nanos, missed_periods)) = self.due.take() else {
+            // The one step of the turn has run, or `observe` found none due.
+            return ClockTurn::End(Progression::Continue);
+        };
+        let period_nanos = self.cadence.period().nanos();
+        ClockTurn::Step(StepRequest::Host { deadline_nanos, missed_periods, period_nanos })
+    }
+}
+
+impl Wake for HostRate {
+    fn next_wake(&self) -> Option<i64> {
+        self.cadence.next_wake()
+    }
+}

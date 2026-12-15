@@ -4,11 +4,12 @@ use crate::top::checks::{check_lines, state_badge};
 use crate::top::inspector::{SchemaCache, decode_lines};
 use crate::top::intercept::{Layout as InterceptLayout, layout_for};
 use crate::top::intercept_ui::{draw_body, draw_hints, draw_too_small};
-use crate::top::state::{AppState, Tab, format_bandwidth, format_bytes, format_rate};
+use crate::top::state::{AppState, NodePorts, Tab};
+use hypha_sdk::BusNode;
 use hypha_sdk::NodeInfo;
-use hypha_sdk::{BusNode, StreamKey};
 use hypha_tools::approx_f64;
-use hypha_tools::proc_usage::{Usage, format_memory};
+use hypha_tools::figures::{format_bandwidth, format_bytes, format_rate};
+use hypha_tools::proc_usage::Usage;
 use hypha_tools::stream::fit_type_label;
 use hypha_tools::theme::{ACCENT, ACCENT2, BG, ERR, FG, MUTED, OK, ON_ACCENT, SURFACE, WARN};
 use ratatui::Frame;
@@ -23,7 +24,7 @@ use std::time::Instant;
 const TAB_TITLES: [&str; 5] =
     [" 1.Topics&Bus ", " 2.Nodes ", " 3.Intercept ", " 4.Graph ", " 5.Help "];
 
-const THROUGHPUT_FULL_SCALE_KBS: f64 = 20_000.0;
+const THROUGHPUT_FULL_SCALE_BPS: f64 = 20_000.0 * 1024.0;
 const RATE_FULL_SCALE_HZ: f64 = 5_000.0;
 
 /// A table header row: accent bold column names, one blank line below.
@@ -191,13 +192,13 @@ fn draw_gauges(f: &mut Frame<'_>, area: Rect, state: &AppState) {
         .constraints([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)])
         .areas(area);
 
-    let bw_ratio = (state.bus_bandwidth_kbs / THROUGHPUT_FULL_SCALE_KBS).clamp(0.0, 1.0);
+    let bw_ratio = (state.bus_bandwidth_bps / THROUGHPUT_FULL_SCALE_BPS).clamp(0.0, 1.0);
     let rate_ratio = (state.bus_rate_hz / RATE_FULL_SCALE_HZ).clamp(0.0, 1.0);
 
     let throughput_label = format!(
         "{} (Peak: {})",
-        format_bandwidth(state.bus_bandwidth_kbs),
-        format_bandwidth(state.peak_bandwidth_kbs)
+        format_bandwidth(state.bus_bandwidth_bps),
+        format_bandwidth(state.peak_bandwidth_bps)
     );
     f.render_widget(
         Gauge::default()
@@ -301,7 +302,7 @@ fn draw_topics_table(
             Cell::from(stream.topic.clone()).style(tone(is_selected, base, FG)),
             Cell::from(type_cell(stats, type_width)).style(tone(is_selected, base, OK)),
             Cell::from(format_rate(stats.rate_hz)).style(tone(is_selected, base, ACCENT2)),
-            Cell::from(format_bandwidth(stats.bandwidth_kbs)).style(tone(is_selected, base, WARN)),
+            Cell::from(format_bandwidth(stats.bandwidth_bps)).style(tone(is_selected, base, WARN)),
             Cell::from(stats.total_messages.to_string()).style(tone(is_selected, base, FG)),
             Cell::from(format_bytes(stats.total_bytes)).style(tone(is_selected, base, MUTED)),
         ])
@@ -372,7 +373,6 @@ fn draw_nodes_tab(f: &mut Frame<'_>, area: Rect, state: &mut AppState, nodes: &[
 fn format_node_status(
     is_alive: bool,
     node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    intro: Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
     is_selected: bool,
     base: Style,
 ) -> (&'static str, Style) {
@@ -391,8 +391,6 @@ fn format_node_status(
             }
             _ => (" \u{25cf} LIVE ", tone(is_selected, base, OK)),
         }
-    } else if intro.is_some() {
-        (" \u{25cf} ACTIVE ", tone(is_selected, base, OK))
     } else {
         (" \u{25cf} LIVE ", tone(is_selected, base, OK))
     }
@@ -400,7 +398,6 @@ fn format_node_status(
 
 fn format_node_inputs(
     node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    intro: Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
     app: &AppState,
     is_selected: bool,
     base: Style,
@@ -454,15 +451,6 @@ fn format_node_inputs(
         } else {
             (format!("{usable}/{total} OK"), tone(is_selected, base, OK))
         }
-    } else if let Some(intro) = intro {
-        let req_count = intro.input_bindings.iter().filter(|i| i.required).count();
-        let opt_count = intro.input_bindings.iter().filter(|i| !i.required).count();
-        match (req_count, opt_count) {
-            (0, 0) => ("-".to_string(), tone(is_selected, base, MUTED)),
-            (r, 0) => (format!("{r} req"), tone(is_selected, base, FG)),
-            (0, o) => (format!("{o} opt"), tone(is_selected, base, MUTED)),
-            (r, o) => (format!("{r} req, {o} opt"), tone(is_selected, base, FG)),
-        }
     } else {
         ("-".to_string(), tone(is_selected, base, MUTED))
     }
@@ -475,18 +463,8 @@ fn draw_nodes_list_panel(
     sorted_nodes: &[&NodeInfo],
     table_state: &mut TableState,
 ) {
-    let header = header_row(&[
-        "STATUS",
-        "NODE NAME",
-        "PUBS",
-        "SUBS",
-        "CYCLES",
-        "INPUTS",
-        "FAILS",
-        "CPU%",
-        "MEM",
-        "PID",
-    ]);
+    let header =
+        header_row(&["STATUS", "NODE NAME", "PUBS", "SUBS", "INPUTS", "CPU%", "MEM", "PID"]);
 
     let selected = state.selected_node;
     let rows = sorted_nodes.iter().enumerate().map(|(i, node)| {
@@ -494,43 +472,24 @@ fn draw_nodes_list_panel(
         let base = row_base(is_selected);
 
         let node_st = state.node_state(&node.name);
-        let intro = state.node_introspection(&node.name);
         let usage = if node.is_alive { state.proc_usage.usage(node.pid) } else { None };
         let (status_text, status_style) =
-            format_node_status(node.is_alive, node_st, intro, is_selected, base);
+            format_node_status(node.is_alive, node_st, is_selected, base);
         let name_display = if node.name.is_empty() { "<unnamed>" } else { node.name.as_str() };
-        let (inputs_text, inputs_style) =
-            format_node_inputs(node_st, intro, state, is_selected, base);
+        let (inputs_text, inputs_style) = format_node_inputs(node_st, state, is_selected, base);
 
-        let pubs_text = intro.map_or_else(
-            || state.node_scoped_topics(&node.name).len().to_string(),
-            |i| i.publishers.len().to_string(),
-        );
-        let subs_text = intro.map_or_else(|| "-".to_string(), |i| i.subscribers.len().to_string());
-        let cycles_text = intro.map_or_else(|| "-".to_string(), |i| i.cycles.len().to_string());
-
-        let (fails_text, fails_style) = if let Some((st, _)) = node_st {
-            let fails = st.callback_failures;
-            let style = if fails > 0 {
-                tone_bold(is_selected, base, ERR)
-            } else {
-                tone(is_selected, base, MUTED)
-            };
-            (fails.to_string(), style)
-        } else {
-            ("-".to_string(), tone(is_selected, base, MUTED))
-        };
+        let ports = state.node_ports(&node.name);
+        let pubs_text = ports.map_or_else(|| "-".to_string(), |p| p.publishes.len().to_string());
+        let subs_text = ports.map_or_else(|| "-".to_string(), |p| p.subscribes.len().to_string());
 
         Row::new(vec![
             Cell::from(status_text).style(status_style),
             Cell::from(name_display.to_string()).style(tone_bold(is_selected, base, FG)),
             Cell::from(pubs_text).style(tone(is_selected, base, OK)),
             Cell::from(subs_text).style(tone(is_selected, base, ACCENT)),
-            Cell::from(cycles_text).style(tone(is_selected, base, WARN)),
             Cell::from(inputs_text).style(inputs_style),
-            Cell::from(fails_text).style(fails_style),
             cpu_cell(usage, is_selected, base),
-            Cell::from(usage.map_or_else(|| "-".to_owned(), |u| format_memory(u.rss_bytes)))
+            Cell::from(usage.map_or_else(|| "-".to_owned(), |u| format_bytes(u.rss_bytes)))
                 .style(tone(is_selected, base, ACCENT2)),
             Cell::from(node.pid.to_string()).style(tone(is_selected, base, WARN)),
         ])
@@ -550,11 +509,9 @@ fn draw_nodes_list_panel(
             Constraint::Min(12),
             Constraint::Length(5),
             Constraint::Length(5),
-            Constraint::Length(7),
             Constraint::Length(9),
             Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(7),
+            Constraint::Length(10),
             Constraint::Length(7),
         ],
     )
@@ -599,52 +556,36 @@ fn draw_node_details_panel(
     };
 
     let node_st = state.node_state(&sel.name);
-    let node_intro = state.node_introspection(&sel.name);
-    let scoped = state.node_scoped_topics(&sel.name);
+    let ports = state.node_ports(&sel.name);
 
     let checks = node_st.map_or(0, |(st, _)| check_lines(st).len());
-    let card_height = u16::try_from(checks).map_or(u16::MAX, |extra| extra.saturating_add(7));
-    if let Some(intro) = node_intro {
-        let vertical = Layout::default().direction(Direction::Vertical);
-        if intro.input_bindings.is_empty() {
-            let [card, endpoints] = vertical
-                .constraints([Constraint::Length(card_height), Constraint::Min(3)])
-                .areas(area);
-            draw_node_summary_card(f, card, sel, node_st, Some(intro));
-            draw_node_endpoints_table(f, endpoints, intro, state);
-        } else {
-            let [card, bindings, endpoints] = vertical
-                .constraints([
-                    Constraint::Length(card_height),
-                    Constraint::Percentage(45),
-                    Constraint::Percentage(55),
-                ])
-                .areas(area);
-            draw_node_summary_card(f, card, sel, node_st, Some(intro));
-            draw_node_bindings_table(f, bindings, intro, node_st, state);
-            draw_node_endpoints_table(f, endpoints, intro, state);
-        }
-    } else {
-        let [card, topics] = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(card_height.saturating_sub(1)), Constraint::Min(3)])
+    let card_height = u16::try_from(checks).map_or(u16::MAX, |extra| extra.saturating_add(6));
+    let vertical = Layout::default().direction(Direction::Vertical);
+    if let Some((st, _)) = node_st.filter(|(st, _)| !st.inputs.is_empty()) {
+        let [card, inputs, topics] = vertical
+            .constraints([
+                Constraint::Length(card_height),
+                Constraint::Percentage(45),
+                Constraint::Percentage(55),
+            ])
             .areas(area);
-
-        draw_node_summary_card(f, card, sel, node_st, None);
-        draw_node_scoped_topics_table(f, topics, &sel.name, &scoped);
+        draw_node_summary_card(f, card, sel, node_st, ports);
+        draw_node_inputs_table(f, inputs, st, state);
+        draw_node_topics_table(f, topics, ports, state);
+    } else {
+        let [card, topics] =
+            vertical.constraints([Constraint::Length(card_height), Constraint::Min(3)]).areas(area);
+        draw_node_summary_card(f, card, sel, node_st, ports);
+        draw_node_topics_table(f, topics, ports, state);
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one function draws one card; splitting it would scatter its layout"
-)]
 fn draw_node_summary_card(
     f: &mut Frame<'_>,
     area: Rect,
     node: &NodeInfo,
     node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    node_intro: Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
+    ports: Option<&NodePorts>,
 ) {
     let name_display = if node.name.is_empty() { "<unnamed>" } else { node.name.as_str() };
     let exe_display = if node.executable.is_empty() { "<none>" } else { node.executable.as_str() };
@@ -663,36 +604,24 @@ fn draw_node_summary_card(
         Span::raw("   Exe: "),
         Span::styled(exe_display, Style::default().fg(FG)),
     ];
-    if let Some(intro) = node_intro {
-        line0_spans.push(Span::raw("   Domain: "));
-        line0_spans.push(Span::styled(intro.domain.clone(), Style::default().fg(ACCENT2)));
-    }
     line0_spans.push(Span::raw("   Status: "));
     line0_spans.push(alive_span);
 
     let mut lines = Vec::new();
     lines.push(Line::from(line0_spans));
 
-    if let Some(intro) = node_intro {
+    if let Some(ports) = ports {
         lines.push(Line::from(vec![
-            Span::styled(" Blueprint: ", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("hypha {}", intro.hypha), Style::default().fg(ACCENT)),
-            Span::raw("   Started: "),
-            Span::styled(intro.created.clone(), Style::default().fg(FG)),
-            Span::raw("   Pubs: "),
+            Span::styled(" Topics: ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw("Pubs: "),
             Span::styled(
-                intro.publishers.len().to_string(),
+                ports.publishes.len().to_string(),
                 Style::default().fg(OK).add_modifier(Modifier::BOLD),
             ),
             Span::raw("   Subs: "),
             Span::styled(
-                intro.subscribers.len().to_string(),
+                ports.subscribes.len().to_string(),
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ),
-            Span::raw("   Cycles: "),
-            Span::styled(
-                intro.cycles.len().to_string(),
-                Style::default().fg(WARN).add_modifier(Modifier::BOLD),
             ),
         ]));
     }
@@ -712,36 +641,6 @@ fn draw_node_summary_card(
 
         lines.extend(check_lines(st));
 
-        let fail_style = if st.callback_failures > 0 {
-            Style::default().fg(ERR).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(FG)
-        };
-        let slow_style = if st.slow_callbacks > 0 {
-            Style::default().fg(WARN).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(FG)
-        };
-
-        lines.push(Line::from(vec![
-            Span::styled(" Execution: ", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("{} callbacks", st.callbacks_invoked), Style::default().fg(FG)),
-            Span::raw(" | "),
-            Span::styled(format!("{} failures", st.callback_failures), fail_style),
-            Span::raw(" | "),
-            Span::styled(format!("{} slow", st.slow_callbacks), slow_style),
-        ]));
-        for cycle in &st.cycles {
-            let cycle_style = if cycle.overruns > 0 {
-                Style::default().fg(WARN)
-            } else {
-                Style::default().fg(FG)
-            };
-            lines.push(Line::from(vec![
-                Span::styled(" Cycle ", Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(cycle_line_text(cycle), cycle_style),
-            ]));
-        }
         let log_faults = st.log_lines_dropped > 0 || st.log_write_failures > 0;
         let log_style =
             if log_faults { Style::default().fg(WARN) } else { Style::default().fg(FG) };
@@ -766,12 +665,11 @@ fn draw_node_summary_card(
     }
 
     lines.push(Line::styled(
-        " Hint: Press [Enter] to inspect /<node>/introspection or /<node>/state payload",
+        " Hint: Press [Enter] to inspect the /<node>/state payload",
         Style::default().fg(MUTED),
     ));
 
-    let block =
-        Paragraph::new(lines).block(muted_block().title(" Node Blueprint & Health Diagnostics "));
+    let block = Paragraph::new(lines).block(muted_block().title(" Node Health Diagnostics "));
     f.render_widget(block, area);
 }
 
@@ -780,91 +678,8 @@ fn draw_node_summary_card(
 fn bus_rates(state: &AppState, topic: &str, md5: &str) -> (String, String) {
     let seen =
         if md5.is_empty() { state.topics.get(topic) } else { state.topics.stream(topic, md5) };
-    match seen {
-        Some(seen) => (format_rate(seen.rate_hz), format_bandwidth(seen.bandwidth_kbs)),
-        None => ("0.0 Hz".to_string(), "0.0 KB/s".to_string()),
-    }
-}
-
-/// The type of an introspected endpoint and the start of its MD5; `?` for an untyped one.
-fn endpoint_type(
-    endpoint: &hypha_sdk::msgs::hypha_msgs::IntrospectedEndpoint,
-    width: usize,
-) -> String {
-    if endpoint.data_type.is_empty() {
-        return "?".to_owned();
-    }
-    fit_type_label(&endpoint.data_type, &endpoint.md5, width)
-}
-
-/// One publisher or subscriber row of the endpoints table.
-fn endpoint_row(
-    state: &AppState,
-    tag: Cell<'static>,
-    endpoint: &hypha_sdk::msgs::hypha_msgs::IntrospectedEndpoint,
-    policy: String,
-    type_width: usize,
-) -> Row<'static> {
-    let (hz_str, bw_str) = bus_rates(state, &endpoint.topic, &endpoint.md5);
-    Row::new(vec![
-        tag,
-        Cell::from(endpoint.topic.clone()).style(Style::default().fg(FG)),
-        Cell::from(endpoint_type(endpoint, type_width)).style(Style::default().fg(OK)),
-        Cell::from(hz_str).style(Style::default().fg(ACCENT2)),
-        Cell::from(bw_str).style(Style::default().fg(WARN)),
-        Cell::from(policy).style(Style::default().fg(MUTED)),
-    ])
-    .height(1)
-}
-
-fn draw_node_endpoints_table(
-    f: &mut Frame<'_>,
-    area: Rect,
-    intro: &hypha_sdk::msgs::hypha_msgs::NodeIntrospection,
-    state: &AppState,
-) {
-    let header = header_row(&["DIR", "TOPIC", "TYPE", "BUS HZ", "BW", "POLICY"]);
-    let type_width = column_width(area, 25);
-
-    let pub_rows = intro.publishers.iter().map(|p| {
-        let policy = if p.latched {
-            "latched".to_string()
-        } else if !p.output_cycle.is_empty() {
-            format!("cycle {}", p.output_cycle)
-        } else {
-            "default".to_string()
-        };
-        let tag = Cell::from("[PUB]").style(Style::default().fg(OK).add_modifier(Modifier::BOLD));
-        endpoint_row(state, tag, p, policy, type_width)
-    });
-
-    let sub_rows = intro.subscribers.iter().map(|s| {
-        let tag =
-            Cell::from("[SUB]").style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
-        endpoint_row(state, tag, s, format!("queue {}", s.queue_depth), type_width)
-    });
-
-    let all_rows: Vec<Row<'_>> = pub_rows.chain(sub_rows).collect();
-    let title = format!(
-        " Introspected Endpoints ({} pubs, {} subs) ",
-        intro.publishers.len(),
-        intro.subscribers.len()
-    );
-
-    let table = Table::new(
-        all_rows,
-        [
-            Constraint::Length(7),
-            Constraint::Percentage(36),
-            Constraint::Percentage(25),
-            Constraint::Percentage(11),
-            Constraint::Percentage(11),
-            Constraint::Percentage(10),
-        ],
-    )
-    .header(header)
-    .block(muted_block().title(title));
-    f.render_widget(table, area);
+    let (rate_hz, bandwidth_bps) = seen.map_or((0.0, 0.0), |s| (s.rate_hz, s.bandwidth_bps));
+    (format_rate(rate_hz), format_bandwidth(bandwidth_bps))
 }
 
 /// The samples an input never delivered, the frames its subscriber refused and those
@@ -873,114 +688,29 @@ fn input_counters_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> St
     format!("{}/{}/{}", input.dropped, input.rejected, input.undecodable)
 }
 
-/// The words that follow a verdict: ` STAGNANT` and ` IGNORED` when they hold.
-fn input_flags_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> String {
-    let mut flags = String::new();
-    if input.stagnant {
-        flags.push_str(" STAGNANT");
-    }
-    if input.ignored {
-        flags.push_str(" IGNORED");
-    }
-    flags
+/// The word that follows a verdict: ` STAGNANT` when it holds.
+fn input_flags_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> &'static str {
+    if input.stagnant { " STAGNANT" } else { "" }
 }
 
-/// One detail line per cycle: steps, missed periods, the step time in ms as median, 99th
-/// percentile and maximum since the start and over the recent window, the last step,
-/// and overruns.
-fn cycle_line_text(cycle: &hypha_sdk::msgs::hypha_msgs::CycleState) -> String {
-    let ms = |nanos: u64| approx_f64(nanos) / 1_000_000.0;
-    format!(
-        "{}: {} steps, {} missed, step p50/p99/max {:.2}/{:.2}/{:.2} ms, recent {:.2}/{:.2}/{:.2}, \
-         last {:.2}, {} overruns",
-        cycle.name,
-        cycle.steps,
-        cycle.missed_periods,
-        ms(cycle.step_p50_nanos),
-        ms(cycle.step_p99_nanos),
-        ms(cycle.max_step_nanos),
-        ms(cycle.recent_step_p50_nanos),
-        ms(cycle.recent_step_p99_nanos),
-        ms(cycle.recent_step_max_nanos),
-        ms(cycle.last_step_nanos),
-        cycle.overruns
-    )
-}
-
-fn format_input_verdict(
-    verdict_info: Option<&hypha_sdk::msgs::hypha_msgs::RequiredInput>,
-    required: bool,
-) -> (String, Style) {
-    let (text, style) = format_input_verdict_word(verdict_info, required);
-    let flags = verdict_info.map_or_else(String::new, input_flags_text);
-    (format!("{text}{flags}"), style)
-}
-
-fn format_input_verdict_word(
-    verdict_info: Option<&hypha_sdk::msgs::hypha_msgs::RequiredInput>,
-    required: bool,
-) -> (String, Style) {
-    if let Some(v) = verdict_info {
-        match v.verdict {
-            hypha_sdk::msgs::hypha_msgs::RequiredInput::USABLE => {
-                ("● USABLE".to_string(), Style::default().fg(OK).add_modifier(Modifier::BOLD))
-            }
-            hypha_sdk::msgs::hypha_msgs::RequiredInput::NEVER_ARRIVED => {
-                ("○ WAITING".to_string(), Style::default().fg(WARN).add_modifier(Modifier::BOLD))
-            }
-            hypha_sdk::msgs::hypha_msgs::RequiredInput::STALE => {
-                if v.age_nanos > 0 {
-                    (
-                        format!("✖ STALE ({:.1}s)", approx_f64(v.age_nanos) / 1_000_000_000.0),
-                        Style::default().fg(ERR).add_modifier(Modifier::BOLD),
-                    )
-                } else {
-                    ("✖ STALE".to_string(), Style::default().fg(ERR).add_modifier(Modifier::BOLD))
-                }
-            }
-            _ => ("?".to_string(), Style::default().fg(MUTED)),
+fn format_input_verdict(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> (String, Style) {
+    let (text, style) = match input.verdict {
+        hypha_sdk::msgs::hypha_msgs::RequiredInput::USABLE => {
+            ("● USABLE".to_string(), Style::default().fg(OK).add_modifier(Modifier::BOLD))
         }
-    } else if !required {
-        ("○ OPTIONAL".to_string(), Style::default().fg(MUTED))
-    } else {
-        ("○ WAITING".to_string(), Style::default().fg(WARN))
-    }
-}
-
-fn format_input_policy(input: &hypha_sdk::msgs::hypha_msgs::IntrospectedInput) -> String {
-    let mut policy_parts = Vec::new();
-    if input.mode == 0 {
-        policy_parts.push("latest".to_string());
-    } else {
-        policy_parts.push(format!("queue max {}", input.max_samples_per_iteration));
-    }
-    // A wired input without a silence limit is shown as such, never as a healthy default.
-    if input.silence_nanos > 0 {
-        policy_parts.push(format!("silence {}ms", input.silence_nanos / 1_000_000));
-    } else if !input.topic.is_empty() {
-        policy_parts.push("no time limit".to_string());
-    }
-    if input.stagnation_nanos > 0 {
-        policy_parts.push(format!("stagnation {}ms", input.stagnation_nanos / 1_000_000));
-    }
-    policy_parts.join(", ")
-}
-
-/// The verdict row of the input that `binding` names: the one of its topic and MD5, so the
-/// inputs of two versions on one topic are judged apart. A binding with no endpoint row, so no
-/// MD5, is found by its topic alone only when one input has that topic: with two, none is
-/// its own.
-fn verdict_of<'a>(
-    state: &'a hypha_sdk::msgs::hypha_msgs::NodeState,
-    binding: &hypha_sdk::msgs::hypha_msgs::IntrospectedInput,
-    md5: &str,
-) -> Option<&'a hypha_sdk::msgs::hypha_msgs::RequiredInput> {
-    let mut on_topic = state.inputs.iter().filter(|input| input.topic == binding.topic);
-    if md5.is_empty() {
-        let only = on_topic.next()?;
-        return on_topic.next().is_none().then_some(only);
-    }
-    on_topic.find(|input| input.md5 == md5)
+        hypha_sdk::msgs::hypha_msgs::RequiredInput::NEVER_ARRIVED => {
+            ("○ WAITING".to_string(), Style::default().fg(WARN).add_modifier(Modifier::BOLD))
+        }
+        hypha_sdk::msgs::hypha_msgs::RequiredInput::STALE if input.age_nanos > 0 => (
+            format!("✖ STALE ({:.1}s)", approx_f64(input.age_nanos) / 1_000_000_000.0),
+            Style::default().fg(ERR).add_modifier(Modifier::BOLD),
+        ),
+        hypha_sdk::msgs::hypha_msgs::RequiredInput::STALE => {
+            ("✖ STALE".to_string(), Style::default().fg(ERR).add_modifier(Modifier::BOLD))
+        }
+        _ => ("?".to_string(), Style::default().fg(MUTED)),
+    };
+    (format!("{text}{}", input_flags_text(input)), style)
 }
 
 /// The other versions of an input's topic that a live publisher sends, as the monitor's
@@ -1000,82 +730,58 @@ fn other_schemas_cell(judged: bool, others: &[String], own_is_published: bool) -
     (others.join(", "), style)
 }
 
-fn draw_node_bindings_table(
+fn draw_node_inputs_table(
     f: &mut Frame<'_>,
     area: Rect,
-    intro: &hypha_sdk::msgs::hypha_msgs::NodeIntrospection,
-    node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
+    node_st: &hypha_sdk::msgs::hypha_msgs::NodeState,
     state: &AppState,
 ) {
     let header = header_row(&[
-        "ROLE",
         "VERDICT",
-        "CYCLE",
         "INPUT TOPIC",
         "TYPE",
         "BUS HZ",
         "BUS BW",
         "DROP/REJ/UNDEC",
         "OTHER SCHEMAS",
-        "POLICY / SUPERVISION",
     ]);
-    let type_width = column_width(area, 16);
+    let type_width = column_width(area, 20);
 
-    let rows = intro.input_bindings.iter().map(|input| {
-        let (role_text, role_style) = if input.required {
-            ("REQUIRED", Style::default().fg(FG).add_modifier(Modifier::BOLD))
+    let rows = node_st.inputs.iter().map(|input| {
+        let (verdict_text, verdict_style) = format_input_verdict(input);
+        let others = state.other_schemas(&input.topic, &input.md5);
+        let (others_text, others_style) =
+            other_schemas_cell(true, &others, state.has_publisher(&input.topic, &input.md5));
+        let (hz_str, bw_str) = bus_rates(state, &input.topic, &input.md5);
+        let type_text = if input.data_type.is_empty() {
+            "?".to_owned()
         } else {
-            ("OPTIONAL", Style::default().fg(MUTED))
+            fit_type_label(&input.data_type, &input.md5, type_width)
         };
 
-        let endpoint = intro.subscribers.iter().find(|row| row.id == input.subscriber_id);
-        let md5 = endpoint.map_or("", |row| row.md5.as_str());
-        let verdict_info = node_st.and_then(|(st, _)| verdict_of(st, input, md5));
-        let (verdict_text, verdict_style) = format_input_verdict(verdict_info, input.required);
-        let own_md5 = verdict_info.map_or(md5, |verdict| verdict.md5.as_str());
-        let others = state.other_schemas(&input.topic, own_md5);
-        let (others_text, others_style) = other_schemas_cell(
-            verdict_info.is_some(),
-            &others,
-            state.has_publisher(&input.topic, own_md5),
-        );
-
-        let (hz_str, bw_str) = bus_rates(state, &input.topic, md5);
-
-        let policy_str = format_input_policy(input);
-        let counters = verdict_info.map_or_else(|| "-".to_owned(), input_counters_text);
-        let type_text =
-            endpoint.map_or_else(|| "?".to_owned(), |row| endpoint_type(row, type_width));
-
         Row::new(vec![
-            Cell::from(role_text).style(role_style),
             Cell::from(verdict_text).style(verdict_style),
-            Cell::from(input.cycle.clone()).style(Style::default().fg(WARN)),
             Cell::from(input.topic.clone()).style(Style::default().fg(FG)),
             Cell::from(type_text).style(Style::default().fg(OK)),
             Cell::from(hz_str).style(Style::default().fg(ACCENT2)),
             Cell::from(bw_str).style(Style::default().fg(WARN)),
-            Cell::from(counters).style(Style::default().fg(FG)),
+            Cell::from(input_counters_text(input)).style(Style::default().fg(FG)),
             Cell::from(others_text).style(others_style),
-            Cell::from(policy_str).style(Style::default().fg(MUTED)),
         ])
         .height(1)
     });
 
-    let title = format!(" Cycle Input Bindings ({}) ", intro.input_bindings.len());
+    let title = format!(" Required Inputs ({}) ", node_st.inputs.len());
     let table = Table::new(
         rows,
         [
-            Constraint::Length(10),
             Constraint::Length(14),
-            Constraint::Length(12),
-            Constraint::Percentage(16),
-            Constraint::Percentage(16),
-            Constraint::Percentage(6),
-            Constraint::Percentage(6),
+            Constraint::Percentage(24),
+            Constraint::Percentage(20),
+            Constraint::Percentage(8),
+            Constraint::Percentage(8),
             Constraint::Length(15),
-            Constraint::Percentage(14),
-            Constraint::Percentage(14),
+            Constraint::Percentage(18),
         ],
     )
     .header(header)
@@ -1083,38 +789,46 @@ fn draw_node_bindings_table(
     f.render_widget(table, area);
 }
 
-fn draw_node_scoped_topics_table(
+/// The topics the node publishes and subscribes, by the last bus listing, with the traffic
+/// the monitor saw on each.
+fn draw_node_topics_table(
     f: &mut Frame<'_>,
     area: Rect,
-    node_name: &str,
-    scoped: &[(&StreamKey, &crate::top::state::TopicStats)],
+    ports: Option<&NodePorts>,
+    state: &AppState,
 ) {
-    let header = header_row(&["TOPIC", "TYPE", "RATE (Hz)", "BW"]);
+    let header = header_row(&["DIR", "TOPIC", "TYPE", "RATE (Hz)", "BW"]);
     let type_width = column_width(area, 31);
-
-    let rows = scoped.iter().map(|(stream, stats)| {
-        Row::new(vec![
-            Cell::from(stream.topic.clone()).style(Style::default().fg(FG)),
-            Cell::from(type_cell(stats, type_width)).style(Style::default().fg(OK)),
-            Cell::from(format_rate(stats.rate_hz)).style(Style::default().fg(ACCENT2)),
-            Cell::from(format_bandwidth(stats.bandwidth_kbs)).style(Style::default().fg(WARN)),
-        ])
-        .height(1)
+    let tagged = ports.into_iter().flat_map(|ports| {
+        let publishes = ports.publishes.iter().map(|topic| ("[PUB]", OK, topic));
+        publishes.chain(ports.subscribes.iter().map(|topic| ("[SUB]", ACCENT, topic)))
     });
+    let rows: Vec<Row<'_>> = tagged
+        .map(|(tag, colour, topic)| {
+            let seen = state.topics.get(topic);
+            let type_text =
+                seen.map_or_else(|| "?".to_owned(), |stats| type_cell(stats, type_width));
+            let (hz_str, bw_str) = bus_rates(state, topic, "");
+            Row::new(vec![
+                Cell::from(tag).style(Style::default().fg(colour).add_modifier(Modifier::BOLD)),
+                Cell::from(topic.clone()).style(Style::default().fg(FG)),
+                Cell::from(type_text).style(Style::default().fg(OK)),
+                Cell::from(hz_str).style(Style::default().fg(ACCENT2)),
+                Cell::from(bw_str).style(Style::default().fg(WARN)),
+            ])
+            .height(1)
+        })
+        .collect();
 
-    let title = if scoped.is_empty() {
-        format!(" Node Topics (0 published under /{node_name}/*) ")
-    } else {
-        format!(" Node Topics ({} under /{node_name}/*) ", scoped.len())
-    };
-
+    let title = format!(" Node Topics ({}) ", rows.len());
     let table = Table::new(
         rows,
         [
-            Constraint::Percentage(45),
+            Constraint::Length(7),
+            Constraint::Percentage(40),
             Constraint::Percentage(31),
-            Constraint::Percentage(12),
-            Constraint::Percentage(12),
+            Constraint::Percentage(11),
+            Constraint::Percentage(11),
         ],
     )
     .header(header)
@@ -1156,7 +870,7 @@ fn draw_help_tab(f: &mut Frame<'_>, area: Rect) {
         help_line("[d] / [Del] then [y]", "List or fields: delete the interception"),
         Line::raw(""),
         Line::styled(
-            " Graph tab (who publishes to whom, from the node manifests): ",
+            " Graph tab (who publishes to whom, from the transport's listing): ",
             Style::default().fg(FG).add_modifier(Modifier::BOLD),
         ),
         help_line("[\u{2191}/\u{2193}] / [j/k]", "Select a node or topic"),
@@ -1196,10 +910,6 @@ fn help_line<'a>(keys: &'a str, desc: &'a str) -> Line<'a> {
     ])
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one function draws one modal; splitting it would scatter its layout"
-)]
 fn draw_inspector_modal(
     f: &mut Frame<'_>,
     area: Rect,
@@ -1216,11 +926,8 @@ fn draw_inspector_modal(
         }
         Tab::NodeRegistry => {
             if let Some(sel) = sorted.get(app_state.selected_node) {
-                let intro_topic = format!("/{}/introspection", sel.name);
                 let state_topic = format!("/{}/state", sel.name);
-                if let Some(found) = app_state.topics.streams_of(&intro_topic).next() {
-                    Some(found)
-                } else if let Some(found) = app_state.topics.streams_of(&state_topic).next() {
+                if let Some(found) = app_state.topics.streams_of(&state_topic).next() {
                     Some(found)
                 } else {
                     let scoped = app_state.node_scoped_topics(&sel.name);
@@ -1239,7 +946,7 @@ fn draw_inspector_modal(
         let lines = vec![
             Line::raw(""),
             Line::styled(
-                " (No topics or introspection blueprint recorded for this selection yet) ",
+                " (No topics recorded for this selection yet) ",
                 Style::default().fg(WARN),
             ),
             Line::raw(""),

@@ -11,6 +11,7 @@
 #include "hypha/options.h"
 
 #include <cstdint>
+#include <expected>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -19,8 +20,10 @@ namespace hypha {
 
 namespace detail {
 
+#if defined(HYPHA_FEATURE_TESTING)
 /// @brief Throw the matching exception for a refused headless port table or silence lookup.
 [[noreturn]] void throwHeadlessConfigError(::HyphaStatus status, const char* fallback);
+#endif
 
 /// @brief The supervision of one input port. Latest and Arrivals hold one by composition.
 class InputSupervision
@@ -30,8 +33,8 @@ class InputSupervision
     /// has no topic key.
     InputSupervision(std::string name, bool readsSource);
 
-    /// @brief The image of the current step, or nullptr outside the step.
-    const HyphaCycleImage* image() const
+    /// @brief The current step, or zero outside it.
+    HyphaStep image() const
     {
         return this->image_;
     }
@@ -58,6 +61,12 @@ class InputSupervision
         return this->bound_;
     }
 
+    /// @brief True while a step holds the image that capture() kept.
+    bool inStep() const
+    {
+        return this->image_ != 0;
+    }
+
     /// @brief True once start() bound the port: untimed() is then the library's answer.
     bool decided() const
     {
@@ -70,26 +79,23 @@ class InputSupervision
         return this->untimed_;
     }
 
-    /// @brief The view of this binding: of this step in step(), as capture() kept it, else
-    ///        of the last finished step of @p cycle. InvalidState before start() and after
-    ///        the cycle stops.
-    ::HyphaStatus view(const HyphaCycle* cycle, HyphaCycleBindingView& out) const;
+    /// @brief The state of this binding: all of it from this step in step(), as capture() kept
+    ///        it, else from the last finished step of @p cycle. InvalidState before
+    ///        start() and after the cycle stops.
+    std::expected<InputState, Status> state(const HyphaCycle* cycle) const;
 
     /// @brief Check, read and attach the limits of input @p index in one library call.
     ::HyphaStatus
     bind(HyphaCycle* cycle, uint32_t index, const InputSettings& settings, bool alive);
 
     /// @brief Keep @p image and @p captured, the view of input @p index after its capture,
-    ///        for this step: view() reads it, and setIgnored() asks the library again.
-    void
-    capture(const HyphaCycleImage* image, uint32_t index, const HyphaCycleBindingView& captured);
+    ///        for this step: view() reads it.
+    void capture(HyphaStep image, uint32_t index, const HyphaInputState& captured);
 
     /// @brief The image is valid only inside the step. Called after the step.
     void endStep();
 
-    /// @brief Set the ignore flag of input @p index. @throws std::logic_error outside step().
-    void setIgnored(uint32_t index, bool ignore);
-
+#if defined(HYPHA_FEATURE_TESTING)
     /// @brief Attach this supervision helper to a headless step cycle.
     void bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept;
 
@@ -98,6 +104,7 @@ class InputSupervision
 
     /// @brief Query whether the port is untimed on its headless step cycle (calls Rust).
     bool untimedInHarness() const;
+#endif
 
     /// @brief The port text of a start() error, with the failure detail when there is one.
     std::string describe(const TopicSource& topic) const;
@@ -105,18 +112,20 @@ class InputSupervision
   private:
     friend class testing::StepHarness;
 
-    std::string            name_;
-    bool                   readsSource_{false};
-    bool                   bound_{false};
-    uint32_t               index_{0};
-    const HyphaCycleImage* image_{nullptr};
-    HyphaCycleBindingView  view_{};
-    ::HyphaStatus          viewStatus_{HYPHA_STATUS_OK};
-    std::string            detail_;
-    int64_t                silenceNanos_{0};
-    bool                   decided_{false};
-    bool                   untimed_{false};
-    HyphaStepCycle*        stepCycle_{nullptr};
+    std::string     name_;
+    bool            readsSource_{false};
+    bool            bound_{false};
+    uint32_t        index_{0};
+    HyphaStep       image_{0};
+    HyphaInputState view_{};
+    ::HyphaStatus   viewStatus_{HYPHA_STATUS_OK};
+    std::string     detail_;
+    int64_t         silenceNanos_{0};
+    bool            decided_{false};
+    bool            untimed_{false};
+#if defined(HYPHA_FEATURE_TESTING)
+    HyphaStepCycle* stepCycle_{nullptr};
+#endif
 };
 
 }  // namespace detail

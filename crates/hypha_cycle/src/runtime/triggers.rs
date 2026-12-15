@@ -2,7 +2,7 @@
 //! pending stamps for the schedule, and the samples the schedule passes without a step.
 
 use super::helpers::shares_history;
-use super::{CycleRuntime, STATUS_INVALID_ARGUMENT, STATUS_RESOURCE_LIMIT};
+use super::{CycleError, CycleRuntime};
 use crate::{Passed, TriggerPorts};
 
 impl CycleRuntime {
@@ -11,13 +11,13 @@ impl CycleRuntime {
     /// binding's limits and the arrival budget.
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` unless the binding exists, is queued and has a
+    /// Returns `CycleError::InvalidArgument` unless the binding exists, is queued and has a
     /// source, and no other trigger reads its history, where each sample would step
-    /// twice; `STATUS_RESOURCE_LIMIT` past [`TriggerPorts::CAPACITY`] triggers.
-    pub fn set_trigger(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    /// twice; `CycleError::ResourceLimit` past [`TriggerPorts::CAPACITY`] triggers.
+    pub fn set_trigger(&mut self, index: usize) -> Result<(), CycleError> {
+        let slot = self.bindings.get(index).ok_or(CycleError::InvalidArgument)?;
         if slot.options.mode != crate::CaptureMode::Queued || slot.history.is_none() {
-            return Err(STATUS_INVALID_ARGUMENT);
+            return Err(CycleError::InvalidArgument);
         }
         let Err(position) = self.triggers.binary_search(&index) else {
             return Ok(());
@@ -28,10 +28,10 @@ impl CycleRuntime {
             .filter_map(|&trigger| self.bindings.get(trigger))
             .any(|trigger| shares_history(trigger, slot));
         if shared {
-            return Err(STATUS_INVALID_ARGUMENT);
+            return Err(CycleError::InvalidArgument);
         }
         if self.triggers.len() >= TriggerPorts::CAPACITY {
-            return Err(STATUS_RESOURCE_LIMIT);
+            return Err(CycleError::ResourceLimit);
         }
         self.triggers.insert(position, index);
         Ok(())
@@ -48,18 +48,23 @@ impl CycleRuntime {
     /// samples it has not taken, in history order. Empty for a rate cycle.
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` for a stamp beyond `i64::MAX`.
-    pub fn pending_trigger_stamps(&self, out: &mut Vec<Vec<i64>>) -> Result<(), i32> {
+    /// Returns `CycleError::InvalidArgument` for a stamp beyond `i64::MAX`.
+    pub fn pending_trigger_stamps(&self, out: &mut Vec<Vec<i64>>) -> Result<(), CycleError> {
         out.resize_with(self.triggers.len(), Vec::new);
         for (&index, stamps) in self.triggers.iter().zip(out.iter_mut()) {
             stamps.clear();
-            let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
-            let (Some(history), Some(capture)) = (history, self.captures.get(index)) else {
-                return Err(STATUS_INVALID_ARGUMENT);
+            let Some((history, capture)) = self
+                .bindings
+                .get(index)
+                .and_then(|slot| Some((slot.history.as_ref()?, &slot.capture)))
+            else {
+                // COVERAGE: `set_trigger` admits only a binding with a history; a miss
+                // would answer `CycleError::InvalidArgument`.
+                return Err(CycleError::InvalidArgument);
             };
             let history = crate::locked(history);
             for stamp in capture.pending_stamps(&history) {
-                stamps.push(i64::try_from(stamp).map_err(|_| STATUS_INVALID_ARGUMENT)?);
+                stamps.push(i64::try_from(stamp).map_err(|_| CycleError::InvalidArgument)?);
             }
         }
         Ok(())
@@ -69,8 +74,8 @@ impl CycleRuntime {
     /// clock, unless a capture started it: the first evaluation of a triggered cycle.
     pub fn start_trigger_silence(&mut self, clock_nanos: u64) {
         for &index in &self.triggers {
-            if let Some(capture) = self.captures.get_mut(index) {
-                capture.start_at(clock_nanos);
+            if let Some(slot) = self.bindings.get_mut(index) {
+                slot.capture.start_at(clock_nanos);
             }
         }
     }
@@ -80,14 +85,19 @@ impl CycleRuntime {
     ///
     /// # Errors
     ///
-    /// Returns `STATUS_INVALID_ARGUMENT` without such a port or a pending sample.
-    pub fn pass_trigger(&mut self, port: usize, why: Passed) -> Result<(), i32> {
-        let index = *self.triggers.get(port).ok_or(STATUS_INVALID_ARGUMENT)?;
-        let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
-        let (Some(history), Some(capture)) = (history, self.captures.get_mut(index)) else {
-            return Err(STATUS_INVALID_ARGUMENT);
+    /// Returns `CycleError::InvalidArgument` without such a port or a pending sample.
+    pub fn pass_trigger(&mut self, port: usize, why: Passed) -> Result<(), CycleError> {
+        let index = *self.triggers.get(port).ok_or(CycleError::InvalidArgument)?;
+        let Some((history, capture)) = self
+            .bindings
+            .get_mut(index)
+            .and_then(|slot| Some((slot.history.as_ref()?, &mut slot.capture)))
+        else {
+            // COVERAGE: `set_trigger` admits only a binding with a history; a miss would
+            // answer `CycleError::InvalidArgument`.
+            return Err(CycleError::InvalidArgument);
         };
         let history = crate::locked(history);
-        if capture.pass_pending(&history, why) { Ok(()) } else { Err(STATUS_INVALID_ARGUMENT) }
+        if capture.pass_pending(&history, why) { Ok(()) } else { Err(CycleError::InvalidArgument) }
     }
 }

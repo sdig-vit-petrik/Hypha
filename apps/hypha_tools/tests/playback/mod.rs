@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(crate) const PEER: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../build/crates/hypha-cxx/replay_restart_peer");
@@ -23,7 +23,7 @@ pub(crate) const TOPIC: &str = "/restart_data";
 /// The longest a scenario waits for what it counts; it only ends a run that never gets there.
 pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(60);
 
-/// Lockstep (`HYPHA_ENABLE_LOCKSTEP=1` for the player and every node) or open loop (the default).
+/// Lockstep (the default) or open loop (`HYPHA_OPEN_LOOP=1` for the player and every node).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Mode {
     Lockstep,
@@ -31,10 +31,10 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    pub(crate) fn lockstep_env(self) -> &'static str {
+    pub(crate) fn open_loop_env(self) -> &'static str {
         match self {
-            Self::Lockstep => "1",
-            Self::OpenLoop => "0",
+            Self::Lockstep => "0",
+            Self::OpenLoop => "1",
         }
     }
 }
@@ -47,10 +47,7 @@ impl Killed {
     pub(crate) fn interrupt(mut self) {
         let pid = nix::unistd::Pid::from_raw(i32::try_from(self.0.id()).unwrap_or(i32::MAX));
         let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGINT);
-        let began = Instant::now();
-        while began.elapsed() < RUN_LIMIT && matches!(self.0.try_wait(), Ok(None)) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        hypha_testkit::wait_until(RUN_LIMIT, || !matches!(self.0.try_wait(), Ok(None)));
     }
 }
 
@@ -78,13 +75,9 @@ impl Drop for Supervisor {
     fn drop(&mut self) {
         let pid = nix::unistd::Pid::from_raw(i32::try_from(self.0.id()).unwrap_or(i32::MAX));
         let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);
-        let began = Instant::now();
         let limit = STOP_GRACE_PERIOD.saturating_add(Duration::from_secs(5));
-        while began.elapsed() < limit {
-            if !matches!(self.0.try_wait(), Ok(None)) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        if hypha_testkit::wait_until(limit, || !matches!(self.0.try_wait(), Ok(None))) {
+            return;
         }
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -147,8 +140,8 @@ pub(crate) fn write_recording(path: &Path, count: u32, spacing_ms: u64) {
 /// A units file of the peer, with `restart` and extra environment, in `mode`.
 pub(crate) fn peer_units(path: &Path, mode: Mode, restart: &str, env: &[(&str, &str)]) {
     let mut text = format!(
-        "[[units]]\nname = \"peer\"\nexec = \"{PEER}\"\nrestart = \"{restart}\"\nrestartDelaySeconds = 0.0\n[units.env]\nHYPHA_USE_SIM_TIME = \"1\"\nHYPHA_ENABLE_LOCKSTEP = \"{}\"\n",
-        mode.lockstep_env()
+        "[[units]]\nname = \"peer\"\nexec = \"{PEER}\"\nrestart = \"{restart}\"\nrestartDelaySeconds = 0.0\n[units.env]\nHYPHA_USE_SIM_TIME = \"1\"\nHYPHA_OPEN_LOOP = \"{}\"\n",
+        mode.open_loop_env()
     );
     for (key, value) in env {
         let _ = writeln!(text, "{key} = \"{value}\"");
@@ -188,7 +181,7 @@ pub(crate) fn spawn_player(recording: &Path, mode: Mode, extra: &[&str], out: &P
     let output = File::create(out).expect("the player output");
     let child = Command::new(HYPHA)
         .args(player_args(recording, mode, extra))
-        .env("HYPHA_ENABLE_LOCKSTEP", mode.lockstep_env())
+        .env("HYPHA_OPEN_LOOP", mode.open_loop_env())
         .stderr(output.try_clone().expect("the player output, for its errors"))
         .stdout(output)
         .spawn()
@@ -234,18 +227,15 @@ pub(crate) fn received(out: &Path) -> u64 {
 }
 
 /// Waits until `done` holds, within `RUN_LIMIT`; `context` names what was awaited.
-pub(crate) fn wait_until(what: &str, mut done: impl FnMut() -> bool, context: impl Fn() -> String) {
-    let began = Instant::now();
-    while !done() {
-        assert!(began.elapsed() < RUN_LIMIT, "no {what} within {RUN_LIMIT:?}; {}", context());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+pub(crate) fn await_state(what: &str, done: impl FnMut() -> bool, context: impl Fn() -> String) {
+    let held = hypha_testkit::wait_until(RUN_LIMIT, done);
+    assert!(held, "no {what} within {RUN_LIMIT:?}; {}", context());
 }
 
 /// Waits for the player to end and returns its exit code.
 pub(crate) fn player_exit(player: &mut Killed, context: impl Fn() -> String) -> Option<i32> {
     let mut code = None;
-    wait_until(
+    await_state(
         "player exit",
         || match player.0.try_wait() {
             Ok(Some(status)) => {

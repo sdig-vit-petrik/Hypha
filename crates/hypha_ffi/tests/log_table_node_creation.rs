@@ -1,5 +1,10 @@
-//! The `[log]` table at node creation. Each test needs its own process (nextest).
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
+//! The `[log]` table at node creation. Each test needs its own process (nextest). The table's
+//! rules (an equal table accepted, a relative path) are tested in `hypha_log`.
 
 mod common;
 use crate::common::unique;
@@ -69,28 +74,6 @@ fn file_without_log_table_keeps_the_configuration() {
 }
 
 #[test]
-fn configuration_stays_after_node_destroy() {
-    let dir = fixture_dir("stays");
-    let file = write_params(&dir, "p.toml", &sink_table("out.log"));
-    let (status, node) = create("stays", &file);
-    assert_eq!(status, HyphaStatus::Ok);
-    unsafe { hypha_node_destroy(node) };
-    log::warn!(target: "hypha", "after destroy marker");
-    let text = std::fs::read_to_string(dir.join("out.log")).expect("read sink file");
-    assert!(text.contains("after destroy marker"), "sink file: {text}");
-}
-
-#[test]
-fn relative_sink_path_resolves_against_the_parameter_file_directory() {
-    let dir = fixture_dir("relative");
-    let file = write_params(&dir, "p.toml", &sink_table("sub/rel.log"));
-    let (status, node) = create("relative", &file);
-    assert_eq!(status, HyphaStatus::Ok);
-    assert!(dir.join("sub/rel.log").is_file());
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
 fn different_log_table_of_a_second_node_is_refused() {
     let dir = fixture_dir("different");
     let first = write_params(&dir, "a.toml", &sink_table("a.log"));
@@ -100,18 +83,6 @@ fn different_log_table_of_a_second_node_is_refused() {
     let (status_second, node_second) = create("second", &second);
     assert_eq!(status_second, HyphaStatus::InvalidState);
     assert!(node_second.is_null());
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
-fn equal_log_table_of_a_second_node_is_accepted() {
-    let dir = fixture_dir("equal");
-    let first = write_params(&dir, "a.toml", &sink_table("a.log"));
-    let (status, node) = create("first", &first);
-    assert_eq!(status, HyphaStatus::Ok);
-    let (status_second, node_second) = create("second", &first);
-    assert_eq!(status_second, HyphaStatus::Ok);
-    unsafe { hypha_node_destroy(node_second) };
     unsafe { hypha_node_destroy(node) };
 }
 
@@ -134,12 +105,8 @@ const SIM_TIME_WARNING: &str =
     "simulated time is on (HYPHA_USE_SIM_TIME): this node follows /clock";
 
 /// Create two nodes from one file with a sink, and return the sink file's lines.
-fn sink_lines_of_two_nodes(label: &str, sim_time: bool) -> Vec<String> {
-    if sim_time {
-        hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-    } else {
-        hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
-    }
+fn sink_lines_of_two_sim_time_nodes(label: &str) -> Vec<String> {
+    hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
     let dir = fixture_dir(label);
     let file = write_params(&dir, "p.toml", &sink_table("out.log"));
     let (status, node) = create(label, &file);
@@ -155,20 +122,13 @@ fn sink_lines_of_two_nodes(label: &str, sim_time: bool) -> Vec<String> {
 
 #[test]
 fn a_sim_time_node_writes_the_warning_once_after_the_log_table() {
-    let lines = sink_lines_of_two_nodes("sim_warning", true);
+    let lines = sink_lines_of_two_sim_time_nodes("sim_warning");
     let warnings: Vec<&String> =
         lines.iter().filter(|line| line.contains(SIM_TIME_WARNING)).collect();
     assert_eq!(warnings.len(), 1, "sink lines: {lines:?}");
     let expected_tail = format!("[WARN] [hypha] {SIM_TIME_WARNING}");
     let exact = warnings.first().is_some_and(|line| line.ends_with(&expected_tail));
     assert!(exact, "lines: {warnings:?}");
-}
-
-#[test]
-fn a_host_time_node_writes_no_such_line() {
-    let lines = sink_lines_of_two_nodes("host_no_warning", false);
-    let warned = lines.iter().any(|line| line.contains("simulated time is on"));
-    assert!(!warned, "sink lines: {lines:?}");
 }
 
 #[test]

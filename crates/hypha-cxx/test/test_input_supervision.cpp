@@ -129,57 +129,6 @@ class LatestPort final : public hypha::CycleNode
     }
 };
 
-/// A Latest port that marks its own fault as ignored, once, from inside step().
-class IgnoringPort final : public hypha::CycleNode
-{
-  public:
-    IgnoringPort() : input(*this, "arbiter")
-    {
-    }
-
-    hypha::Latest<UInt32> input;
-
-    void step(const hypha::CycleTime&) override
-    {
-        const bool faultToIgnore = this->input.stale() || this->input.stagnant();
-        if (faultToIgnore) {
-            this->input.setIgnored(true);
-        }
-    }
-};
-
-/// A Latest port that records inputsOk() of its last step. When @p ignoreFaults it
-/// ignores a fault from inside step(); when @p alive it has the alive check.
-class RecordsInputsOk final : public hypha::CycleNode
-{
-  public:
-    RecordsInputsOk(bool ignoreFaults, bool alive)
-        : input(*this, "arbiter"), ignoreFaults_(ignoreFaults)
-    {
-        if (alive) {
-            this->input.setAlive(&UInt32::data);
-        }
-    }
-
-    hypha::Latest<UInt32> input;
-    bool                  lastOk{true};
-    int                   steps{0};
-
-    void step(const hypha::CycleTime&) override
-    {
-        ++this->steps;
-        const bool faultToIgnore =
-            this->ignoreFaults_ && (this->input.stale() || this->input.stagnant());
-        if (faultToIgnore) {
-            this->input.setIgnored(true);
-        }
-        this->lastOk = this->inputsOk();
-    }
-
-  private:
-    bool ignoreFaults_;
-};
-
 /// The state of the node's `~/state`, as hypha::nodeState() reads it now.
 uint8_t currentNodeState()
 {
@@ -213,47 +162,6 @@ class OneTopicPorts final : public hypha::CycleNode
 
     void step(const hypha::CycleTime&) override
     {
-    }
-};
-
-/// Throws from step() after the port has captured its step image.
-class ThrowingStep final : public hypha::CycleNode
-{
-  public:
-    ThrowingStep() : input(*this, "arbiter")
-    {
-    }
-
-    hypha::Latest<UInt32> input;
-    int                   steps{0};
-
-    void step(const hypha::CycleTime&) override
-    {
-        ++this->steps;
-        throw std::runtime_error("step failed");
-    }
-};
-
-/// An unsupervised port that calls setIgnored() in step() and records the throw.
-class PlainIgnoring final : public hypha::CycleNode
-{
-  public:
-    PlainIgnoring() : input(*this, "arbiter", unsupervised)
-    {
-    }
-
-    hypha::Latest<UInt32> input;
-    int                   steps{0};
-    bool                  threw{false};
-
-    void step(const hypha::CycleTime&) override
-    {
-        ++this->steps;
-        try {
-            this->input.setIgnored(true);
-        } catch (const std::logic_error&) {
-            this->threw = true;
-        }
     }
 };
 
@@ -352,12 +260,11 @@ TEST_F(SupervisionFixture, ARepeatedPayloadIsStagnantAndAChangedCounterClearsIt)
         std::chrono::seconds(10)
     ));
     EXPECT_FALSE(port.input.stale());
-    // bindingHealth() carries the supervision report of the last finished step.
-    const std::expected<hypha::BindingHealth, hypha::Status> health = port.input.bindingHealth();
-    ASSERT_TRUE(health.has_value());
-    EXPECT_TRUE(health->stagnant);
-    EXPECT_FALSE(health->stale);
-    EXPECT_FALSE(health->ignored);
+    // state() carries the capture of the last finished step.
+    const std::expected<hypha::InputState, hypha::Status> state = port.input.state();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_TRUE(state->capture.stagnant);
+    EXPECT_FALSE(state->capture.late);
 
     ASSERT_TRUE(publishUntil(
         nodeRef,
@@ -419,54 +326,17 @@ TEST_F(SupervisionFixture, SupervisionSettersAfterStartThrow)
     port.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(port.start(nodeRef).has_value());
     EXPECT_THROW(port.input.setAlive(&UInt32::data), std::logic_error);
-    EXPECT_THROW(port.input.setIgnored(true), std::logic_error);
 }
 
-TEST_F(SupervisionFixture, SetIgnoredAfterAStepThatThrowsThrowsLogicError)
-{
-    this->initWith(
-        "[ports.inputs.arbiter]\ntopic='" + topicFor("arbiter") + "'\nsilence_ms = 100\n"
-    );
-    hypha::Node& nodeRef = *this->node;
-    ThrowingStep port;
-    port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
-    for (int tick = 0; tick < 100 && port.steps == 0; ++tick) {
-        hypha_test::advance(10_ms);
-        static_cast<void>(nodeRef.runFor(1_ms));
-    }
-    ASSERT_GE(port.steps, 1);
-    EXPECT_THROW(port.input.setIgnored(true), std::logic_error);
-    EXPECT_FALSE(port.input.ignored());
-}
-
-TEST_F(SupervisionFixture, SetIgnoredOnAnUnsupervisedPortInsideStepThrowsLogicError)
-{
-    this->initWith("[ports.inputs.arbiter]\ntopic='" + topicFor("arbiter") + "'\n");
-    hypha::Node&  nodeRef = *this->node;
-    PlainIgnoring port;
-    port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return port.steps > 0;
-        },
-        std::chrono::seconds(10)
-    ));
-    EXPECT_TRUE(port.threw);
-    EXPECT_FALSE(port.input.ignored());
-}
-
-TEST_F(SupervisionFixture, NodeStateAndInputsOkAgreeForAStagnantInput)
+TEST_F(SupervisionFixture, NodeStateIsDegradedByAStagnantInput)
 {
     const std::string topic = topicFor("arbiter");
     this->initWith(
         "[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 1000\nstagnation_ms = 100\n"
     );
-    hypha::Node&    nodeRef = *this->node;
-    auto            publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    RecordsInputsOk port(false, true);
+    hypha::Node& nodeRef = *this->node;
+    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    LatestPort   port("arbiter", true);
     port.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(port.start(nodeRef).has_value());
 
@@ -484,23 +354,20 @@ TEST_F(SupervisionFixture, NodeStateAndInputsOkAgreeForAStagnantInput)
     ASSERT_TRUE(advanceSimulated(nodeRef, 10));
 
     EXPECT_EQ(port.input.verdict(), hypha::InputVerdict::Usable);
-    EXPECT_FALSE(port.lastOk) << "a stagnant input is not ok in the step";
-    EXPECT_FALSE(port.inputsOk()) << "nor between steps";
     EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::DEGRADED);
     const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
     ASSERT_TRUE(state.has_value());
     ASSERT_EQ(state->inputs.size(), 1U);
     EXPECT_TRUE(state->inputs[0].stagnant) << "the row says why the node is degraded";
-    EXPECT_FALSE(state->inputs[0].ignored);
 }
 
-TEST_F(SupervisionFixture, NodeStateAndInputsOkAgreeForAnIgnoredStaleInput)
+TEST_F(SupervisionFixture, NodeStateAndInputStateReportAStaleInput)
 {
     const std::string topic = topicFor("arbiter");
     this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    hypha::Node&    nodeRef = *this->node;
-    auto            publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    RecordsInputsOk port(true, false);
+    hypha::Node& nodeRef = *this->node;
+    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    LatestPort   port("arbiter", false);
     port.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(port.start(nodeRef).has_value());
 
@@ -508,28 +375,26 @@ TEST_F(SupervisionFixture, NodeStateAndInputsOkAgreeForAnIgnoredStaleInput)
     ASSERT_TRUE(runUntil(
         nodeRef,
         [&port]() {
-            return port.input.ignored();
+            return port.input.stale();
         },
         std::chrono::seconds(10)
     ));
     ASSERT_TRUE(advanceSimulated(nodeRef, 20));
 
     EXPECT_EQ(port.input.verdict(), hypha::InputVerdict::Stale);
-    EXPECT_TRUE(port.lastOk) << "an ignored stale input is ok in the step";
-    EXPECT_TRUE(port.inputsOk());
-    EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_THROW(static_cast<void>(*port.input), hypha::InputNotUsable);
+    EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::DEGRADED);
     const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
     ASSERT_TRUE(state.has_value());
     ASSERT_EQ(state->inputs.size(), 1U);
-    EXPECT_EQ(state->inputs[0].verdict, hypha_msgs::RequiredInput::STALE) << "the row keeps it";
-    EXPECT_TRUE(state->inputs[0].ignored);
+    EXPECT_EQ(state->inputs[0].verdict, hypha_msgs::RequiredInput::STALE);
     EXPECT_GT(state->inputs[0].age_nanos, 100'000'000U) << "a stale input reports its age";
-    // bindingHealth() reports the fault as ~/state does: present, and ignored.
-    const std::expected<hypha::BindingHealth, hypha::Status> health = port.input.bindingHealth();
-    ASSERT_TRUE(health.has_value());
-    EXPECT_TRUE(health->stale) << "an ignored fault stays in the report";
-    EXPECT_FALSE(health->stagnant);
-    EXPECT_TRUE(health->ignored);
+    // state() reports the capture as ~/state does.
+    const std::expected<hypha::InputState, hypha::Status> read = port.input.state();
+    ASSERT_TRUE(read.has_value());
+    EXPECT_TRUE(read->capture.late);
+    EXPECT_EQ(read->capture.verdict, hypha::InputVerdict::Stale);
+    EXPECT_FALSE(read->capture.stagnant);
 }
 
 /// A Latest port named by the test with the tags the test gives.
@@ -630,25 +495,6 @@ TEST_F(SupervisionFixture, ReadingAStaleLatestThrowsInputNotUsableNamingPortTopi
     EXPECT_EQ(port.input.lastKnown().data, 7U) << "lastKnown() reads the old value";
     const UInt32 fallback{0};
     EXPECT_EQ(port.input.valueOr(fallback).data, 0U) << "valueOr needs a usable value";
-}
-
-TEST_F(SupervisionFixture, AnIgnoredStaleInputStillThrows)
-{
-    const std::string topic = topicFor("arbiter");
-    this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    auto            publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    RecordsInputsOk port(true, false);
-    port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(*this->node).has_value());
-    ASSERT_TRUE(publisher.publish(UInt32{1}));
-    ASSERT_TRUE(runUntil(
-        *this->node,
-        [&port]() {
-            return port.input.ignored();
-        },
-        std::chrono::seconds(10)
-    ));
-    EXPECT_THROW(static_cast<void>(*port.input), hypha::InputNotUsable);
 }
 
 TEST_F(SupervisionFixture, AStagnantUsableInputIsReadable)

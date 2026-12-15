@@ -1,15 +1,11 @@
-//! What the node refuses when a cycle is created, bound, configured and committed, and while
-//! its `WaitSet` runs. The trigger rules of one capture are tested in `hypha_cycle`
-//! (`tests/trigger_capture.rs`) and the port tables in `hypha_cycle` (`tests/port_limits.rs`).
+//! What the node refuses when a cycle is created, bound, configured and committed; what it
+//! refuses while its `WaitSet` runs is in `waitset_refusals.rs`. The trigger rules of one
+//! capture are tested in `hypha_cycle` (`tests/trigger_capture.rs`) and the port tables in `hypha_cycle` (`tests/port_limits.rs`).
 
-use std::sync::{Arc, Mutex};
+use hypha_node::cycle::HyphaCycleInputMode;
+use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
-use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
-use hypha_node::safe::{
-    self, CallbackAction, Error, HyphaWaitSet, SampleDelivery, SubscriptionHandler,
-};
-
-use crate::common::{Bus, Cycle, MS, cycle, run, send, source, try_cycle};
+use crate::common::{Bus, Cycle, MS, cycle, source, try_cycle};
 
 use HyphaCycleInputMode::{Latest, Newest, Queued};
 
@@ -122,21 +118,7 @@ fn a_cycle_is_created_with_a_unique_name_and_a_period_in_range() {
 #[test]
 fn an_input_or_output_binding_refuses_what_the_cycle_cannot_run() {
     use Error::{InvalidArgument, InvalidState, ResourceLimit};
-    let cases: [Case; 7] = [
-        (
-            "an unknown input mode",
-            "",
-            |_, set| {
-                let cycle = cycle(set, 10 * MS);
-                let mode = HyphaCycleBindingOptions {
-                    mode: u32::MAX,
-                    max_samples_per_iteration: 1,
-                    optional: 0,
-                };
-                safe::cycle_bind_input(set, cycle.id, &source(set, None), &mode).map(drop)
-            },
-            Err(InvalidArgument),
-        ),
+    let cases: [Case; 6] = [
         (
             "a newest input that keeps no sample",
             "",
@@ -196,6 +178,40 @@ fn an_input_or_output_binding_refuses_what_the_cycle_cannot_run() {
                 let cycle = cycle(set, 10 * MS);
                 safe::cycle_commit(set, cycle.id)?;
                 cycle.try_binding(99).map(drop)
+            },
+            Err(InvalidArgument),
+        ),
+    ];
+    check(&cases);
+}
+
+#[test]
+fn an_output_binds_only_to_a_cycle_the_set_holds_and_a_publisher_of_its_node() {
+    use Error::InvalidArgument;
+    let cases: [Case; 2] = [
+        (
+            "an output of a cycle the WaitSet no longer holds",
+            "",
+            |bus, set| {
+                let (_, publisher, _) = bus.topic(4);
+                let gone = cycle(set, 10 * MS);
+                safe::cycle_destroy(set, gone.id)?;
+                safe::cycle_bind_output(set, gone.id, Box::new(publisher), 1)
+                    .map(drop)
+                    .map_err(|(error, _)| error)
+            },
+            Err(InvalidArgument),
+        ),
+        (
+            "an output whose publisher belongs to another node",
+            "",
+            |_, set| {
+                let peer = Bus::peer("peer");
+                let (_, foreign, _) = peer.topic(4);
+                let cycle = cycle(set, 10 * MS);
+                safe::cycle_bind_output(set, cycle.id, Box::new(foreign), 1)
+                    .map(drop)
+                    .map_err(|(error, _)| error)
             },
             Err(InvalidArgument),
         ),
@@ -333,9 +349,8 @@ fn a_class_rate_must_be_a_positive_number() {
     }
 }
 
-/// What a supervision bind gave: the attached and ignored flags, or the refusal and a part
-/// of its reason.
-type Bound = Result<Option<(u8, u8)>, (Error, &'static str)>;
+/// What a supervision bind gave: the attached flag, or the refusal and a part of its reason.
+type Bound = Result<Option<u8>, (Error, &'static str)>;
 
 /// A case of the supervision bind: its name, the `speed` table, the port name, the checks
 /// it declares (silence, stagnation), whether the input is wired, and what the bind gives.
@@ -356,16 +371,9 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
     use Error::{InvalidArgument, InvalidState, NotAvailable};
     let untagged =
         "an input without a table has no time limit and needs the tag hypha::unsupervised";
-    let cases: [BindCase; 9] = [
+    let cases: [BindCase; 8] = [
         UNKNOWN_KEY,
-        (
-            "a declared silence limit",
-            "silence_ms = 250",
-            "speed",
-            (true, false),
-            true,
-            Ok(Some((1, 0))),
-        ),
+        ("a declared silence limit", "silence_ms = 250", "speed", (true, false), true, Ok(Some(1))),
         (
             "a silence limit on a port tagged unsupervised",
             "silence_ms = 250",
@@ -382,14 +390,6 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
             (true, false),
             true,
             Err((NotAvailable, "silence_ms")),
-        ),
-        (
-            "an ignored port",
-            "silence_ms = 250\nignored = true",
-            "speed",
-            (true, false),
-            true,
-            Ok(Some((1, 1))),
         ),
         (
             "an unwired input",
@@ -428,8 +428,7 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
         let index = cycle.bind(set, &input, Latest, 1).expect("an input");
         let bound = bus.supervise(set, &cycle, index, port, checks);
         let part = expected.as_ref().err().map_or("", |(_, part)| *part);
-        let bound =
-            bound.map(|result| result.map(|attached| (attached.attached, attached.ignored)));
+        let bound = bound.map(|result| result.map(|_| 1));
         let named = |reason: String| if reason.contains(part) { part } else { "another reason" };
         assert_eq!(bound.map_err(|(error, reason)| (error, named(reason))), expected, "{case}");
     }
@@ -448,58 +447,4 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
     assert_eq!(refusal(7), Err(InvalidArgument), "an unknown binding");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     assert_eq!(refusal(index), Err(InvalidState), "a bind after the commit");
-}
-
-/// Inside a delivery of a running `WaitSet`: every registration call on another cycle and
-/// source, and what each returned.
-struct Registers {
-    pending: u64,
-    statuses: Arc<Mutex<Vec<Result<(), Error>>>>,
-    subscriber: Arc<safe::HyphaSubscriber>,
-}
-
-impl SubscriptionHandler for Registers {
-    fn deliver(&mut self, _: &SampleDelivery<'_>, set: &HyphaWaitSet) -> CallbackAction {
-        let unwired = safe::input_source_create(set, None).map(drop).map_err(|(error, _)| error);
-        let wired = safe::input_source_create(set, Some(Arc::clone(&self.subscriber)));
-        let statuses = [
-            try_cycle(set, "inside", 10 * MS, continues).map(drop),
-            unwired,
-            wired.map(drop).map_err(|(error, _)| error),
-            safe::cycle_commit(set, self.pending),
-            safe::cycle_set_class_based(set, self.pending, true),
-            safe::cycle_destroy(set, self.pending),
-        ];
-        if let Ok(mut all) = self.statuses.lock() {
-            all.extend(statuses);
-        }
-        CallbackAction::Stop
-    }
-}
-
-#[test]
-fn a_running_waitset_refuses_every_registration_and_keeps_the_caller_its_ports() {
-    let bus = Bus::new("running");
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let pending = cycle(set, 10 * MS);
-    let (_, publisher, delivered) = bus.topic(4);
-    let (_, _, spare) = bus.topic(4);
-    let statuses = Arc::new(Mutex::new(Vec::new()));
-    let handler = Registers {
-        pending: pending.id,
-        statuses: Arc::clone(&statuses),
-        subscriber: Arc::clone(&spare),
-    };
-    safe::waitset_attach_subscription(set, delivered, Box::new(handler)).expect("a subscription");
-    send(&publisher, &[1]);
-    let report = run(set, 10_000 * MS);
-    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "the delivery ran");
-    let statuses = statuses.lock().map(|all| all.clone()).expect("the statuses");
-    assert_eq!(statuses, [Err(Error::InvalidState); 6]);
-    // Nothing changed owner: after the run the same calls are accepted.
-    let input = source(set, Some(spare));
-    pending.bind(set, &input, Latest, 1).expect("an input");
-    safe::cycle_commit(set, pending.id).expect("a commit");
-    safe::cycle_destroy(set, pending.id).expect("a destroy");
 }

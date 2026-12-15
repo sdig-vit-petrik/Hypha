@@ -7,7 +7,6 @@ use hypha_msgs::std_msgs::Header;
 use hypha_wire::ros_time::RosTime;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn header_identity_and_roundtrip() {
     assert_eq!(Header::TYPE_NAME, "std_msgs/Header");
     assert_eq!(Header::SCHEMA_HASH, "2176decaecbce78abc3b96ef049fabed");
@@ -28,7 +27,6 @@ fn header_identity_and_roundtrip() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn pose_stamped_identity_and_roundtrip() {
     assert_eq!(PoseStamped::TYPE_NAME, "geometry_msgs/PoseStamped");
     assert_eq!(PoseStamped::SCHEMA_HASH, "d3812c3cbc69362b77dc0b19b345f8f5");
@@ -51,7 +49,6 @@ fn pose_stamped_identity_and_roundtrip() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn image_identity_and_roundtrip() {
     assert_eq!(Image::TYPE_NAME, "sensor_msgs/Image");
     assert_eq!(Image::SCHEMA_HASH, "060021388200f6f0f447d0fcd9c64743");
@@ -80,7 +77,6 @@ fn image_identity_and_roundtrip() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn point_cloud2_identity_and_roundtrip() {
     assert_eq!(PointCloud2::TYPE_NAME, "sensor_msgs/PointCloud2");
     assert_eq!(PointCloud2::SCHEMA_HASH, "1158d486dd51d683ce2f1be655c3c181");

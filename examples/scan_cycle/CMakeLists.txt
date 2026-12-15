@@ -9,7 +9,7 @@
 #   cmake -S . -B build && cmake --build build && ctest --test-dir build
 
 cmake_minimum_required(VERSION 3.20)
-project(scan_cycle VERSION 0.3.0 LANGUAGES CXX)
+project(scan_cycle VERSION 0.4.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -43,9 +43,10 @@ install(DIRECTORY config/ DESTINATION "${CMAKE_INSTALL_DATADIR}/hypha-examples/s
 
 # Three levels, one file each (README.md): the control law alone, the step through
 # hypha::testing::StepHarness, and the started cycle on the bus. Built with GoogleTest
-# when it is found; inside the hypha tree, only when the tree builds its tests.
+# when it is found; inside the hypha tree, only when the tree builds its tests. Not against
+# a vehicle build, which has no step harness and no simulated time.
 set(SCAN_CYCLE_TESTS ON)
-if(DEFINED HYPHA_BUILD_TESTS AND NOT HYPHA_BUILD_TESTS)
+if(HYPHA_VEHICLE OR (DEFINED HYPHA_BUILD_TESTS AND NOT HYPHA_BUILD_TESTS))
   set(SCAN_CYCLE_TESTS OFF)
 endif()
 if(SCAN_CYCLE_TESTS)
@@ -71,5 +72,5 @@ if(SCAN_CYCLE_TESTS AND TARGET GTest::gtest_main)
       SCAN_CYCLE_TEST_CONFIG="${SCAN_CYCLE_TEST_CONFIG}")
     hypha_add_test(${target})
   endforeach()
-  set_tests_properties(scan_cycle_bus_test PROPERTIES LABELS "needs-iceoryx2" TIMEOUT 120)
+  set_tests_properties(scan_cycle_bus_test PROPERTIES TIMEOUT 120)
 endif()

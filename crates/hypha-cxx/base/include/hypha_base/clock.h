@@ -19,12 +19,13 @@ inline bool isSimTime()
 }
 
 /// @brief Real elapsed time (CLOCK_MONOTONIC), never simulated; it agrees with every
-///        other process on the same host.
-inline Time steadyNow()
+///        other process on the same host. Its type, SteadyTime, does not mix with Time.
+inline SteadyTime steadyNow()
 {
-    return Time::fromNanos(hypha_clock_steady_now_nanos());
+    return SteadyTime::fromNanos(hypha_clock_steady_now_nanos());
 }
 
+#if defined(HYPHA_FEATURE_REPLAY)
 /// @brief Start simulated framework time reading @p initial. Simulated time
 ///        that is already enabled is replaced.
 /// @return false, and no change, when @p initial is negative.
@@ -55,5 +56,6 @@ inline Time steadyNow()
 {
     return hypha_clock_advance_sim_time(by.nanos()) == HYPHA_STATUS_OK;
 }
+#endif
 
 }  // namespace hypha

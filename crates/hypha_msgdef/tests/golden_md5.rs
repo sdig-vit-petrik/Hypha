@@ -1,5 +1,6 @@
 //! Every message in the repository keeps its golden MD5 (`fixtures/golden_md5.txt`), and
 //! every service its own (`fixtures/golden_srv_md5.txt`).
+#![cfg(test)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,6 @@ use hypha_msgdef::parse::{parse_message, parse_service};
 use hypha_msgdef::resolve::{SpecSet, message_identity, service_identity};
 use hypha_msgdef::spec::TypeName;
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn collect_files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(dir).expect("message directory is readable");
     for entry in entries {
@@ -22,7 +22,6 @@ fn collect_files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn every_repository_message_keeps_its_md5() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let msg_root = manifest.join("../hypha_msgs/msg");
@@ -66,7 +65,6 @@ fn every_repository_message_keeps_its_md5() {
 /// `genmsg` computes for the same `.srv` (the ones of `crates/hypha_msgs/upstream` unchanged),
 /// not only the one this generator printed. A change of a `.srv` or of the rules moves it.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn every_repository_service_keeps_its_md5() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let msg_root = manifest.join("../hypha_msgs/msg");

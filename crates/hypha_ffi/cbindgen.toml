@@ -26,10 +26,21 @@ prefix_with_name = true
 args = "vertical"
 must_use = ""
 
+[defines]
+"feature = replay" = "HYPHA_FEATURE_REPLAY"
+"feature = testing" = "HYPHA_FEATURE_TESTING"
+"feature = graph" = "HYPHA_FEATURE_GRAPH"
+
 [parse]
-# The C types live in hypha_node, with the logic; this crate holds the wrappers.
+# The C types live in this crate; hypha_node holds plain Rust types and the logic.
 parse_deps = true
 include = ["hypha_node"]
 
 [export]
-include = ["HyphaCycleInputMode", "HyphaLogLevel", "HyphaNumberConstraint"]
+include = [
+  "HyphaCycleInputMode",
+  "HyphaLifecycleFailure",
+  "HyphaLifecyclePhase",
+  "HyphaLogLevel",
+  "HyphaNumberConstraint",
+]

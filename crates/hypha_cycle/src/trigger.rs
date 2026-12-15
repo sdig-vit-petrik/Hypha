@@ -78,7 +78,6 @@ fn bit(port: usize) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a test fails loudly on a set that refuses a port")]
 mod tests {
     use super::TriggerPorts;
 

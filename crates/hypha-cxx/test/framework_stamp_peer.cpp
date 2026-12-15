@@ -13,7 +13,7 @@
 // Exit status 0 means the check held. Any other status names the failure on stderr.
 
 #include "hypha/hypha.h"
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 #include "hypha_base/clock.h"
 
 #include <std_msgs/UInt8.h>
@@ -57,13 +57,12 @@ int publishMode(
         return fail("cannot enable simulated time");
     }
     hypha::Node node("framework_stamp_peer_publish");
-    auto        created = hypha::testing::rawPublisher(
-        topic, {.dataType = DATA_TYPE, .md5 = md5, .definition = DEFINITION}
-    );
+    auto        created =
+        hypha::rawPublisher(topic, {.dataType = DATA_TYPE, .md5 = md5, .definition = DEFINITION});
     if (!created) {
         return fail("cannot create the publisher");
     }
-    hypha::testing::RawPublisher publisher = *created;
+    hypha::RawPublisher publisher = *created;
 
     // Frames sent before a subscriber connects are not delivered to it.
     const auto deadline = std::chrono::steady_clock::now() + WAIT_LIMIT;

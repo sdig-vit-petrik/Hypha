@@ -153,58 +153,25 @@ void bind(hypha::Cycle& cycle) {
 """,
             ("given twice",),
         ),
-        "qos_policies_and_options": (
+        "endpoint_options": (
             r"""
-namespace policies {
-inline constexpr hypha::Qos shallow{.name = "shallow", .publishers = 1, .subscribers = 2, .maxDepth = 2};
-inline constexpr hypha::Qos camera{
-    .name = "camera", .publishers = 1, .subscribers = 4, .maxDepth = 2, .maxPayloadDynamic = 8'000'000};
-inline constexpr hypha::Qos positional{"positional", 2, 4, 64};
-}
-template <>
-struct hypha::QosOf<String> {
-  static constexpr hypha::Qos value = policies::camera;
-};
-static_assert(hypha::QosOf<Float64>::value.name == "default");
-static_assert(hypha::QosOf<Float64>::value.publishers == 8);
-static_assert(hypha::QosOf<Float64>::value.subscribers == 16);
-static_assert(hypha::QosOf<Float64>::value.maxDepth == 32);
-static_assert(hypha::QosOf<Float64>::value.maxPayloadDynamic == 0);
-static_assert(hypha::QosOf<String>::value.name == "camera");
-static_assert(hypha::QosOf<String>::value.maxPayloadDynamic == 8'000'000);
-static_assert(hypha::QosOf<tf2_msgs::TFMessage>::value.name == "tf");
-static_assert(hypha::QosOf<tf2_msgs::TFMessage>::value.publishers == 32);
-static_assert(hypha::QosOf<tf2_msgs::TFMessage>::value.subscribers == 32);
-static_assert(hypha::QosOf<tf2_msgs::TFMessage>::value.maxDepth == 32);
 struct Node final : hypha::CycleNode {
-  Latest<Float64> speed{*this, "speed", policies::shallow};
-  Arrivals<Float64> queued{*this, "queued", policies::positional, perStep(64)};
+  Latest<Float64> speed{*this, "speed", hypha::advisory};
+  Arrivals<Float64> queued{*this, "queued", perStep(64)};
   Arrivals<String> frames{*this, "frames", perStep(2)};
-  Output<String> image{*this, "image", policies::camera, maxPayloadDynamic(1 << 20)};
+  Output<String> image{*this, "image", latched, maxPayloadDynamic(1 << 20)};
   void step(const hypha::CycleTime&) override {}
 };
 void endpoints(hypha::Node& node) {
-  auto pub = node.advertise<Float64>("out", policies::shallow, hypha::maxPayloadDynamic(64));
-  auto fixed = node.advertise<Float64>(hypha::Topic{"/out"}, policies::shallow);
-  auto sub = node.subscribe<Float64>("in", {}, policies::shallow);
-  auto literal = node.subscribe<Float64>(hypha::Topic{"/in"}, {}, policies::shallow);
-  (void)pub; (void)fixed; (void)sub; (void)literal;
+  auto pub = node.advertise<Float64>("out", hypha::latched, hypha::maxPayloadDynamic(64));
+  auto fixed = node.advertise<Float64>(hypha::Topic{"/out"});
+  auto sub = node.subscribe<Float64>("in", {}, hypha::optionalTopic);
+  auto literal = node.subscribe<Float64>(hypha::Topic{"/in"}, {}, hypha::queueSize(200));
+  auto deep = node.subscribe<Float64>("deep", {}, hypha::optionalTopic, hypha::queueSize(0));
+  (void)pub; (void)fixed; (void)sub; (void)literal; (void)deep;
 }
 """,
             None,
-        ),
-        "the_default_per_step_must_fit_the_policy_of_the_type": (
-            r"""
-template <>
-struct hypha::QosOf<String> {
-  static constexpr hypha::Qos value{.name = "shallow", .publishers = 1, .subscribers = 2, .maxDepth = 2};
-};
-void bind(hypha::Cycle& cycle) {
-  hypha::Arrivals<String> port(cycle, "commands");
-  (void)port;
-}
-""",
-            ("default perStep",),
         ),
         "max_payload_is_replaced_by_max_payload_dynamic": (
             r"""
@@ -328,9 +295,9 @@ void publishOne(hypha::Publisher<Float64>& p) {
         "raw_publish_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 #include <vector>
-void sendRaw(const hypha::testing::RawPublisher& p) {
+void sendRaw(const hypha::RawPublisher& p) {
   p.publish(std::vector<uint8_t>{0x01});
 }
 """,
@@ -339,9 +306,9 @@ void sendRaw(const hypha::testing::RawPublisher& p) {
         "publish_loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/testing/raw_publisher.h"
-void sendLoan(hypha::testing::RawPublisher& p) {
-  std::expected<hypha::testing::LoanedBuffer, hypha::Status> loaned = p.loan(8);
+#include "hypha/raw_publisher.h"
+void sendLoan(hypha::RawPublisher& p) {
+  std::expected<hypha::LoanedBuffer, hypha::Status> loaned = p.loan(8);
   if (!loaned) {
     return;
   }
@@ -353,8 +320,8 @@ void sendLoan(hypha::testing::RawPublisher& p) {
         "loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/testing/raw_publisher.h"
-void reserveLoan(const hypha::testing::RawPublisher& p) {
+#include "hypha/raw_publisher.h"
+void reserveLoan(const hypha::RawPublisher& p) {
   p.loan(8);
 }
 """,

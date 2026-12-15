@@ -1,8 +1,8 @@
 //! The fixed encoded size of a verified definition, and its refusals.
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test size computations use small known constants"
 )]
 
 use std::fmt::Write as _;

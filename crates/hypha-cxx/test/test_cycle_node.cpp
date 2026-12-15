@@ -1,8 +1,8 @@
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/raw_publisher.h"
 #include "hypha/testing.h"
 
-#include "introspection_text.h"
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -13,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -348,50 +349,6 @@ struct RelayStep
     }
 };
 
-int runNodeStepParameter = -1;
-
-/// Requests the stop from inside the run, so no other thread is needed.
-std::string runNodeSnapshot;
-
-/// Each firing advances the test clock, so the periodic timer stays due. Only a
-/// firing after 200 ms of host time requests the stop. The stop then lands in
-/// run(), after runNode's one-millisecond executor turn.
-struct StopRun
-{
-    std::chrono::steady_clock::time_point started;
-
-    void operator()() const
-    {
-        runNodeSnapshot = test_support::introspectionText();
-        const auto elapsed = std::chrono::steady_clock::now() - this->started;
-        if (elapsed >= std::chrono::milliseconds(200)) {
-            hypha::requestStop();
-            return;
-        }
-        hypha_test::advance(hypha::Duration::fromMillis(2));
-    }
-};
-
-class RunNodeApp final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node& node) override
-    {
-        runNodeStepParameter = hypha::config().optional<int>("count", -1);
-        this->setRate(hypha::Hz(100.0));
-        this->stop_ =
-            node.timer(hypha::Duration::fromMillis(1), StopRun{std::chrono::steady_clock::now()});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-
-  private:
-    hypha::Timer stop_;
-};
-
 }  // namespace
 
 namespace ros::message_traits {
@@ -488,20 +445,11 @@ TEST_F(CycleNodeFixture, PortsStartInDeclarationOrderAndPublishOutputs)
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_TRUE(wide.health().has_value());
 
-    const std::string table = test_support::introspectionText();
-    size_t            previous = 0;
-    for (int index = 0; index < 4; ++index) {
-        const size_t position = table.find(topicFor("in_" + std::to_string(index)));
-        ASSERT_NE(position, std::string::npos) << "in_" << index;
-        EXPECT_GT(position, previous) << "in_" << index;
-        previous = position;
-    }
-    previous = 0;
-    for (int index = 0; index < 3; ++index) {
-        const size_t position = table.find(topicFor("out_" + std::to_string(index)));
-        ASSERT_NE(position, std::string::npos) << "out_" << index;
-        EXPECT_GT(position, previous) << "out_" << index;
-        previous = position;
+    // The required inputs are judged in declaration order.
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    ASSERT_EQ(state.inputs.size(), 4U);
+    for (size_t index = 0; index < state.inputs.size(); ++index) {
+        EXPECT_EQ(state.inputs[index].topic, topicFor("in_" + std::to_string(index)));
     }
 
     for (auto& publisher : publishers) {
@@ -853,6 +801,32 @@ TEST_F(CycleNodeFixture, SharedSourceAcceptsArrivalsPerStepBound)
     ASSERT_TRUE(started.has_value()) << started.error();
 }
 
+TEST_F(CycleNodeFixture, AnOutputOnATopicWithSixtyFourPublishersFailsStartWithResourceLimit)
+{
+    hypha::Node& nodeRef = *this->node;
+    // out_6 of the parameter file: an output reads its topic from its port table.
+    const std::string    topic = topicFor("out_6");
+    const hypha::RawType type{
+        .dataType = hypha::codec::dataType<Float64>(),
+        .md5 = hypha::codec::md5Sum<Float64>(),
+        .definition = hypha::codec::definition<Float64>()
+    };
+    std::vector<hypha::RawPublisher> publishers;
+    for (int index = 0; index < 64; ++index) {
+        std::expected<hypha::RawPublisher, hypha::Status> opened = hypha::rawPublisher(topic, type);
+        ASSERT_TRUE(opened.has_value()) << "publisher " << index;
+        publishers.push_back(std::move(*opened));
+    }
+
+    hypha::Cycle           cycle("full_of_publishers");
+    hypha::Output<Float64> output{cycle, "out_6"};
+    cycle.setRate(hypha::Hz(100.0));
+    const auto started = cycle.start(nodeRef, NoStep{});
+
+    ASSERT_FALSE(started.has_value());
+    EXPECT_NE(started.error().find("ResourceLimit"), std::string::npos) << started.error();
+}
+
 TEST(CycleStamp, AnInvalidStampFailsTheIterationBeforeTheStep)
 {
     struct Counting
@@ -865,16 +839,14 @@ TEST(CycleStamp, AnInvalidStampFailsTheIterationBeforeTheStep)
         }
     };
 
-    int                                  calls = 0;
-    auto                                 link = std::make_shared<hypha::detail::CycleLink>();
-    hypha::detail::CycleRunner<Counting> runner(Counting{&calls}, link);
-    HyphaCycleTime                       raw{};
+    int                        calls = 0;
+    auto                       link = std::make_shared<hypha::detail::CycleLink>();
+    hypha::detail::CycleRunner runner(Counting{&calls}, link);
+    HyphaCycleTime             raw{};
     raw.message_stamp_valid = 0;
     raw.message_stamp_nanos = -1;
 
-    const HyphaCallbackResult result = runner.invoke(nullptr, raw, nullptr);
-    EXPECT_EQ(result.action, HYPHA_ACTION_FAIL);
-    EXPECT_EQ(result.status, static_cast<int32_t>(HYPHA_STATUS_INVALID_STATE));
+    EXPECT_EQ(runner.invoke(0, raw), HYPHA_STATUS_INVALID_STATE);
     EXPECT_EQ(calls, 0);
 }
 
@@ -890,16 +862,14 @@ TEST(CycleStamp, AValidStampReachesTheStepAsRosTime)
         }
     };
 
-    uint32_t                              secs = 0;
-    auto                                  link = std::make_shared<hypha::detail::CycleLink>();
-    hypha::detail::CycleRunner<Recording> runner(Recording{&secs}, link);
-    HyphaCycleTime                        raw{};
+    uint32_t                   secs = 0;
+    auto                       link = std::make_shared<hypha::detail::CycleLink>();
+    hypha::detail::CycleRunner runner(Recording{&secs}, link);
+    HyphaCycleTime             raw{};
     raw.message_stamp_valid = 1;
     raw.message_stamp_nanos = 7'000'000'000LL;
 
-    const HyphaCallbackResult result = runner.invoke(nullptr, raw, nullptr);
-    EXPECT_EQ(result.action, HYPHA_ACTION_CONTINUE);
-    EXPECT_EQ(result.status, static_cast<int32_t>(HYPHA_STATUS_OK));
+    EXPECT_EQ(runner.invoke(0, raw), HYPHA_STATUS_OK);
     EXPECT_EQ(secs, 7U);
 }
 
@@ -913,7 +883,7 @@ struct ResetSlot
     }
 };
 
-TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunFailsTheRunWithoutTouchingPorts)
+TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunStopsItsStepsWithoutTouchingPorts)
 {
     hypha::Node& nodeRef = *this->node;
     Observed     observed;
@@ -922,8 +892,8 @@ TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunFailsTheRunWitho
     ASSERT_TRUE(held->start(nodeRef).has_value());
     hypha::Timer reset = nodeRef.timer(hypha::Duration::fromMillis(50), ResetSlot{&held});
 
-    // The timer destroys the node while the WaitSet runs. The cycle must not
-    // step over the freed port afterwards. Each pass gives the runtime one tick.
+    // The timer destroys the node while the WaitSet runs. The run goes on, and the cycle
+    // takes no step over the freed port afterwards. Each pass gives the runtime one tick.
     bool destroyed = false;
     for (int pass = 0; pass < 50 && !destroyed; ++pass) {
         hypha_test::advance(10_ms);
@@ -931,13 +901,13 @@ TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunFailsTheRunWitho
         destroyed = held == nullptr;
     }
     ASSERT_TRUE(destroyed);
-    hypha::RunResult run = nodeRef.runFor(1_ms);
-    for (int pass = 0; pass < 50 && run.ok(); ++pass) {
+    int stepsAtDestroy = observed.steps;
+    for (int pass = 0; pass < 20; ++pass) {
         hypha_test::advance(10_ms);
-        run = nodeRef.runFor(1_ms);
+        hypha::RunResult run = nodeRef.runFor(1_ms);
+        EXPECT_TRUE(run.ok());
     }
-    EXPECT_FALSE(run.ok());
-    EXPECT_EQ(run.status(), hypha::Status::InvalidState);
+    EXPECT_EQ(observed.steps, stepsAtDestroy);
 }
 
 TEST_F(CycleNodeFixture, NeverStartedCycleNodeIsDestroyedQuietly)
@@ -997,209 +967,4 @@ TEST_F(CycleNodeFixture, AUsableValueIsDecodedOnceWhileItStaysUsable)
     }
     EXPECT_EQ(counted.verdict, hypha::InputVerdict::Usable);
     EXPECT_EQ(countedDecodes, 1);
-}
-
-class RunNodeTest : public ::testing::Test
-{
-  protected:
-    void SetUp() override
-    {
-        this->path = std::filesystem::temp_directory_path() / "hypha_cycle_node_run.toml";
-        std::ofstream output(this->path);
-        output << "count=7\n";
-        output.close();
-        ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1000000000)));
-        runNodeStepParameter = -1;
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove(this->path);
-    }
-
-    std::filesystem::path path;
-};
-
-TEST_F(RunNodeTest, RunNodeSnapshotHasTheCycleRowWhileItRuns)
-{
-    char        first[] = "prog";
-    std::string file = this->path.string();
-    char*       argv[] = {first, file.data(), nullptr};
-    runNodeSnapshot.clear();
-    const int exitCode = hypha::runNode<RunNodeApp>(2, argv, "run_node_snapshot");
-    EXPECT_EQ(exitCode, 0);
-    EXPECT_EQ(runNodeStepParameter, 7) << "runNode passes the parameter file";
-    // The snapshot taken while runNode runs has the cycle row with its name and rate.
-    EXPECT_NE(runNodeSnapshot.find("cycles"), std::string::npos) << runNodeSnapshot;
-    EXPECT_NE(runNodeSnapshot.find("run_node_snapshot"), std::string::npos) << runNodeSnapshot;
-    EXPECT_NE(runNodeSnapshot.find("100.0"), std::string::npos) << runNodeSnapshot;
-}
-
-/// A timer callback takes about 2 ms and asks for a stop. Its timer is due before
-/// runNode's 1 ms executor turn, so the callback runs inside the turn.
-struct BusyStop
-{
-    void operator()() const
-    {
-        const auto begin = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - begin < std::chrono::milliseconds(2)) {
-            std::this_thread::yield();
-        }
-        hypha::requestStop();
-    }
-};
-
-class StopInExecutorTurn final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node& node) override
-    {
-        std::ignore = hypha::config().optional<int>("count", -1);
-        this->setRate(hypha::Hz(100.0));
-        this->stop_ = node.timer(hypha::Duration::fromMillis(1), BusyStop{});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-
-  private:
-    hypha::Timer stop_;
-};
-
-/// Bounds a runNode call that runs on the test's own thread. Node creation needs
-/// the main-thread stack (iceoryx2 config parsing recurses under ASan).
-/// The watchdog thread only requests the stop; it never runs hypha calls otherwise.
-class RunWatchdog
-{
-  public:
-    explicit RunWatchdog(std::chrono::seconds bound)
-        : bound_(bound), thread_(&RunWatchdog::watch, this)
-    {
-    }
-
-    RunWatchdog(const RunWatchdog&) = delete;
-    RunWatchdog& operator=(const RunWatchdog&) = delete;
-
-    ~RunWatchdog()
-    {
-        this->finish();
-    }
-
-    /// Call it after the run returns.
-    void finish()
-    {
-        {
-            const std::lock_guard<std::mutex> lock(this->mutex_);
-            this->finished_ = true;
-        }
-        this->wake_.notify_all();
-        if (this->thread_.joinable()) {
-            this->thread_.join();
-        }
-    }
-
-    bool timedOut() const
-    {
-        return this->timedOut_.load();
-    }
-
-  private:
-    void watch()
-    {
-        std::unique_lock<std::mutex> lock(this->mutex_);
-        const bool finishedInTime = this->wake_.wait_for(lock, this->bound_, [this]() {
-            return this->finished_;
-        });
-        if (!finishedInTime) {
-            this->timedOut_.store(true);
-            hypha::requestStop();
-        }
-    }
-
-    std::chrono::seconds    bound_;
-    std::mutex              mutex_;
-    std::condition_variable wake_;
-    bool                    finished_{false};
-    std::atomic<bool>       timedOut_{false};
-    std::thread             thread_;
-};
-
-TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopEndsTheExecutorTurn)
-{
-    char        first[] = "prog";
-    std::string file = this->path.string();
-    char*       argv[] = {first, file.data(), nullptr};
-    RunWatchdog watchdog(std::chrono::seconds(10));
-    const int   exitCode = hypha::runNode<StopInExecutorTurn>(2, argv, "run_node_turn_stop");
-    watchdog.finish();
-    EXPECT_FALSE(watchdog.timedOut())
-        << "runNode kept running after a stop ended its executor turn";
-    EXPECT_EQ(exitCode, 0);
-}
-
-class StopInSetup final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node&) override
-    {
-        std::ignore = hypha::config().optional<int>("count", -1);
-        this->setRate(hypha::Hz(100.0));
-        // A stop that arrives before run() must not let run() start and block.
-        hypha::requestStop();
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
-
-class ThrowsNonStandard final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node&) override
-    {
-        throw 42;
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
-
-class ConstructorThrows final : public hypha::CycleNode
-{
-  public:
-    ConstructorThrows()
-    {
-        throw std::runtime_error("constructor refused");
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
-
-TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopArrivesBeforeRun)
-{
-    char        first[] = "prog";
-    std::string file = this->path.string();
-    char*       argv[] = {first, file.data(), nullptr};
-    RunWatchdog watchdog(std::chrono::seconds(10));
-    const int   exitCode = hypha::runNode<StopInSetup>(2, argv, "run_node_stop");
-    watchdog.finish();
-    EXPECT_FALSE(watchdog.timedOut()) << "runNode kept running after a stop request";
-    EXPECT_EQ(exitCode, 0);
-}
-
-TEST_F(RunNodeTest, RunNodeReturnsTheRuntimeCodeForAThrowOfAnyType)
-{
-    char        first[] = "prog";
-    std::string file = this->path.string();
-    char*       argv[] = {first, file.data(), nullptr};
-    EXPECT_EQ(
-        (hypha::runNode<ThrowsNonStandard>(2, argv, "run_node_non_std")), hypha::kExitRuntime
-    );
-    EXPECT_EQ((hypha::runNode<ConstructorThrows>(2, argv, "run_node_ctor")), hypha::kExitRuntime);
 }

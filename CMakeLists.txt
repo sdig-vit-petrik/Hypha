@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(hypha_workspace VERSION 0.3.0 LANGUAGES CXX)
+project(hypha_workspace VERSION 0.4.0 LANGUAGES CXX)
 
 # An installed binary finds libhypha_ffi beside it. The build tree uses the
 # directories of the linked libraries, which CMake adds by itself.
@@ -54,11 +54,20 @@ if(HYPHA_RUST_TARGET)
   set(HYPHA_CARGO_TARGET_FLAGS --target "${HYPHA_RUST_TARGET}")
 endif()
 
+option(HYPHA_VEHICLE
+  "Build the vehicle safety kernel without replay, testing or graph discovery" OFF)
 option(HYPHA_BUILD_TESTS "Build tests" ON)
 option(HYPHA_BUILD_APPS "Build and install the command line tools" ON)
 option(HYPHA_BUILD_EXAMPLES "Build and install the C++ examples" ON)
 option(HYPHA_BUILD_TESTING_MCAP
   "Build and install hypha::testing_mcap: the MCAP replay of the C++ testing component" ON)
+
+if(HYPHA_VEHICLE)
+  set(HYPHA_BUILD_TESTS OFF)
+  set(HYPHA_BUILD_APPS OFF)
+  set(HYPHA_BUILD_EXAMPLES OFF)
+  set(HYPHA_BUILD_TESTING_MCAP OFF)
+endif()
 
 # Strict diagnostics for hypha's own C++ targets. A parent project that adds
 # hypha with FetchContent or add_subdirectory keeps its own warning policy.
@@ -83,14 +92,18 @@ set(GTEST_USE_STATIC_LIBS ON)
 
 enable_testing()
 
-# Everything cargo builds, in one call (crates/hypha_ffi). A cross build compiles the
-# generator hypha_msggen for the build machine separately (crates/hypha_msggen).
+# Everything cargo builds, in one call (crates/hypha_ffi). A cross build or vehicle build
+# compiles the generator hypha_msggen separately (crates/hypha_msggen), because the vehicle
+# build passes --no-default-features to hypha_ffi alone.
 set(HYPHA_CARGO_PACKAGE_FLAGS -p hypha_ffi)
-if(NOT HYPHA_RUST_TARGET)
+set(HYPHA_FFI_CARGO_FEATURE_FLAGS "")
+if(HYPHA_VEHICLE)
+  set(HYPHA_FFI_CARGO_FEATURE_FLAGS --no-default-features)
+elseif(NOT HYPHA_RUST_TARGET)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_msggen)
 endif()
 if(HYPHA_BUILD_APPS)
-  list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_tools -p hypha_ros_bridge)
+  list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_tools -p hypha_ros_bridge -p hypha_gateway)
 endif()
 if(HYPHA_BUILD_TESTING_MCAP)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_testing_mcap)

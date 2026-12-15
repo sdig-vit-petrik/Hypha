@@ -15,17 +15,8 @@ name = "sensor_source"
 [frames]
 odom = "odom"
 base = "base_link"
-
-# Static transforms from the base frame, sent once on the latched /tf_static.
-[static.lidar]
-child = "lidar"
-translation = [0.5, 0.0, 1.2]
-rotation = [0.0, 0.0, 0.0, 1.0]   # x, y, z, w
-
-[static.imu]
-child = "imu"
-translation = [0.1, 0.0, 0.3]
-rotation = [0.0, 0.0, 0.0, 1.0]
+lidar = "lidar"          # the frame of the clouds
+imu = "imu"              # the frame of the IMU samples
 
 [ports.outputs.imu]
 topic = "/imu"

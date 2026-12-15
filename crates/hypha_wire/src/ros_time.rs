@@ -95,3 +95,34 @@ impl RosDuration {
         Ok(Self { secs, nsecs })
     }
 }
+
+/// The first value, in seconds, that a `/clock` message cannot carry: it holds seconds in 32 bits.
+const CLOCK_SECONDS_LIMIT: i64 = 1 << 32;
+
+/// A clock value that `/clock` cannot carry, in nanoseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockOutOfRange(pub i64);
+
+impl core::fmt::Display for ClockOutOfRange {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            formatter,
+            "the start clock value {} ns is outside what /clock carries: 0 s up to, not \
+             including, {CLOCK_SECONDS_LIMIT} s",
+            self.0
+        )
+    }
+}
+
+/// Whether `/clock` can carry `nanos`: a driver's start value and every step after it.
+///
+/// # Errors
+/// [`ClockOutOfRange`] when `nanos` is negative or 2^32 seconds or more.
+pub const fn check_clock_value(nanos: i64) -> Result<(), ClockOutOfRange> {
+    const NANOS_PER_SECOND: i64 = 1_000_000_000;
+    if nanos >= 0 && nanos < CLOCK_SECONDS_LIMIT * NANOS_PER_SECOND {
+        Ok(())
+    } else {
+        Err(ClockOutOfRange(nanos))
+    }
+}

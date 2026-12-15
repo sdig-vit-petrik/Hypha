@@ -29,6 +29,8 @@ fn lock_file(path: &Path) -> Result<File, LogError> {
             "{}: another holder has locked the file",
             path.display()
         ))),
+        // COVERAGE: `try_lock` fails other than by a held lock only on a file system that
+        // refuses locks (ENOLCK, as on some network mounts); the error then names the path.
         Err(TryLockError::Error(error)) => {
             Err(invalid(path, format!("cannot lock the file: {error}")))
         }
@@ -135,10 +137,11 @@ pub(crate) fn open(
     rotation_count: u32,
     level: Level,
 ) -> Result<LogFile, LogError> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    parent.map_or(Ok(()), |parent| {
         std::fs::create_dir_all(parent)
-            .map_err(|error| invalid(parent, format!("cannot create the directory: {error}")))?;
-    }
+            .map_err(|error| invalid(parent, format!("cannot create the directory: {error}")))
+    })?;
     let lock = lock_file(path)?;
     let writer = open_append(path)
         .map_err(|error| invalid(path, format!("cannot open for append: {error}")))?;
@@ -178,6 +181,8 @@ impl LogFile {
             state.writer = Some(writer);
         }
         let Some(writer) = state.writer.as_mut() else {
+            // COVERAGE: the branch above just set `writer` to `Some`, so it is never `None`
+            // here; the lints forbid a panic, so the impossible case counts as a failed write.
             return WriteOutcome::Failed;
         };
         let written = writer.file.write_all(line).and_then(|()| writer.file.flush());
@@ -215,7 +220,6 @@ impl LogFile {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "an instant past the test start is a setup failure")]
 mod tests {
     use super::{ROLL_RETRY, RollRetry};
     use std::time::{Duration, Instant};

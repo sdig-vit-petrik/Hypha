@@ -1,7 +1,7 @@
 //! The changes of one binding's judgement, each reported once, and their log lines.
 //!
 //!
-//! A change of condition, and a change of the ignore flag while faulted, is one event.
+//! A change of condition is one event.
 
 use crate::supervision::FAULT_STAGNANT;
 use crate::{BindingCapture, InputVerdict};
@@ -17,12 +17,6 @@ enum Condition {
     Stale,
     Stagnant,
     Usable,
-}
-
-impl Condition {
-    const fn faulted(self) -> bool {
-        matches!(self, Self::NeverArrived | Self::Stale | Self::Stagnant)
-    }
 }
 
 /// One reported change of a binding's judgement.
@@ -53,31 +47,24 @@ pub enum JudgementEvent {
         /// The stagnation limit, nanoseconds.
         limit_nanos: u64,
     },
-    /// `setIgnored(true)` while the binding is faulted.
-    FaultIgnored,
-    /// `setIgnored(false)` while the binding is faulted.
-    FaultCountsAgain,
 }
 
-/// The last reported judgement of one binding. Starts as waiting, not ignored.
+/// The last reported judgement of one binding. Starts as waiting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct JudgementTracker {
     condition: Condition,
-    ignored: bool,
     was_usable: bool,
 }
 
 impl JudgementTracker {
-    /// The changes since the last call, in order: the condition first, then the ignore
-    /// flag.
+    /// The change since the last call, if the condition changed.
     pub(crate) fn observe(
         &mut self,
         capture: &BindingCapture,
         silence_nanos: u64,
-    ) -> [Option<JudgementEvent>; 2] {
+    ) -> Option<JudgementEvent> {
         let supervision = capture.supervision();
         let stagnant = supervision.is_some_and(|state| state.faults() & FAULT_STAGNANT != 0);
-        let ignored = supervision.is_some_and(crate::Supervision::ignored);
         let condition = match capture.verdict {
             InputVerdict::Stale => Condition::Stale,
             InputVerdict::NeverArrived if capture.stale() => Condition::NeverArrived,
@@ -85,9 +72,9 @@ impl JudgementTracker {
             InputVerdict::Usable if stagnant => Condition::Stagnant,
             InputVerdict::Usable => Condition::Usable,
         };
-        let mut events = [None, None];
+        let mut event = None;
         if condition != self.condition {
-            events[0] = match condition {
+            event = match condition {
                 Condition::Waiting => None,
                 Condition::Usable if self.was_usable => Some(JudgementEvent::UsableAgain),
                 Condition::Usable => Some(JudgementEvent::Usable),
@@ -106,18 +93,9 @@ impl JudgementTracker {
                 }),
             };
         }
-        let ignore_changed_while_faulted = ignored != self.ignored && condition.faulted();
-        if ignore_changed_while_faulted {
-            events[1] = Some(if ignored {
-                JudgementEvent::FaultIgnored
-            } else {
-                JudgementEvent::FaultCountsAgain
-            });
-        }
         self.was_usable |= condition == Condition::Usable;
         self.condition = condition;
-        self.ignored = ignored;
-        events
+        event
     }
 }
 
@@ -163,8 +141,6 @@ pub fn judgement_line(
                 millis(limit_nanos)
             ),
         ),
-        JudgementEvent::FaultIgnored => (log::Level::Warn, "fault is ignored".to_owned()),
-        JudgementEvent::FaultCountsAgain => (log::Level::Warn, "fault counts again".to_owned()),
     };
     let level = if advisory && level == log::Level::Warn { log::Level::Info } else { level };
     (level, format!("{subject} {text}{suffix}"))
@@ -196,8 +172,6 @@ mod tests {
                 "in is stagnant: alive value unchanged for 100 ms, stagnation_ms = 100",
             ),
             (JudgementEvent::UsableAgain, info, "in is usable again"),
-            (JudgementEvent::FaultIgnored, warn, "in fault is ignored"),
-            (JudgementEvent::FaultCountsAgain, warn, "in fault counts again"),
         ];
         for (event, level, text) in cases {
             assert_eq!(judgement_line("in", event, false), (level, text.to_owned()));
@@ -220,8 +194,6 @@ mod tests {
             JudgementEvent::Stale { age_nanos: 250_000_000, limit_nanos: 200_000_000 },
             JudgementEvent::NeverArrived { age_nanos: 201_000_000, limit_nanos: 200_000_000 },
             JudgementEvent::Stagnant { unchanged_nanos: 100_500_000, limit_nanos: 100_000_000 },
-            JudgementEvent::FaultIgnored,
-            JudgementEvent::FaultCountsAgain,
         ];
         for event in faults {
             let (required, _) = judgement_line("in", event, false);

@@ -1,10 +1,6 @@
 //! A follower fed by its listings on the test's own thread, as a tool without a helper thread
 //! would run it.
-#![allow(
-    clippy::expect_used,
-    dead_code,
-    reason = "a module shared by several test binaries: each uses only some of it"
-)]
+#![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
 use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamListings, StreamSelector};
 

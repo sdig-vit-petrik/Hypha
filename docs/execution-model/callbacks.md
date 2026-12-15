@@ -24,8 +24,7 @@ run entry, and never rebuilds it during the run. A subscriber read on a schedule
 listener. When a listener fires, the run marks the subscription ready, consumes the pending
 notifications (so an unread event cannot spin the loop) and takes a bounded batch. A
 notification is a wake hint, not a count: the queue is authoritative. Nothing polls, so a
-sample whose notification was lost waits for the next one; the failure is counted
-(`transport.failed_notifications`). There is no relay thread: the thread in `run()` waits on
+sample whose notification was lost waits for the next one; the failure is logged. There is no relay thread: the thread in `run()` waits on
 the listener.
 
 ## 8. Wildcard subscriptions
@@ -34,6 +33,10 @@ A wildcard pattern has no single event service, so its callback subscription is 
 every 1 ms: about 1000 wakes a second and up to 1 ms latency. A literal topic does not wake
 an idle run, so nodes that must stay idle subscribe to literal topics. A node of rate cycles
 wakes only at its rates and timers; with nothing due, a wait lasts at most 1 s.
+
+The poll also joins topics created after the subscription: when the registry epoch has
+moved since the last poll, it matches the pattern again (`docs/engineering-traps.md`). A poll
+whose epoch stood still reads one word and matches nothing.
 
 ## 9. Waiting
 
@@ -48,13 +51,14 @@ Two `WaitSet`s on two threads do, so state they share needs your own locking.
 
 ### 10.2 What a callback may do
 
-It may publish, read a subscriber that no `WaitSet` drives, read the schema caches, and ask
-for a stop. It may **not**:
+It may publish, read a subscriber that no `WaitSet` drives, read the schema caches, attach
+and detach, and ask for a stop. It may **not**:
 
-- Attach: attachments are frozen for the run (`InvalidState`). It may detach a
-  registration of its own `WaitSet`; that registration is never dispatched again, and is
-  removed and its context released when the run returns. A detach from another thread
-  during a run is refused.
+- Attach or detach from another thread: a call that names the `WaitSet` from another thread
+  during a run is refused with `InvalidState`. A registration attached by a callback joins
+  at the next work item. A registration it detaches is never dispatched again, and its
+  context is released at once; an item of it that is already out stays valid until it is
+  done.
 - Block on a reply. A service call is `call(request, onResult)`, answered at a later
   turn; a blocking call is refused (section 5.1).
 
@@ -85,10 +89,8 @@ A raw span lives only for the call, unlike a ROS 1 `ConstPtr`.
 ### 10.4 Exceptions
 
 An exception from a subscription or timer callback does not propagate. The C++ SDK catches
-it at the C ABI and returns continue with the status `Panic`: the failure is counted and the
-run goes on. It logs the first failure of each callback, then at most one line every 10 s.
-`hypha::nodeState()->callback_failures` reads the count, beside `callbacks_invoked` (the
-node's `~/state` record). Handle your own
+it at the C ABI and returns continue with the status `Panic`: the run goes on. It logs the first failure of each callback, then at most one line every 10 s.
+A cycle's own count is `Cycle::health()`; a subscription or timer callback has none. Handle your own
 errors; do not rely on an exception reaching `main`.
 
 ### 10.5 A frame that does not parse

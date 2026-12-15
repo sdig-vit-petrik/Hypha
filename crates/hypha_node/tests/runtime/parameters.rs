@@ -104,13 +104,19 @@ fn keys_ignored_by_the_file_and_by_code_before_and_after_the_node_leave_none_unr
         safe::config_unread_keys(&config, ""),
         "diagnostic_updater.period\nmodel_params.precision"
     );
+    assert_eq!(
+        safe::config_check_unread(&config),
+        Err("unread parameter(s): diagnostic_updater.period, model_params.precision".to_owned())
+    );
     safe::config_ignore(&config, "model_params", "no TensorRT in this build").expect("an ignore");
     let name = hypha_testkit::unique_name("ignore");
-    let node = safe::node_create(&name, Some(path), Some(&config)).expect("a node");
+    let node = safe::node_create(hypha_replay::source(), &name, Some(path), Some(&config))
+        .expect("a node");
     // After the node, through the node's own configuration.
     let shared = safe::node_config(&node);
     safe::config_ignore(shared, "diagnostic_updater.period", "set in code").expect("an ignore");
     assert_eq!(safe::config_unread_keys(shared, ""), "");
+    assert_eq!(safe::config_check_unread(shared), Ok(()));
     safe::node_destroy(&node);
     std::fs::remove_file(path).unwrap_or_default();
 }
@@ -131,9 +137,62 @@ fn a_node_takes_its_name_from_an_included_file_and_refuses_a_file_it_cannot_load
     for (table, case) in refused {
         let path = directory.join(format!("{}.toml", hypha_testkit::unique_name("refused")));
         std::fs::write(&path, table).expect("the parameter file");
-        let created =
-            safe::node_create(&hypha_testkit::unique_name("refused"), path.to_str(), None);
+        let created = safe::node_create(
+            hypha_replay::source(),
+            &hypha_testkit::unique_name("refused"),
+            path.to_str(),
+            None,
+        );
         std::fs::remove_file(&path).unwrap_or_default();
         assert_eq!(created.map(drop).err(), Some(Error::InvalidArgument), "{case}");
     }
+}
+
+#[test]
+fn a_file_name_key_resolves_against_its_file_and_a_key_that_holds_none_is_refused() {
+    let directory = std::env::temp_dir();
+    let path = directory.join(format!("{}.toml", hypha_testkit::unique_name("resolve")));
+    std::fs::write(
+        &path,
+        "model = \"net.onnx\"\nport = 7\nblank = \"\"\n[[sensors]]\nfile = \"imu.bin\"\ngain = 2\n",
+    )
+    .expect("the parameter file");
+    let config = safe::config_create(path.to_str()).expect("a configuration");
+    std::fs::remove_file(&path).unwrap_or_default();
+    let resolved = |name: &str| directory.join(name).to_str().map(str::to_owned);
+    assert_eq!(safe::config_resolve_key(&config, "model").ok(), resolved("net.onnx"));
+    assert_eq!(safe::config_resolve_key(&config, "sensors[0].file").ok(), resolved("imu.bin"));
+    let refused = [
+        ("port", "a number is no file name"),
+        ("blank", "an empty file name names nothing"),
+        ("never_set", "a key nobody set"),
+        ("sensors[0].gain", "a number in a list element"),
+        ("sensors[0]", "a table element holds no file name"),
+        ("sensors[1].file", "an index past the end of the list"),
+        ("sensors[x].file", "an index that is no number"),
+        ("sensors[].file", "an empty index"),
+        ("sensors[0]file", "a field without the dot"),
+        ("sensors[0].", "a dot without a field"),
+    ];
+    for (key, case) in refused {
+        assert_eq!(safe::config_resolve_key(&config, key), Err(Error::InvalidArgument), "{case}");
+    }
+}
+
+#[test]
+fn a_key_ignored_twice_or_never_set_is_accepted_and_keeps_its_first_reason() {
+    let path =
+        std::env::temp_dir().join(format!("{}.toml", hypha_testkit::unique_name("ignore_twice")));
+    std::fs::write(&path, "[model_params]\nprecision = 'fp32'\n").expect("the parameter file");
+    let config = safe::config_create(path.to_str()).expect("a configuration");
+    std::fs::remove_file(&path).unwrap_or_default();
+    assert_eq!(safe::config_unread_keys(&config, ""), "model_params.precision");
+    assert_eq!(safe::config_ignore(&config, "model_params", "first reason"), Ok(()));
+    assert_eq!(safe::config_ignore(&config, "model_params", "second reason"), Ok(()));
+    assert_eq!(safe::config_ignore(&config, "never_set", "a key no file sets"), Ok(()));
+    assert_eq!(safe::config_unread_keys(&config, ""), "");
+    let reasons: Vec<_> =
+        config.ignored().into_iter().map(|ignored| (ignored.key, ignored.reason)).collect();
+    let expected = [("model_params", "first reason"), ("never_set", "a key no file sets")];
+    assert_eq!(reasons, expected.map(|(key, reason)| (key.to_owned(), reason.to_owned())));
 }

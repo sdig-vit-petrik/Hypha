@@ -1,5 +1,4 @@
 //! Cross-process monotonic clock origin test.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::process::Command;
 

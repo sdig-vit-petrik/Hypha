@@ -3,6 +3,8 @@
 This document answers one question: how much of hypha does real application code use?
 It states what was measured, when, and what the numbers do not show.
 
+The keep, change or remove verdict for every crate and C function is in [architecture/safety-kernel.md](architecture/safety-kernel.md), which succeeds the census here (#646).
+
 ## 1. The oracle
 
 The oracle is the repository `sdig-vit-petrik/Hypha-playground`.
@@ -58,7 +60,7 @@ The table gives the lines that the 412 playground tests executed, through the C 
 | `hypha_time` | 66 % |
 | `hypha_cycle` | 65 % |
 | `hypha_wire` | 65 % |
-| `hypha_iceoryx2` | 60 % |
+| The transport crate of that commit (since replaced by `hypha_shm`) | 60 % |
 | `hypha_runtime` | 53 % |
 | `hypha_log` | 50 % |
 
@@ -67,14 +69,14 @@ Counted by function, over the tests and both live systems:
 So 80 % of the lines are in a function that application code ran at least once.
 
 The live systems add the whole lockstep path, which no playground test runs:
-`hypha_node/src/waitset/replay.rs`, `node_progress.rs`, and the clock barrier and replay progress of `hypha_runtime`.
+`hypha_replay/src/`, with its rules in `hypha_replay::rules`.
 
 ### 3.3 What a zero means
 
 A line with no execution is not unused code. The measurement has these limits.
 
 - A fault path has no execution by nature. A node that decodes every sample never runs the rejection path.
-- The tools link `hypha_node` through `hypha_sdk`, not through the C library. They were not measured. This affects `hypha_iceoryx2`, `hypha_runtime` and `hypha_log` most: discovery, listing, schema lookup and file logging serve the tools.
+- The tools link `hypha_node` through `hypha_sdk`, not through the C library. They were not measured. This affects the transport crate, `hypha_runtime` and `hypha_log` most: discovery, listing, schema lookup and file logging serve the tools.
 - The host was macOS. Two driver nodes and `map_server` do not build there.
 - The Autoware system was not run under coverage. Paths for samples of 64 KiB and more show zero.
 
@@ -103,7 +105,9 @@ The larger removals were tests, examples and C++ surface.
 
 A second census read the code at the pruned state against the playground sources.
 Of the 103 C functions, two have no caller that a playground source reaches: `hypha_client_status` and `hypha_cycle_unread_results`.
-Both are a few lines, and each has a reader in the SDK.
+Both are a few lines, and each had a reader in the SDK. Both went with services (#552).
+
+At `abi.revision` 42 `libhypha_ffi` exports 106 functions (`crates/hypha_ffi/exported-symbols.txt`).
 
 ## 5. What is kept without a playground user
 
@@ -112,7 +116,7 @@ Use by the oracle is evidence, not the only rule. These stay with no port that u
 - the shipped ROS message definitions, which are the base set a port expects to find,
 - the logging macros and the `[log]` keys,
 - the fault paths of §3.3,
-- what a requirement names, such as `setIgnored` (FSR-39) and the subscriber counters (FSR-05),
+- what a requirement names, such as the subscriber counters (FSR-05),
 - the CLI tools and what they call through `hypha_sdk`.
 
 An item is removed when it has no user and it costs something: work at run time, state, C ABI surface, or a second copy of a rule.

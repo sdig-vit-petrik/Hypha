@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
-[dependencies]
-rustix = { version = "1.1", features = ["time"] }
+[target.'cfg(unix)'.dependencies]
+hypha_sys = { path = "../hypha_sys" }
 
 [lints]
 workspace = true

@@ -1,23 +1,36 @@
 //! `hypha clean`'s command line: what it prints and its exit codes, on scratch domains
 //! of this test, `t_<pid of this test>_k..._`. The keep rules themselves are tested in
 //! `crates/hypha_sdk/tests/clean_domains.rs`.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 const HYPHA: &str = env!("CARGO_BIN_EXE_hypha");
 
-fn event_file(domain: &str) -> PathBuf {
-    PathBuf::from(format!("/tmp/iceoryx2/iox2-{domain}-x.event"))
+/// A file of `domain`, the one resource the clean finds of it. A domain is one directory,
+/// `<root>/hypha-<domain>`, the root being `/dev/shm` on Linux and `/tmp` on macOS.
+fn domain_file(domain: &str) -> PathBuf {
+    let root = if cfg!(target_os = "macos") { "/tmp" } else { "/dev/shm" };
+    PathBuf::from(format!("{root}/hypha-{domain}/x"))
 }
 
 fn touch(domain: &str) -> PathBuf {
-    let path = event_file(domain);
-    std::fs::create_dir_all("/tmp/iceoryx2").expect("create the iceoryx2 root");
+    let path = domain_file(domain);
+    if let Some(directory) = path.parent() {
+        // Mode 0700, as the transport makes a domain directory: a wider one is refused.
+        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+            .create(directory)
+            .expect("create the directory");
+    }
     std::fs::write(&path, b"").expect("create the file");
     path
+}
+
+/// Remove a file `touch` made, and its domain's directory.
+fn remove(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
+    let _ = path.parent().map(std::fs::remove_dir);
 }
 
 fn run(arguments: &[&str], domain: Option<&str>) -> (Option<i32>, String, String) {
@@ -61,7 +74,7 @@ fn it_says_why_it_kept_a_domain_and_exits_2() {
     let file = touch(&running);
 
     let (code, stdout, stderr) = run(&["--domain", &prefix], None);
-    let _ = std::fs::remove_file(&file);
+    remove(&file);
     assert_eq!(code, Some(2), "stdout: {stdout}\nstderr: {stderr}");
     assert!(
         stdout
@@ -80,7 +93,7 @@ fn without_domain_it_cleans_the_domain_of_hypha_domain_alone() {
 
     let (code, stdout, stderr) = run(&[], Some(&mine));
     let neighbour_stays = neighbour_file.exists();
-    let _ = std::fs::remove_file(&neighbour_file);
+    remove(&neighbour_file);
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
     assert!(stdout.contains(&format!("removed domain {mine}")), "{stdout}");
     assert!(!file.exists());

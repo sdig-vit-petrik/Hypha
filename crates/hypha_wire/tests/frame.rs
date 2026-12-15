@@ -1,11 +1,8 @@
 //! Sealing and verifying one frame header.
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "a failing test stops with its message"
-)]
 
-use hypha_wire::frame::{FLAG_LATCHED, FRAME_MAGIC, FrameMetadata, ParseError, seal, verify};
+use hypha_wire::frame::{
+    FLAG_LATCHED, FRAME_MAGIC, FrameHeader, FrameMetadata, ParseError, seal, verify,
+};
 
 const METADATA: FrameMetadata = FrameMetadata {
     schema_hash: 0x0123_4567_89AB_CDEF,
@@ -32,7 +29,7 @@ fn a_sealed_header_verifies_against_its_payload() {
 #[test]
 fn an_empty_payload_seals_and_verifies() {
     let header = seal(topic(), METADATA, 0, &[]);
-    assert_eq!(verify(topic(), &header, &[]).expect("verifies").payload(), [] as [u8; 0]);
+    assert_eq!(verify(topic(), &header, &[]).expect("verifies").payload(), [0_u8; 0]);
 }
 
 #[test]
@@ -122,7 +119,6 @@ fn topic() -> hypha_wire::frame::TopicCode {
 /// The `wire_frame` fuzz seeds are `IOX7` frames sealed for `/test`: they reach the accepting
 /// path of the target, and a layout change that forgets them fails here.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn the_fuzz_seed_frames_verify() {
     let seeds =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/wire_frame");
@@ -152,5 +148,50 @@ fn the_fuzz_seed_frames_verify() {
         let parsed = verify(hypha_wire::frame::TopicCode::of("/test"), &header, slice)
             .expect("the seed verifies");
         assert_eq!(parsed.payload().len(), payload_len, "{name}");
+    }
+}
+
+/// The stored header: 56 bytes, every field little-endian at its offset, read back as
+/// written. Bytes too short for a field read it as zero, which `verify` refuses.
+#[test]
+fn a_stored_header_reads_back_and_a_short_one_does_not_verify() {
+    let header = seal(topic(), METADATA, FLAG_LATCHED, b"abc");
+    let mut stored = [0xFF_u8; FrameHeader::ENCODED_LEN + 8];
+    header.write_to(&mut stored);
+    assert_eq!(stored[FrameHeader::ENCODED_LEN..], [0xFF; 8], "nothing past the header");
+    assert_eq!(stored[..4], FRAME_MAGIC.to_le_bytes());
+    assert_eq!(stored[4..8], FLAG_LATCHED.to_le_bytes());
+    assert_eq!(stored[8..16], METADATA.schema_hash.to_le_bytes());
+    assert_eq!(stored[40..48], METADATA.framework_sent_nanos.to_le_bytes());
+    assert_eq!(stored[48..52], header.crc.to_le_bytes());
+    assert_eq!(stored[52..56], 3_u32.to_le_bytes());
+    assert_eq!(FrameHeader::read_from(&stored), header);
+
+    for len in [0, 3, 10, 50, 55] {
+        let (front, _) = stored.split_at(len);
+        let short = FrameHeader::read_from(front);
+        assert_eq!(short.payload_len, 0, "{len} bytes hold no payload length");
+        assert!(verify(topic(), &short, b"abc").is_err(), "{len} bytes do not verify");
+        let mut out = [0_u8; 56];
+        let (front, back) = out.split_at_mut(len);
+        header.write_to(front);
+        assert!(back.iter().all(|byte| *byte == 0), "a write never passes {len} bytes");
+    }
+}
+
+#[test]
+fn seal_with_payload_crc_matches_seal_for_all_lengths_and_flags() {
+    use hypha_wire::frame::seal_with_payload_crc;
+    let payload: Vec<u8> =
+        (0_usize..4097).map(|i| u8::try_from((i * 19 + 3) & 0xFF).unwrap_or(0)).collect();
+    for flags in [0_u32, FLAG_LATCHED] {
+        for len in [0_usize, 1, 7, 52, 64, 513, 4097] {
+            let slice = &payload[..len];
+            let expected = seal(topic(), METADATA, flags, slice);
+            let actual =
+                seal_with_payload_crc(topic(), METADATA, flags, len, crc32c::crc32c(slice));
+            assert_eq!(actual, expected, "flags={flags} len={len}");
+            assert!(verify(topic(), &actual, slice).is_ok());
+        }
     }
 }

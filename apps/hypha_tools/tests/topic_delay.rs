@@ -1,6 +1,6 @@
 //! `hypha topic delay <input> <output>` (#232): the time from the newest input frame sent
 //! before an output frame to that output frame, from the frames' send stamps alone.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;

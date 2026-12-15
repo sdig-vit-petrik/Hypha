@@ -10,9 +10,9 @@
 //! the cycle's trigger list, which is in binding order.
 
 use crate::TriggerPorts;
-use hypha_time::{FrameworkTime, MonotonicTime};
+use hypha_time::Time;
 
-use crate::replay_steps::ScheduleError;
+use crate::timer_schedule::{ScheduleError, Wake};
 
 /// One step of a triggered cycle, at a framework time in nanoseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,9 +67,9 @@ pub enum TriggerClock {
     /// trigger stamp's age is counted on `wall`.
     Host {
         /// The wall clock now, in nanoseconds since the Unix epoch. Ages stamps.
-        wall: FrameworkTime,
+        wall: Time,
         /// The monotonic reading now, in nanoseconds. Times the fallbacks.
-        steady: MonotonicTime,
+        steady: Time,
     },
     /// Simulated time in the replay lockstep: an event at `t` needs `t <= now`. The
     /// scheduler settles each `/clock` value before the next, and a step reads what was
@@ -78,15 +78,15 @@ pub enum TriggerClock {
     /// ran before it is [`TriggerAdmit::OutOfOrder`].
     Sim {
         /// The node's simulated clock, in nanoseconds.
-        now: FrameworkTime,
+        now: Time,
     },
-    /// Simulated time outside the replay lockstep (no `HYPHA_ENABLE_LOCKSTEP`): an event at
+    /// Simulated time outside the replay lockstep (`HYPHA_OPEN_LOOP=1`): an event at
     /// `t` needs `t <= now`. Two publishers' samples arrive in any order (#412): a sample
     /// stamped before the last event runs the next step, at that event's time, as on host
     /// time; one stamped before its own port's last step is [`TriggerEvent::Late`].
     OpenLoop {
         /// The node's simulated clock, in nanoseconds.
-        now: FrameworkTime,
+        now: Time,
     },
 }
 
@@ -368,17 +368,14 @@ impl TriggerSchedule {
     fn take_late(
         &self,
         merge: &mut Merge<'_>,
-        wall: FrameworkTime,
-        steady: MonotonicTime,
+        wall: Time,
+        steady: Time,
         out: &mut Vec<TriggerEvent>,
     ) -> Result<(), ScheduleError> {
         while let Some((stamp, port)) = merge.peek() {
-            let stamp_time = FrameworkTime::from_nanos(stamp);
-            let age =
-                wall.checked_duration_since(stamp_time).ok_or(ScheduleError::Overflow)?.nanos();
-            let time = MonotonicTime::from_framework_stamp(steady, wall, stamp_time)
-                .ok_or(ScheduleError::Overflow)?
-                .nanos();
+            let age = wall.nanos().checked_sub(stamp).ok_or(ScheduleError::Overflow)?;
+            let time = monotonic_of_stamp(steady.nanos(), wall.nanos(), stamp)
+                .ok_or(ScheduleError::Overflow)?;
             if !self.ports.get(port).ok_or(ScheduleError::Ports)?.is_late(age, time) {
                 break;
             }
@@ -497,6 +494,18 @@ impl TriggerSchedule {
     }
 }
 
+/// The schedule alone knows no pending sample, so its earliest step is its next wake;
+/// [`TriggerSchedule::frontier`] adds the pending triggers, which the node holds.
+impl Wake for TriggerSchedule {
+    fn next_wake(&self) -> Option<i64> {
+        Self::next_wake(self)
+    }
+
+    fn sliced(&self) -> bool {
+        self.capped
+    }
+}
+
 /// The k-way merge of the ports' pending stamps: the head with the lowest stamp comes
 /// first, a tie goes to the lower port, and each port keeps its own order. It merges at
 /// most [`TriggerPorts::CAPACITY`] ports, as many as a schedule has.
@@ -550,9 +559,15 @@ fn trigger_time(stamp: i64, clock: TriggerClock) -> Result<i64, ScheduleError> {
     let TriggerClock::Host { wall, steady } = clock else {
         return Ok(stamp);
     };
-    MonotonicTime::from_framework_stamp(steady, wall, FrameworkTime::from_nanos(stamp))
-        .map(MonotonicTime::nanos)
-        .ok_or(ScheduleError::Overflow)
+    monotonic_of_stamp(steady.nanos(), wall.nanos(), stamp).ok_or(ScheduleError::Overflow)
+}
+
+/// A framework send `stamp` on the monotonic clock, from a `steady` and a `wall` reading
+/// taken together: `steady - max(wall - stamp, 0)`. A stamp ahead of `wall` maps to
+/// `steady`. `None` on overflow.
+fn monotonic_of_stamp(steady: i64, wall: i64, stamp: i64) -> Option<i64> {
+    let age = wall.checked_sub(stamp)?;
+    steady.checked_sub(age.max(0))
 }
 
 /// The latest `last + k * silence`, `k >= 1`, at or before `bound`.
@@ -567,8 +582,6 @@ fn latest_multiple(last: i64, silence: i64, bound: i64) -> Result<i64, ScheduleE
 #[cfg(test)]
 #[expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "a test computes and indexes known values and fails loudly"
+    reason = "test timestamps and counters are small known constants"
 )]
 mod tests;

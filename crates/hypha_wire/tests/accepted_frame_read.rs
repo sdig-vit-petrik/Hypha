@@ -1,5 +1,4 @@
 //! `ParsedFrame::accepted` exposes an already-verified header without checking it again.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_wire::frame::{FrameMetadata, ParseError, ParsedFrame, seal, verify};
 

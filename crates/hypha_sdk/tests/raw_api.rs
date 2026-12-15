@@ -1,4 +1,5 @@
 //! Raw endpoint, schema and registry behavior.
+#![cfg(test)]
 
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,6 @@ const MD5: &str = "f43a8e1b362b75baa741461b46adc7e0";
 fn create_node(label: &str) -> BusNode {
     let result = BusNode::new(&unique_name(label));
     assert!(result.is_ok());
-    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     result.expect("the asserted node creation result is successful")
 }
 
@@ -137,7 +137,6 @@ fn schema_api_reports_unavailable_invalid_and_displayed_errors() {
     for error in errors {
         assert_ne!(error.to_string(), "");
     }
-    assert!(node.metrics().is_ok());
 }
 
 #[test]

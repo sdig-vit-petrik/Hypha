@@ -11,14 +11,14 @@ measures the framework; it is not a template for an application node.
 | Example | Copy it for | What it is |
 |---|---|---|
 | [scan_cycle](scan_cycle/README.md) | a cycle node (`hypha::CycleNode`) | The reference cycle node: a `runNode` entry point, parameters checked in the constructor, the contract of each input stated, the stamp from `CycleTime`, and tests at three levels (logic, `StepHarness`, bus). |
-| [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, shared QoS policies, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
+| [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, payload bounds, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
 | `large_payload` | nothing | A measurement of large samples and loans, driven by scripts that read 0 or 1; the evidence of NFR-12. |
 | `load` | a workload file of `hypha load` | `smoke.toml`: three processes, a slow reader and the recorder; `hypha load examples/load/smoke.toml --report smoke.json` ([tools.md](../docs/tools.md)). |
 
 What a reference shows, and where the rule is:
 
 1. Entry point: a cycle node and an event-driven node are each one call of `hypha::runNode`,
-   which brings the exit codes, `~/introspection`, `~/state` and the refusal of an unread key
+   which brings the exit codes, `~/state` and the refusal of an unread key
    ([ros1-migration-guide.md](../docs/ros1-migration-guide.md) §10.2).
 2. Input contracts: `Latest` for a snapshot, bounded `Arrivals` for work on each message,
    `optionalTopic` for wiring, `advisory` for health, and what never-arrived, silence,
@@ -62,7 +62,7 @@ HYPHA_DOMAIN=demo hypha topic pub /odom_speed 'data = 5.0' --type std_msgs/Float
   with a stale-input verdict after its limit.
 
 `sensor_pipeline` is an `hypha::ApplicationNode`: a 400 Hz IMU, 10 Hz point clouds, one timer,
-and a worker thread that looks transforms up and publishes. It prints its loss, timer and
+and a worker thread that takes each cloud from a bounded queue and publishes its centroid. It prints its loss, timer and
 hand-over counters, and its `replay_check.sh` replays a recorded fixture on simulated time and
 compares two runs by header stamp ([its README](sensor_pipeline/README.md)).
 

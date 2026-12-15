@@ -3,7 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include <std_msgs/Bool.h>
 #include <std_msgs/Float64.h>
+#include <std_msgs/String.h>
 
 #include <chrono>
 #include <cmath>
@@ -81,6 +82,18 @@ struct AllocatingStep
     void operator()(const hypha::CycleTime&) const
     {
         throw std::bad_alloc();
+    }
+};
+
+struct LongSendStep
+{
+    hypha::Output<std_msgs::String>* output;
+
+    void operator()(const hypha::CycleTime&) const
+    {
+        std_msgs::String text;
+        text.data = std::string(100, 'x');
+        this->output->send(text);
     }
 };
 
@@ -188,10 +201,32 @@ TEST_F(CycleStepFaultFixture, AnAllocationFailureInTheStepReportsResourceLimit)
     EXPECT_EQ(run.status(), hypha::Status::ResourceLimit);
 }
 
-/// A raw publisher of Float64 frames on @p topic, which sends any bytes.
-hypha::testing::RawPublisher float64Raw(const std::string& topic)
+TEST_F(CycleStepFaultFixture, ASampleLargerThanItsOutputsBoundNamesTheOutputTheTopicAndTheBound)
 {
-    return hypha::testing::rawPublisher(
+    hypha::Node&                    nodeRef = *this->node;
+    hypha::Cycle                    cycle("cycle_step_too_large");
+    hypha::Output<std_msgs::String> command{cycle, "command", hypha::maxPayloadDynamic(16)};
+    cycle.setRate(hypha::Hz(10.0));
+    ASSERT_TRUE(cycle.start(nodeRef, LongSendStep{&command}).has_value());
+
+    ::testing::internal::CaptureStderr();
+    hypha_test::advance(100_ms);
+    const hypha::RunResult run = nodeRef.runFor(1_ms);
+    const std::string      log = ::testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(run.reason(), hypha::StopReason::RuntimeFailed);
+    EXPECT_EQ(run.status(), hypha::Status::TooLarge);
+    EXPECT_NE(log.find("output 'command' (" + faultTopic("fault_output") + ")"), std::string::npos)
+        << log;
+    EXPECT_NE(
+        log.find("a sample of 104 bytes is larger than its bound, 16 bytes"), std::string::npos
+    ) << log;
+}
+
+/// A raw publisher of Float64 frames on @p topic, which sends any bytes.
+hypha::RawPublisher float64Raw(const std::string& topic)
+{
+    return hypha::rawPublisher(
                topic,
                {.dataType = hypha::codec::dataType<Float64>(),
                 .md5 = hypha::codec::md5Sum<Float64>(),
@@ -291,7 +326,7 @@ TEST_F(CycleStepFaultFixture, AnUndecodableSampleDoesNotFailTheRunAndIsCountedIn
     ) << output;
 }
 
-TEST_F(CycleStepFaultFixture, AGoodAndABadSampleOfOneDrainLeaveTheGoodValue)
+TEST_F(CycleStepFaultFixture, AGoodSampleAndTheBadOnesAfterItInOneDrainLeaveTheGoodValue)
 {
     hypha::Node&           nodeRef = *this->node;
     const std::string      inputTopic = faultTopic("good_then_bad");
@@ -302,19 +337,68 @@ TEST_F(CycleStepFaultFixture, AGoodAndABadSampleOfOneDrainLeaveTheGoodValue)
     LatestSeen seen;
     ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
 
-    // Under simulated time the drain keeps every frame: the capture selects the bad one.
+    // Under simulated time the drain keeps every frame: the capture selects the newest bad
+    // one first. 31 bad frames and the good one fill the default queue of 32.
+    const std::vector<int> badCounts{1, 2, 31};
+    int                    steps = 0;
+    for (const int badCount : badCounts) {
+        const double good = 0.5 + badCount;
+        ::testing::internal::CaptureStderr();
+        ASSERT_EQ(raw.publish(float64Bytes(good)), hypha::Status::Ok);
+        for (int bad = 1; bad <= badCount; ++bad) {
+            const std::vector<uint8_t> undecodable{static_cast<uint8_t>(bad)};
+            ASSERT_EQ(raw.publish(undecodable), hypha::Status::Ok);
+        }
+        hypha_test::advance(100_ms);
+        const hypha::RunResult run = nodeRef.runFor(1_ms);
+        ::testing::internal::GetCapturedStderr();
+        ++steps;
+
+        EXPECT_TRUE(run.ok()) << badCount << " bad samples fail nothing";
+        EXPECT_EQ(seen.steps, steps) << badCount << " bad samples";
+        EXPECT_EQ(seen.value, std::optional<double>(good))
+            << "the good sample before " << badCount << " bad ones is held";
+        EXPECT_TRUE(seen.fresh);
+        EXPECT_EQ(seen.verdict, hypha::InputVerdict::Usable);
+    }
+}
+
+TEST_F(CycleStepFaultFixture, BadSamplesOfTwoPublishersBeyondThePortsQueueKeepTheValueBefore)
+{
+    hypha::Node&           nodeRef = *this->node;
+    const std::string      inputTopic = faultTopic("two_bad_publishers");
+    auto                   first = float64Raw(inputTopic);
+    auto                   second = float64Raw(inputTopic);
+    hypha::Cycle           cycle("two_bad_publishers");
+    hypha::Latest<Float64> input{cycle, hypha::Topic{inputTopic}, hypha::unsupervised};
+    cycle.setRate(hypha::Hz(10.0));
+    LatestSeen seen;
+    ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
+
+    ASSERT_EQ(first.publish(float64Bytes(1.5)), hypha::Status::Ok);
+    hypha_test::advance(100_ms);
+    ASSERT_TRUE(nodeRef.runFor(1_ms).ok());
+    ASSERT_EQ(seen.value, std::optional<double>(1.5));
+
+    // Each publisher fills its own queue of 32: one drain holds 64 bad frames, more than
+    // the port's queue, and the step rejects every one the source keeps.
+    constexpr int badPerPublisher = 32;
     ::testing::internal::CaptureStderr();
-    ASSERT_EQ(raw.publish(float64Bytes(2.5)), hypha::Status::Ok);
-    ASSERT_EQ(raw.publish(std::vector<uint8_t>{0x01}), hypha::Status::Ok);
+    for (int bad = 1; bad <= badPerPublisher; ++bad) {
+        const std::vector<uint8_t> undecodable{static_cast<uint8_t>(bad)};
+        ASSERT_EQ(first.publish(undecodable), hypha::Status::Ok);
+        ASSERT_EQ(second.publish(undecodable), hypha::Status::Ok);
+    }
     hypha_test::advance(100_ms);
     const hypha::RunResult run = nodeRef.runFor(1_ms);
     ::testing::internal::GetCapturedStderr();
 
-    EXPECT_TRUE(run.ok()) << "the bad sample fails nothing";
-    EXPECT_EQ(seen.steps, 1);
-    EXPECT_EQ(seen.value, std::optional<double>(2.5)) << "the good sample of the drain is held";
-    EXPECT_TRUE(seen.fresh);
+    EXPECT_TRUE(run.ok()) << "no bad sample fails the run";
+    EXPECT_EQ(seen.steps, 2);
+    EXPECT_EQ(seen.value, std::optional<double>(1.5)) << "the value before the bad ones is held";
+    EXPECT_FALSE(seen.fresh);
     EXPECT_EQ(seen.verdict, hypha::InputVerdict::Usable);
+    EXPECT_GT(undecodableOfNode(), 32U) << "the step rejected more than the port's queue holds";
 }
 
 TEST_F(CycleStepFaultFixture, AFirstSampleThatDoesNotDecodeLeavesTheInputNeverArrived)
@@ -337,7 +421,6 @@ TEST_F(CycleStepFaultFixture, AFirstSampleThatDoesNotDecodeLeavesTheInputNeverAr
     EXPECT_EQ(seen.steps, 1);
     EXPECT_FALSE(seen.value.has_value());
     EXPECT_EQ(seen.verdict, hypha::InputVerdict::NeverArrived);
-    EXPECT_FALSE(cycle.inputsOk());
 }
 
 TEST_F(CycleStepFaultFixture, ArrivalsDeliversTheGoodSamplesAroundABadOneInOrder)
@@ -404,7 +487,7 @@ TEST_F(CycleStepFaultFixture, ANonCanonicalRosTrueReachesTheStepAsTrue)
 {
     hypha::Node&      nodeRef = *this->node;
     const std::string inputTopic = faultTopic("flag");
-    auto              raw = hypha::testing::rawPublisher(
+    auto              raw = hypha::rawPublisher(
                                 inputTopic,
                                 {.dataType = hypha::codec::dataType<std_msgs::Bool>(),
                                  .md5 = hypha::codec::md5Sum<std_msgs::Bool>(),

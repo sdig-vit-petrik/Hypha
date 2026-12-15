@@ -1,5 +1,6 @@
 //! The process-wide engine: module table, configuration, targets, counters.
 
+use std::borrow::Cow;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -80,10 +81,10 @@ impl PrepareGate {
 
     fn enter(&'static self) -> GateGuard {
         let me = std::thread::current().id();
-        let mut state = lock(&self.state);
-        while state.owner.is_some_and(|owner| owner != me) {
-            state = self.released.wait(state).unwrap_or_else(PoisonError::into_inner);
-        }
+        let mut state = self
+            .released
+            .wait_while(lock(&self.state), |state| state.owner.is_some_and(|owner| owner != me))
+            .unwrap_or_else(PoisonError::into_inner);
         state.owner = Some(me);
         state.depth = state.depth.saturating_add(1);
         GateGuard { gate: self }
@@ -255,16 +256,18 @@ impl Engine {
         }
     }
 
+    /// `line` as the console gets it: with the level label in colour on a terminal.
+    fn console_bytes<'a>(&self, level: Level, line: &'a crate::render::Line) -> Cow<'a, [u8]> {
+        if self.console_colour() {
+            Cow::Owned(line.coloured(level))
+        } else {
+            Cow::Borrowed(&line.bytes)
+        }
+    }
+
     /// Write `line` to standard error without blocking. True when all of it was written.
     fn write_console(&self, level: Level, line: &crate::render::Line) -> bool {
-        let coloured;
-        let bytes = if self.console_colour() {
-            coloured = line.coloured(level);
-            &coloured
-        } else {
-            &line.bytes
-        };
-        let outcome = self.console.write_line(bytes);
+        let outcome = self.console.write_line(&self.console_bytes(level, line));
         if outcome == ConsoleOutcome::Written {
             return true;
         }
@@ -388,6 +391,8 @@ fn in_context(error: LogError, file: &Path, sink: &str) -> LogError {
             LogError::InvalidArgument(format!("{prefix}{message}"))
         }
         LogError::InvalidState(message) => LogError::InvalidState(format!("{prefix}{message}")),
+        // COVERAGE: `file::open` returns InvalidArgument or InvalidState only, so no sink
+        // error is ResourceLimit; the arm keeps the match complete without a panic.
         LogError::ResourceLimit => LogError::ResourceLimit,
     }
 }
@@ -427,6 +432,8 @@ pub fn prepare(table: &toml::Table, parameter_file: &Path) -> Result<PreparedCon
         LogError::InvalidArgument(message) | LogError::InvalidState(message) => {
             engine.write_console_message(&format!("hypha_log: {message}"));
         }
+        // COVERAGE: `Engine::prepare` returns InvalidArgument or InvalidState only; the arm
+        // keeps the match complete without a panic.
         LogError::ResourceLimit => {}
     })
 }
@@ -451,4 +458,27 @@ pub fn commit(prepared: PreparedConfig) -> Result<(), LogError> {
         return Ok(());
     }
     engine().install(prepared.config, prepared.sinks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Engine;
+    use crate::level::Level;
+    use crate::render::render_line;
+
+    #[test]
+    fn a_terminal_gets_the_level_label_in_colour_and_any_other_target_the_plain_line() {
+        let line = render_line(Level::Error, "unit", b"body");
+
+        let plain = Engine::new();
+        assert!(plain.console_is_terminal.set(false).is_ok());
+        assert_eq!(*plain.console_bytes(Level::Error, &line), line.bytes[..]);
+
+        let terminal = Engine::new();
+        assert!(terminal.console_is_terminal.set(true).is_ok());
+        let coloured = terminal.console_bytes(Level::Error, &line);
+        assert_eq!(*coloured, line.coloured(Level::Error)[..]);
+        let text = String::from_utf8_lossy(&coloured);
+        assert!(text.contains("[\x1b[31mERROR\x1b[0m] [unit] body"), "{text}");
+    }
 }

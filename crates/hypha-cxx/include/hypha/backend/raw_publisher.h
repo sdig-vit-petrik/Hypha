@@ -27,6 +27,7 @@ class LoanedBuffer
 
     LoanedBuffer(LoanedBuffer&& other) noexcept;
     LoanedBuffer& operator=(LoanedBuffer&& other) noexcept;
+    ~LoanedBuffer() = default;
 
     uint8_t* data()
     {
@@ -57,27 +58,30 @@ class LoanedBuffer
     int64_t    frameworkSentNanos{-1};
 };
 
-/// Endpoint settings that declare no service policy. A zero @p maxPayloadBytes is growable.
-inline HyphaPublisherOptions defaultPublisherQos(bool latch, uint64_t maxPayloadBytes = 0)
+/// The options of a publisher. A zero @p maxPayloadBytes is growable.
+inline HyphaPublisherOptions publisherOptions(bool latch, uint64_t maxPayloadBytes = 0)
 {
-    HyphaPublisherOptions qos{};
-    qos.latch = latch ? 1 : 0;
-    qos.qos.max_payload_dynamic = maxPayloadBytes;
-    return qos;
+    HyphaPublisherOptions options{};
+    options.size = sizeof(HyphaPublisherOptions);
+    options.latch = latch ? 1 : 0;
+    options.max_payload = maxPayloadBytes;
+    return options;
 }
 
 /// The delay before a subscriber with no publisher warns. Zero disables the warning.
 inline constexpr int64_t DEFAULT_NO_PUBLISHER_WARNING_NANOS =
     static_cast<int64_t>(HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS);
 
-/// Subscriber counterpart of defaultPublisherQos: NotAvailable until the topic exists.
-inline HyphaSubscriberOptions defaultSubscriberQos(size_t queueSize)
+/// The options of a subscriber with a queue of @p queueSize samples. Zero is the library's
+/// default depth; a depth the library does not admit is InvalidArgument when it opens.
+inline HyphaSubscriberOptions subscriberOptions(size_t queueSize)
 {
-    HyphaSubscriberOptions qos{};
-    qos.depth = queueSize;
-    qos.no_publisher_warning_after_nanos =
+    HyphaSubscriberOptions options{};
+    options.size = sizeof(HyphaSubscriberOptions);
+    options.depth = queueSize;
+    options.no_publisher_warning_after_nanos =
         static_cast<uint64_t>(DEFAULT_NO_PUBLISHER_WARNING_NANOS);
-    return qos;
+    return options;
 }
 
 class RawPublisherHandle
@@ -90,7 +94,7 @@ class RawPublisherHandle
         std::string                  dataType,
         std::string                  md5,
         const std::string&           definition,
-        const HyphaPublisherOptions& qos
+        const HyphaPublisherOptions& options
     );
 
     RawPublisherHandle(const RawPublisherHandle&) = delete;
@@ -98,6 +102,7 @@ class RawPublisherHandle
 
     RawPublisherHandle(RawPublisherHandle&& other) noexcept;
     RawPublisherHandle& operator=(RawPublisherHandle&& other) noexcept;
+    ~RawPublisherHandle() = default;
 
     [[nodiscard]] Status publish(const std::vector<uint8_t>& bytes) const;
     [[nodiscard]] std::expected<LoanedBuffer, Status> loan(size_t size) const;

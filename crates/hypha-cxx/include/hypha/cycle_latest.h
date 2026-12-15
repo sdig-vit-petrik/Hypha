@@ -20,7 +20,7 @@ namespace hypha {
 ///
 /// `*port` and `port->field` read the value while it is usable in this step, and throw
 /// InputNotUsable when the input is stale or has no sample yet; lastKnown() reads the
-/// newest value that was ever usable. setIgnored(true) does not make a stale value readable.
+/// newest value that was ever usable.
 ///
 /// `Latest<View<M>>` reads the value in place (hypha/view.h): `*port` is a View<M> of the
 /// bytes the step's input holds, valid in the step.
@@ -33,8 +33,8 @@ class Latest final : public Input<M>
   public:
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <LatestOption... Options>
-    Latest(detail::OwnerRef owner, std::string name, Options... options)
-        : Latest(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
+    Latest(detail::OwnerRef owner, const std::string& name, Options... options)
+        : Latest(owner, name, detail::settingsOf<detail::InputSettings>(options...))
     {
     }
 
@@ -194,7 +194,7 @@ class Latest final : public Input<M>
         );
     }
 
-    Latest(Cycle& owner, std::string name, detail::InputSettings settings)
+    Latest(Cycle& owner, const std::string& name, detail::InputSettings settings)
         : Base(owner, Base::portTopic(name, settings), name, settings, false)
     {
     }
@@ -204,45 +204,53 @@ class Latest final : public Input<M>
         return this->bindSource(cycle, false);
     }
 
-    void bindHeadless(HyphaStepCycle* cycle) override
+#if defined(HYPHA_FEATURE_TESTING)
+    void bindHeadless(HyphaStepCycle* cycle, detail::HeadlessBinder binder) override
     {
-        this->bindInputHeadless(cycle, false);
+        this->bindInputHeadless(cycle, binder, false);
     }
+#endif
 
-    ::HyphaStatus capture(const HyphaCycleImage* image) override
+    ::HyphaStatus capture(HyphaStep image) override
     {
-        HyphaCycleBindingView view{};
-        const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
+        HyphaInputState     view = detail::emptyInputState();
+        const ::HyphaStatus status = hypha_cycle_image_binding(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }
-        ::HyphaStatus held = this->captureHeld(image, view.held);
-        // Reject undecodable held samples; each removes one, so the queue depth bounds the loop.
-        const uint32_t rejectionsMax = this->depth_ + 1;
-        for (uint32_t rejection = 0; rejection < rejectionsMax; ++rejection) {
+        ::HyphaStatus held = this->captureHeld(image, view.capture);
+        // Reject undecodable held samples until one decodes or none is held. Each rejection
+        // takes a sample the source accepted, and no binding selects it again, so the count
+        // the source reports bounds the loop, whatever its queues, schemas or ports.
+        const uint64_t rejectionsMax = view.capture.received_total;
+        for (uint64_t rejection = 0; rejection < rejectionsMax; ++rejection) {
             const bool undecodable = held == HYPHA_STATUS_INVALID_FRAME;
             if (!undecodable) {
                 break;
             }
-            const uint64_t      sequence = view.held.held_sequence;
+            const uint64_t      sequence = view.capture.held_sequence;
             const ::HyphaStatus rejected =
                 hypha_cycle_image_reject_sample(image, this->index_, sequence, &view);
             if (rejected != HYPHA_STATUS_OK) {
                 return rejected;
             }
-            held = this->captureHeld(image, view.held);
+            const bool heldAgain =
+                view.capture.has_held != 0 && view.capture.held_sequence == sequence;
+            if (heldAgain) {
+                return HYPHA_STATUS_INVALID_STATE;
+            }
+            held = this->captureHeld(image, view.capture);
         }
         if (held != HYPHA_STATUS_OK) {
             return held;
         }
-        const HyphaCycleBindingReport&                   report = view.health.capture;
         const std::expected<InputVerdict, ::HyphaStatus> mapped =
-            detail::verdictFromRaw(report.verdict);
+            detail::verdictFromRaw(view.capture.verdict);
         if (!mapped.has_value()) {
             return mapped.error();
         }
         this->verdict_ = *mapped;
-        this->ageNanos_ = view.age_nanos;
+        this->ageNanos_ = view.capture.age_nanos;
         // Invariant of a step: usable() implies has(). A usable verdict without a value
         // breaks it, so the capture fails the run before the step reads the port.
         const bool missingUsableSample = this->usable() && !this->hasHeld_;
@@ -254,7 +262,7 @@ class Latest final : public Input<M>
         return this->captureSupervised(image, alive, view);
     }
 
-    ::HyphaStatus captureHeld(const HyphaCycleImage* image, const HyphaCycleHeldReport& report)
+    ::HyphaStatus captureHeld(HyphaStep image, const HyphaInputCapture& report)
     {
         this->heldReport_ = report;
         this->fresh_ = false;

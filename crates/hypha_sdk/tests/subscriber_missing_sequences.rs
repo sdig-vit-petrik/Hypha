@@ -4,7 +4,6 @@ use hypha_sdk::{BusNode, SubscriberOptions};
 use hypha_testkit::unique_name;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn steady_traffic_reports_no_missing_sequence() {
     let bus = BusNode::new(&unique_name("missing_steady_rust")).expect("node");
     let topic = format!("/{}", unique_name("missing_steady"));
@@ -24,7 +23,6 @@ fn steady_traffic_reports_no_missing_sequence() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_overflowing_queue_reports_the_samples_it_dropped() {
     let bus = BusNode::new(&unique_name("missing_overflow_rust")).expect("node");
     let topic = format!("/{}", unique_name("missing_overflow"));
@@ -48,7 +46,6 @@ fn an_overflowing_queue_reports_the_samples_it_dropped() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_publisher_that_came_after_the_subscriber_owes_it_its_first_frames() {
     // #247: the publisher's port did not exist when the subscriber was created, so its first
     // frames were owed to the subscriber; the queue of one pushed out the first two. A raw
@@ -73,7 +70,6 @@ fn a_publisher_that_came_after_the_subscriber_owes_it_its_first_frames() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_late_joiner_does_not_count_what_was_sent_before_it_as_lost() {
     let bus = BusNode::new(&unique_name("missing_late_rust")).expect("node");
     let topic = format!("/{}", unique_name("missing_late"));
@@ -99,7 +95,6 @@ fn a_late_joiner_does_not_count_what_was_sent_before_it_as_lost() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_subscriber_and_a_publisher_created_at_once_count_no_loss() {
     // #247, the same-instant race: a subscriber and a publisher created on two threads at
     // once. The publisher sends every 2 ms until the subscriber exists and two more after;

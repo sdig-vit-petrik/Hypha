@@ -1,5 +1,4 @@
 //! Tests for the `hypha topic echo` command line.
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 
 use clap::Parser;
 use hypha_tools::echo_args::EchoArgs;

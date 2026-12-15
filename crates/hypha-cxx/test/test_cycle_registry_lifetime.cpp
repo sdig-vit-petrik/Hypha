@@ -5,12 +5,16 @@
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
 
+#include "test_types.h"
+
 #include <gtest/gtest.h>
+#include <std_msgs/Float64.h>
 
 #include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -150,4 +154,113 @@ TEST(CycleRegistryLifetime, aCycleObjectThatOutlivesTheSessionReleasesNothingTwi
     // test body returns, and finds no cycle of its own to release.
     EXPECT_EQ(releases, 1);
     EXPECT_FALSE(cycle.health().has_value());
+}
+
+namespace {
+
+using Float64 = std_msgs::Float64;
+
+class PortLifetimeFixture : public ::testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1000000000)));
+    }
+};
+
+/// The ports are declared before the cycle, so the cycle is destroyed first. The cycle is
+/// on the heap, so AddressSanitizer sees a port that reaches it afterwards.
+struct PortsBeforeCycle
+{
+    explicit PortsBeforeCycle(const std::string& topic)
+        : cycle(std::make_unique<hypha::Cycle>("ports_before_cycle"))
+    {
+        this->input.emplace(*this->cycle, hypha::Topic{topic}, hypha::unsupervised);
+        this->cycle->setRate(hypha::Hz(100.0));
+    }
+
+    std::optional<hypha::Latest<Float64>> input;
+    std::unique_ptr<hypha::Cycle>         cycle;
+};
+
+struct IdleStep
+{
+    void operator()(const hypha::CycleTime&) const
+    {
+    }
+};
+
+/// The step records what the one port that stays alive holds.
+struct RecordingStep
+{
+    hypha::Latest<Float64>* input;
+    std::vector<double>*    seen;
+
+    void operator()(const hypha::CycleTime&) const
+    {
+        if (this->input->has()) {
+            this->seen->push_back((**this->input).data);
+        }
+    }
+};
+
+}  // namespace
+
+// A port that outlives its cycle must find the cycle gone: the cycle destructor tells it.
+// Run under AddressSanitizer, the old code reported a use after free here.
+TEST_F(PortLifetimeFixture, aPortDestroyedAfterItsCycleTouchesNothing)
+{
+    hypha::Node node("port_after_cycle");
+    {
+        PortsBeforeCycle ports(hypha_test::testTopic("/port_after_cycle"));
+        ASSERT_TRUE(ports.cycle->start(node, IdleStep{}).has_value());
+        ASSERT_TRUE(node.runFor(hypha::Duration::fromMillis(1)).ok());
+        ports.cycle.reset();
+        EXPECT_TRUE(ports.input->cycleName().empty());
+        EXPECT_TRUE(
+            ports.input->cycleName().empty() || ports.input->cycleName() == "ports_before_cycle"
+        );
+    }
+    {
+        PortsBeforeCycle unstarted(hypha_test::testTopic("/port_after_cycle_unstarted"));
+    }
+}
+
+TEST_F(PortLifetimeFixture, aPortOfANeverStartedCycleOutlivingItReportsNoCycle)
+{
+    auto                   cycle = std::make_unique<hypha::Cycle>("port_never_started");
+    hypha::Latest<Float64> input(
+        *cycle, hypha::Topic{hypha_test::testTopic("/port_gone")}, hypha::unsupervised
+    );
+    cycle.reset();
+    EXPECT_TRUE(input.cycleName().empty());
+}
+
+TEST_F(PortLifetimeFixture, destroyingOnePortLeavesTheOtherReceiving)
+{
+    const std::string topicKept = hypha_test::testTopic("/port_kept");
+    const std::string topicDropped = hypha_test::testTopic("/port_dropped");
+
+    hypha::Node            node("port_removal");
+    hypha::Cycle           cycle("port_removal");
+    hypha::Latest<Float64> kept(cycle, hypha::Topic{topicKept}, hypha::unsupervised);
+    auto                   dropped = std::make_unique<hypha::Latest<Float64>>(
+        cycle, hypha::Topic{topicDropped}, hypha::unsupervised
+    );
+    cycle.setRate(hypha::Hz(100.0));
+    std::vector<double> seen;
+    ASSERT_TRUE(cycle.start(node, RecordingStep{&kept, &seen}).has_value());
+
+    dropped.reset();
+
+    auto publisher = hypha::Node().advertise<Float64>(hypha::Topic{topicKept});
+    ASSERT_TRUE(publisher.enabled());
+    ASSERT_TRUE(publisher.publish(Float64{7.0}));
+    ASSERT_TRUE(hypha_test::runUntil(node, [&] {
+        hypha_test::advance(hypha::Duration::fromMillis(10));
+        return !seen.empty();
+    }));
+    EXPECT_EQ(seen.front(), 7.0);
+    EXPECT_TRUE(cycle.health().has_value());
 }

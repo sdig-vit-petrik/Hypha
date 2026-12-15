@@ -41,11 +41,7 @@ pub(crate) fn to_dot(graph: &Graph) -> String {
         );
     }
     for item in &graph.loops {
-        let kind = match item.level {
-            LoopLevel::Triggered => "triggered",
-            LoopLevel::Feedback | LoopLevel::None => "feedback",
-        };
-        let _ = writeln!(out, "  // {kind} loop: {}", item.nodes.join(", "));
+        let _ = writeln!(out, "  // loop: {}", item.nodes.join(", "));
     }
     out.push_str("}\n");
     out
@@ -58,7 +54,7 @@ fn escape(text: &str) -> String {
 fn loop_colour(level: LoopLevel) -> Option<&'static str> {
     match level {
         LoopLevel::None => None,
-        LoopLevel::Feedback | LoopLevel::Triggered => Some("orange"),
+        LoopLevel::Feedback => Some("orange"),
     }
 }
 

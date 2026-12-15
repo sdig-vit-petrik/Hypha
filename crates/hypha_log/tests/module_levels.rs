@@ -1,5 +1,5 @@
 //! Module registration and level selection.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 

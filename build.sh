@@ -68,6 +68,7 @@ if [[ $clean -eq 1 ]]; then
 fi
 
 result_step configure
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHYPHA_BUILD_TESTS="$build_tests"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHYPHA_BUILD_TESTS="$build_tests" \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 result_step build
 cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN)}" ${build_args[@]+"${build_args[@]}"}

@@ -1,7 +1,7 @@
 // What the ApplicationNode skeleton of docs/ros1-migration-guide.md section 10.2 no longer
-// forces on a node (#213): a transform buffer as a plain member, a checked send in one line,
-// a bound argument on hypha::bind, a RosTime from seconds or nanoseconds, and a call that
-// says the clock has a value. Each of these first failed to compile or to behave.
+// forces on a node (#213): a transform buffer as a plain member, a bound argument on
+// hypha::bind, a RosTime from seconds or nanoseconds, and a call that says the clock has a
+// value. Each of these first failed to compile or to behave.
 
 #include "hypha/hypha.h"
 
@@ -13,7 +13,6 @@
 #include <cstdlib>
 #include <functional>
 #include <limits>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -47,15 +46,6 @@ class Inputs
     std::vector<std::pair<size_t, int>> seen;
     std::vector<std::string>            names;
 };
-
-int countOccurrences(const std::string& text, const std::string& what)
-{
-    int count = 0;
-    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) {
-        ++count;
-    }
-    return count;
-}
 
 }  // namespace
 
@@ -147,52 +137,4 @@ TEST(RosTimeFrom, AValueTheWireCannotCarryThrowsAsToRosTimeDoes)
     EXPECT_THROW(
         hypha::rosTimeFromSeconds(std::numeric_limits<double>::quiet_NaN()), std::invalid_argument
     );
-}
-
-class PublishOrWarn : public ::testing::Test
-{
-  protected:
-    void SetUp() override
-    {
-        ASSERT_TRUE(hypha::disableSimTime());
-    }
-};
-
-TEST_F(PublishOrWarn, ASentMessageReturnsTrueAndWritesNoLine)
-{
-    hypha::Node node("publish_or_warn_test");
-    auto        out = node.advertise<Reading>(hypha::Topic{testTopic("/sent")});
-    ::testing::internal::CaptureStderr();
-    EXPECT_TRUE(out.publishOrWarn(Reading{1, "a"}));
-    EXPECT_EQ(countOccurrences(::testing::internal::GetCapturedStderr(), "not sent"), 0);
-}
-
-// This binary is built with HYPHA_NO_LOGGING: the line goes to standard error, once for each
-// publisher. The log engine's throttle and count: test_publish_or_warn_log.cpp.
-TEST_F(PublishOrWarn, ARefusedMessageReturnsFalseAndSaysSoOnceForEachPublisher)
-{
-    std::optional<hypha::Node> node;
-    node.emplace("publish_or_warn_test");
-    auto first = node->advertise<Reading>(hypha::Topic{testTopic("/refused_first")});
-    auto second = node->advertise<Reading>(hypha::Topic{testTopic("/refused_second")});
-    node.reset();  // a publisher of a session that has left refuses with InvalidState
-    ::testing::internal::CaptureStderr();
-    for (int call = 0; call < 5; ++call) {
-        EXPECT_FALSE(first.publishOrWarn(Reading{call, "a"}));
-    }
-    EXPECT_FALSE(second.publishOrWarn(Reading{1, "b"}));
-    const std::string output = ::testing::internal::GetCapturedStderr();
-    EXPECT_EQ(first.lastPublishStatus(), hypha::Status::InvalidState);
-    EXPECT_EQ(countOccurrences(output, "message not sent"), 2) << output;
-    EXPECT_EQ(countOccurrences(output, "'" + testTopic("/refused_first") + "'"), 1) << output;
-    EXPECT_EQ(countOccurrences(output, "'" + testTopic("/refused_second") + "'"), 1) << output;
-    EXPECT_NE(output.find("InvalidState"), std::string::npos) << output;
-}
-
-TEST_F(PublishOrWarn, ADisabledPublisherSendsNothingAndSaysNothing)
-{
-    hypha::Publisher<Reading> disabled;
-    ::testing::internal::CaptureStderr();
-    EXPECT_FALSE(disabled.publishOrWarn(Reading{1, "a"}));
-    EXPECT_EQ(countOccurrences(::testing::internal::GetCapturedStderr(), "not sent"), 0);
 }

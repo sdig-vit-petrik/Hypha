@@ -1,5 +1,5 @@
 //! Retained schemas are resolvable across processes without running a `WaitSet`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -15,7 +15,6 @@ const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
 const DEFINITION: &str = "uint32 value\n";
 const CHILD_LIFETIME: Duration = Duration::from_secs(10);
 const RESOLVE_LIMIT: Duration = Duration::from_secs(5);
-const RESOLVE_RETRY: Duration = Duration::from_millis(50);
 
 /// The body of the child process. It creates a publisher and never creates a `WaitSet`.
 #[test]
@@ -59,15 +58,11 @@ fn publisher_without_waitset_has_schema_resolved_by_second_process() {
     let reader = BusNode::new(&unique_name("schema_reader")).expect("reader node");
     let schema_hash = schema_hash_from_md5(MD5).expect("a valid MD5");
 
-    let deadline = Instant::now().checked_add(RESOLVE_LIMIT).expect("deadline");
     let mut resolved_schema = None;
-    while Instant::now() < deadline {
-        if let Ok(Some(schema)) = reader.resolve_schema_hash(&topic, schema_hash) {
-            resolved_schema = Some(schema);
-            break;
-        }
-        std::thread::sleep(RESOLVE_RETRY);
-    }
+    hypha_testkit::wait_until(RESOLVE_LIMIT, || {
+        resolved_schema = reader.resolve_schema_hash(&topic, schema_hash).ok().flatten();
+        resolved_schema.is_some()
+    });
 
     let definition_res = reader.lookup_definition(&topic, DATA_TYPE, MD5);
 
