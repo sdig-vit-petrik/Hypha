@@ -172,6 +172,7 @@ impl<'a> CallbackDispatcher<'a> {
                 TriggerEvent::Trigger { time, port } => (time, TriggerStep::Sample { port }),
                 TriggerEvent::Fallback { time, due } => (time, TriggerStep::Fallback { due }),
                 TriggerEvent::Deadline { time } => (time, TriggerStep::Deadline),
+                TriggerEvent::Bell { time } => (time, TriggerStep::Bell),
                 TriggerEvent::Superseded { port, .. } => {
                     // A newer sample of a newest-only port is due with it: consumed and
                     // counted as a work-limit drop of that port, with no step.

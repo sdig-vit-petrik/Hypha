@@ -333,6 +333,60 @@ fn a_stop_handle_of_a_dropped_waitset_is_disconnected() {
     assert_eq!(handle.request_stop(), Err(PortError::Disconnected));
 }
 
+/// Takes the ring of `bell` at each event and stops after `rings` of them.
+struct BellDisp {
+    bell: hypha_shm::Bell,
+    taken: usize,
+    rings: usize,
+}
+
+impl Dispatcher for BellDisp {
+    fn on_event(&mut self, _: AttachmentId) -> EventOutcome {
+        self.taken = self.taken.saturating_add(usize::from(self.bell.take()));
+        if self.taken >= self.rings { EventOutcome::Stop } else { EventOutcome::Drained }
+    }
+
+    fn on_interval(&mut self, _: AttachmentId, _: u64) -> Progression {
+        Progression::Continue
+    }
+}
+
+#[test]
+fn a_ring_from_another_thread_ends_a_wait_and_rings_before_a_take_are_one() {
+    let receiver = Transport::with_name(&unique_name("waitset_bell_rx")).expect("rx");
+    let mut waitset = receiver.waitset(&unique_name("waitset_bell_ctl")).expect("waitset");
+    let bell = waitset.bell();
+    waitset.attach(vec![bell.listener()], Trigger::Event).expect("attach");
+    let ringer = bell.clone();
+    let ring = std::thread::spawn(move || ringer.ring().expect("ring"));
+    let mut dispatcher = BellDisp { bell: bell.clone(), taken: 0, rings: 1 };
+    let report = waitset.run(BUDGET, &mut dispatcher);
+    ring.join().expect("join");
+    assert_eq!((report.reason, dispatcher.taken), (StopReason::Requested, 1));
+
+    // Rings before a take are one: the next run finds one.
+    for _ in 0..3 {
+        bell.ring().expect("ring");
+    }
+    let mut dispatcher = BellDisp { bell: bell.clone(), taken: 0, rings: 1 };
+    let report = waitset.run(BUDGET, &mut dispatcher);
+    assert_eq!((report.reason, dispatcher.taken), (StopReason::Requested, 1));
+    assert!(!bell.take(), "the take left nothing");
+}
+
+#[test]
+fn a_ring_after_the_waitset_is_gone_or_the_bell_is_closed_is_refused() {
+    let receiver = Transport::with_name(&unique_name("waitset_bell_gone_rx")).expect("rx");
+    let waitset = receiver.waitset(&unique_name("waitset_bell_gone_ctl")).expect("waitset");
+    let (open, closed) = (waitset.bell(), waitset.bell());
+    assert_eq!(open.ring(), Ok(()), "a live WaitSet is woken");
+    closed.close();
+    assert_eq!(closed.ring(), Err(PortError::Disconnected));
+    assert!(!closed.take(), "a refused ring sets nothing");
+    drop(waitset);
+    assert_eq!(open.ring(), Err(PortError::Disconnected));
+}
+
 struct GraphWakeDisp {
     woke: Arc<AtomicUsize>,
     started: Option<Arc<std::sync::Barrier>>,
