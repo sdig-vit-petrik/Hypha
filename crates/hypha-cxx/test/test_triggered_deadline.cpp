@@ -14,6 +14,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using Float64 = std_msgs::Float64;
@@ -63,7 +64,8 @@ class Asking final : public hypha::CycleNode
     Ask ask_;
 };
 
-bool runUntil(hypha::Node& node, const Asking& cycle, size_t steps)
+template <typename Cycle>
+bool runUntil(hypha::Node& node, const Cycle& cycle, size_t steps)
 {
     const auto bound = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (cycle.seen.size() < steps) {
@@ -95,7 +97,88 @@ class RateAsking final : public hypha::CycleNode
     }
 };
 
+/// A triggered cycle that its bell alone steps: no trigger, no rate.
+class Ringing final : public hypha::CycleNode
+{
+  public:
+    Ringing() : bell(this->addBell())
+    {
+    }
+
+    hypha::Bell       bell;
+    std::vector<Seen> seen;
+
+    void step(const hypha::CycleTime& time) override
+    {
+        this->seen.push_back(Seen{0, false, time.atDeadline});
+        this->bellSteps += time.atBell ? 1 : 0;
+    }
+
+    size_t bellSteps{0};
+};
+
 }  // namespace
+
+TEST(TriggeredBell, ARingFromAnotherThreadRunsOneBellStepAndRingsBeforeItMerge)
+{
+    hypha::Node node("triggered_bell_test");
+    Ringing     cycle;
+    ASSERT_TRUE(cycle.start(node));
+    ASSERT_TRUE(node.runFor(30_ms).ok());
+    EXPECT_EQ(cycle.seen.size(), 0U) << "no ring, no step";
+    for (size_t rings = 1; rings <= 3; ++rings) {
+        std::thread ringer([&cycle] {
+            EXPECT_TRUE(cycle.bell.ring());
+            EXPECT_TRUE(cycle.bell.ring());
+        });
+        ringer.join();
+        ASSERT_TRUE(runUntil(node, cycle, rings));
+    }
+    ASSERT_TRUE(node.runFor(30_ms).ok());
+    EXPECT_EQ(cycle.seen.size(), 3U) << "two rings before a turn are one step";
+    EXPECT_EQ(cycle.bellSteps, 3U);
+    for (const Seen& step : cycle.seen) {
+        EXPECT_FALSE(step.atDeadline);
+    }
+}
+
+TEST(TriggeredBell, ABellRefusesWhatItCannotServeBeforeAndAfterStart)
+{
+    hypha::Node node("triggered_bell_refuse_test");
+    Ringing     cycle;
+    EXPECT_TRUE(cycle.bell.ring().error() == hypha::Status::InvalidState) << "before start()";
+    EXPECT_THROW(cycle.addBell(), std::logic_error) << "a second bell";
+    ASSERT_TRUE(cycle.start(node));
+    EXPECT_THROW(cycle.addBell(), std::logic_error) << "after start()";
+    EXPECT_TRUE(hypha::Bell{}.ring().error() == hypha::Status::InvalidState) << "an empty bell";
+
+    Asking quiet(hypha_test::testTopic("/bell_silence_in"), Ask::Set);
+    EXPECT_THROW(quiet.addBell(hypha::Duration::fromNanos(1'500'000)), std::invalid_argument);
+}
+
+TEST(TriggeredBell, ARingAfterItsCycleIsGoneIsDisconnected)
+{
+    hypha::Node node("triggered_bell_gone_test");
+    hypha::Bell kept;
+    {
+        hypha::Cycle cycle("bell_gone");
+        kept = cycle.addBell();
+        ASSERT_TRUE(cycle.start(node, [](const hypha::CycleTime&) {
+        }));
+        EXPECT_TRUE(kept.ring());
+    }
+    EXPECT_TRUE(kept.ring().error() == hypha::Status::Disconnected);
+}
+
+TEST(TriggeredBell, ARateCycleWithABellFailsToStart)
+{
+    hypha::Node node("triggered_bell_rate_test");
+    RateAsking  cycle;
+    static_cast<void>(cycle.addBell());
+    const auto started = cycle.start(node);
+    ASSERT_FALSE(started);
+    EXPECT_NE(started.error().find("bell"), std::string::npos) << started.error();
+}
 
 TEST(TriggeredDeadline, AStepRunsAtItsInstantWithNoSampleAndNoStaleTrigger)
 {

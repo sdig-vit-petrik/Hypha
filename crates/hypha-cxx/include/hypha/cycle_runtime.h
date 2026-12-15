@@ -11,6 +11,7 @@
 #include "hypha/node.h"
 
 #include <algorithm>
+#include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,54 @@
 #include <vector>
 
 namespace hypha {
+
+namespace detail {
+
+/// The C handle of a bell, opened by start() and shared by the Cycle and every Bell copy, so a
+/// ring from another thread always finds a live handle.
+struct BellLink
+{
+    backend::UniqueBell           owned;
+    std::atomic<const HyphaBell*> ready{nullptr};
+};
+
+}  // namespace detail
+
+/// @brief The bell of a triggered cycle (Cycle::addBell): ring() from any thread runs one step
+///        of the cycle, which sees CycleTime::atBell. Copies share one bell.
+class Bell
+{
+  public:
+    /// @brief An empty bell: ring() answers InvalidState.
+    Bell() = default;
+
+    /// @brief Ask for a step; it never blocks. Rings before the step runs merge into one step.
+    ///        A ring is not recorded: a playback replaces a node that a bell steps with its
+    ///        recorded topics. InvalidState before the cycle's start(); Disconnected after the
+    ///        cycle or its node is gone.
+    [[nodiscard]] std::expected<void, Status> ring() const noexcept
+    {
+        const HyphaBell* raw =
+            this->link_ ? this->link_->ready.load(std::memory_order_acquire) : nullptr;
+        if (raw == nullptr) {
+            return std::unexpected(Status(Status::InvalidState));
+        }
+        const Status status = ::hypha_bell_ring(raw);
+        if (!status.ok()) {
+            return std::unexpected(status);
+        }
+        return {};
+    }
+
+  private:
+    friend class Cycle;
+
+    explicit Bell(std::shared_ptr<detail::BellLink> link) : link_(std::move(link))
+    {
+    }
+
+    std::shared_ptr<detail::BellLink> link_;
+};
 
 /// @brief A periodic cycle built by composition: ports register with it.
 class Cycle
@@ -45,6 +94,15 @@ class Cycle
     ///        trigger needs its own silence limit; a fallback step with no sample runs
     ///        after the shortest of them without one. Throws for a port of another cycle.
     void setTrigger(const Port& port);
+
+    /// @brief Give the cycle a bell (before start(); once; not with setRate()) and return it
+    ///        for the node's own thread to ring. The cycle steps on each ring, beside its
+    ///        triggers, and needs none. @p silence is the bell's silence limit as a trigger
+    ///        port has one: after it without a ring or another trigger a fallback step runs;
+    ///        zero is none, else a whole number of milliseconds from 1 ms to one hour.
+    ///        Throws std::invalid_argument for another limit and std::logic_error for a
+    ///        second bell or a call after start(). A bell serves one start().
+    Bell addBell(Duration silence = Duration::fromNanos(0));
 
     /// @brief In a triggered step: ask for a step with no sample at @p at, whatever any
     ///        `silence_ms` says (CycleTime::atDeadline). Replaces the earlier request.
@@ -108,12 +166,14 @@ class Cycle
 
     using ClockDriverBinder = ::HyphaStatus (*)(HyphaCycle*, const ClockDriverOptions&);
 
-    std::string              name_;
-    bool                     classBased_{false};
-    bool                     rateSet_{false};
-    Duration                 period_{};
-    std::vector<Port*>       ports_;
-    std::vector<const Port*> triggers_;
+    std::string                       name_;
+    bool                              classBased_{false};
+    bool                              rateSet_{false};
+    Duration                          period_{};
+    std::vector<Port*>                ports_;
+    std::vector<const Port*>          triggers_;
+    std::shared_ptr<detail::BellLink> bell_;
+    uint32_t                          bellSilenceMs_{0};
 #if defined(HYPHA_FEATURE_REPLAY)
     std::optional<ClockDriverOptions> clockDriver_{};
     ClockDriverBinder                 bindClockDriver_{nullptr};

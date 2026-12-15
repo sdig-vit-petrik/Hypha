@@ -302,6 +302,11 @@ impl HyphaWaitSet {
         self.input_sources.try_borrow_mut().map_err(|_| Error::InvalidState)
     }
 
+    /// A new bell of the native set. `InvalidState` inside a call of the run.
+    pub(crate) fn native_bell(&self) -> Result<crate::backend::Bell, Error> {
+        Ok(self.native.try_borrow().map_err(|_| Error::InvalidState)?.bell())
+    }
+
     /// Attach `listeners` to the native set. `InvalidState` inside a call of the run.
     fn native_attach(
         &self,

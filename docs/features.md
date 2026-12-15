@@ -93,6 +93,7 @@ the work:
 | A step over inputs at a rate | `CycleNode`, rate `rate_hz` of `[cycle]` | §3.3 |
 | A step on each sample of one or several inputs | `Cycle::setTrigger` in a `CycleNode` | §3.3 |
 | A triggered step that also wakes at a time of its own | `Cycle::setDeadline` | §3.3 |
+| A step that the node's own thread asks for (a device callback, a vendor SDK) | `Cycle::addBell`, `Bell::ring` | §3.3 |
 | A second step, or a cycle in a node written by hand | Composed `hypha::Cycle` | §3.3 |
 | A simulator that drives `/clock` in lockstep | `Cycle::setClockDriver` | §3.3 |
 
@@ -135,6 +136,7 @@ The callback endpoints:
 | Second rate in a step | How does a step run work at a slower rate, or a timer it starts and stops (a ROS timer beside the loop)? | The step polls a grid on `CycleTime::now`; `hypha::companions::CycleTimer` of Hypha-playground's `ports/hypha_companions` is one (#555) | amcl, nav2d_sim, robot_state_publisher, ur5e_demo, autoware_multi_object_tracker |
 | Triggered cycle | How do I step once per sample of one or several inputs? | `Cycle::setTrigger` once per trigger port, `hypha_cycle_set_trigger`; the port that fired is the one whose `samples()` is not empty | mrs 3 |
 | Step deadline | How does a triggered step ask for a wake-up at an instant of its own, as a ROS timer a callback starts (a group timeout after its first cloud)? | `Cycle::setDeadline(Time)`, `clearDeadline()`, `CycleTime::atDeadline`, `hypha_cycle_emission_set_deadline`; independent of `silence_ms`, on host and simulated time (#465). Beside the fallback (`silence_ms`), which supervises an input; this is a timer of the step | tests |
+| Bell | How does a node's own thread (a vendor SDK callback, a device read) run a step of its cycle? | `Cycle::addBell(silence)` returns a `hypha::Bell`; `Bell::ring()` from any thread; `CycleTime::atBell`; `hypha_cycle_add_bell`, `hypha_bell_ring`, `hypha_bell_destroy`. One bell a triggered cycle, with or without triggers; rings before a step merge into one; a silence limit runs a fallback like a port's; a ring after the cycle or node is gone is `Disconnected`; not recorded (#931) | tests |
 | Clock driver | How does a simulator drive `/clock` in lockstep? | `Cycle::setClockDriver`, `hypha::ClockDriverOptions` (`cycle_clock_driver.h`), `hypha_cycle_set_clock_driver`, `hypha_cycle_expect_participant` | mrs 1 |
 
 ### 3.4 Input limits and supervision

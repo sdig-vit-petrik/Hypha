@@ -13,7 +13,8 @@ use hypha_node::safe::{self, CallbackAction, HyphaInputSource, HyphaPublisher, H
 
 use crate::common::step::{push, sample, value_of};
 use crate::common::{
-    Bus, Cycle, Log, MS, log, receive, run, run_until, send, send_at, set_clock, source, stepping,
+    Bus, Cycle, Log, MS, cycle, log, receive, run, run_until, send, send_at, set_clock, source,
+    stepping,
 };
 
 const SECOND: i64 = 1_000_000_000;
@@ -420,4 +421,113 @@ fn a_newest_only_input_steps_on_the_newest_sample_a_slow_step_left_behind() {
     let found = steps.iter().find(|step| step.1 > 0).expect("a step found the backlog");
     assert_eq!(*found, (Some(5), 1, 3, 3), "{steps:?}");
     assert!(steps.iter().all(|step| step.1 <= 1), "{steps:?}");
+}
+
+/// A bell-only triggered cycle of `bus` whose steps log whether they were bell steps, with
+/// its bell of silence limit `silence_ms`.
+fn bell_rig(
+    set: &hypha_node::safe::HyphaWaitSet,
+    silence_ms: u32,
+) -> (Cycle, safe::HyphaBell, Log<BellStep>) {
+    let steps: Log<BellStep> = Log::default();
+    let kept = Arc::clone(&steps);
+    let cycle = stepping(set, 0, move |step| {
+        let (time, bell, deadline) = (step.time, step.time.at_bell, step.time.at_deadline);
+        push(&kept, BellStep { scheduled: time.scheduled_nanos, bell, deadline });
+        CallbackAction::Continue
+    });
+    let bell = safe::cycle_add_bell(set, cycle.id, silence_ms).expect("a bell");
+    cycle.commit(set);
+    (cycle, bell, steps)
+}
+
+/// What one step of a bell cycle saw: its time, and whether a ring or a deadline made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BellStep {
+    scheduled: i64,
+    bell: bool,
+    deadline: bool,
+}
+
+/// Run `set` until `count` steps ran, then a little longer, so that a step beyond shows.
+fn settle_steps(set: &hypha_node::safe::HyphaWaitSet, steps: &Log<BellStep>, count: usize) {
+    assert!(run_until(set, || log(steps).len() >= count), "{count} steps: {:?}", log(steps));
+    run(set, 20 * MS);
+    assert_eq!(log(steps).len(), count, "no step beyond {count}: {:?}", log(steps));
+}
+
+#[test]
+fn a_bell_only_cycle_steps_once_per_taken_ring_and_never_without_one() {
+    let bus = Bus::new("bell_steps");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_cycle, bell, steps) = bell_rig(set, 0);
+    settle_steps(set, &steps, 0);
+    // Rings before a turn are one step.
+    bell.ring().expect("a ring");
+    bell.ring().expect("a second ring");
+    settle_steps(set, &steps, 1);
+    // A ring from another thread is a step of its own.
+    std::thread::scope(|scope| {
+        scope.spawn(|| bell.ring().expect("a ring from a second thread"));
+    });
+    settle_steps(set, &steps, 2);
+    let seen = log(&steps);
+    assert!(seen.iter().all(|step| step.bell && !step.deadline), "{seen:?}");
+}
+
+#[test]
+fn on_simulated_time_a_ring_steps_at_the_clock_and_the_silence_of_the_bell_runs_a_fallback() {
+    let bus = Bus::simulated("bell_sim", SECOND);
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_cycle, bell, steps) = bell_rig(set, 100);
+    settle_steps(set, &steps, 0);
+    bell.ring().expect("a ring");
+    settle_steps(set, &steps, 1);
+    // The silence counts from the ring's step: not yet, then the fallback.
+    set_clock(SECOND + 99 * NANOS);
+    settle_steps(set, &steps, 1);
+    set_clock(SECOND + 100 * NANOS);
+    settle_steps(set, &steps, 2);
+    let at = |scheduled, bell| BellStep { scheduled, bell, deadline: false };
+    assert_eq!(log(&steps), [at(SECOND, true), at(SECOND + 100 * NANOS, false)]);
+}
+
+#[test]
+fn a_bell_is_refused_by_a_rate_cycle_a_cycle_with_one_and_a_committed_cycle() {
+    let bus = Bus::new("bell_refused");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let rate = cycle(set, 10 * MS);
+    assert_eq!(safe::cycle_add_bell(set, rate.id, 0).err(), Some(safe::Error::InvalidArgument));
+    let triggered = cycle(set, 0);
+    for silence_ms in [3_600_001, u32::MAX] {
+        let refused = safe::cycle_add_bell(set, triggered.id, silence_ms).err();
+        assert_eq!(refused, Some(safe::Error::InvalidArgument), "{silence_ms} ms");
+    }
+    let _bell = safe::cycle_add_bell(set, triggered.id, 3_600_000).expect("one hour is the most");
+    let second = safe::cycle_add_bell(set, triggered.id, 0).err();
+    assert_eq!(second, Some(safe::Error::InvalidState), "one bell a cycle");
+    triggered.commit(set);
+    let late = safe::cycle_add_bell(set, triggered.id, 0).err();
+    assert_eq!(late, Some(safe::Error::InvalidState), "only before the commit");
+    let unknown = safe::cycle_add_bell(set, triggered.id + 100, 0).err();
+    assert_eq!(unknown, Some(safe::Error::InvalidArgument));
+}
+
+#[test]
+fn a_ring_after_its_cycle_or_its_node_is_gone_is_refused() {
+    let bus = Bus::new("bell_gone");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (cycle, bell, _steps) = bell_rig(set, 0);
+    assert_eq!(bell.ring(), Ok(()));
+    safe::cycle_destroy(set, cycle.id).expect("the cycle goes");
+    assert_eq!(bell.ring(), Err(safe::Error::Disconnected));
+    let (_second, kept, _steps) = bell_rig(set, 0);
+    assert_eq!(kept.ring(), Ok(()));
+    drop(lease);
+    drop(bus);
+    assert_eq!(kept.ring(), Err(safe::Error::Disconnected));
 }

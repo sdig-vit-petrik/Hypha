@@ -9,6 +9,7 @@ use super::{
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::timeline::CycleClock;
+use hypha_cycle::trigger_schedule::TriggerSchedule;
 use hypha_time::Cadence;
 
 /// How often a wildcard subscription, which has no event service, is read.
@@ -26,12 +27,14 @@ pub(crate) enum Request {
         cycle: Option<CycleId>,
     },
     /// The periodic wake of a triggered cycle, whose trigger ports fall silent after
-    /// `silences_nanos`, in port order.
+    /// `silences_nanos`, in port order, and whose bell, if it has one, after the second
+    /// of its pair.
     Triggered {
         cycle: CycleId,
         silences_nanos: Vec<i64>,
         /// The trigger ports that step on their newest due sample only.
         newest: hypha_cycle::TriggerPorts,
+        bell: Option<(crate::backend::Bell, i64)>,
     },
     /// A timer cycle whose `clock` the caller made, woken by `wake`: a cycle that drives
     /// `/clock`.
@@ -215,13 +218,16 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let target = target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored });
             Ok((id, target))
         }
-        Request::Triggered { cycle, silences_nanos, newest } => {
-            let schedule = hypha_cycle::trigger_schedule::TriggerSchedule::new(&silences_nanos)
-                .ok_or(Error::InvalidArgument)?
-                .newest_only(newest);
+        Request::Triggered { cycle, silences_nanos, newest, bell } => {
+            let schedule = match &bell {
+                Some((_, silence)) => TriggerSchedule::with_bell(&silences_nanos, *silence),
+                None => TriggerSchedule::new(&silences_nanos),
+            };
+            let schedule = schedule.ok_or(Error::InvalidArgument)?.newest_only(newest);
             let wake = triggered_wake(set);
             let id = set.native_attach(Vec::new(), wake)?;
-            let state = super::triggered::TriggeredCycle::new(cycle, schedule);
+            let bell = bell.map(|(bell, _)| bell);
+            let state = super::triggered::TriggeredCycle::new(cycle, schedule, bell);
             Ok((id, Target::Triggered(state)))
         }
         Request::Cycle { cycle, clock, wake } => {
@@ -263,20 +269,22 @@ fn triggered_wake(set: &HyphaWaitSet) -> Trigger {
     Trigger::Timed
 }
 
-/// Attach a committed triggered cycle: its periodic wake, and the listener of each
-/// trigger topic. Returns the wake and the listener
-/// registrations. On failure nothing stays attached.
+/// Attach a committed triggered cycle: its periodic wake, the listener of each trigger
+/// topic and the listener of its bell. Returns the wake and the listener registrations. On
+/// failure nothing stays attached.
 pub(crate) fn attach_triggered_cycle(
     set: &HyphaWaitSet,
     cycle: &Cycle,
     silences_nanos: Vec<i64>,
     newest: hypha_cycle::TriggerPorts,
     listeners: Vec<Vec<crate::backend::Listener>>,
+    bell: Option<(crate::backend::Bell, i64)>,
 ) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
-    let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest };
+    let bell_listener = bell.as_ref().map(|(bell, _)| bell.listener());
+    let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest, bell };
     let wake = attach(set, request)?;
     let mut attached = Vec::with_capacity(listeners.len());
-    for listener in listeners.into_iter().flatten() {
+    for listener in listeners.into_iter().flatten().chain(bell_listener) {
         match attach(set, Request::TriggerWake { listener: Box::new(listener) }) {
             Ok(id) => attached.push(id),
             // COVERAGE: each listener attach fails only at the registration limit or on a

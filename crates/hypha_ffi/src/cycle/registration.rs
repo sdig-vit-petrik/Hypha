@@ -12,8 +12,8 @@ use crate::boundary::{
 use crate::waitset::waitset_here;
 use hypha_node::last_error::refuse;
 use hypha_node::safe::{
-    HyphaInputSource, HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_bind_input,
-    cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create,
+    HyphaBell, HyphaInputSource, HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_add_bell,
+    cycle_bind_input, cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create,
     cycle_set_class_based, cycle_set_trigger, cycle_snapshots, input_source_create,
     input_source_release,
 };
@@ -238,6 +238,75 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
         let (set, cycle) = unsafe { target.waitset() }?;
         Ok(cycle_set_trigger(&set, cycle, binding_index)?)
     })
+}
+
+/// Add a bell to an uncommitted cycle created with `period_nanos == 0`, and write its handle
+/// to `out`, null first so that a refusal leaves null. The cycle runs one step per ring of the
+/// bell, beside the steps of its triggers, and needs no trigger: a cycle with a bell and no
+/// trigger runs on rings and fallbacks alone. The step tells a ring from the rest by
+/// `HyphaCycleTime::at_bell`. Rings before the step merge into one step. A ring is not
+/// recorded, and a playback replaces a node that a bell steps with its recorded topics.
+///
+/// `silence_ms` is the bell's silence limit as a trigger port has one: after it without a
+/// ring or another trigger, a fallback step runs; 0 is no limit, any other value is 1 to
+/// 3600000. The caller owns the handle and frees it with `hypha_bell_destroy`, also after the
+/// destruction of the cycle or the node. `InvalidArgument`: a null `cycle` or `out`, a rate
+/// cycle or a `silence_ms` outside its range. `InvalidState`: a cycle that has a bell or is
+/// committed, or another thread inside a call or a run on the `WaitSet`.
+///
+/// # Safety
+/// `cycle` is null or a live handle. `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_add_bell(
+    cycle: *mut HyphaCycle,
+    silence_ms: u32,
+    out: *mut *mut HyphaBell,
+) -> HyphaStatus {
+    try_guard("hypha_cycle_add_bell", || {
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out, std::ptr::null_mut()) }
+            .map_err(|status| refuse(status, "the handle output is null"))?;
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
+        let target = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
+        let (set, cycle) = unsafe { target.waitset() }?;
+        let bell = cycle_add_bell(&set, cycle, silence_ms)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out, Box::into_raw(Box::new(bell))) }
+    })
+}
+
+/// Ring the bell: its cycle runs a bell step at its next turn. It never blocks, and any thread
+/// may call it while the `WaitSet` runs; it does not claim the `WaitSet`. `InvalidArgument`:
+/// a null `bell`. `Disconnected`: the cycle or its node is gone, or the wake-up cannot be
+/// sent; the reason is `hypha_last_error`.
+///
+/// # Safety
+/// `bell` is null or a live bell handle that no thread destroys during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_bell_ring(bell: *const HyphaBell) -> HyphaStatus {
+    try_guard("hypha_bell_ring", || {
+        // SAFETY: `bell` is null or a live bell handle, live for the call (`# Safety` of this
+        // function).
+        let bell = unsafe { handle_ref(bell) }?;
+        Ok(bell.ring()?)
+    })
+}
+
+/// Release the bell handle. Null does nothing. A destroy never fails and the handle is never
+/// valid afterwards. The cycle keeps its bell until the cycle is destroyed, so the handle may
+/// be released at any time, and the bell rings no more once its cycle is gone.
+///
+/// # Safety
+/// `bell` is null or a live bell handle that no other thread uses during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_bell_destroy(bell: *mut HyphaBell) {
+    // SAFETY: `bell` is null or a handle this library made with `Box::into_raw`, and the
+    // caller gives it up here (`# Safety` of this function).
+    drop(unsafe { take_box(bell) });
 }
 
 /// Mark a class-based cycle so its `[cycle]` and input tables may override code
