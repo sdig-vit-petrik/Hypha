@@ -68,8 +68,9 @@ pub use cycle::{
     hypha_step_cycle_end,
 };
 pub use cycle::{
-    hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
-    hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_emission_commit,
+    hypha_bell_destroy, hypha_bell_ring, hypha_cycle_add_bell, hypha_cycle_bind_input,
+    hypha_cycle_bind_input_supervision, hypha_cycle_bind_output, hypha_cycle_commit,
+    hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_emission_commit,
     hypha_cycle_emission_lend, hypha_cycle_emission_reserve, hypha_cycle_emission_return,
     hypha_cycle_emission_send, hypha_cycle_emission_set_deadline, hypha_cycle_image_alive,
     hypha_cycle_image_binding, hypha_cycle_image_held, hypha_cycle_image_reject_sample,
@@ -79,7 +80,7 @@ pub use cycle::{
 #[cfg(feature = "replay")]
 pub use cycle::{hypha_cycle_expect_participant, hypha_cycle_set_clock_driver};
 pub use hypha_node::config::HyphaConfig;
-pub use hypha_node::cycle::{HyphaInputSource, HyphaStep};
+pub use hypha_node::cycle::{HyphaBell, HyphaInputSource, HyphaStep};
 
 pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::node::HyphaNode;

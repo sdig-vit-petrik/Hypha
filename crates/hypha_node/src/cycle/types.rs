@@ -62,6 +62,10 @@ pub struct HyphaCycleBindingOptions {
 
 /// Time observed for one cycle iteration.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the safe mirror of the C struct HyphaCycleTime, whose flags are bytes of their own"
+)]
 pub struct HyphaCycleTime {
     /// The time the timer was scheduled to fire: simulated time, else the monotonic host clock.
     pub scheduled_nanos: i64,
@@ -77,6 +81,9 @@ pub struct HyphaCycleTime {
     pub has_elapsed: bool,
     /// A triggered step that runs at the deadline the cycle asked for: no sample.
     pub at_deadline: bool,
+    /// A triggered step that the cycle's bell rang: no sample, and no trigger reads stale
+    /// because of it.
+    pub at_bell: bool,
     /// Header stamp of this iteration, in nanoseconds since the Unix epoch.
     pub message_stamp_nanos: i64,
     /// Whether a `RosTime` can hold the stamp; false also when the wall clock reads before the epoch.

@@ -169,6 +169,29 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   }
   ```
 
+- Bell: `Cycle::addBell(Duration silence = {})`, called before `start()` (in the constructor or
+  `setup()`), returns a `hypha::Bell` that the node gives to its own thread. `ring()` is safe
+  from any thread, never blocks and returns `std::expected<void, Status>`: `InvalidState` before
+  `start()`, `Disconnected` after the cycle or node is gone. Each ring runs a step with
+  `CycleTime::atBell` true and every trigger empty; rings before the step merge into one. A cycle
+  with a bell needs no `setTrigger()`. `silence` is zero (none) or a whole number of milliseconds
+  from 1 ms to one hour; after it with no step a fallback step runs, as for a trigger's
+  `silence_ms`. `addBell()` throws `std::logic_error` for a second bell or after `start()`, and
+  `std::invalid_argument` for another limit; `start()` refuses a rate cycle with a bell. A bell is
+  not recorded, and a playback replaces a node that a bell steps with its recorded topics
+  (execution-model.md §6.6 item 9):
+
+  ```cpp
+  class Camera final : public hypha::CycleNode {
+      hypha::Bell bell{this->addBell(500_ms)};           // a silent camera runs a fallback step
+      Output<Image> image{*this, "image"};
+      void step(const hypha::CycleTime& time) override { // atBell: the driver has a frame
+          if (time.atBell) { this->publishFrame(); }
+      }
+      void onFrame() { static_cast<void>(this->bell.ring()); }   // the driver's thread
+  };
+  ```
+
 - Other `Arrivals` ports hold, in a trigger step, the samples sent up to the trigger sample,
   including those one upstream step sent with it; a later one is in a later step. On simulated time
   that is every sample stamped at or before T, on every port.

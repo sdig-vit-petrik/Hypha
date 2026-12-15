@@ -251,6 +251,11 @@ static ROWS: &[Row] = rows! {
     hypha_cycle_set_trigger => |_live| {
         assert_eq!(unsafe { hypha_cycle_set_trigger(null_mut(), 0) }, INVALID);
     }
+    hypha_cycle_add_bell => |_live| {
+        assert_eq!(unsafe { hypha_cycle_add_bell(null_mut(), 0, &mut null_mut()) }, INVALID);
+    }
+    hypha_bell_ring => |_live| { assert_eq!(unsafe { hypha_bell_ring(null()) }, INVALID) }
+    hypha_bell_destroy => |_live| { unsafe { hypha_bell_destroy(null_mut()) } }
     hypha_cycle_set_class_based => |_live| {
         assert_eq!(unsafe { hypha_cycle_set_class_based(null_mut(), 1) }, INVALID);
     }

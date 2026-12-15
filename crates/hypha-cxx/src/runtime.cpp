@@ -626,6 +626,26 @@ void Cycle::setTrigger(const Port& port)
     }
 }
 
+Bell Cycle::addBell(Duration silence)
+{
+    this->refuseAfterStart("addBell()");
+    if (this->bell_) {
+        throw std::logic_error("hypha: cycle '" + this->name_ + "': a second bell");
+    }
+    constexpr int64_t kNanosPerMilli = 1'000'000;
+    const int64_t     nanos = silence.nanos();
+    const bool        whole = nanos >= 0 && nanos % kNanosPerMilli == 0;
+    const bool        fits = nanos / kNanosPerMilli <= static_cast<int64_t>(UINT32_MAX);
+    if (!whole || !fits) {
+        throw std::invalid_argument(
+            "hypha: cycle '" + this->name_ + "': the bell's silence limit is not whole milliseconds"
+        );
+    }
+    this->bellSilenceMs_ = static_cast<uint32_t>(nanos / kNanosPerMilli);
+    this->bell_ = std::make_shared<detail::BellLink>();
+    return Bell(this->bell_);
+}
+
 std::expected<void, std::string>
 Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
 {
@@ -689,6 +709,20 @@ Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
                 detail::cycleFailure(this->name_, trigger->describeFailure(), set)
             );
         }
+    }
+    if (this->bell_) {
+        // A bell serves one start(): a cycle whose start failed after its bell opened is done.
+        const bool          served = this->bell_->ready.load(std::memory_order_acquire) != nullptr;
+        backend::UniqueBell bell;
+        ::HyphaStatus       added = HYPHA_STATUS_INVALID_STATE;
+        if (!served) {
+            added = hypha_cycle_add_bell(raw, this->bellSilenceMs_, bell.put());
+        }
+        if (added != HYPHA_STATUS_OK) {
+            return std::unexpected(detail::cycleFailure(this->name_, "bell", added));
+        }
+        this->bell_->ready.store(bell.get(), std::memory_order_release);
+        this->bell_->owned = std::move(bell);
     }
 #if defined(HYPHA_FEATURE_REPLAY)
     if (this->clockDriver_.has_value() && this->bindClockDriver_ != nullptr) {

@@ -120,6 +120,12 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   triggered cycle, for a step with no sample at framework time `at_nanos`; `armed` zero drops
   the request. `HyphaCycleTime.at_deadline` is nonzero in that step. A rate cycle's step gets
   `InvalidState`; nothing is latched.
+- `hypha_cycle_add_bell(cycle, silence_ms, out)` adds a bell to an uncommitted cycle of period 0
+  and writes its `HyphaBell` handle, null first. The caller owns the handle and frees it with
+  `hypha_bell_destroy`, which returns `void` and takes null; the cycle's own destroy closes the
+  bell. `hypha_bell_ring(bell)` is safe from any thread, claims no `WaitSet` and never blocks;
+  after the cycle or node is gone it returns `Disconnected`. `HyphaCycleTime.at_bell` is nonzero
+  in a step that a ring runs. `silence_ms` is 0 or 1 to 3600000.
 - A cycle input reads a large message in place. On host time, outside a replay, a
   source keeps a message of 64 KiB or more in the subscriber's slot: the step's
   `HyphaCycleSampleView::payload` points there. A slot goes back once every queued binding

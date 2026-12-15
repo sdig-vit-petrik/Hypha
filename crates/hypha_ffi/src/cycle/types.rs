@@ -92,6 +92,9 @@ pub struct HyphaCycleTime {
     /// Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
     /// no trigger reads stale because of it.
     pub at_deadline: u8,
+    /// Nonzero when a triggered step runs on a ring of the cycle's bell: no sample, and no
+    /// trigger reads stale because of it.
+    pub at_bell: u8,
     /// Header stamp of this iteration, in nanoseconds since the Unix epoch.
     /// Framework time under simulated time, otherwise wall time.
     pub message_stamp_nanos: i64,
@@ -299,6 +302,7 @@ impl From<node::HyphaCycleTime> for HyphaCycleTime {
             missed_periods: time.missed_periods,
             has_elapsed: u8::from(time.has_elapsed),
             at_deadline: u8::from(time.at_deadline),
+            at_bell: u8::from(time.at_bell),
             message_stamp_nanos: time.message_stamp_nanos,
             message_stamp_valid: u8::from(time.message_stamp_valid),
         }

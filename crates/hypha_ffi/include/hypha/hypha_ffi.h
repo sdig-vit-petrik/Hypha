@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 48
+#define HYPHA_ABI_REVISION 49
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -336,6 +336,14 @@ typedef enum HyphaNumberConstraint HyphaNumberConstraint;
 typedef uint32_t HyphaNumberConstraint;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
+
+// A cycle's bell, which the application's own thread rings to run a step of the cycle.
+// Opaque to callers.
+//
+// The caller owns the handle and frees it with `hypha_bell_destroy`, also after the
+// destruction of the node or the cycle: a ring is then refused with `Disconnected`. A ring is
+// safe from any thread. Clones share one bell.
+typedef struct HyphaBell HyphaBell;
 
 // A loaded parameter configuration, independent of any bus session. Opaque to the caller.
 typedef struct HyphaConfig HyphaConfig;
@@ -846,6 +854,9 @@ typedef struct HyphaCycleTime {
   // Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
   // no trigger reads stale because of it.
   uint8_t at_deadline;
+  // Nonzero when a triggered step runs on a ring of the cycle's bell: no sample, and no
+  // trigger reads stale because of it.
+  uint8_t at_bell;
   // Header stamp of this iteration, in nanoseconds since the Unix epoch.
   // Framework time under simulated time, otherwise wall time.
   int64_t message_stamp_nanos;
@@ -1447,6 +1458,43 @@ HyphaStatus hypha_cycle_bind_output(struct HyphaCycle *cycle,
 // `cycle` is null or a live handle.
 HyphaStatus hypha_cycle_set_trigger(struct HyphaCycle *cycle,
                                     uint32_t binding_index);
+
+// Add a bell to an uncommitted cycle created with `period_nanos == 0`, and write its handle
+// to `out`, null first so that a refusal leaves null. The cycle runs one step per ring of the
+// bell, beside the steps of its triggers, and needs no trigger: a cycle with a bell and no
+// trigger runs on rings and fallbacks alone. The step tells a ring from the rest by
+// `HyphaCycleTime::at_bell`. Rings before the step merge into one step. A ring is not
+// recorded, and a playback replaces a node that a bell steps with its recorded topics.
+//
+// `silence_ms` is the bell's silence limit as a trigger port has one: after it without a
+// ring or another trigger, a fallback step runs; 0 is no limit, any other value is 1 to
+// 3600000. The caller owns the handle and frees it with `hypha_bell_destroy`, also after the
+// destruction of the cycle or the node. `InvalidArgument`: a null `cycle` or `out`, a rate
+// cycle or a `silence_ms` outside its range. `InvalidState`: a cycle that has a bell or is
+// committed, or another thread inside a call or a run on the `WaitSet`.
+//
+// # Safety
+// `cycle` is null or a live handle. `out` is null or writable.
+HyphaStatus hypha_cycle_add_bell(struct HyphaCycle *cycle,
+                                 uint32_t silence_ms,
+                                 struct HyphaBell **out);
+
+// Ring the bell: its cycle runs a bell step at its next turn. It never blocks, and any thread
+// may call it while the `WaitSet` runs; it does not claim the `WaitSet`. `InvalidArgument`:
+// a null `bell`. `Disconnected`: the cycle or its node is gone, or the wake-up cannot be
+// sent; the reason is `hypha_last_error`.
+//
+// # Safety
+// `bell` is null or a live bell handle that no thread destroys during the call.
+HyphaStatus hypha_bell_ring(const struct HyphaBell *bell);
+
+// Release the bell handle. Null does nothing. A destroy never fails and the handle is never
+// valid afterwards. The cycle keeps its bell until the cycle is destroyed, so the handle may
+// be released at any time, and the bell rings no more once its cycle is gone.
+//
+// # Safety
+// `bell` is null or a live bell handle that no other thread uses during the call.
+void hypha_bell_destroy(struct HyphaBell *bell);
 
 // Mark a class-based cycle so its `[cycle]` and input tables may override code
 // defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the

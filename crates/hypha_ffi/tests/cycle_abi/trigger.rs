@@ -114,3 +114,67 @@ fn a_step_that_destroys_its_cycle_keeps_its_image_and_the_cycle_leaves_when_the_
         hypha_node_destroy(node);
     }
 }
+
+/// `hypha_cycle_add_bell` on `cycle`: its status and the handle it wrote, null on a refusal.
+///
+/// # Safety
+/// `cycle` is null or live.
+unsafe fn add_bell(cycle: *mut HyphaCycle, silence_ms: u32) -> (HyphaStatus, *mut HyphaBell) {
+    let mut bell = ptr::NonNull::<HyphaBell>::dangling().as_ptr();
+    // SAFETY: `cycle` is null or live, and `bell` is writable.
+    let status = unsafe { hypha_cycle_add_bell(cycle, silence_ms, &raw mut bell) };
+    (status, bell)
+}
+
+#[test]
+fn a_bell_is_the_callers_handle_and_a_ring_after_its_cycle_or_node_is_gone_is_refused() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let node = create_node(&unique("cyc_bell"));
+    // SAFETY: `node` is live until destroyed below, and every handle is used while it lives.
+    unsafe {
+        let waitset = create_waitset(node);
+        let rate = super::common::cycle::create(waitset, "rate", 1_000_000);
+        let cycle = super::common::cycle::create(waitset, "bell", 0);
+        // A refusal writes null, and a null cycle or output is an invalid argument.
+        for (target, silence_ms, expected) in [
+            (ptr::null_mut(), 0, HyphaStatus::InvalidArgument),
+            (rate, 0, HyphaStatus::InvalidArgument),
+            (cycle, 3_600_001, HyphaStatus::InvalidArgument),
+        ] {
+            let (status, bell) = add_bell(target, silence_ms);
+            assert_eq!((status, bell), (expected, ptr::null_mut()), "{silence_ms} ms");
+        }
+        assert_eq!(hypha_cycle_add_bell(cycle, 0, ptr::null_mut()), HyphaStatus::InvalidArgument);
+        let (status, bell) = add_bell(cycle, 3_600_000);
+        assert_eq!(status, HyphaStatus::Ok);
+        assert!(!bell.is_null());
+        let (again, nothing) = add_bell(cycle, 0);
+        assert_eq!((again, nothing), (HyphaStatus::InvalidState, ptr::null_mut()));
+        assert_eq!(hypha_bell_ring(ptr::null()), HyphaStatus::InvalidArgument);
+        hypha_bell_destroy(ptr::null_mut());
+        commit(cycle);
+        let (late, nothing) = add_bell(cycle, 0);
+        assert_eq!((late, nothing), (HyphaStatus::InvalidState, ptr::null_mut()));
+
+        // A ring is safe from another thread.
+        let address = bell as usize;
+        let rung = std::thread::spawn(move || hypha_bell_ring(address as *const HyphaBell));
+        assert_eq!(rung.join().expect("the ringing thread"), HyphaStatus::Ok);
+        assert_eq!(hypha_bell_ring(bell), HyphaStatus::Ok);
+
+        // The cycle's destroy closes the bell; the handle is still the caller's to free.
+        hypha_cycle_destroy(cycle);
+        assert_eq!(hypha_bell_ring(bell), HyphaStatus::Disconnected);
+        hypha_bell_destroy(bell);
+
+        // The handle of a bell outlives the node.
+        let second = super::common::cycle::create(waitset, "second_bell", 0);
+        let (status, kept) = add_bell(second, 0);
+        assert_eq!(status, HyphaStatus::Ok);
+        hypha_node_destroy(node);
+        assert_eq!(hypha_bell_ring(kept), HyphaStatus::Disconnected);
+        hypha_bell_destroy(kept);
+        hypha_cycle_destroy(second);
+        hypha_cycle_destroy(rate);
+    }
+}

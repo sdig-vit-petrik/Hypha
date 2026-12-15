@@ -18,8 +18,8 @@ pub use image::{
 };
 pub use input_supervision::{HyphaInputSupervisionRequest, cycle_bind_input_supervision};
 pub use registration::{
-    cycle_bind_input, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy, cycle_release,
-    cycle_set_class_based, cycle_set_trigger, cycle_snapshots,
+    HyphaBell, cycle_add_bell, cycle_bind_input, cycle_bind_output, cycle_commit, cycle_create,
+    cycle_destroy, cycle_release, cycle_set_class_based, cycle_set_trigger, cycle_snapshots,
 };
 pub use source::{
     HyphaInputSource, input_source_create, input_source_destroy, input_source_in_place,

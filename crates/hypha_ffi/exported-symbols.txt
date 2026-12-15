@@ -1,4 +1,6 @@
 T hypha_abi_revision
+T hypha_bell_destroy
+T hypha_bell_ring
 T hypha_clock_advance_sim_time
 T hypha_clock_disable_sim_time
 T hypha_clock_enable_sim_time
@@ -16,6 +18,7 @@ T hypha_config_list_value
 T hypha_config_resolve_key
 T hypha_config_unread_keys
 T hypha_config_value
+T hypha_cycle_add_bell
 T hypha_cycle_bind_input
 T hypha_cycle_bind_input_supervision
 T hypha_cycle_bind_output
