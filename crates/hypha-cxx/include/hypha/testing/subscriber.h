@@ -1,7 +1,14 @@
 #pragma once
 
 /// @file
-/// Subscriber: the typed subscriber that the node's WaitSet drives.
+/// testing::Subscriber: the typed subscriber of a testing::Bus, which the session's WaitSet
+/// drives. A node reads its inputs through Latest and Arrivals ports.
+
+#include "hypha/hypha_ffi.h"
+
+#if !defined(HYPHA_FEATURE_TESTING)
+#    error "hypha/testing/subscriber.h: a vehicle build (HYPHA_VEHICLE) has no testing::Bus"
+#endif
 
 #include "hypha/backend/config_readers.h"
 #include "hypha/backend/endpoint_factory.h"
@@ -13,8 +20,8 @@
 #include "hypha/backend/typed.h"
 #include "hypha/hypha_ffi.h"
 #include "hypha/options.h"
-#include "hypha/raw.h"
 #include "hypha/status.h"
+#include "hypha/testing/raw.h"
 #include "hypha/topic.h"
 #include "hypha_base/clock.h"
 
@@ -28,15 +35,104 @@
 #include <string>
 #include <vector>
 
-namespace hypha {
+namespace hypha::backend {
+
+/// @brief Typed subscribe: decodes a RawSample, then calls @p callback. A payload that
+///        does not deserialize is dropped and logged at a bounded rate.
+template <typename M>
+struct TypedSampleHandler
+{
+    /// Receives the message and the transport send time of its frame.
+    std::function<void(const typename MessageTraits<M>::ConstPtr&, uint64_t)> callback;
+    std::shared_ptr<hypha::detail::RecurringFault>                            undecodable;
+
+    void operator()(const hypha::testing::RawSample& sample) const
+    {
+        std::shared_ptr<M> decoded = std::make_shared<M>();
+        if (!codec::decode(sample.bytes.data(), sample.bytes.size(), *decoded)) {
+            this->undecodable->note(
+                "dropping a sample on '" + std::string(sample.topic)
+                + "': payload failed to deserialize as " + codec::dataType<M>()
+            );
+            return;
+        }
+        this->callback(std::move(decoded), static_cast<uint64_t>(sample.transportSent.nanos()));
+    }
+};
+
+/// Views of the sample in place: the callback reads the slot, and a copy it still holds at
+/// the return owns a copy of the bytes, which is logged.
+template <typename M>
+struct TypedSampleHandler<View<M>>
+{
+    std::function<void(const ViewPtr<M>&, uint64_t)> callback;
+    std::shared_ptr<hypha::detail::RecurringFault>   undecodable;
+    std::shared_ptr<hypha::detail::RecurringFault>   copied =
+        std::make_shared<hypha::detail::RecurringFault>();
+
+    void operator()(const hypha::testing::RawSample& sample) const
+    {
+        ViewPtr<M> view =
+            hypha::detail::ViewAccess<M>::lend(sample.bytes.data(), sample.bytes.size());
+        if (!view) {
+            this->undecodable->note(
+                "dropping a sample on '" + std::string(sample.topic)
+                + "': payload failed to deserialize as " + codec::dataType<M>()
+            );
+            return;
+        }
+        try {
+            this->callback(view, static_cast<uint64_t>(sample.transportSent.nanos()));
+        } catch (...) {
+            this->settle(view, sample);
+            throw;
+        }
+        this->settle(view, sample);
+    }
+
+    void settle(ViewPtr<M>& view, const hypha::testing::RawSample& sample) const
+    {
+        if (hypha::detail::ViewAccess<M>::release(view)) {
+            this->copied->note(
+                "a view of '" + std::string(sample.topic)
+                + "' outlived its callback; its bytes were copied (keep a message with "
+                  "hypha::toMessage(view))"
+            );
+        }
+    }
+};
+
+template <typename M>
+std::expected<SubscriberHandle, Status> subscribeMessages(
+    const std::string&                                                        topic,
+    const HyphaSubscriberOptions&                                             options,
+    std::function<void(const typename MessageTraits<M>::ConstPtr&, uint64_t)> callback
+)
+{
+    TypedSampleHandler<M> handler{
+        std::move(callback), std::make_shared<hypha::detail::RecurringFault>()
+    };
+    return hypha::backend::attachSubscription(
+        topic,
+        std::move(handler),
+        std::string(codec::dataType<M>()),
+        codec::md5Sum<M>(),
+        codec::definition<M>(),
+        options
+    );
+}
+
+}  // namespace hypha::backend
+
+namespace hypha::testing {
 
 /// @brief Owning pointer to a received message.
 template <typename M>
 using MessagePtr = typename backend::MessageTraits<M>::ConstPtr;
 
-class Node;
+class Bus;
 
-/// @brief Typed subscriber that the node's WaitSet drives. Node::subscribe() creates one.
+/// @brief Typed subscriber that the session's WaitSet drives. Bus::subscribe() creates one.
 ///
 /// The run delivers every sample to the callback; a callback that wants the newest value
 /// stores it. It reads the stream of M's MD5 on the topic: a topic carries one stream
@@ -104,7 +200,7 @@ class Subscriber
     }
 
   private:
-    friend class Node;
+    friend class Bus;
 
     /// @throws ConfigError when its port table is missing or refused; StatusError for any
     ///         other refusal.
@@ -147,4 +243,4 @@ class Subscriber
     std::shared_ptr<backend::SubscriberHandle> handle;
 };
 
-}  // namespace hypha
+}  // namespace hypha::testing

@@ -2,10 +2,11 @@
 // of a publisher. Every topic has one fixed shape below the C ABI; these tests hold the C++
 // wiring of the options to it.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include "hypha/raw_api.h"
-#include "hypha/raw_publisher.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_api.h"
+#include "hypha/testing/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -43,7 +44,7 @@ struct TextSizes
 {
     std::vector<size_t>* sizes;
 
-    void operator()(const hypha::MessagePtr<std_msgs::String>& message) const
+    void operator()(const hypha::testing::MessagePtr<std_msgs::String>& message) const
     {
         this->sizes->push_back(message->data.size());
     }
@@ -54,7 +55,7 @@ struct Values
 {
     std::vector<double>* values;
 
-    void operator()(const hypha::MessagePtr<Float64>& message) const
+    void operator()(const hypha::testing::MessagePtr<Float64>& message) const
     {
         this->values->push_back(message->data);
     }
@@ -82,7 +83,7 @@ class EndpointOptionsFixture : public ::testing::Test
         static_cast<void>(hypha::disableSimTime());
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 // A subscriber may open a topic before any publisher: the topic has no configured service,
@@ -106,38 +107,39 @@ TEST_F(EndpointOptionsFixture, ASubscriberOpensATopicBeforeItsPublisher)
 
 TEST_F(EndpointOptionsFixture, ARawSubscriberOpensATopicBeforeItsPublisher)
 {
-    const std::string    topic = testTopic("/raw_subscriber_first");
-    const hypha::RawType type{
+    const std::string             topic = testTopic("/raw_subscriber_first");
+    const hypha::testing::RawType type{
         .dataType = hypha::codec::dataType<std_msgs::ColorRGBA>(),
         .md5 = hypha::codec::md5Sum<std_msgs::ColorRGBA>(),
         .definition = hypha::codec::definition<std_msgs::ColorRGBA>()
     };
-    auto early = hypha::subscribeRawOfType(topic, type, [](const hypha::RawSample&) {
-    });
+    auto early =
+        hypha::testing::subscribeRawOfType(topic, type, [](const hypha::testing::RawSample&) {
+        });
     EXPECT_TRUE(early.has_value()) << early.error().name();
-    EXPECT_TRUE(hypha::rawPublisher(topic, type).has_value());
+    EXPECT_TRUE(hypha::testing::rawPublisher(topic, type).has_value());
 }
 
 // The deepest queue a subscriber may ask for is 256 samples: a deeper one is refused below
 // the C ABI, and the status names it.
 TEST_F(EndpointOptionsFixture, ARawSubscriberDepthAbove256IsInvalidArgument)
 {
-    const std::string    topic = testTopic("/raw_depth");
-    const hypha::RawType type{
+    const std::string             topic = testTopic("/raw_depth");
+    const hypha::testing::RawType type{
         .dataType = hypha::codec::dataType<Float64>(), .md5 = hypha::codec::md5Sum<Float64>()
     };
-    auto deepest = hypha::subscribeRawOfType(
+    auto deepest = hypha::testing::subscribeRawOfType(
         topic,
         type,
-        [](const hypha::RawSample&) {
+        [](const hypha::testing::RawSample&) {
         },
         256
     );
     EXPECT_TRUE(deepest.has_value()) << deepest.error().name();
-    auto tooDeep = hypha::subscribeRawOfType(
+    auto tooDeep = hypha::testing::subscribeRawOfType(
         topic,
         type,
-        [](const hypha::RawSample&) {
+        [](const hypha::testing::RawSample&) {
         },
         257
     );
@@ -154,7 +156,7 @@ TEST_F(EndpointOptionsFixture, AnArrivalsPerStepAbove256FailsStartWithInvalidArg
         fits, hypha::Topic{topic}, hypha::perStep(256), hypha::unsupervised
     };
     fits.setRate(hypha::Hz(100.0));
-    const auto started = fits.start(*this->node, NoStep{});
+    const auto started = fits.start(NoStep{});
     EXPECT_TRUE(started.has_value()) << started.error();
 
     hypha::Cycle             deep("per_step_deep_cycle");
@@ -162,7 +164,7 @@ TEST_F(EndpointOptionsFixture, AnArrivalsPerStepAbove256FailsStartWithInvalidArg
         deep, hypha::Topic{topic}, hypha::perStep(257), hypha::unsupervised
     };
     deep.setRate(hypha::Hz(100.0));
-    const auto refused = deep.start(*this->node, NoStep{});
+    const auto refused = deep.start(NoStep{});
     ASSERT_FALSE(refused.has_value());
     EXPECT_NE(refused.error().find("InvalidArgument"), std::string::npos) << refused.error();
 }
@@ -220,7 +222,7 @@ TEST_F(EndpointOptionsFixture, AnArrivalsPortQueuesItsPerStepSamples)
     };
     cycle.setRate(hypha::Hz(100.0));
     size_t     most = 0;
-    const auto started = cycle.start(*this->node, Count{&port, &most});
+    const auto started = cycle.start(Count{&port, &most});
     ASSERT_TRUE(started.has_value()) << started.error();
 
     for (int index = 0; index < 4; ++index) {

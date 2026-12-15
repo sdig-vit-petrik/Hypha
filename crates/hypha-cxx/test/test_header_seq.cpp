@@ -1,4 +1,5 @@
-#include "hypha/cycle_node.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -55,11 +56,11 @@ class HeaderSeqFixture : public ::testing::Test
         this->node.emplace("header_seq_test");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 /// Sends one StampedReading per step, with a seq the output must replace.
-class StampedSender final : public hypha::CycleNode
+class StampedSender final : public hypha::Node
 {
   public:
     hypha::Output<hypha_test::StampedReading> output{*this, "out"};
@@ -75,7 +76,7 @@ class StampedSender final : public hypha::CycleNode
 
 std::vector<uint32_t>* collectedSeqs = nullptr;
 
-void collectSeq(const hypha::MessagePtr<StampedReading>& message)
+void collectSeq(const hypha::testing::MessagePtr<StampedReading>& message)
 {
     collectedSeqs->push_back(message->header.seq);
 }
@@ -85,12 +86,12 @@ void collectSeq(const hypha::MessagePtr<StampedReading>& message)
 TEST_F(HeaderSeqFixture, AutomaticallyAssignsMonotonicSequenceNumbers)
 {
     const std::string topic = testTopic("/stamped_readings");
-    auto              pub = hypha::Node().advertise<StampedReading>(hypha::Topic{topic});
+    auto              pub = hypha::testing::Bus().advertise<StampedReading>(hypha::Topic{topic});
     ASSERT_TRUE(pub.enabled());
 
     std::vector<uint32_t> receivedSeqs;
-    auto                  sub = hypha::Node().subscribe<StampedReading>(
-        hypha::Topic{topic}, [&](const hypha::MessagePtr<StampedReading>& msg) {
+    auto                  sub = hypha::testing::Bus().subscribe<StampedReading>(
+        hypha::Topic{topic}, [&](const hypha::testing::MessagePtr<StampedReading>& msg) {
             receivedSeqs.push_back(msg->header.seq);
         }
     );
@@ -123,12 +124,12 @@ TEST_F(HeaderSeqFixture, AutomaticallyAssignsMonotonicSequenceNumbers)
 TEST_F(HeaderSeqFixture, CopiesOfOnePublisherShareOneSequence)
 {
     const std::string topic = testTopic("/stamped_copies");
-    auto              first = hypha::Node().advertise<StampedReading>(hypha::Topic{topic});
+    auto              first = hypha::testing::Bus().advertise<StampedReading>(hypha::Topic{topic});
     auto              second = first;
 
     std::vector<uint32_t> receivedSeqs;
     collectedSeqs = &receivedSeqs;
-    auto sub = hypha::Node().subscribe<StampedReading>(hypha::Topic{topic}, collectSeq);
+    auto sub = hypha::testing::Bus().subscribe<StampedReading>(hypha::Topic{topic}, collectSeq);
 
     ASSERT_TRUE(first.publish(StampedReading{}));
     ASSERT_TRUE(second.publish(StampedReading{}));
@@ -151,14 +152,14 @@ TEST(HeaderSeqOutput, AnOutputStampsAMonotonicSequence)
     }
     ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1000000000)));
     {
-        hypha::Node           node("header_seq_output", path.string());
+        hypha::testing::Bus   node("header_seq_output", path.string());
         std::vector<uint32_t> receivedSeqs;
         collectedSeqs = &receivedSeqs;
-        auto sub = hypha::Node().subscribe<StampedReading>(hypha::Topic{topic}, collectSeq);
+        auto sub = hypha::testing::Bus().subscribe<StampedReading>(hypha::Topic{topic}, collectSeq);
 
         StampedSender sender;
         sender.setRate(hypha::Hz(100.0));
-        ASSERT_TRUE(sender.start(node).has_value());
+        ASSERT_TRUE(sender.start().has_value());
         for (size_t step = 1; step <= 3; ++step) {
             hypha_test::advance(10_ms);
             ASSERT_TRUE(hypha_test::runUntil(node, [&] {

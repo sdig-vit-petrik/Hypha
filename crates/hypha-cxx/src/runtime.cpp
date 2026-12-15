@@ -1,12 +1,11 @@
-#include "hypha/application_node.h"
 #include "hypha/backend/cycle.h"
 #include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/session.h"
 #include "hypha/backend/subscriber_handle.h"
 #include "hypha/backend/text_readers.h"
+#include "hypha/backend/timer.h"
 #include "hypha/backend/typed.h"
 #include "hypha/cycle_clock_driver.h"
-#include "hypha/cycle_node.h"
 #include "hypha/cycle_port.h"
 #include "hypha/cycle_runtime.h"
 #include "hypha/cycle_supervision.h"
@@ -101,14 +100,28 @@ namespace {
 /// TooLarge, never grown.
 constexpr uint64_t STATE_PAYLOAD_BOUND = 65536;
 
+/// The settings of the `~/state` publisher.
+detail::EndpointSettings stateSettings()
+{
+    return detail::settingsOf<detail::EndpointSettings>(maxPayloadDynamic(STATE_PAYLOAD_BOUND));
+}
+
+/// The topic of the node's own report, `~/state` resolved and checked.
+std::string stateTopic()
+{
+    const detail::TopicSource source = detail::TopicSource::ofLiteral(Topic{"~/state"});
+    std::string               topic = source.resolveOrThrow();
+    require(validateTopicName(topic), source.describe());
+    return topic;
+}
+
 }  // namespace
 
-NodeReport::NodeReport(Node& node)
-    : state_(node.advertise<hypha_msgs::NodeState>(
-          Topic{"~/state"}, maxPayloadDynamic(STATE_PAYLOAD_BOUND)
-      ))
-    , timer_(node.timer(Duration::fromSeconds(1.0), Tick{this}))
+NodeReport::NodeReport()
+    : state_(stateTopic(), backend::typedPublisherOptions(stateSettings(), 0))
+    , timer_(require(backend::createTimer(Duration::fromSeconds(1.0), Tick{this}), "timer"))
 {
+    require(this->state_.creationStatus(), "node state publisher");
     this->publishState();
 }
 
@@ -121,11 +134,11 @@ void NodeReport::publishState()
     }
     const std::expected<hypha_msgs::NodeState, Status> state = nodeState();
     if (state) {
-        if (!this->state_.publish(*state)) {
+        const Status sent = this->state_.publish(*state);
+        if (sent != Status::Ok) {
             // A report above its bound is counted and warned about once a period.
             static_cast<void>(this->refusals_.noteWarning(
-                "hypha: node state not sent: "
-                + std::string(this->state_.lastPublishStatus().name())
+                "hypha: node state not sent: " + std::string(sent.name())
             ));
         }
     }
@@ -443,21 +456,6 @@ void require(Status status, std::string_view context)
     }
 }
 
-Timer::Timer(backend::TimerHandle handle)
-    : held(std::make_shared<backend::TimerHandle>(std::move(handle)))
-{
-}
-
-bool Timer::isValid() const
-{
-    return this->held && this->held->isValid();
-}
-
-uint64_t Timer::missedCount() const
-{
-    return this->held ? this->held->missedCount() : 0U;
-}
-
 bool ok()
 {
     return backend::ok();
@@ -473,60 +471,22 @@ void requestStop()
     backend::runStop();
 }
 
-Node::~Node()
-{
-    if (this->joined_) {
-        backend::leave();
-    }
-}
-
-Node::Node(const std::string& name) : Node(name, std::string{})
-{
-}
-
-Node::Node(const std::string& name, const std::string& parameterFile)
-{
-    std::string  refusal;
-    const Status status = backend::init(name, parameterFile, nullptr, &refusal);
-    this->joined_ = status == Status::Ok;
-    if (!status.ok()) {
-        throw StatusError(
-            status, detail::failureText("node '" + name + "' creation", status, refusal), refusal
-        );
-    }
-}
-
-Timer Node::timer(Duration period, std::function<void()> callback)
-{
-    return Timer(require(backend::createTimer(period, std::move(callback)), "timer"));
-}
-
-RunResult Node::run()
-{
-    return backend::run();
-}
-
-RunResult Node::runFor(Duration limit)
-{
-    return backend::runFor(limit);
-}
-
-std::stop_token ApplicationNode::stopToken() const
+std::stop_token Node::stopToken() const
 {
     return this->stopSource_.get_token();
 }
 
-void ApplicationNode::failRun(const std::string& reason)
+void Node::failRun(const std::string& reason)
 {
     this->fail(reason, HYPHA_LIFECYCLE_FAILURE_FAIL_RUN);
 }
 
-void ApplicationNode::failRun(const ConfigError& error)
+void Node::failRun(const ConfigError& error)
 {
     this->fail(error.what(), HYPHA_LIFECYCLE_FAILURE_FAIL_RUN_CONFIGURATION);
 }
 
-void ApplicationNode::fail(const std::string& reason, HyphaLifecycleFailure kind)
+void Node::fail(const std::string& reason, HyphaLifecycleFailure kind)
 {
     const bool firstFailure = this->failure_ == nullptr || this->failure_->record(reason, kind);
     if (!firstFailure) {
@@ -534,11 +494,6 @@ void ApplicationNode::fail(const std::string& reason, HyphaLifecycleFailure kind
     }
     detail::error("application failed: " + reason);
     backend::runFail();
-}
-
-std::expected<void, std::string> ApplicationNode::commit(Node&)
-{
-    return {};
 }
 
 namespace {
@@ -556,17 +511,16 @@ namespace {
 
 }  // namespace
 
-std::optional<int> ApplicationNode::runLifecycle(
-    Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, HyphaLifecyclePhase& phase
-)
+std::optional<int>
+Node::runLifecycle(Node& node, detail::RunFailure& failure, HyphaLifecyclePhase& phase)
 {
     phase = HYPHA_LIFECYCLE_PHASE_SETUP;
-    lifecycle.setup(node);
+    node.setup();
     if (failure.failed()) {
         return endLifecycle(phase, failure.kind());
     }
     phase = HYPHA_LIFECYCLE_PHASE_CYCLE_START;
-    const std::expected<void, std::string> committed = lifecycle.commit(node);
+    const std::expected<void, std::string> committed = node.commit();
     if (!committed) {
         throw std::runtime_error(committed.error());
     }
@@ -576,14 +530,14 @@ std::optional<int> ApplicationNode::runLifecycle(
         throw std::runtime_error(backend::lastError());
     }
     phase = HYPHA_LIFECYCLE_PHASE_NODE_REPORT;
-    const detail::NodeReport report(node);
+    const detail::NodeReport report;
     phase = HYPHA_LIFECYCLE_PHASE_STARTED;
-    lifecycle.started(node);
+    node.started();
     if (failure.failed()) {
         return endLifecycle(phase, failure.kind());
     }
     phase = HYPHA_LIFECYCLE_PHASE_RUN;
-    const RunResult          result = node.run();
+    const RunResult          result = backend::run();
     const std::optional<int> exitCode =
         endLifecycle(phase, HYPHA_LIFECYCLE_FAILURE_RUN_ENDED, runEndStatus(result));
     if (exitCode && *exitCode != kExitClean) {
@@ -646,8 +600,7 @@ Bell Cycle::addBell(Duration silence)
     return Bell(this->bell_);
 }
 
-std::expected<void, std::string>
-Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
+std::expected<void, std::string> Cycle::startBound(HyphaWaitSet* waitset, detail::StepFunction step)
 {
     if (this->started_) {
         return std::unexpected("hypha: cycle '" + this->name_ + "': already started");
@@ -658,7 +611,6 @@ Cycle::startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step)
         this->name_ = backend::nodeName();
     }
     // The cycle joins the session's node, which owns it from here on.
-    static_cast<void>(node);
     if (waitset == nullptr) {
         return std::unexpected(detail::cycleFailure(this->name_, "", HYPHA_STATUS_INVALID_STATE));
     }
@@ -918,7 +870,7 @@ HyphaCycle* Port::liveCycle() const
     return live ? this->owner_->cycle_ : nullptr;
 }
 
-std::expected<void, std::string> CycleNode::start(Node& node)
+std::expected<void, std::string> Node::start()
 {
     const std::optional<double> rate =
         config("cycle").optional<double>("rate_hz", constraints::positive());
@@ -931,12 +883,12 @@ std::expected<void, std::string> CycleNode::start(Node& node)
         }
         this->setRate(Hz(*rate));
     }
-    return Cycle::start(node, detail::NodeStep{this});
+    return Cycle::start(detail::NodeStep{this});
 }
 
-std::expected<void, std::string> CycleNode::commit(Node& node)
+std::expected<void, std::string> Node::commit()
 {
-    const std::expected<void, std::string> started = this->start(node);
+    const std::expected<void, std::string> started = this->start();
     const bool configurationRefused = !started && this->startRefusedByConfiguration();
     if (configurationRefused) {
         throw ConfigError(started.error());

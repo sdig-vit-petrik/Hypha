@@ -3,6 +3,7 @@
 // renamed call fails the build.
 
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 #include <hypha_log/hypha_log.h>
 
 #include <sensor_msgs/Imu.h>
@@ -15,9 +16,9 @@ namespace readme {
 // README.md: one subscription doubles its input on another topic.
 struct Doubler
 {
-    hypha::Publisher<std_msgs::Float64>* out;
+    hypha::testing::Publisher<std_msgs::Float64>* out;
 
-    void operator()(const hypha::Subscriber<std_msgs::Float64>::ConstPtr& input) const
+    void operator()(const hypha::testing::Subscriber<std_msgs::Float64>::ConstPtr& input) const
     {
         std_msgs::Float64 message;
         message.data = input->data * 2.0;
@@ -31,10 +32,10 @@ struct Doubler
 
 [[maybe_unused]] int main()
 {
-    hypha::Node   node("compute_node");
-    auto          out = node.advertise<std_msgs::Float64>(hypha::Topic{"/output/data"});
-    const Doubler doubler{&out};
-    hypha::Subscriber<std_msgs::Float64> in =
+    hypha::testing::Bus node("compute_node");
+    auto                out = node.advertise<std_msgs::Float64>(hypha::Topic{"/output/data"});
+    const Doubler       doubler{&out};
+    hypha::testing::Subscriber<std_msgs::Float64> in =
         node.subscribe<std_msgs::Float64>(hypha::Topic{"/sensors/data"}, doubler);
 
     const hypha::RunResult result = node.run();
@@ -46,14 +47,14 @@ struct Doubler
 namespace cpp_api {
 
 // docs/cpp-api.md section 1 and hypha.h: the shortest node.
-[[maybe_unused]] void onScan(const hypha::Subscriber<std_msgs::Float64>::ConstPtr& scan)
+[[maybe_unused]] void onScan(const hypha::testing::Subscriber<std_msgs::Float64>::ConstPtr& scan)
 {
     static_cast<void>(scan);
 }
 
 [[maybe_unused]] int main()
 {
-    hypha::Node            node("my_node");
+    hypha::testing::Bus    node("my_node");
     auto                   pub = node.advertise<std_msgs::Float64>(hypha::Topic{"/pose"});
     auto                   sub = node.subscribe<std_msgs::Float64>(hypha::Topic{"/scan"}, onScan);
     const hypha::RunResult result = node.run();
@@ -80,7 +81,7 @@ class AttitudeNode
     }
 
   private:
-    void onImu(const hypha::Subscriber<sensor_msgs::Imu>::ConstPtr& imu)
+    void onImu(const hypha::testing::Subscriber<sensor_msgs::Imu>::ConstPtr& imu)
     {
         if (!this->out_.publish(*imu)) {
             HYPHA_LOG_WARN_THROTTLE(
@@ -89,9 +90,9 @@ class AttitudeNode
         }
     }
 
-    hypha::Node                         node_;
-    hypha::Publisher<sensor_msgs::Imu>  out_;
-    hypha::Subscriber<sensor_msgs::Imu> in_;
+    hypha::testing::Bus                          node_;
+    hypha::testing::Publisher<sensor_msgs::Imu>  out_;
+    hypha::testing::Subscriber<sensor_msgs::Imu> in_;
 };
 
 }  // namespace cpp_api
@@ -100,8 +101,8 @@ namespace publisher_only {
 
 [[maybe_unused]] int run()
 {
-    hypha::Node node("sample_source");
-    auto        publisher = node.advertise<std_msgs::Float64>(hypha::Topic{"/samples"});
+    hypha::testing::Bus node("sample_source");
+    auto                publisher = node.advertise<std_msgs::Float64>(hypha::Topic{"/samples"});
     while (hypha::ok()) {
         const std_msgs::Float64 sample{1.0};
         if (!publisher.publish(sample)) {

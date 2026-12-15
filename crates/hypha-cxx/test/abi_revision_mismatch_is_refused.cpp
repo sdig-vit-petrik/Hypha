@@ -3,11 +3,11 @@
 // This executable defines its own hypha_abi_revision(), which takes precedence over
 // libhypha_ffi, and counts calls to the startup entry points.
 
-#include "hypha/application_node.h"
 #include "hypha/backend/abi.h"
 #include "hypha/config.h"
 #include "hypha/hypha_ffi.h"
 #include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 
@@ -66,7 +66,7 @@ namespace {
 
 bool applicationWasConstructed = false;
 
-class UnreachableApp final : public hypha::ApplicationNode
+class UnreachableApp final : public hypha::Node
 {
   public:
     UnreachableApp()
@@ -74,7 +74,7 @@ class UnreachableApp final : public hypha::ApplicationNode
         applicationWasConstructed = true;
     }
 
-    void setup(hypha::Node&) override
+    void step(const hypha::CycleTime&) override
     {
     }
 };
@@ -120,7 +120,7 @@ TEST_F(AbiMismatch, NodeCreationIsRefusedBeforeAnyAbiCall)
 {
     testing::internal::CaptureStderr();
 
-    EXPECT_THROW(hypha::Node("abi_mismatch_node"), std::runtime_error);
+    EXPECT_THROW(hypha::testing::Bus("abi_mismatch_node"), std::runtime_error);
 
     const std::string errors = testing::internal::GetCapturedStderr();
     EXPECT_NE(errors.find("ABI revision mismatch"), std::string::npos) << errors;

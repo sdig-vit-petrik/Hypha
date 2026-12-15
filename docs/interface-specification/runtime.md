@@ -43,11 +43,11 @@ its own.
 
 A C or C++ program reads a cycle's counters with `hypha_cycle_state` (`Cycle::health()`),
 its input and log counters in its `~/state` record (`hypha_node_state`,
-`hypha::nodeState()`) and a subscriber's with `hypha_subscriber_state`. The Rust SDK
+`hypha::nodeState()`) and a test subscriber's with `hypha_subscriber_state`. The Rust SDK
 reads a subscriber's with `RawSubscriber::state().read()`. The node's callback counts
 reach a program only as log lines (#510).
 
-`hypha_subscriber_state` writes the state of a subscriber as one `HyphaInputState` struct,
+`hypha_subscriber_state` (declared only under `HYPHA_FEATURE_TESTING`) writes the state of a subscriber as one `HyphaInputState` struct,
 owned by the caller, so the C, C++ and Rust numbers cannot differ. The caller sets its
 first field, `size`, to `sizeof(HyphaInputState)`; the library checks it exactly and
 refuses any other value with `InvalidArgument`. Any thread may read it, also during a run
@@ -146,7 +146,7 @@ own subscriber queues and publisher slots, and wakes only its own subscribers.
 | Endpoint | Stream |
 |---|---|
 | Publisher | the stream of its MD5 |
-| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. On a literal topic it creates the stream when no publisher has |
+| Subscriber that names an MD5 (every typed C++ endpoint, `testing::subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. On a literal topic it creates the stream when no publisher has |
 | Subscriber that names no MD5 (`subscribe_raw` of `hypha_sdk`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
 | Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none, and those created later; read every 1 ms |
 

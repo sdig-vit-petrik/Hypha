@@ -1,3 +1,5 @@
+#include "hypha/testing/bus.h"
+
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -18,7 +20,7 @@ class PipelineFixture : public ::testing::Test
         this->node.emplace("pipeline_test");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 }  // namespace
@@ -29,7 +31,7 @@ TEST_F(PipelineFixture, GuardrailStartupValidation)
     std::string longTopic(130, 'a');
     const auto  advertise = [](const std::string& topic) {
         return hypha_test::refusalOf([&topic] {
-            static_cast<void>(hypha::Node().advertise<Reading>(hypha::Topic{topic}));
+            static_cast<void>(hypha::testing::Bus().advertise<Reading>(hypha::Topic{topic}));
         });
     };
     EXPECT_NE(advertise(longTopic).find("InvalidTopic"), std::string::npos);
@@ -43,7 +45,7 @@ TEST_F(PipelineFixture, GuardrailStartupValidation)
     EXPECT_NE(relative.find("topic 'node/example'"), std::string::npos) << relative;
 
     const std::string relativeSub = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().subscribe<Reading>(hypha::Topic{"node/example"}));
+        static_cast<void>(hypha::testing::Bus().subscribe<Reading>(hypha::Topic{"node/example"}));
     });
     EXPECT_NE(relativeSub.find("InvalidTopic"), std::string::npos) << relativeSub;
 }

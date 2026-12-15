@@ -1,17 +1,21 @@
 #pragma once
 
 /// @file
-/// The raw subscriber of one stream (subscribeRawOfType), listNodes() and listTopics(). The raw
-/// publisher is in hypha/raw_publisher.h.
+/// The raw subscriber of one stream (subscribeRawOfType) of a testing::Bus. The raw publisher
+/// is in hypha/testing/raw_publisher.h.
+
+#include "hypha/hypha_ffi.h"
+
+#if !defined(HYPHA_FEATURE_TESTING)
+#    error "hypha/testing/raw_api.h: a vehicle build (HYPHA_VEHICLE) has no testing::Bus"
+#endif
 
 #include "hypha/backend/endpoint_factory.h"
-#include "hypha/backend/introspection.h"
 #include "hypha/backend/session.h"
 #include "hypha/backend/subscriber_handle.h"
-#include "hypha/introspection.h"
 #include "hypha/options.h"
-#include "hypha/raw.h"
 #include "hypha/status.h"
+#include "hypha/testing/raw.h"
 #include "hypha/topic.h"
 
 #include <expected>
@@ -20,9 +24,8 @@
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
-namespace hypha {
+namespace hypha::testing {
 
 /// @brief The type a raw endpoint carries: its name, its MD5 and its definition text.
 struct RawType
@@ -74,14 +77,14 @@ class RawSubscriber
 /// A topic carries one stream for each MD5, so the subscriber reads the messages of
 /// `type.md5` alone; `type.definition` may be empty. The subscriber may come before the
 /// topic's publishers: it opens the stream.
-/// @return The subscriber, or the refusal: InvalidState before a Node exists,
+/// @return The subscriber, or the refusal: InvalidState before a session exists,
 ///         InvalidArgument for a depth above 256, ResourceLimit when the topic holds its 64
 ///         subscribers.
 inline std::expected<RawSubscriber, Status> subscribeRawOfType(
-    const std::string&                           topic,
-    const RawType&                               type,
-    std::function<void(const hypha::RawSample&)> callback,
-    size_t                                       depth = 0
+    const std::string&                    topic,
+    const RawType&                        type,
+    std::function<void(const RawSample&)> callback,
+    size_t                                depth = 0
 )
 {
     std::expected<backend::SubscriberHandle, Status> attached = backend::attachSubscription(
@@ -98,25 +101,4 @@ inline std::expected<RawSubscriber, Status> subscribeRawOfType(
     return RawSubscriber(std::move(*attached));
 }
 
-#if defined(HYPHA_FEATURE_GRAPH)
-/// @return Every process the node registry knows about, alive or dead.
-inline std::vector<NodeInfo> listNodes()
-{
-    return backend::listNodes();
-}
-
-/// @return Every stream of the domain with its publishers and subscribers outside this
-///         process's node, or the status that refused the listing (Backend: the services
-///         cannot be read). Its own ports are not counted, but its streams are listed.
-/// @throws std::runtime_error before a Node exists.
-inline std::expected<std::vector<TopicInfo>, Status> listTopics()
-{
-    HyphaNode* node = backend::nodeHandle();
-    if (node == nullptr) {
-        throw std::runtime_error("hypha: listTopics() before a Node exists");
-    }
-    return backend::listTopics(node);
-}
-#endif
-
-}  // namespace hypha
+}  // namespace hypha::testing

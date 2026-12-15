@@ -1,5 +1,6 @@
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -24,7 +25,7 @@ std::string outputTopic(const std::string& suffix = {})
     return hypha_test::testTopic("/cycle_output_snapshot" + suffix);
 }
 
-class SnapshotCycle final : public hypha::CycleNode
+class SnapshotCycle final : public hypha::Node
 {
   public:
     hypha::Output<Float64> output{*this, "out"};
@@ -43,7 +44,7 @@ class SnapshotCycle final : public hypha::CycleNode
     }
 };
 
-class RepeatingCycle final : public hypha::CycleNode
+class RepeatingCycle final : public hypha::Node
 {
   public:
     hypha::Output<Float64> output{*this, "out"};
@@ -56,7 +57,7 @@ class RepeatingCycle final : public hypha::CycleNode
     }
 };
 
-class RepeatingTripleCycle final : public hypha::CycleNode
+class RepeatingTripleCycle final : public hypha::Node
 {
   public:
     Output<Float64> triple{*this, "triple", perStep(3)};
@@ -71,7 +72,7 @@ class RepeatingTripleCycle final : public hypha::CycleNode
     }
 };
 
-class InterleavedCycle final : public hypha::CycleNode
+class InterleavedCycle final : public hypha::Node
 {
   public:
     Output<Float64>        first{*this, "first", perStep(2)};
@@ -90,7 +91,7 @@ class InterleavedCycle final : public hypha::CycleNode
     }
 };
 
-class OverflowCycle final : public hypha::CycleNode
+class OverflowCycle final : public hypha::Node
 {
   public:
     Output<Float64> output{*this, "out", perStep(2)};
@@ -109,7 +110,7 @@ class OverflowCycle final : public hypha::CycleNode
     }
 };
 
-class DisabledOverflowCycle final : public hypha::CycleNode
+class DisabledOverflowCycle final : public hypha::Node
 {
   public:
     Output<Float64> output{*this, "disabled", optionalTopic};
@@ -128,7 +129,7 @@ class DisabledOverflowCycle final : public hypha::CycleNode
     }
 };
 
-class IdleCycle final : public hypha::CycleNode
+class IdleCycle final : public hypha::Node
 {
   public:
     hypha::Output<Float64> output{*this, "out"};
@@ -142,7 +143,7 @@ struct ReceiveValues
 {
     std::vector<double>* values;
 
-    void operator()(const hypha::Subscriber<Float64>::ConstPtr& message) const
+    void operator()(const hypha::testing::Subscriber<Float64>::ConstPtr& message) const
     {
         this->values->push_back(message->data);
     }
@@ -171,23 +172,24 @@ class CycleOutputSnapshotFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> nodeHandle;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> nodeHandle;
+    std::filesystem::path              path;
 };
 
 }  // namespace
 
 TEST_F(CycleOutputSnapshotFixture, SendPublishesTheMessageValueAtTheCall)
 {
-    hypha::Node&        node = *this->nodeHandle;
-    std::vector<double> values;
-    auto                subscriber =
-        hypha::Node().subscribe<Float64>(hypha::Topic{outputTopic()}, ReceiveValues{&values});
+    hypha::testing::Bus& node = *this->nodeHandle;
+    std::vector<double>  values;
+    auto                 subscriber = hypha::testing::Bus().subscribe<Float64>(
+        hypha::Topic{outputTopic()}, ReceiveValues{&values}
+    );
     ASSERT_TRUE(subscriber.enabled());
 
     SnapshotCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     // One 10 ms advance crosses exactly one deadline of the 100 Hz cycle. The advance
     // waits for its step, so a slow host cannot make one advance run two steps.
@@ -202,14 +204,15 @@ TEST_F(CycleOutputSnapshotFixture, SendPublishesTheMessageValueAtTheCall)
 
 TEST_F(CycleOutputSnapshotFixture, DefaultLimitResetsForEachStep)
 {
-    hypha::Node&        node = *this->nodeHandle;
-    std::vector<double> values;
-    auto                subscriber =
-        hypha::Node().subscribe<Float64>(hypha::Topic{outputTopic()}, ReceiveValues{&values});
+    hypha::testing::Bus& node = *this->nodeHandle;
+    std::vector<double>  values;
+    auto                 subscriber = hypha::testing::Bus().subscribe<Float64>(
+        hypha::Topic{outputTopic()}, ReceiveValues{&values}
+    );
 
     RepeatingCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     // One 10 ms advance crosses exactly one deadline of the 100 Hz cycle. Each advance
     // waits for its step, so a slow host cannot make one advance run two steps.
@@ -233,15 +236,15 @@ TEST_F(CycleOutputSnapshotFixture, DefaultLimitResetsForEachStep)
 
 TEST_F(CycleOutputSnapshotFixture, ThreeMessagesPerStepArriveInSendOrder)
 {
-    hypha::Node&        node = *this->nodeHandle;
-    std::vector<double> values;
-    auto                subscriber = hypha::Node().subscribe<Float64>(
+    hypha::testing::Bus& node = *this->nodeHandle;
+    std::vector<double>  values;
+    auto                 subscriber = hypha::testing::Bus().subscribe<Float64>(
         hypha::Topic{outputTopic("_third")}, ReceiveValues{&values}
     );
 
     RepeatingTripleCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (values.size() < 6U && std::chrono::steady_clock::now() < deadline) {
@@ -258,19 +261,19 @@ TEST_F(CycleOutputSnapshotFixture, ThreeMessagesPerStepArriveInSendOrder)
 
 TEST_F(CycleOutputSnapshotFixture, EachOutputKeepsSendOrderAndMessageSnapshots)
 {
-    hypha::Node&        node = *this->nodeHandle;
-    std::vector<double> firstValues;
-    std::vector<double> secondValues;
-    auto                firstSubscriber = hypha::Node().subscribe<Float64>(
+    hypha::testing::Bus& node = *this->nodeHandle;
+    std::vector<double>  firstValues;
+    std::vector<double>  secondValues;
+    auto                 firstSubscriber = hypha::testing::Bus().subscribe<Float64>(
         hypha::Topic{outputTopic("_first")}, ReceiveValues{&firstValues}
     );
-    auto secondSubscriber = hypha::Node().subscribe<Float64>(
+    auto secondSubscriber = hypha::testing::Bus().subscribe<Float64>(
         hypha::Topic{outputTopic("_second")}, ReceiveValues{&secondValues}
     );
 
     InterleavedCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while ((firstValues.size() < 2U || secondValues.empty())
@@ -288,10 +291,10 @@ TEST_F(CycleOutputSnapshotFixture, EachOutputKeepsSendOrderAndMessageSnapshots)
 
 TEST_F(CycleOutputSnapshotFixture, OverflowAfterAcceptedSendsFailsTheWholeStep)
 {
-    hypha::Node&  node = *this->nodeHandle;
-    OverflowCycle cycle;
+    hypha::testing::Bus& node = *this->nodeHandle;
+    OverflowCycle        cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     hypha::RunResult run = node.runFor(hypha::Duration::fromMillis(1));
     const auto       deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -310,10 +313,10 @@ TEST_F(CycleOutputSnapshotFixture, OverflowAfterAcceptedSendsFailsTheWholeStep)
 
 TEST_F(CycleOutputSnapshotFixture, DisabledOutputStillEnforcesItsPerStepLimit)
 {
-    hypha::Node&          node = *this->nodeHandle;
+    hypha::testing::Bus&  node = *this->nodeHandle;
     DisabledOverflowCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     hypha::RunResult run = node.runFor(hypha::Duration::fromMillis(1));
     const auto       deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -334,7 +337,7 @@ TEST_F(CycleOutputSnapshotFixture, SendRequiresAnActiveStepCallback)
 {
     IdleCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->nodeHandle).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     EXPECT_THROW(cycle.output.send(Float64{1.0}), std::logic_error);
 }

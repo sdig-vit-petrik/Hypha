@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 49
+#define HYPHA_ABI_REVISION 50
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -1605,13 +1605,15 @@ HyphaStatus hypha_publisher_loan_frame(struct HyphaPublisher *publisher,
                                        struct HyphaLoan **out,
                                        uint8_t **out_payload);
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Borrow a payload buffer as `hypha_publisher_loan_frame` does, for a loan the caller may
 // ask for again: a refusal takes no sequence number, so subscribers count no lost frame.
 //
 // `PoolExhausted` when the pool has no free buffer, `LoanLimit` when the publisher's
 // callers hold all its loans (send or drop one, then ask again); every other status, the
 // outputs and the safety rules are those of `hypha_publisher_loan_frame`. The bytes are
-// zeros. The C++ typed loan (`Publisher<M>::loan`) uses it.
+// zeros. The C++ typed loan of `testing::Publisher<M>::loan` uses it; the function exists
+// in a build with the `testing` feature only.
 //
 // # Safety
 // As `hypha_publisher_loan_frame`.
@@ -1619,7 +1621,9 @@ HyphaStatus hypha_publisher_reserve_frame(struct HyphaPublisher *publisher,
                                           size_t payload_size,
                                           struct HyphaLoan **out,
                                           uint8_t **out_payload);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Shorten a loan to its first `payload_size` bytes before it is sent, for a message
 // that came out shorter than the bytes it reserved.
 //
@@ -1627,12 +1631,14 @@ HyphaStatus hypha_publisher_reserve_frame(struct HyphaPublisher *publisher,
 // `hypha_publisher_loan_frame` stays valid; subscribers receive `payload_size` bytes.
 // The slot keeps its size in the pool; the frame header's `payload_len` carries the
 // shorter length, and the CRC covers exactly those bytes. A null `loan` and a `payload_size` longer than the
-// loan are `InvalidArgument`, and the loan is unchanged. It may be called more than once.
+// loan are `InvalidArgument`, and the loan is unchanged. It may be called more than once. The
+// function exists in a build with the `testing` feature only.
 //
 // # Safety
 // `loan` must come from `hypha_publisher_loan_frame` and not yet be sent or dropped.
 HyphaStatus hypha_loan_shrink(struct HyphaLoan *loan,
                               size_t payload_size);
+#endif
 
 // Send a filled loan. The loan is released whatever the result.
 //
@@ -2070,6 +2076,7 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Write the state of `subscriber` to `*out`: the frames it lost before it read them by
 // cause (`loss`), the frames it refused and its loan budget (`transport`). It is a bare
 // reader: `has_capture` is 0 and the age rejections are 0. Each counter is read
@@ -2081,19 +2088,26 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
 // # Safety
 // `subscriber` is null or live for the call. `out` is null or one writable
 // `HyphaInputState` whose `size` is initialised.
+//
+// The function exists in a build with the `testing` feature only: a node reads the state of
+// its inputs with `hypha_cycle_state`.
 HyphaStatus hypha_subscriber_state(const struct HyphaSubscriber *subscriber,
                                    struct HyphaInputState *out);
+#endif
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Write the topic `subscriber` resolved at creation, and its length to `out_len`.
 // `TooLarge` when `capacity` is too small; `out_len` then holds the length.
 //
 // # Safety
 // `subscriber` is null or live. `out` is null or `capacity` writable bytes. `out_len`
-// points to a writable `size_t`.
+// points to a writable `size_t`. The function exists in a build with the `testing` feature
+// only.
 HyphaStatus hypha_subscriber_topic(const struct HyphaSubscriber *subscriber,
                                    char *out,
                                    size_t capacity,
                                    size_t *out_len);
+#endif
 
 // Release the caller's subscriber handle; a `WaitSet` registration that shares it keeps
 // it alive until the detach. Null does nothing.
@@ -2112,6 +2126,7 @@ void hypha_subscriber_destroy(struct HyphaSubscriber *subscriber);
 HyphaStatus hypha_node_default_waitset(struct HyphaNode *node,
                                        struct HyphaWaitSet **out);
 
+#if defined(HYPHA_FEATURE_TESTING)
 // Attach a subscription: each sample `subscriber` takes comes out of `hypha_waitset_next`
 // as a `HYPHA_WORK_SAMPLE` item. The registration shares the subscriber until the detach or
 // the node's destruction; the caller's `hypha_subscriber_destroy` frees only its own handle,
@@ -2126,9 +2141,13 @@ HyphaStatus hypha_node_default_waitset(struct HyphaNode *node,
 // # Safety
 // `waitset` is live. `subscriber` is a live handle from `hypha_subscribe_typed`. `out` is
 // writable.
+//
+// The function exists in a build with the `testing` feature only: a node reads its inputs
+// through the sources of its cycles (`hypha_input_source_create`).
 HyphaStatus hypha_waitset_attach_subscription(struct HyphaWaitSet *waitset,
                                               struct HyphaSubscriber *subscriber,
                                               HyphaAttachmentId *out);
+#endif
 
 // Attach a timer on framework time: each due period comes out of `hypha_waitset_next` as a
 // `HYPHA_WORK_TIMER` item with the periods missed since the previous one (0 on time). Writes

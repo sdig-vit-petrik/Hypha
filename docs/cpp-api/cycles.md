@@ -4,8 +4,8 @@ Part of the [C++ API guide](../cpp-api.md) (sections 5.4, 5.5). Section numbers 
 
 ### 5.4 Cycle node (L3)
 
-A `hypha::CycleNode` is a class: ports are members and `step()` is a method. Use it for a fixed
-set of topics, one rate or set of triggers, and state in one object. The cycle has the node's name.
+A `hypha::Node` is a class: ports are members and `step()` is a method. It is the only node type.
+Use it for a fixed set of topics, one rate, a set of triggers or a bell, and state in one object. The cycle has the node's name.
 `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is the reference cycle node: its
 [README](../../examples/scan_cycle/README.md) states each input's contract and has a test at three
 levels (the logic alone, the step through `StepHarness`, the started cycle on the bus).
@@ -13,13 +13,12 @@ levels (the logic alone, the step through `StepHarness`, the started cycle on th
 ```cpp
 #include <hypha/hypha.h>
 #include <std_msgs/Float64.h>
-class Controller final : public hypha::CycleNode {
+class Controller final : public hypha::Node {
   public:
-    Controller() : hypha::CycleNode() {}
     hypha::Latest<std_msgs::Float64> speed{*this, "topic_speed"};
     hypha::Arrivals<std_msgs::Float64> setpoints{*this, "topic_setpoint"};
     hypha::Output<std_msgs::Float64> command{*this, "topic_command"};
-    void setup(hypha::Node&) override {
+    void setup() override {
         this->setRate(hypha::Hz(100.0));
     }
     void step(const hypha::CycleTime&) override {
@@ -48,20 +47,21 @@ topic = "/command"
 Phases: `runNode<App>(argc, argv, nodeName, constructorArguments...)` constructs
 `App(constructorArguments...)` and runs, in order: the ABI check (section 2.1), *configuration
 loading*, *application construction* (read and validate `hypha::config()` here; no bus yet),
-*node creation*, *setup* (`setup(Node&)`: endpoints, rate or triggers), *cycle start*,
+*node creation*, *setup* (`setup()`: rate, triggers or bell), *cycle start*,
 *configuration check* (no key left unread), *node report* (section 2), *started*
-(`started(Node&)`), *run*. Then the application is destroyed and the `Node` leaves the bus. A
+(`started()`), *run*. Then the application is destroyed and the node leaves the bus. The ports
+register with `*this`, so `setup()` and `started()` take no argument. A
 failure logs `node failed in <phase>: <what>`. The library writes that line and picks the code
 (`hypha_lifecycle_end`), so a Rust node exits alike (`hypha_sdk::lifecycle`).
 
 A program with its own `main()` ends the same way with `hypha::endLifecycle(phase, failure, status,
-what)` (`hypha/application_node.h`), which `runNode` calls too. It takes a `HyphaLifecyclePhase` and a
+what)` (`hypha/node.h`), which `runNode` calls too. It takes a `HyphaLifecyclePhase` and a
 `HyphaLifecycleFailure`, logs the line above for `HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR` and
 `HYPHA_LIFECYCLE_FAILURE_EXCEPTION`, and returns the exit code, or nothing for a run that ended with
 `ClockRewound`: build the node again then. `status` is read for `HYPHA_LIFECYCLE_FAILURE_RUN_ENDED`
 only. `hypha_gateway` does this.
 
-Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
+Exit codes (0, 2, 70, 78; `hypha/node.h`; restarts: tools.md, `hypha launch`):
 
 - 78, a refused configuration: a `hypha::ConfigError` (a `ParameterError` among them) thrown from
   the constructor or `setup()`; a bad `node.name` or `[log]` table, refused when the file loads; and
@@ -75,9 +75,8 @@ Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha
   global state is not built again. A program with its own `main` creates a new node itself
   (`replay-flow-control.md` §4.4).
 
-Derive an application that owns worker threads or composes cycles
-(section 5.5) from `ApplicationNode`, and one that steps at a rate
-or on its triggers from `CycleNode`.
+An application that owns worker threads gives its cycle a bell and rings it from them (below, and
+section 2.5).
 
 - The rate has one source: `rate_hz` under `[cycle]`, `setRate()` in `setup()`, or triggers
   (`setTrigger(port)` once per trigger port). `rate_hz` with `setRate()` fails the start (`keep
@@ -87,7 +86,7 @@ or on its triggers from `CycleNode`.
   (`hypha/cycle_latest.h`).
 - Start. `start()` binds the ports in declaration order. A failure names cycle, port and status:
   `hypha: cycle 'controller_node': input 'topic_speed': NotAvailable`.
-- One `CycleNode` per process. A second step is a composed `hypha::Cycle` (5.5); a second rate
+- One `Node` per process. A second step is a composed `hypha::Cycle` (5.5); a second rate
   inside the step is polled by the step ("A second rate in a step").
 - Wake-up: on host time a rate step starts when the run wakes at its deadline: on Linux within
   the kernel's wake-up latency, on macOS late by up to half the wait and at most about 10 ms
@@ -179,10 +178,11 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   `silence_ms`. `addBell()` throws `std::logic_error` for a second bell or after `start()`, and
   `std::invalid_argument` for another limit; `start()` refuses a rate cycle with a bell. A bell is
   not recorded, and a playback replaces a node that a bell steps with its recorded topics
-  (execution-model.md §6.6 item 9):
+  (execution-model.md §6.6 item 9). This is how a driver's own I/O thread runs a node: the thread
+  rings, the step sends through an `Output`, and only the step thread calls hypha (section 2.5):
 
   ```cpp
-  class Camera final : public hypha::CycleNode {
+  class Camera final : public hypha::Node {
       hypha::Bell bell{this->addBell(500_ms)};           // a silent camera runs a fallback step
       Output<Image> image{*this, "image"};
       void step(const hypha::CycleTime& time) override { // atBell: the driver has a frame
@@ -211,8 +211,8 @@ newest pending sample and passes the older ones, as twist_mux's subscribers do.
   `state()->loss.workLimit`, and `dropped` of a required input's `~/state` row. The
   queue keeps its `perStep()` depth, so a burst between two turns is not a transport loss, and the
   publishers are untouched.
-- A plain `subscribe` callback has no counterpart: port a `queue_size` 1 callback as a triggered
-  cycle. C ABI: `HYPHA_CYCLE_INPUT_MODE_NEWEST`.
+- A ROS callback with `queue_size` 1 is a triggered cycle with this tag. C ABI:
+  `HYPHA_CYCLE_INPUT_MODE_NEWEST`.
 
 To test a triggered step in a `StepHarness`, `deliver()` the sample of the port that fires, and
 `deliver(port, {}, sentAt)` each other trigger with the send time of its newest sample (or keep a
@@ -282,8 +282,8 @@ the bound, that trigger and its `perStep()` (#409):
 - A port's destructor removes only that port. The cycle keeps running; its step must not use the
   destroyed port. The destructor of the `Cycle` releases it, and tells each port that is still alive
   that its cycle is gone. While the `WaitSet` runs, the destroy is refused: the cycle fails at its
-  next tick with `InvalidState` without touching the freed ports, and the node keeps it until the
-  `Node` is destroyed. A cycle that outlives its `Node` does nothing when destroyed.
+  next tick with `InvalidState` without touching the freed ports, and the session keeps it until
+  the session is left. A cycle that outlives its session does nothing when destroyed.
 - A stream that sends only what changed (a costmap's update windows) sends its whole state to a
   subscriber that joined (#358). A `latched` output keeps only the last message, which for such a
   stream is a change, not the state. The step compares `subscriberCount()` with the count it saw at
@@ -321,7 +321,7 @@ sends nothing, as in a started cycle. A test of many steps, or a replay compared
 reads `allSent()` instead of collecting `sent()` after each step (#419).
 
 Which ports are enabled. The harness predicts what a start would enable, from the parameter file
-a `Node` or `ConfigContext` holds when the harness is built.
+a `testing::Bus` or `ConfigContext` holds when the harness is built.
 
 - An `optionalTopic` port is enabled when its table (`[ports.inputs.<name>]` or
   `[ports.outputs.<name>]`) sets a non-empty `topic`. A missing table or `topic`, `topic = ""`, or no
@@ -343,7 +343,7 @@ Feeding inputs
 
 - `harness.deliver(port, value, sentAt)` gives a `Latest` port a value sent at `sentAt`. Each later
   `step(time)` judges it as a capture does: usable while `time.now - sentAt <= silence_ms` (read at
-  `deliver()`, so a `Node` or `ConfigContext` must hold the file), stale after. A port without
+  `deliver()`, so a `testing::Bus` or `ConfigContext` must hold the file), stale after. A port without
   `silence_ms`, without a table, or `unsupervised` never goes stale. `fresh()` is true in the first
   step that finds the value usable; `lastKnown()` keeps a value that was usable once. A value stale in
   its first judged step is never held. A `sentAt` after the step time is stale with age 0 until then
@@ -364,7 +364,7 @@ Replaying a recording: `hypha::testing::McapReplay` (`<hypha/testing/mcap_replay
 MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest.
 
 - `feed(port)` takes the topic each `Latest` or `Arrivals` input resolves (a table topic needs a
-  `Node` holding the parameter file). `feedIfPresent(port)` returns `false` and leaves the port unfed
+  `testing::Bus` or `ConfigContext` holding the parameter file). `feedIfPresent(port)` returns `false` and leaves the port unfed
   when the file lacks the topic, for an input only some recordings hold.
 - `next(harness)` delivers one step's samples and returns its `CycleTime`, while `stepDue()`.
   `read<M>(topic)` returns every message of a topic, decoded, with log and publish time, for golden
@@ -411,7 +411,7 @@ The parameter file cannot switch supervision off, and code sets no limit value:
 - `silence_ms` is required on an enabled input, `advisory` or not, unless `unsupervised`, and refused
   on an `unsupervised` one. `silence_ms = 0` is no limit. `stagnation_ms` is required with
   `setAlive()` and refused without it.
-- A missing required key fails `start()` with `NotAvailable`; a `CycleNode` under `runNode` exits 78
+- A missing required key fails `start()` with `NotAvailable`; a `Node` under `runNode` exits 78
   (a composed cycle exits as the application decides):
   `hypha: cycle '<cycle>': input '<port>': missing key 'silence_ms': an input needs a limit, 0 for none, or the tag hypha::unsupervised: NotAvailable`.
 - A limit is 0 (none) or 1 ms to 3600 s. A value outside
@@ -436,7 +436,8 @@ Reference: `<hypha/cycle_input.h>` (`stale()`, `stagnant()`, `setAlive()`).
 ### 5.5 Cycle composition (L2)
 
 Use `hypha::Cycle` when ports are built at run time, when one state object serves two rates, or when
-the ports are not members of a class. The step is a named functor.
+the ports are not members of a class. The step is a named functor. `start()` needs a session:
+`runNode` joins it before `setup()`, and a `testing::Bus` joins it in a test.
 `crates/hypha-cxx/test/test_cycle_doc_examples.cpp` compiles the example below.
 
 ```cpp

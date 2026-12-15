@@ -3,8 +3,8 @@
 /// outside the enum, as Status::name() gives.
 
 #include <hypha/cycle.h>
-#include <hypha/raw.h>
 #include <hypha/status.h>
+#include <hypha/testing/raw.h>
 
 #include <gtest/gtest.h>
 

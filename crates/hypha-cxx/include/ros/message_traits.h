@@ -157,7 +157,7 @@ struct Definition<::hypha::View<M>> : Definition<M>
 
 namespace hypha::message_traits {
 
-/// @brief The field of @p M that `Publisher<M>::loan()` writes in place, in the slot:
+/// @brief The field of @p M that `Output<M>::loan()` writes in place, in the slot:
 ///        `member` points to it. The generator specialises it for a message with a single
 ///        top-level array of numbers that only fixed-size numbers follow (`Image::data`,
 ///        `PointCloud2::data`, the `*MultiArray` types: 15 standard types); others have none.

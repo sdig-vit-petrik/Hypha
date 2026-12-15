@@ -1,13 +1,20 @@
 #pragma once
 
 /// @file Small helpers shared by the benchmark example nodes: a latency
-///       percentile and a CPU/context-switch snapshot from getrusage().
+///       percentile, a CPU/context-switch snapshot from getrusage(), and a parameter file
+///       for the ports of a node.
 
 #include <sys/resource.h>
 #include <sys/time.h>
+#include <unistd.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace hypha_bench {
@@ -58,5 +65,44 @@ inline RusageSample sampleRusage()
     sample.involuntaryContextSwitches = usage.ru_nivcsw;
     return sample;
 }
+
+/// A parameter file that holds the port tables of one benchmark node. hypha::runNode takes
+/// the file as its one argument, and a command-line flag of the benchmark is not one, so each
+/// program writes its tables here and passes the path on. The file ends with the object.
+class ParameterFile
+{
+  public:
+    /// @param stem Names the file: /tmp/hypha_<stem>_<pid>.toml.
+    /// @param text The TOML text of the file.
+    /// @throws std::runtime_error when the file cannot be written.
+    ParameterFile(const std::string& stem, const std::string& text)
+        : path_("/tmp/hypha_" + stem + "_" + std::to_string(::getpid()) + ".toml")
+    {
+        std::ofstream file(this->path_);
+        file << text;
+        file.close();
+        if (!file) {
+            throw std::runtime_error("cannot write " + this->path_);
+        }
+    }
+
+    ParameterFile(const ParameterFile&) = delete;
+    ParameterFile& operator=(const ParameterFile&) = delete;
+
+    ~ParameterFile()
+    {
+        (void)std::remove(this->path_.c_str());
+    }
+
+    /// @return The arguments of hypha::runNode: the program and this file, so argc is 2. The
+    ///         array points into this object.
+    std::array<char*, 2> arguments(char* program)
+    {
+        return {program, this->path_.data()};
+    }
+
+  private:
+    std::string path_;
+};
 
 }  // namespace hypha_bench

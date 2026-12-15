@@ -276,9 +276,9 @@ judgement once, after the step that captured it; reading the state logs nothing.
 Each layer uses only the layer below it.
 
 ```text
-L3  CycleNode + runNode<App>      a class: ports are members, step() is a method
+L3  Node + runNode<App>           a class: ports are members, step() is a method
 L2  Cycle + ports + step functor   manual composition: any port count, no inheritance
-L1  Subscriber, Publisher, Timer, WaitSet, run()    no cycle at all
+L1  testing::Bus, WaitSet, run()    no cycle: plain endpoints, tests only
 ------------------------------------------------------------------ C ABI
     hypha_node cycle module: create, bind, commit, image, emit, health
     hypha_cycle: history, capture, held value, verdict, counts, supervision
@@ -290,14 +290,14 @@ L1  Subscriber, Publisher, Timer, WaitSet, run()    no cycle at all
 | Ports built from a parameter list at run time | L2 |
 | Two cycles at different rates that share one state object | L2 |
 | Ports in a struct the application already owns, no virtual step | L2 |
-| A callback per message, a custom loop, raw or loaned samples | L1 |
+| A test that feeds a node with plain publishers, subscribers and timers, or raw bytes | L1 (`testing::Bus`, not in the vehicle build) |
 
-L3 adds `setup(Node&)` and `step()`. The shared application
+L3 adds `setup()`, `started()` and `step()`. The shared application
 runner owns startup and cycle commit: `runNode` loads the parameter file, constructs the
 application, joins the bus, runs `setup()`, starts the cycle, checks that every parameter key
-was read, reports the node state on `~/state` and runs. Timer-driven applications use
-`ApplicationNode` with the same `runNode` entry point. Everything L3
-does is also possible with L2. That rule keeps L3 thin. L1 does not change when a
+was read, reports the node state on `~/state` and runs. A node has one execution model, the
+cycle: it steps at a rate, on trigger samples or on the rings of a bell, which a driver's thread
+rings. Everything L3 does is also possible with L2. That rule keeps L3 thin. L1 does not change when a
 node uses a cycle.
 
 | Concern | Owner |
@@ -547,7 +547,7 @@ only to meet a line limit.
 | The cycle runs due timers before it dispatches ingress. | Continuous ingress cannot postpone timer work. The price is a phase delay and no deadline guarantee. |
 | The held sample lives below the C ABI. | The C++ SDK then keeps no retention rule. A `Latest` port has no value before the first sample, and `has()` says so. |
 | An output fails the run on a refused send. | The framework never invents a safe command and never drops a send silently (#516). |
-| `CycleNode` is the one model for a cyclic node. | One model replaces the old builder. The builder, its records, `Node::cycle`, `hypha_cycle_describe`, `hypha_node_describe_text` and the untyped subscriber constructor no longer exist. |
+| `Node` is the one model for a C++ node. | One model replaces the old builder and the plain endpoints. The builder, its records, `hypha_cycle_describe`, `hypha_node_describe_text` and the untyped subscriber constructor no longer exist. The plain `Publisher`, `Subscriber` and `Timer`, the raw API and the old session handle left production with #930: tests use `hypha::testing::Bus`, and five C functions only they use are declared under `HYPHA_FEATURE_TESTING` (abi.revision 50). |
 
 ## 7. Onion-layer testing
 

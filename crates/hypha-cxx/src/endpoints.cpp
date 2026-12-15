@@ -67,18 +67,6 @@ Status LoanedBuffer::setFrameworkSent(hypha::Time sent)
     return HYPHA_STATUS_OK;
 }
 
-Status LoanedBuffer::shrink(size_t size)
-{
-    if (!this->loan) {
-        return HYPHA_STATUS_INVALID_STATE;
-    }
-    const Status status = hypha_loan_shrink(this->loan.get(), size);
-    if (status == HYPHA_STATUS_OK) {
-        this->length = size;
-    }
-    return status;
-}
-
 LoanedBuffer::LoanedBuffer(HyphaLoan* handle, uint8_t* bytes, size_t size)
     : loan(handle), writable(bytes), length(size)
 {
@@ -168,21 +156,6 @@ std::expected<LoanedBuffer, Status> RawPublisherHandle::loan(size_t size) const
     return LoanedBuffer(loaned, bytes, size);
 }
 
-std::expected<LoanedBuffer, Status> RawPublisherHandle::reserve(size_t size) const
-{
-    if (!this->valid) {
-        return std::unexpected(Status(HYPHA_STATUS_INVALID_STATE));
-    }
-    HyphaLoan*   loaned = nullptr;
-    uint8_t*     bytes = nullptr;
-    const Status loanStatus =
-        hypha_publisher_reserve_frame(this->publisher.get(), size, &loaned, &bytes);
-    if (loanStatus != HYPHA_STATUS_OK) {
-        return std::unexpected(Status(loanStatus));
-    }
-    return LoanedBuffer(loaned, bytes, size);
-}
-
 Status RawPublisherHandle::publishLoan(LoanedBuffer&& loaned) const
 {
     if (!this->valid) {
@@ -218,88 +191,6 @@ void RawPublisherHandle::take(RawPublisherHandle&& other)
     this->publisher = std::move(other.publisher);
     this->valid = std::exchange(other.valid, false);
     this->creation = other.creation;
-}
-
-SubscriberHandle::SubscriberHandle() = default;
-
-SubscriberHandle::SubscriberHandle(std::shared_ptr<ffi::Subscription> held)
-    : subscription(std::move(held))
-{
-}
-
-SubscriberHandle::SubscriberHandle(SubscriberHandle&& other) noexcept
-    : subscription(std::move(other.subscription))
-{
-    other.subscription.reset();
-}
-
-SubscriberHandle& SubscriberHandle::operator=(SubscriberHandle&& other) noexcept
-{
-    if (this != &other) {
-        this->release();
-        this->subscription = std::move(other.subscription);
-        other.subscription.reset();
-    }
-    return *this;
-}
-
-SubscriberHandle::~SubscriberHandle()
-{
-    this->release();
-}
-
-bool SubscriberHandle::isValid() const
-{
-    return this->subscription && this->subscription->active.load(std::memory_order_acquire);
-}
-
-HyphaSubscriber* SubscriberHandle::rawSubscriber() const
-{
-    return this->subscription ? this->subscription->subscriber.get() : nullptr;
-}
-
-hypha::InputState SubscriberHandle::state() const
-{
-    const HyphaSubscriber* subscriber = this->rawSubscriber();
-    if (subscriber == nullptr) {
-        return {};
-    }
-    HyphaInputState raw{};
-    raw.size = sizeof(raw);
-    require(Status(hypha_subscriber_state(subscriber, &raw)), "subscriber state");
-    return toInputState(raw);
-}
-
-void SubscriberHandle::release()
-{
-    if (!this->subscription) {
-        return;
-    }
-    this->subscription->active.store(false, std::memory_order_release);
-    HyphaNode* node = nodeHandle();
-    const bool isRegistered = this->subscription->executorId != 0;
-    const bool isSameSession = this->subscription->generation == sessionGeneration();
-    if (node != nullptr && isRegistered && isSameSession) {
-        HyphaWaitSet* waitset = defaultWaitSet();
-        if (waitset != nullptr) {
-            const ::HyphaStatus status =
-                hypha_waitset_detach(waitset, this->subscription->executorId);
-            if (status != HYPHA_STATUS_OK) {
-                hypha::detail::error(
-                    "a subscription could not detach its registration: status "
-                    + std::to_string(static_cast<int>(status))
-                    + "; the registration stays until the WaitSet is destroyed"
-                );
-            }
-        }
-        {
-            ffi::Handlers&                    registry = ffi::handlers();
-            const std::lock_guard<std::mutex> lock(registry.mutex);
-            registry.byItem.erase({HYPHA_WORK_SAMPLE, this->subscription->executorId});
-        }
-        this->subscription->executorId = 0;
-    }
-    this->subscription.reset();
 }
 
 ::HyphaStatus subscribeOnNode(
@@ -360,52 +251,6 @@ RawPublisherHandle publishRaw(
 )
 {
     return RawPublisherHandle(topic, dataType, md5, definition, options);
-}
-
-std::expected<SubscriberHandle, Status> attachSubscription(
-    const std::string&                           pattern,
-    std::function<void(const hypha::RawSample&)> callback,
-    const std::optional<std::string>&            dataType,
-    const std::string&                           md5,
-    const std::string&                           definition,
-    const HyphaSubscriberOptions&                options
-)
-{
-    HyphaNode* node = nodeHandle();
-    if (node == nullptr) {
-        return std::unexpected(Status::InvalidState);
-    }
-    std::shared_ptr<ffi::Subscription> held = std::make_shared<ffi::Subscription>();
-    held->pattern = pattern;
-    held->callback = std::move(callback);
-    const Status status =
-        subscribeOnNode(node, pattern, dataType, md5, definition, options, held->subscriber.put());
-    if (status != HYPHA_STATUS_OK) {
-        return std::unexpected(status);
-    }
-    HyphaWaitSet* waitset = defaultWaitSet();
-    if (waitset == nullptr) {
-        held->subscriber.reset();
-        return std::unexpected(Status::InvalidState);
-    }
-    held->generation = sessionGeneration();
-    // Held across the attach, so no run hands out a sample before its handler is registered.
-    ffi::Handlers&                    registry = ffi::handlers();
-    const std::lock_guard<std::mutex> lock(registry.mutex);
-    const Status                      registerStatus =
-        hypha_waitset_attach_subscription(waitset, held->subscriber.get(), &held->executorId);
-    if (registerStatus == HYPHA_STATUS_OK) {
-        registry.byItem.emplace(ffi::Handlers::Key{HYPHA_WORK_SAMPLE, held->executorId}, held);
-    }
-    if (registerStatus != HYPHA_STATUS_OK) {
-        held->subscriber.reset();
-        hypha::detail::error(
-            "subscription '" + pattern + "' was refused by the WaitSet: status "
-            + std::to_string(registerStatus.asInt())
-        );
-        return std::unexpected(registerStatus);
-    }
-    return SubscriberHandle(held);
 }
 
 TimerHandle::TimerHandle() = default;

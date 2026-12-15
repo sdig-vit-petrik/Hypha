@@ -8,7 +8,6 @@
 #include "hypha/detail/report.h"
 #include "hypha/loan.h"
 #include "hypha/options.h"
-#include "hypha/raw.h"
 #include "hypha/status.h"
 #include "hypha/view.h"
 
@@ -47,7 +46,9 @@ typedPublisherOptions(const hypha::detail::EndpointSettings& settings, uint32_t 
     return options;
 }
 
-/// @brief Typed publisher that encodes into shared transport memory.
+/// @brief Typed publisher that encodes into shared transport memory. A node publishes through
+///        an Output port; this handle opens the endpoint the port binds, and sends the node's
+///        own `~/state` report.
 template <typename M>
 class PublisherHandle
 {
@@ -78,8 +79,9 @@ class PublisherHandle
         return this->raw.publishLoan(std::move(*loaned));
     }
 
+#if defined(HYPHA_FEATURE_TESTING)
     /// @brief Reserve a slot for @p head with @p capacity bytes in its loaned field, which
-    ///        must be empty. A refusal takes no sequence. See Publisher<M>::loan().
+    ///        must be empty. A refusal takes no sequence. See testing::Publisher<M>::loan().
     [[nodiscard]] std::expected<Loan<M>, Status> loan(M head, size_t capacity)
     {
         using Element = typename Loan<M>::Element;
@@ -132,6 +134,7 @@ class PublisherHandle
         }
         return this->raw.publishLoan(std::move(loan.buffer_));
     }
+#endif
 
     std::optional<size_t> subscriberCount() const
     {
@@ -162,90 +165,5 @@ class PublisherHandle
     RawPublisherHandle    raw;
     std::atomic<uint32_t> seq_{0};
 };
-
-/// @brief Typed subscribe: decodes a RawSample, then calls @p callback. A payload that
-///        does not deserialize is dropped and logged at a bounded rate.
-template <typename M>
-struct TypedSampleHandler
-{
-    /// Receives the message and the transport send time of its frame.
-    std::function<void(const typename MessageTraits<M>::ConstPtr&, uint64_t)> callback;
-    std::shared_ptr<hypha::detail::RecurringFault>                            undecodable;
-
-    void operator()(const hypha::RawSample& sample) const
-    {
-        std::shared_ptr<M> decoded = std::make_shared<M>();
-        if (!codec::decode(sample.bytes.data(), sample.bytes.size(), *decoded)) {
-            this->undecodable->note(
-                "dropping a sample on '" + std::string(sample.topic)
-                + "': payload failed to deserialize as " + codec::dataType<M>()
-            );
-            return;
-        }
-        this->callback(std::move(decoded), static_cast<uint64_t>(sample.transportSent.nanos()));
-    }
-};
-
-/// Views of the sample in place: the callback reads the slot, and a copy it still holds at
-/// the return owns a copy of the bytes, which is logged.
-template <typename M>
-struct TypedSampleHandler<View<M>>
-{
-    std::function<void(const ViewPtr<M>&, uint64_t)> callback;
-    std::shared_ptr<hypha::detail::RecurringFault>   undecodable;
-    std::shared_ptr<hypha::detail::RecurringFault>   copied =
-        std::make_shared<hypha::detail::RecurringFault>();
-
-    void operator()(const hypha::RawSample& sample) const
-    {
-        ViewPtr<M> view =
-            hypha::detail::ViewAccess<M>::lend(sample.bytes.data(), sample.bytes.size());
-        if (!view) {
-            this->undecodable->note(
-                "dropping a sample on '" + std::string(sample.topic)
-                + "': payload failed to deserialize as " + codec::dataType<M>()
-            );
-            return;
-        }
-        try {
-            this->callback(view, static_cast<uint64_t>(sample.transportSent.nanos()));
-        } catch (...) {
-            this->settle(view, sample);
-            throw;
-        }
-        this->settle(view, sample);
-    }
-
-    void settle(ViewPtr<M>& view, const hypha::RawSample& sample) const
-    {
-        if (hypha::detail::ViewAccess<M>::release(view)) {
-            this->copied->note(
-                "a view of '" + std::string(sample.topic)
-                + "' outlived its callback; its bytes were copied (keep a message with "
-                  "hypha::toMessage(view))"
-            );
-        }
-    }
-};
-
-template <typename M>
-std::expected<SubscriberHandle, Status> subscribeMessages(
-    const std::string&                                                        topic,
-    const HyphaSubscriberOptions&                                             options,
-    std::function<void(const typename MessageTraits<M>::ConstPtr&, uint64_t)> callback
-)
-{
-    TypedSampleHandler<M> handler{
-        std::move(callback), std::make_shared<hypha::detail::RecurringFault>()
-    };
-    return hypha::backend::attachSubscription(
-        topic,
-        std::move(handler),
-        std::string(codec::dataType<M>()),
-        codec::md5Sum<M>(),
-        codec::definition<M>(),
-        options
-    );
-}
 
 }  // namespace hypha::backend

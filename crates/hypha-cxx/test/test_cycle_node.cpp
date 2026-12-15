@@ -1,7 +1,8 @@
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include "hypha/raw_publisher.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -32,7 +33,7 @@ using namespace hypha::literals;
 namespace {
 
 /// Cycles, cycle nodes and ports are neither copyable nor movable: a port holds its cycle.
-struct ContractNode final : hypha::CycleNode
+struct ContractNode final : hypha::Node
 {
     void step(const hypha::CycleTime&) override
     {
@@ -93,14 +94,16 @@ class CycleNodeFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 /// Runs short slices of simulated time until @p done holds, or fails after a
 /// generous real-time bound. Ages are real monotonic time, so a fixed sleep
 /// would race the host; polling the observable event does not.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono::seconds bound)
+bool runUntil(
+    hypha::testing::Bus& node, const std::function<bool()>& done, std::chrono::seconds bound
+)
 {
     const auto deadline = std::chrono::steady_clock::now() + bound;
     while (!done()) {
@@ -126,7 +129,7 @@ struct Observed
     std::vector<const Float64*> valueAddresses;
 };
 
-class Held final : public hypha::CycleNode
+class Held final : public hypha::Node
 {
   public:
     explicit Held(Observed& observed) : observed_(&observed)
@@ -151,7 +154,7 @@ class Held final : public hypha::CycleNode
     Observed* observed_;
 };
 
-class Wide final : public hypha::CycleNode
+class Wide final : public hypha::Node
 {
   public:
     hypha::Latest<Float64>   in0{*this, "in_0"};
@@ -162,7 +165,7 @@ class Wide final : public hypha::CycleNode
     hypha::Output<Float64>   out1{*this, "out_1"};
     hypha::Output<Float64>   out2{*this, "out_2"};
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
     }
@@ -187,7 +190,7 @@ class Wide final : public hypha::CycleNode
     uint64_t arrivalsSeen{0};
 };
 
-class MissingTopic final : public hypha::CycleNode
+class MissingTopic final : public hypha::Node
 {
   public:
     hypha::Latest<Float64> absent{*this, "topic_absent"};
@@ -197,7 +200,7 @@ class MissingTopic final : public hypha::CycleNode
     }
 };
 
-class OptionalAbsent final : public hypha::CycleNode
+class OptionalAbsent final : public hypha::Node
 {
   public:
     Latest<Float64>     absent{*this, "off", optionalTopic};
@@ -277,12 +280,12 @@ class TopicStateFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 
     std::filesystem::path path;
 };
 
-class CountedHeld final : public hypha::CycleNode
+class CountedHeld final : public hypha::Node
 {
   public:
     hypha::Latest<CountedValue> input{*this, "held"};
@@ -294,7 +297,7 @@ class CountedHeld final : public hypha::CycleNode
     }
 };
 
-class Sender final : public hypha::CycleNode
+class Sender final : public hypha::Node
 {
   public:
     hypha::Output<Float64> out{*this, "out_0"};
@@ -425,23 +428,25 @@ struct Serializer<CountedValue>
 
 TEST_F(CycleNodeFixture, PortsStartInDeclarationOrderAndPublishOutputs)
 {
-    hypha::Node&                        nodeRef = *this->node;
+    hypha::testing::Bus&                nodeRef = *this->node;
     const hypha_test::Receiver<Float64> sum{topicFor("out_0")};
     const hypha_test::Receiver<Float64> count{topicFor("out_1")};
     const hypha_test::Receiver<Float64> arrivals{topicFor("out_2")};
     ASSERT_TRUE(sum.enabled() && count.enabled() && arrivals.enabled());
 
-    std::vector<hypha::Publisher<Float64>> publishers;
+    std::vector<hypha::testing::Publisher<Float64>> publishers;
     for (int index = 0; index < 4; ++index) {
         publishers.push_back(
-            hypha::Node().advertise<Float64>(hypha::Topic{topicFor("in_" + std::to_string(index))})
+            hypha::testing::Bus().advertise<Float64>(
+                hypha::Topic{topicFor("in_" + std::to_string(index))}
+            )
         );
         ASSERT_TRUE(publishers.back().enabled());
     }
 
     Wide wide;
-    wide.setup(nodeRef);
-    const auto started = wide.start(nodeRef);
+    wide.setup();
+    const auto started = wide.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_TRUE(wide.health().has_value());
 
@@ -470,10 +475,9 @@ TEST_F(CycleNodeFixture, PortsStartInDeclarationOrderAndPublishOutputs)
 
 TEST_F(CycleNodeFixture, MissingTopicParameterNamesThePortInTheError)
 {
-    hypha::Node& nodeRef = *this->node;
     MissingTopic missing;
     missing.setRate(hypha::Hz(100.0));
-    const auto started = missing.start(nodeRef);
+    const auto started = missing.start();
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("cycle 'cycle_node_test'"), std::string::npos)
         << started.error();
@@ -482,10 +486,10 @@ TEST_F(CycleNodeFixture, MissingTopicParameterNamesThePortInTheError)
 
 TEST_F(CycleNodeFixture, ADisabledPortStartsAndNeverHasAValue)
 {
-    hypha::Node&   nodeRef = *this->node;
-    OptionalAbsent port;
+    hypha::testing::Bus& nodeRef = *this->node;
+    OptionalAbsent       port;
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
+    ASSERT_TRUE(port.start().has_value());
     ASSERT_TRUE(runUntil(
         nodeRef,
         [&port]() {
@@ -500,10 +504,10 @@ TEST_F(CycleNodeFixture, ADisabledPortStartsAndNeverHasAValue)
 
 TEST_F(TopicStateFixture, ADisabledOutputPortStartsAndDropsWhatItIsGiven)
 {
-    hypha::Node& nodeRef = *this->node;
-    OneOutput    port("empty");
+    hypha::testing::Bus& nodeRef = *this->node;
+    OneOutput            port("empty");
     port.setRate(hypha::Hz(100.0));
-    const auto started = port.start(nodeRef);
+    const auto started = port.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     ASSERT_TRUE(runUntil(
         nodeRef,
@@ -517,36 +521,34 @@ TEST_F(TopicStateFixture, ADisabledOutputPortStartsAndDropsWhatItIsGiven)
 
 TEST_F(TopicStateFixture, EnabledTellsADisabledInputFromAnEnabledOne)
 {
-    hypha::Node& nodeRef = *this->node;
-    OneInput     live("enabled");
-    OneInput     off("empty");
+    OneInput live("enabled");
+    OneInput off("empty");
     EXPECT_FALSE(live.input.enabled()) << "a port that was not started has no source";
     live.setRate(hypha::Hz(100.0));
     off.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(live.start(nodeRef).has_value());
-    ASSERT_TRUE(off.start(nodeRef).has_value());
+    ASSERT_TRUE(live.start().has_value());
+    ASSERT_TRUE(off.start().has_value());
     EXPECT_TRUE(live.input.enabled());
     EXPECT_FALSE(off.input.enabled());
 }
 
 TEST_F(TopicStateFixture, EnabledTellsADisabledOutputFromAnEnabledOne)
 {
-    hypha::Node& nodeRef = *this->node;
-    OneOutput    live("live");
-    OneOutput    off("empty");
+    OneOutput live("live");
+    OneOutput off("empty");
     live.setRate(hypha::Hz(100.0));
     off.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(live.start(nodeRef).has_value());
-    ASSERT_TRUE(off.start(nodeRef).has_value());
+    ASSERT_TRUE(live.start().has_value());
+    ASSERT_TRUE(off.start().has_value());
     EXPECT_TRUE(live.output.enabled());
     EXPECT_FALSE(off.output.enabled());
 }
 
 TEST_F(CycleNodeFixture, AStaleValueStaysReadableThroughLastKnownAndIsNotUsable)
 {
-    hypha::Node&      nodeRef = *this->node;
-    const std::string topic = topicFor("in_0");
-    auto              publisher = hypha::Node().advertise<Float64>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    const std::string    topic = topicFor("in_0");
+    auto                 publisher = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
 
     Observed observed;
@@ -557,7 +559,7 @@ TEST_F(CycleNodeFixture, AStaleValueStaysReadableThroughLastKnownAndIsNotUsable)
     EXPECT_THROW(static_cast<void>(held.input.lastKnown()), std::logic_error);
     const Float64 fallback{-1.0};
     EXPECT_EQ(held.input.valueOr(fallback).data, -1.0);
-    ASSERT_TRUE(held.start(nodeRef).has_value());
+    ASSERT_TRUE(held.start().has_value());
 
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
     ASSERT_TRUE(runUntil(
@@ -599,14 +601,14 @@ TEST_F(CycleNodeFixture, AStaleValueStaysReadableThroughLastKnownAndIsNotUsable)
 
 TEST_F(CycleNodeFixture, UnchangedHeldValueIsDecodedOnce)
 {
-    hypha::Node&      nodeRef = *this->node;
-    const std::string topic = topicFor("in_0");
-    auto              publisher = hypha::Node().advertise<CountedValue>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    const std::string    topic = topicFor("in_0");
+    auto publisher = hypha::testing::Bus().advertise<CountedValue>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
 
     CountedHeld counted;
     counted.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(counted.start(nodeRef).has_value());
+    ASSERT_TRUE(counted.start().has_value());
 
     countedDecodes = 0;
     ASSERT_TRUE(publisher.publish(CountedValue{2.0}));
@@ -637,13 +639,13 @@ TEST_F(CycleNodeFixture, UnchangedHeldValueIsDecodedOnce)
 
 TEST_F(CycleNodeFixture, DefaultSendLimitFailsWithResourceLimitAndNoOutputReachesTheBus)
 {
-    hypha::Node&                        nodeRef = *this->node;
+    hypha::testing::Bus&                nodeRef = *this->node;
     const hypha_test::Receiver<Float64> out{topicFor("out_0")};
     ASSERT_TRUE(out.enabled());
 
     Sender sender;
     sender.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(sender.start(nodeRef).has_value());
+    ASSERT_TRUE(sender.start().has_value());
 
     // The first tick runs the double send. Poll until the run reports it.
     hypha::RunResult run = nodeRef.runFor(1_ms);
@@ -658,11 +660,10 @@ TEST_F(CycleNodeFixture, DefaultSendLimitFailsWithResourceLimitAndNoOutputReache
 
 TEST_F(CycleNodeFixture, LateAndStagedPortsAreRefusedAfterStart)
 {
-    hypha::Node& nodeRef = *this->node;
-    Observed     observed;
-    Held         held(observed);
+    Observed observed;
+    Held     held(observed);
     held.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(held.start(nodeRef).has_value());
+    ASSERT_TRUE(held.start().has_value());
 
     EXPECT_THROW(
         {
@@ -680,14 +681,14 @@ TEST_F(CycleNodeFixture, StartingACycleThatAHarnessHoldsIsRefused)
     Held                        held(observed);
     hypha::testing::StepHarness harness{held};
     held.setRate(hypha::Hz(100.0));
-    EXPECT_THROW(static_cast<void>(held.start(*this->node)), std::logic_error);
+    EXPECT_THROW(static_cast<void>(held.start()), std::logic_error);
 }
 
 TEST_F(CycleNodeFixture, SendAfterStartOutsideAStepThrows)
 {
     Sender sender;
     sender.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(sender.start(*this->node).has_value());
+    ASSERT_TRUE(sender.start().has_value());
     try {
         sender.out.send(Float64{1.0});
         FAIL() << "send() outside a step must throw";
@@ -698,12 +699,12 @@ TEST_F(CycleNodeFixture, SendAfterStartOutsideAStepThrows)
 
 TEST_F(CycleNodeFixture, DestroyingARunningCycleNodeDetachesItFirst)
 {
-    hypha::Node& nodeRef = *this->node;
-    Observed     observed;
+    hypha::testing::Bus& nodeRef = *this->node;
+    Observed             observed;
     {
         auto held = std::make_unique<Held>(observed);
         held->setRate(hypha::Hz(100.0));
-        ASSERT_TRUE(held->start(nodeRef).has_value());
+        ASSERT_TRUE(held->start().has_value());
         // Each 10 ms advance crosses exactly one deadline of the 100 Hz cycle. The
         // next advance waits until that step ran, so a slow host cannot make one
         // advance cross two deadlines.
@@ -722,7 +723,7 @@ TEST_F(CycleNodeFixture, DestroyingARunningCycleNodeDetachesItFirst)
 
 TEST_F(CycleNodeFixture, LevelTwoCycleRunsPortsBuiltFromAParameterList)
 {
-    hypha::Node&                        nodeRef = *this->node;
+    hypha::testing::Bus&                nodeRef = *this->node;
     const hypha_test::Receiver<Float64> out{topicFor("out_0")};
     ASSERT_TRUE(out.enabled());
 
@@ -733,11 +734,11 @@ TEST_F(CycleNodeFixture, LevelTwoCycleRunsPortsBuiltFromAParameterList)
     for (int index = 0; index < 3; ++index) {
         inputs.emplace_back(cycle, "in_" + std::to_string(index));
     }
-    ASSERT_TRUE(cycle.start(nodeRef, RelayStep{&inputs, &sum}).has_value());
+    ASSERT_TRUE(cycle.start(RelayStep{&inputs, &sum}).has_value());
 
-    auto first = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("in_0")});
-    auto second = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("in_1")});
-    auto third = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("in_2")});
+    auto first = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicFor("in_0")});
+    auto second = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicFor("in_1")});
+    auto third = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicFor("in_2")});
     ASSERT_TRUE(first.enabled());
     ASSERT_TRUE(second.enabled());
     ASSERT_TRUE(third.enabled());
@@ -756,14 +757,14 @@ TEST_F(CycleNodeFixture, LevelTwoCycleRunsPortsBuiltFromAParameterList)
 
 TEST_F(CycleNodeFixture, TwoLevelTwoCyclesAtDifferentRatesShareOneState)
 {
-    hypha::Node& nodeRef = *this->node;
-    Shared       shared;
-    hypha::Cycle fast("shared_fast");
-    hypha::Cycle slow("shared_slow");
+    hypha::testing::Bus& nodeRef = *this->node;
+    Shared               shared;
+    hypha::Cycle         fast("shared_fast");
+    hypha::Cycle         slow("shared_slow");
     fast.setRate(hypha::Hz(100.0));
     slow.setRate(hypha::Hz(10.0));
-    ASSERT_TRUE(fast.start(nodeRef, FastStep{&shared}).has_value());
-    ASSERT_TRUE(slow.start(nodeRef, SlowStep{&shared}).has_value());
+    ASSERT_TRUE(fast.start(FastStep{&shared}).has_value());
+    ASSERT_TRUE(slow.start(SlowStep{&shared}).has_value());
 
     for (int tick = 0; tick < 100; ++tick) {
         hypha_test::advance(10_ms);
@@ -789,7 +790,6 @@ TEST_F(CycleNodeFixture, APerStepOfZeroIsRefusedAtConstruction)
 
 TEST_F(CycleNodeFixture, SharedSourceAcceptsArrivalsPerStepBound)
 {
-    hypha::Node&      nodeRef = *this->node;
     const std::string topic = topicFor("shared_arrivals_depth");
 
     hypha::Cycle             cycle("shared_source_depth");
@@ -797,23 +797,23 @@ TEST_F(CycleNodeFixture, SharedSourceAcceptsArrivalsPerStepBound)
         cycle, hypha::Topic{topic}, hypha::perStep(21), hypha::unsupervised
     };
     cycle.setRate(hypha::Hz(100.0));
-    const auto started = cycle.start(nodeRef, NoStep{});
+    const auto started = cycle.start(NoStep{});
     ASSERT_TRUE(started.has_value()) << started.error();
 }
 
 TEST_F(CycleNodeFixture, AnOutputOnATopicWithSixtyFourPublishersFailsStartWithResourceLimit)
 {
-    hypha::Node& nodeRef = *this->node;
     // out_6 of the parameter file: an output reads its topic from its port table.
-    const std::string    topic = topicFor("out_6");
-    const hypha::RawType type{
+    const std::string             topic = topicFor("out_6");
+    const hypha::testing::RawType type{
         .dataType = hypha::codec::dataType<Float64>(),
         .md5 = hypha::codec::md5Sum<Float64>(),
         .definition = hypha::codec::definition<Float64>()
     };
-    std::vector<hypha::RawPublisher> publishers;
+    std::vector<hypha::testing::RawPublisher> publishers;
     for (int index = 0; index < 64; ++index) {
-        std::expected<hypha::RawPublisher, hypha::Status> opened = hypha::rawPublisher(topic, type);
+        std::expected<hypha::testing::RawPublisher, hypha::Status> opened =
+            hypha::testing::rawPublisher(topic, type);
         ASSERT_TRUE(opened.has_value()) << "publisher " << index;
         publishers.push_back(std::move(*opened));
     }
@@ -821,7 +821,7 @@ TEST_F(CycleNodeFixture, AnOutputOnATopicWithSixtyFourPublishersFailsStartWithRe
     hypha::Cycle           cycle("full_of_publishers");
     hypha::Output<Float64> output{cycle, "out_6"};
     cycle.setRate(hypha::Hz(100.0));
-    const auto started = cycle.start(nodeRef, NoStep{});
+    const auto started = cycle.start(NoStep{});
 
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("ResourceLimit"), std::string::npos) << started.error();
@@ -885,12 +885,12 @@ struct ResetSlot
 
 TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunStopsItsStepsWithoutTouchingPorts)
 {
-    hypha::Node& nodeRef = *this->node;
-    Observed     observed;
-    auto         held = std::make_unique<Held>(observed);
+    hypha::testing::Bus& nodeRef = *this->node;
+    Observed             observed;
+    auto                 held = std::make_unique<Held>(observed);
     held->setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(held->start(nodeRef).has_value());
-    hypha::Timer reset = nodeRef.timer(hypha::Duration::fromMillis(50), ResetSlot{&held});
+    ASSERT_TRUE(held->start().has_value());
+    hypha::testing::Timer reset = nodeRef.timer(hypha::Duration::fromMillis(50), ResetSlot{&held});
 
     // The timer destroys the node while the WaitSet runs. The run goes on, and the cycle
     // takes no step over the freed port afterwards. Each pass gives the runtime one tick.
@@ -925,31 +925,30 @@ TEST_F(CycleNodeFixture, StartedCycleNodeOutlivingItsNodeIsDestroyedQuietly)
     Observed observed;
     Held     held(observed);
     held.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(held.start(*this->node).has_value());
+    ASSERT_TRUE(held.start().has_value());
     this->node.reset();
     // Destroyed at the end of the test, after its node is gone.
 }
 
 TEST_F(CycleNodeFixture, ASetterAfterStartThrows)
 {
-    hypha::Node& nodeRef = *this->node;
-    Observed     observed;
-    Held         held(observed);
+    Observed observed;
+    Held     held(observed);
     held.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(held.start(nodeRef).has_value());
+    ASSERT_TRUE(held.start().has_value());
     EXPECT_THROW(held.setRate(hypha::Hz(50.0)), std::logic_error);
 }
 
 TEST_F(CycleNodeFixture, AUsableValueIsDecodedOnceWhileItStaysUsable)
 {
-    hypha::Node&      nodeRef = *this->node;
-    const std::string topic = topicFor("in_0");
-    auto              publisher = hypha::Node().advertise<CountedValue>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    const std::string    topic = topicFor("in_0");
+    auto publisher = hypha::testing::Bus().advertise<CountedValue>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
 
     CountedHeld counted;
     counted.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(counted.start(nodeRef).has_value());
+    ASSERT_TRUE(counted.start().has_value());
 
     countedDecodes = 0;
     ASSERT_TRUE(publisher.publish(CountedValue{3.0}));

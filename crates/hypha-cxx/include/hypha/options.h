@@ -87,7 +87,7 @@ struct MaxPayloadDynamic
     uint64_t bytes;
 };
 
-/// @brief Node::subscribe only: the depth of the subscriber's queue, ROS's `queue_size`.
+/// @brief testing::Bus::subscribe only: the depth of the subscriber's queue, ROS's `queue_size`.
 ///        Zero is the library's default, 32. A depth above 256 is refused when the
 ///        subscriber opens (InvalidArgument).
 struct QueueSize
@@ -152,11 +152,11 @@ concept ArrivalsOption =
 template <typename T>
 concept OutputOption = detail::OneOf<T, OptionalTopic, Latched, PerStep, MaxPayloadDynamic>;
 
-/// @brief The tags Node::advertise() takes.
+/// @brief The tags testing::Bus::advertise() takes.
 template <typename T>
 concept PublisherOption = detail::OneOf<T, OptionalTopic, Latched, MaxPayloadDynamic>;
 
-/// @brief The tags Node::subscribe() takes.
+/// @brief The tags testing::Bus::subscribe() takes.
 template <typename T>
 concept SubscriberOption = detail::OneOf<T, OptionalTopic, QueueSize>;
 

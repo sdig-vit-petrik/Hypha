@@ -90,6 +90,8 @@ readKeyHint(const HyphaConfig* config, std::string_view key);
 std::expected<std::string, hypha::Status>
 readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule);
 
+#if defined(HYPHA_FEATURE_TESTING)
 std::expected<std::string, hypha::Status> readSubscriberTopic(const HyphaSubscriber* subscriber);
+#endif
 
 }  // namespace hypha::backend

@@ -23,10 +23,13 @@ use crate::cycle::{OpenStep, close_step, close_steps_of, open_step};
 pub use crate::subscriber::HyphaDelivery;
 pub use crate::value_types::HyphaWaitSetRunReport;
 use hypha_node::last_error::refuse;
+#[cfg(feature = "testing")]
+use hypha_node::safe::waitset_attach_subscription;
 use hypha_node::safe::{
     Error, HyphaNode, Next, WaitSetClaim, WaitSetId, WaitSetShared, Work, WorkKind,
-    waitset_attach_subscription, waitset_attach_timer, waitset_detach, waitset_done, waitset_next,
+    waitset_attach_timer, waitset_detach, waitset_done, waitset_next,
 };
+#[cfg(feature = "testing")]
 use hypha_node::subscriber::HyphaSubscriber;
 use hypha_node::waitset::configuration::with_default_waitset;
 pub use hypha_node::waitset::{HyphaAttachmentId, HyphaWaitSet};
@@ -214,6 +217,10 @@ pub unsafe extern "C" fn hypha_node_default_waitset(
 /// # Safety
 /// `waitset` is live. `subscriber` is a live handle from `hypha_subscribe_typed`. `out` is
 /// writable.
+///
+/// The function exists in a build with the `testing` feature only: a node reads its inputs
+/// through the sources of its cycles (`hypha_input_source_create`).
+#[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_waitset_attach_subscription(
     waitset: *mut HyphaWaitSet,

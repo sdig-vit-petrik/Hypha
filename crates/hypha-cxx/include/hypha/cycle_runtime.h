@@ -8,7 +8,6 @@
 #include "hypha/cycle.h"
 #include "hypha/cycle_clock_driver.h"
 #include "hypha/cycle_port.h"
-#include "hypha/node.h"
 
 #include <algorithm>
 #include <atomic>
@@ -116,25 +115,26 @@ class Cycle
     void setClockDriver(ClockDriverOptions options);
 #endif
 
-    /// @brief Bind every port, commit the cycle and call @p step on each tick.
+    /// @brief Bind every port, commit the cycle and call @p step on each tick. The session
+    ///        must exist: runNode() joins it, and a testing::Bus does in a test.
     /// @p step is a named functor: void operator()(const CycleTime&). A failure rolls the
     /// partial setup back.
     template <typename Step>
         requires std::invocable<Step&, const CycleTime&>
-    std::expected<void, std::string> start(Node& node, Step step);
+    std::expected<void, std::string> start(Step step);
 
     /// @brief The cumulative health of the cycle. InvalidState before start() and after release.
     [[nodiscard]] std::expected<CycleHealth, Status> health() const;
 
-    /// @brief The name of the cycle. A CycleNode takes the node name at start().
+    /// @brief The name of the cycle. A Node takes the node name at start().
     const std::string& name() const
     {
         return this->name_;
     }
 
   protected:
-    /// @brief The CycleNode base: a cycle named after its node at start(), which reads
-    ///        the `[cycle]` table.
+    /// @brief The Node base: a cycle named after its node at start(), which reads the
+    ///        `[cycle]` table.
     Cycle();
 
     /// @brief True when setRate() gave the cycle a rate.
@@ -154,8 +154,7 @@ class Cycle
     friend class Port;
     friend class testing::StepHarness;
 
-    std::expected<void, std::string>
-    startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step);
+    std::expected<void, std::string> startBound(HyphaWaitSet* waitset, detail::StepFunction step);
     /// Idempotent.
     void release() noexcept;
     bool nodeOwnsCycle() const noexcept;
@@ -189,7 +188,7 @@ class Cycle
 
 template <typename Step>
     requires std::invocable<Step&, const CycleTime&>
-std::expected<void, std::string> Cycle::start(Node& node, Step step)
+std::expected<void, std::string> Cycle::start(Step step)
 {
     if (this->harnessLive_) {
         throw std::logic_error("hypha: cycle '" + this->name_ + "': a StepHarness holds it");
@@ -197,7 +196,7 @@ std::expected<void, std::string> Cycle::start(Node& node, Step step)
     try {
         // A shared holder lets a step that cannot be copied through the type-erased call.
         auto held = std::make_shared<Step>(std::move(step));
-        return this->startBound(node, backend::defaultWaitSet(), [held](const CycleTime& time) {
+        return this->startBound(backend::defaultWaitSet(), [held](const CycleTime& time) {
             std::invoke(*held, time);
         });
     } catch (const std::bad_alloc&) {

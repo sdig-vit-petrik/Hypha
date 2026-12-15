@@ -53,7 +53,8 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 ## Rules that apply to every call
 
 - The header gates three groups of declarations: `HYPHA_FEATURE_REPLAY` (simulated time and
-  the clock driver), `HYPHA_FEATURE_TESTING` (`hypha_step_cycle_*`) and `HYPHA_FEATURE_GRAPH`
+  the clock driver), `HYPHA_FEATURE_TESTING` (`hypha_step_cycle_*` and five functions of the test
+  endpoints, below) and `HYPHA_FEATURE_GRAPH`
   (`hypha_graph_*`). It defines all three unless `HYPHA_VEHICLE` is defined. A program
   linked to the vehicle build of the library defines `HYPHA_VEHICLE`; the CMake targets do
   it for a build with the option `HYPHA_VEHICLE`.
@@ -88,10 +89,10 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - A loan must be released. `hypha_publisher_loan_frame` hands
   out a buffer that is returned by either `hypha_loan_send` or
   `hypha_loan_drop`. Losing the pointer holds a transport buffer until the
-  publisher is destroyed. `hypha_loan_shrink` shortens an unsent loan to its first bytes
+  publisher is destroyed. `hypha_loan_shrink` (`HYPHA_FEATURE_TESTING`) shortens an unsent loan to its first bytes
   (never longer): the slot keeps its size, the frame's `payload_len` says the shorter
   length, and subscribers see only those bytes.
-  `hypha_publisher_reserve_frame` lends as `hypha_publisher_loan_frame` does, but a refusal
+  `hypha_publisher_reserve_frame` (`HYPHA_FEATURE_TESTING`) lends as `hypha_publisher_loan_frame` does, but a refusal
   takes no sequence number: it is for a caller that holds the loan to fill it and may ask
   again, and subscribers count no lost frame.
 - A delivery lives for its call. In a subscription callback `delivery->payload` is valid
@@ -234,6 +235,18 @@ process, not to one node:
 The C ABI has no TF symbol (#332). TF is application code on the public SDK (#550):
 ordinary subscribers, queued cycle inputs and publishers of `tf2_msgs/TFMessage`
 ([cpp-api/tf.md](../cpp-api/tf.md), [execution-model.md](../execution-model.md) section 6.7).
+
+## Functions of the test endpoints
+
+Five functions serve only `hypha::testing::Bus` and the endpoints beside it, so the header declares
+them only under `HYPHA_FEATURE_TESTING` (`abi.revision` 50): `hypha_waitset_attach_subscription`,
+`hypha_publisher_reserve_frame`, `hypha_loan_shrink`, `hypha_subscriber_state` and
+`hypha_subscriber_topic`. The default library exports them as before; the vehicle library does not.
+
+The state report of every node, which `runNode` starts, still needs `hypha_publish`,
+`hypha_publisher_loan_frame`, `hypha_loan_send`, `hypha_loan_drop`, `hypha_waitset_attach_timer` and
+`hypha_waitset_detach`, so they stay in the vehicle ABI. Open follow-up: removing them needs the report to
+move into Rust.
 
 ## Headless step cycle
 

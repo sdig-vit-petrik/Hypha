@@ -9,8 +9,8 @@
 //
 // HYPHA_TEST_STEP_MS=<ms> makes every step sleep that long: a node slower than the rate.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 
 #include <std_msgs/UInt8.h>
 
@@ -23,7 +23,7 @@
 
 namespace {
 
-class RestartPeer final : public hypha::CycleNode
+class RestartPeer final : public hypha::Node
 {
   public:
     Arrivals<std_msgs::UInt8> data{*this, hypha::Topic{"/restart_data"}, unsupervised};
@@ -37,7 +37,7 @@ class RestartPeer final : public hypha::CycleNode
         }
     }
 
-    void started(hypha::Node&) override
+    void started() override
     {
         std::printf("replay_restart_peer: ready\n");
         std::fflush(stdout);

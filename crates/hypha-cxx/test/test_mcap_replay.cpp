@@ -7,9 +7,10 @@
 //   /golden   (Float64): 10 at B+50, 20 at B+100, 30 at B+150, 30 at B+200, 40 at B+300
 
 #include "hypha/config.h"
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 #include "hypha/testing/mcap_replay.h"
 
 #include "test_types.h"
@@ -66,7 +67,7 @@ struct Seen
 };
 
 /// A Latest and an Arrivals input; sends ten times the position while it is usable.
-class Tracker final : public hypha::CycleNode
+class Tracker final : public hypha::Node
 {
   public:
     Latest<Float64>   position{*this, "position"};
@@ -103,7 +104,7 @@ class Tracker final : public hypha::CycleNode
 };
 
 /// One Latest input whose topic the test sets.
-class Single final : public hypha::CycleNode
+class Single final : public hypha::Node
 {
   public:
     Latest<Float64> input{*this, "input"};
@@ -271,7 +272,7 @@ class McapReplayTest : public ::testing::Test
     {
         this->node.reset();
         this->file = std::make_unique<ParameterFile>("hypha_mcap_replay.toml", text);
-        this->node = std::make_unique<hypha::Node>("mcap_replay_test", this->file->path());
+        this->node = std::make_unique<hypha::testing::Bus>("mcap_replay_test", this->file->path());
     }
 
     void TearDown() override
@@ -280,8 +281,8 @@ class McapReplayTest : public ::testing::Test
         this->file.reset();
     }
 
-    std::unique_ptr<ParameterFile> file;
-    std::unique_ptr<hypha::Node>   node;
+    std::unique_ptr<ParameterFile>       file;
+    std::unique_ptr<hypha::testing::Bus> node;
 };
 
 }  // namespace
@@ -402,7 +403,7 @@ TEST_F(McapReplayTest, ALiteralTopicNeedsOnlyAConfigContextForItsLimit)
     const hypha::ConfigContext context(literalFile.path());
 
     /// The position input on a topic that code fixes, with its limit in its table.
-    class Literal final : public hypha::CycleNode
+    class Literal final : public hypha::Node
     {
       public:
         Latest<Float64>           position{*this, "position", hypha::Topic{"/position"}};
@@ -442,7 +443,7 @@ TEST_F(McapReplayTest, AViewPortIsFedThePlainMessageOfItsTopic)
     const hypha::ConfigContext context(viewFile.path());
 
     /// `/blob` read in place, as a point-cloud pipeline reads its clouds (#398).
-    class Viewer final : public hypha::CycleNode
+    class Viewer final : public hypha::Node
     {
       public:
         Latest<hypha::View<Blob>>         latest{*this, "latest", hypha::Topic{"/blob"}};
@@ -502,7 +503,7 @@ TEST(McapReplayRefusal, ATablePortWithoutANodeIsRefused)
         replay.feed(single.input);
     });
     EXPECT_NE(text.find("ports.inputs.input"), std::string::npos) << text;
-    EXPECT_NE(text.find("needs a Node"), std::string::npos) << text;
+    EXPECT_NE(text.find("needs a session"), std::string::npos) << text;
 }
 
 TEST_F(McapReplayTest, ATopicTheFileDoesNotHoldIsRefused)
@@ -763,15 +764,16 @@ TEST_F(McapReplayTest, TheStepReplayMatchesTheStartedCycleOnTheBusUnderSimulated
     ASSERT_TRUE(hypha::enableSimTime(Time::fromNanos(samples.front().sentAt)));
     std::vector<Seen> real;
     {
-        hypha::Node               busNode("mcap_replay_bus", this->file->path());
-        hypha::Publisher<Float64> positions =
-            hypha::Node().advertise<Float64>(hypha::Topic{"/position"});
-        hypha::Publisher<UInt32> marks = hypha::Node().advertise<UInt32>(hypha::Topic{"/marks"});
+        hypha::testing::Bus                busNode("mcap_replay_bus", this->file->path());
+        hypha::testing::Publisher<Float64> positions =
+            hypha::testing::Bus().advertise<Float64>(hypha::Topic{"/position"});
+        hypha::testing::Publisher<UInt32> marks =
+            hypha::testing::Bus().advertise<UInt32>(hypha::Topic{"/marks"});
         ASSERT_TRUE(positions.enabled());
         ASSERT_TRUE(marks.enabled());
         Tracker tracker;
         tracker.setRate(kRate);
-        ASSERT_TRUE(tracker.start(busNode).has_value());
+        ASSERT_TRUE(tracker.start().has_value());
         for (const Sample& sample : samples) {
             ASSERT_TRUE(hypha::setSimTime(Time::fromNanos(sample.sentAt)));
             if (sample.isPosition) {

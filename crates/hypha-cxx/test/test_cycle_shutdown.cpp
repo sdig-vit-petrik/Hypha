@@ -1,5 +1,6 @@
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
@@ -81,13 +82,14 @@ class CycleShutdownStopSignalProcess : public CycleShutdownFixture
 
 TEST_F(CycleShutdownStopSignalProcess, NodeDestructionReleasesCyclesBeforeTheSession)
 {
-    auto node = std::make_unique<hypha::Node>("repeated_cycle_shutdown", this->path.string());
-    auto lifetime = std::make_shared<int>(0);
+    auto node =
+        std::make_unique<hypha::testing::Bus>("repeated_cycle_shutdown", this->path.string());
+    auto                     lifetime = std::make_shared<int>(0);
     const std::weak_ptr<int> released = lifetime;
     ShutdownCycle            first("cycle", hypha::Topic{"/shutdown_input"}, "out_first");
     ShutdownCycle            second("second_cycle", hypha::Topic{"/shutdown_input"}, "out_second");
-    ASSERT_TRUE(first.cycle.start(*node, ShutdownStep{lifetime}).has_value());
-    ASSERT_TRUE(second.cycle.start(*node, ShutdownStep{lifetime}).has_value());
+    ASSERT_TRUE(first.cycle.start(ShutdownStep{lifetime}).has_value());
+    ASSERT_TRUE(second.cycle.start(ShutdownStep{lifetime}).has_value());
     lifetime.reset();
 
     ASSERT_TRUE(first.cycle.health().has_value());
@@ -107,10 +109,11 @@ TEST_F(CycleShutdownStopSignalProcess, NodeDestructionReleasesCyclesBeforeTheSes
 TEST_F(CycleShutdownFixture, StepDestructionDuringReleaseIsIgnored)
 {
     int  calls = 0;
-    auto node = std::make_unique<hypha::Node>("recursive_cycle_shutdown", this->path.string());
+    auto node =
+        std::make_unique<hypha::testing::Bus>("recursive_cycle_shutdown", this->path.string());
     std::shared_ptr<int> lifetime(new int(0), ShutdownDeleter{&calls});
     ShutdownCycle recursive("cycle", hypha::Topic{"/recursive_shutdown_input"}, "out_recursive");
-    ASSERT_TRUE(recursive.cycle.start(*node, ShutdownStep{lifetime}).has_value());
+    ASSERT_TRUE(recursive.cycle.start(ShutdownStep{lifetime}).has_value());
     lifetime.reset();
     testing::internal::CaptureStderr();
     node.reset();

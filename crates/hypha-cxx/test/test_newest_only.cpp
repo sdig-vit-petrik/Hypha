@@ -1,8 +1,9 @@
 // A trigger declared newestOnly (#210): ROS's subscriber queue of one, chosen by the reader
 // alone. Nothing about the publisher or the topic changes. Host time.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -27,7 +28,7 @@ std::string topicFor(const std::string& name)
 }
 
 /// One trigger port, `cmd`, queued or newest only; the step records each value it holds.
-class Mux final : public hypha::CycleNode
+class Mux final : public hypha::Node
 {
   public:
     explicit Mux(bool newest) : cmd(*this, "cmd", hypha::newestOnly(newest))
@@ -68,7 +69,7 @@ class NewestOnly : public ::testing::Test
     /// until @p steps values were seen and 20 ms more.
     std::vector<double> backlogOf(Mux& mux, size_t steps)
     {
-        auto publisher = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("cmd")});
+        auto publisher = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicFor("cmd")});
         for (int value = 1; value <= 3; ++value) {
             EXPECT_TRUE(publisher.publish(Float64{static_cast<double>(value)}));
         }
@@ -80,8 +81,8 @@ class NewestOnly : public ::testing::Test
         return mux.values;
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 }  // namespace
@@ -89,7 +90,7 @@ class NewestOnly : public ::testing::Test
 TEST_F(NewestOnly, AQueuedTriggerStepsOnEachSampleOfABacklog)
 {
     Mux        mux(false);
-    const auto started = mux.start(*this->node);
+    const auto started = mux.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_EQ(this->backlogOf(mux, 3), (std::vector<double>{1.0, 2.0, 3.0}));
     const auto state = mux.cmd.state();
@@ -100,7 +101,7 @@ TEST_F(NewestOnly, AQueuedTriggerStepsOnEachSampleOfABacklog)
 TEST_F(NewestOnly, ANewestOnlyTriggerStepsOnceOnTheNewestAndCountsTheRest)
 {
     Mux        mux(true);
-    const auto started = mux.start(*this->node);
+    const auto started = mux.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_EQ(this->backlogOf(mux, 1), (std::vector<double>{3.0}));
     const auto state = mux.cmd.state();

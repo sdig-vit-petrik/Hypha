@@ -114,6 +114,11 @@ when a function has no mark or two, or when a marked function no longer exists.
 
 Notes on the marks:
 
+- `hypha_publisher_reserve_frame`, `hypha_loan_shrink`, `hypha_subscriber_state`,
+  `hypha_subscriber_topic` and `hypha_waitset_attach_subscription` are declared only under
+  `HYPHA_FEATURE_TESTING` (`abi.revision` 50). The vehicle build has none of them, so a safety function
+  built for it reads a cycle input's state with `hypha_cycle_state` and sends through a cycle.
+
 - `hypha_clock_is_sim_time` is in the subset so that an application can check AoU-17 at
   start.
 - `hypha_node_state` is in the subset because AoU-04 needs the state of the node.
@@ -179,7 +184,7 @@ failure modes that each one covers are in the Covered by column of
 |---|---|
 | AoU-01 | The system has a watchdog outside the hypha processes and a safe state that is reached without any message from hypha. It covers a process that hangs, dies, or is late. hypha gives no deadline guarantee. |
 | AoU-02 | Every input of a safety function is a supervised cycle input with a `silence_ms`. The step reads the verdict before the value and treats `Stale` and `NeverArrived` as defined cases. |
-| AoU-03 | A plain `hypha::Node` subscriber is not used for an input of a safety function, or the application judges age and loss itself from the sample's send time and `missingSequences()`. |
+| AoU-03 | A plain subscriber (`testing::Subscriber` or the Rust SDK's) is not used for an input of a safety function, or the application judges age and loss itself from the sample's send time and `missingSequences()`. |
 | AoU-04 | The system reads the counters and `~/state` of every safety-related node in operation and treats a growing fault counter as a finding. |
 | AoU-05 | A refused publish is a defined case of the application. |
 | AoU-06 | Every topic of the domain has a payload limit, and the shared-memory volume holds the sum of all segments at their limits. |

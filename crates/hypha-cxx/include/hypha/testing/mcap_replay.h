@@ -87,7 +87,7 @@ class McapReplay final
     /// @brief Replay the topic of @p port into it, the topic start() would read. A disabled
     ///        optional port is never fed.
     /// @throws std::logic_error when the port was fed already, the replay has started
-    ///         (stepDue() or next() was called), or a table topic finds no Node.
+    ///         (stepDue() or next() was called), or a table topic finds no session.
     /// @throws std::runtime_error when the topic does not resolve, the file holds no such
     ///         topic, or a channel of it is not ROS 1 or was recorded as another type
     ///         name or MD5 than @p M has.
@@ -385,7 +385,7 @@ std::string McapReplay::topicOf(const Input<M>& port) const
     if (noNode) {
         throw std::logic_error(
             "hypha: McapReplay '" + this->path_ + "': feed() of " + source.describe()
-            + " reads its topic and needs a Node that holds the parameter file"
+            + " reads its topic and needs a session that holds the parameter file"
         );
     }
     throw std::runtime_error(

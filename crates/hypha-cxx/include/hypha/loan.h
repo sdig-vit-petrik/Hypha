@@ -158,9 +158,9 @@ struct LentLink
 
 }  // namespace detail
 
-/// @brief One message of @p M being written in its shared-memory slot. Publisher<M>::loan()
-///        or a cycle's Output<M>::loan() makes it; publish() through the same publisher, or
-///        send() through the same output in the same step, sends it. Dropped unsent, it
+/// @brief One message of @p M being written in its shared-memory slot. A cycle's
+///        Output<M>::loan() makes it (testing::Publisher<M>::loan() does too); send() through
+///        the same output in the same step sends it. Dropped unsent, it
 ///        returns the slot. Moved from, it is empty: capacity() 0, data() empty.
 ///
 /// message() holds the small fields. The lengths of its strings and arrays are fixed by
@@ -183,7 +183,9 @@ class Loan
 
     Loan(Loan&& other) noexcept
         : head_(std::move(other.head_))
+#if defined(HYPHA_FEATURE_TESTING)
         , buffer_(std::move(other.buffer_))
+#endif
         , heap_(std::move(other.heap_))
         , link_(std::move(other.link_))
         , bytes_(std::exchange(other.bytes_, nullptr))
@@ -202,7 +204,9 @@ class Loan
         if (this != &other) {
             this->giveBack();
             this->head_ = std::move(other.head_);
+#if defined(HYPHA_FEATURE_TESTING)
             this->buffer_ = std::move(other.buffer_);
+#endif
             this->heap_ = std::move(other.heap_);
             this->link_ = std::move(other.link_);
             this->bytes_ = std::exchange(other.bytes_, nullptr);
@@ -263,6 +267,8 @@ class Loan
     friend class backend::PublisherHandle<M>;
     friend class Output<M>;
 
+#if defined(HYPHA_FEATURE_TESTING)
+    /// A loan of a testing::Publisher: the slot of its transport buffer.
     Loan(
         M                     head,
         backend::LoanedBuffer buffer,
@@ -281,6 +287,7 @@ class Loan
         , headLength_(headLength)
     {
     }
+#endif
 
     /// A loan of a cycle output's step (@p bytes, @p size, @p token of its emission), or,
     /// without a @p link, a local fallback buffer for sendInPlace().
@@ -366,8 +373,10 @@ class Loan
         return total;
     }
 
-    M                     head_;
+    M head_;
+#if defined(HYPHA_FEATURE_TESTING)
     backend::LoanedBuffer buffer_;
+#endif
     /// Local buffer for sendInPlace() fallback when no transport slot is free.
     std::vector<uint8_t> heap_;
     /// The step of a cycle loan; null for any other.

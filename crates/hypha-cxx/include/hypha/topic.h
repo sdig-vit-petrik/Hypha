@@ -6,7 +6,6 @@
 
 #include "hypha/backend/config_readers.h"
 #include "hypha/backend/session.h"
-#include "hypha/raw.h"
 #include "hypha/status.h"
 #include "hypha_base/clock.h"
 

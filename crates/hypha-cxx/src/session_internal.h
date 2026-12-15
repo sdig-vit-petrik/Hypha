@@ -7,8 +7,11 @@
 #include "hypha/backend/handles.h"
 #include "hypha/detail/report.h"
 #include "hypha/hypha_ffi.h"
-#include "hypha/raw.h"
+#include "hypha/run_result.h"
 #include "hypha/status.h"
+#if defined(HYPHA_FEATURE_TESTING)
+#    include "hypha/testing/raw.h"
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -22,15 +25,16 @@
 
 namespace hypha::backend::ffi {
 
-/// One subscription's state, registered with the executor.
+#if defined(HYPHA_FEATURE_TESTING)
+/// One subscription's state, registered with the executor: a testing::Bus subscriber.
 struct Subscription
 {
-    std::string                                  pattern;
-    std::function<void(const hypha::RawSample&)> callback;
-    hypha::detail::RecurringFault                notAFrame;
-    hypha::detail::RecurringFault                callbackFailures;
-    std::atomic<bool>                            active{true};
-    uint64_t                                     executorId{0};
+    std::string                                           pattern;
+    std::function<void(const hypha::testing::RawSample&)> callback;
+    hypha::detail::RecurringFault                         notAFrame;
+    hypha::detail::RecurringFault                         callbackFailures;
+    std::atomic<bool>                                     active{true};
+    uint64_t                                              executorId{0};
     /// The session this registration belongs to; ids restart with each WaitSet.
     uint64_t generation{0};
     /// Declared last, so it is released before the callback it outlives.
@@ -38,6 +42,7 @@ struct Subscription
 };
 
 using SubscriptionPtr = std::shared_ptr<Subscription>;
+#endif
 
 /// One timer, registered with the executor.
 struct TimerState
@@ -55,7 +60,11 @@ struct TimerState
 using TimerPtr = std::shared_ptr<TimerState>;
 
 /// What serves one kind of work item.
+#if defined(HYPHA_FEATURE_TESTING)
 using Handler = std::variant<SubscriptionPtr, TimerPtr, hypha::backend::CycleStepRunner>;
+#else
+using Handler = std::variant<TimerPtr, hypha::backend::CycleStepRunner>;
+#endif
 
 /// The handler of each registration, by the kind of its work items and the id they carry: the
 /// attachment of a sample or a timer, the cycle of a step. The run looks one up for each work

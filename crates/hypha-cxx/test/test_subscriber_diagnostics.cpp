@@ -2,7 +2,8 @@
 // Host time, on the real bus.
 
 #include "hypha/backend/cycle.h"
-#include "hypha/raw_api.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_api.h"
 
 #include "test_types.h"
 
@@ -25,7 +26,7 @@ struct CountSamples
 {
     uint64_t* count;
 
-    void operator()(const hypha::MessagePtr<Reading>&) const
+    void operator()(const hypha::testing::MessagePtr<Reading>&) const
     {
         *this->count += 1U;
     }
@@ -35,7 +36,7 @@ struct CountRawSamples
 {
     uint64_t* count;
 
-    void operator()(const hypha::RawSample&) const
+    void operator()(const hypha::testing::RawSample&) const
     {
         *this->count += 1U;
     }
@@ -52,11 +53,11 @@ Reading reading(int value)
 
 TEST(SubscriberDiagnostics, AQueueOverflowRaisesTheMissingSequenceCount)
 {
-    hypha::Node node("diag_overflow");
-    const auto  topic = hypha::Topic{testTopic("/readings")};
-    uint64_t    delivered = 0;
-    auto        publisher = node.advertise<Reading>(topic);
-    auto        subscriber = node.subscribe<Reading>(topic, CountSamples{&delivered});
+    hypha::testing::Bus node("diag_overflow");
+    const auto          topic = hypha::Topic{testTopic("/readings")};
+    uint64_t            delivered = 0;
+    auto                publisher = node.advertise<Reading>(topic);
+    auto                subscriber = node.subscribe<Reading>(topic, CountSamples{&delivered});
 
     // The first accepted frame starts the count: a loss before it is not counted.
     ASSERT_TRUE(publisher.publish(reading(0)));
@@ -78,8 +79,8 @@ TEST(SubscriberDiagnostics, AQueueOverflowRaisesTheMissingSequenceCount)
 
 TEST(SubscriberDiagnostics, AFreshSubscriberHasOnlyALoanBudget)
 {
-    hypha::Node node("diag_fresh");
-    auto        subscriber = node.subscribe<Reading>(hypha::Topic{testTopic("/readings")});
+    hypha::testing::Bus node("diag_fresh");
+    auto                subscriber = node.subscribe<Reading>(hypha::Topic{testTopic("/readings")});
 
     const hypha::InputState state = subscriber.state();
     EXPECT_GT(state.transport.loanBudget, 0U);
@@ -112,28 +113,29 @@ TEST(SubscriberDiagnostics, TheStateCopiesEveryTransportFieldOfTheLibrary)
 
 TEST(SubscriberDiagnostics, ADisabledSubscriberReadsZeroEverywhere)
 {
-    const hypha::Subscriber<Reading> subscriber;
+    const hypha::testing::Subscriber<Reading> subscriber;
     EXPECT_FALSE(subscriber.enabled());
     EXPECT_EQ(subscriber.missingSequences(), 0U);
     EXPECT_EQ(subscriber.state(), hypha::InputState{});
 
-    const hypha::RawSubscriber raw;
+    const hypha::testing::RawSubscriber raw;
     EXPECT_EQ(raw.missingSequences(), 0U);
     EXPECT_EQ(raw.state(), hypha::InputState{});
 }
 
 TEST(SubscriberDiagnostics, ARawSubscriberCountsAQueueOverflowToo)
 {
-    hypha::Node       node("diag_raw_overflow");
-    const std::string topic = testTopic("/readings");
-    uint64_t          delivered = 0;
-    auto              publisher = node.advertise<Reading>(hypha::Topic{topic});
-    std::expected<hypha::RawSubscriber, hypha::Status> raw = hypha::subscribeRawOfType(
-        topic,
-        {.dataType = hypha::codec::dataType<Reading>(), .md5 = hypha::codec::md5Sum<Reading>()},
-        CountRawSamples{&delivered},
-        2
-    );
+    hypha::testing::Bus node("diag_raw_overflow");
+    const std::string   topic = testTopic("/readings");
+    uint64_t            delivered = 0;
+    auto                publisher = node.advertise<Reading>(hypha::Topic{topic});
+    std::expected<hypha::testing::RawSubscriber, hypha::Status> raw =
+        hypha::testing::subscribeRawOfType(
+            topic,
+            {.dataType = hypha::codec::dataType<Reading>(), .md5 = hypha::codec::md5Sum<Reading>()},
+            CountRawSamples{&delivered},
+            2
+        );
     ASSERT_TRUE(raw.has_value());
 
     ASSERT_TRUE(publisher.publish(reading(0)));

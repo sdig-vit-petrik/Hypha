@@ -5,7 +5,7 @@
 #include "hypha/backend/text_readers.h"
 #include "hypha/detail/report.h"
 #include "hypha/hypha_ffi.h"
-#include "hypha/raw.h"
+#include "hypha/run_result.h"
 #include "hypha/status.h"
 #include "hypha_base/clock.h"
 
@@ -43,6 +43,7 @@ Handlers& handlers()
 
 namespace {
 
+#if defined(HYPHA_FEATURE_TESTING)
 /// One sample of the attachment `work.attachment`, served by its subscription's callback.
 /// The status is what the item answers: `HYPHA_STATUS_OK` goes on, a throw fails the run.
 ::HyphaStatus serveSample(const HyphaWork& work) noexcept
@@ -65,7 +66,7 @@ namespace {
         return HYPHA_STATUS_OK;
     }
     try {
-        hypha::RawSample sample;
+        hypha::testing::RawSample sample;
         sample.topic = std::string_view(delivery.identity.topic, delivery.identity.topic_len);
         sample.schemaHash = delivery.identity.schema_hash;
         sample.bytes = std::span<const uint8_t>(delivery.payload, delivery.payload_len);
@@ -84,6 +85,7 @@ namespace {
     }
     return HYPHA_STATUS_OK;
 }
+#endif
 
 /// One due period of the attachment `work.attachment`, served by its timer's callback.
 ::HyphaStatus serveTimer(const HyphaWork& work) noexcept
@@ -133,9 +135,11 @@ hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos)
         switch (work.kind) {
             case HYPHA_WORK_END:
                 return hypha::RunResult::fromReport(work.report);
+#if defined(HYPHA_FEATURE_TESTING)
             case HYPHA_WORK_SAMPLE:
                 answer = serveSample(work);
                 break;
+#endif
             case HYPHA_WORK_TIMER:
                 answer = serveTimer(work);
                 break;
@@ -182,11 +186,6 @@ readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name,
     return readGrownText(::hypha_param_topic, 256, node, direction, name.data(), name.size(), rule);
 }
 
-std::expected<std::string, hypha::Status> readSubscriberTopic(const HyphaSubscriber* subscriber)
-{
-    return readGrownText(::hypha_subscriber_topic, 256, subscriber);
-}
-
 std::optional<std::string>
 parameterFileConflict(const std::string& requested, const std::string& held)
 {
@@ -200,6 +199,27 @@ parameterFileConflict(const std::string& requested, const std::string& held)
     }
     return "the process already loaded '" + held + "', so " + cannot + "; name '" + held
          + "' or no file to share it";
+}
+
+SessionLease::SessionLease(const std::string& name, const std::string& parameterFile)
+{
+    std::string  refusal;
+    const Status status = init(name, parameterFile, nullptr, &refusal);
+    this->joined_ = status == Status::Ok;
+    if (!status.ok()) {
+        throw StatusError(
+            status,
+            hypha::detail::failureText("node '" + name + "' creation", status, refusal),
+            refusal
+        );
+    }
+}
+
+SessionLease::~SessionLease()
+{
+    if (this->joined_) {
+        leave();
+    }
 }
 
 Status init(

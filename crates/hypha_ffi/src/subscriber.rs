@@ -4,19 +4,20 @@ use std::os::raw::c_char;
 use std::sync::Arc;
 
 use crate::HyphaStatus;
+#[cfg(feature = "testing")]
+use crate::boundary::write_text;
 use crate::boundary::{
     borrow_str, handle_ref, read_in, require_non_null, require_size, try_guard, write_out,
-    write_text,
 };
-use crate::endpoint_types::{
-    HyphaInputState, HyphaSampleIdentity, HyphaSubscriberOptions, INPUT_STATE_SIZE,
-    SUBSCRIBER_OPTIONS_SIZE,
-};
+#[cfg(feature = "testing")]
+use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
+use crate::endpoint_types::{HyphaSampleIdentity, HyphaSubscriberOptions, SUBSCRIBER_OPTIONS_SIZE};
 use hypha_node::safe::SampleDelivery;
 use hypha_node::safe::{
     HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
-    subscriber_state, subscriber_topic,
 };
+#[cfg(feature = "testing")]
+use hypha_node::safe::{subscriber_state, subscriber_topic};
 
 /// One taken sample of a work item. Its payload and topic are valid until the item is done.
 #[repr(C)]
@@ -131,6 +132,10 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
 /// # Safety
 /// `subscriber` is null or live for the call. `out` is null or one writable
 /// `HyphaInputState` whose `size` is initialised.
+///
+/// The function exists in a build with the `testing` feature only: a node reads the state of
+/// its inputs with `hypha_cycle_state`.
+#[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_subscriber_state(
     subscriber: *const HyphaSubscriber,
@@ -151,7 +156,9 @@ pub unsafe extern "C" fn hypha_subscriber_state(
 ///
 /// # Safety
 /// `subscriber` is null or live. `out` is null or `capacity` writable bytes. `out_len`
-/// points to a writable `size_t`.
+/// points to a writable `size_t`. The function exists in a build with the `testing` feature
+/// only.
+#[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_subscriber_topic(
     subscriber: *const HyphaSubscriber,

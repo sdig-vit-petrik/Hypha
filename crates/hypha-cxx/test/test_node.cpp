@@ -1,3 +1,5 @@
+#include "hypha/testing/bus.h"
+
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -30,7 +32,7 @@ class NodeFixture : public ::testing::Test
 TEST_F(NodeFixture, ANodeLeavesTheBusWhenItGoesOutOfScope)
 {
     {
-        hypha::Node node("node_raii_test");
+        hypha::testing::Bus node("node_raii_test");
         EXPECT_TRUE(hypha::ok());
         EXPECT_EQ(hypha::nodeName(), "node_raii_test");
     }
@@ -44,7 +46,7 @@ struct AsyncCounter
     std::mutex*              mutex;
     std::condition_variable* condition;
 
-    void operator()(const hypha::MessagePtr<Reading>&) const
+    void operator()(const hypha::testing::MessagePtr<Reading>&) const
     {
         this->count->fetch_add(1, std::memory_order_release);
         const std::lock_guard<std::mutex> lock(*this->mutex);
@@ -56,7 +58,7 @@ struct ReadingCounter
 {
     int* count;
 
-    void operator()(const hypha::MessagePtr<Reading>&) const
+    void operator()(const hypha::testing::MessagePtr<Reading>&) const
     {
         ++(*this->count);
     }
@@ -71,8 +73,11 @@ TEST_F(NodeFixture, NotOkBeforeANode)
 
 TEST_F(NodeFixture, RunNodeRejectsExtraArgumentsBeforeInitialization)
 {
-    struct App final : hypha::ApplicationNode
+    struct App final : hypha::Node
     {
+        void step(const hypha::CycleTime&) override
+        {
+        }
     };
 
     char  executable[] = "app_probe";
@@ -97,7 +102,7 @@ class NodeStopSignalProcess : public NodeFixture
 
 TEST_F(NodeStopSignalProcess, StopSignalEndsTheRun)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
     ASSERT_TRUE(hypha::ok());
 
     std::raise(SIGTERM);
@@ -107,25 +112,25 @@ TEST_F(NodeStopSignalProcess, StopSignalEndsTheRun)
 TEST_F(NodeStopSignalProcess, ANewNodeAfterAStopSignalIsStoppedFromTheStart)
 {
     {
-        hypha::Node node("node_test");
+        hypha::testing::Bus node("node_test");
         std::raise(SIGINT);
         ASSERT_FALSE(hypha::ok());
     }
 
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
     EXPECT_FALSE(hypha::ok());
 }
 
 TEST_F(NodeFixture, SecondNodeKeepsTheFirstName)
 {
-    hypha::Node first("first");
-    hypha::Node second("second");
+    hypha::testing::Bus first("first");
+    hypha::testing::Bus second("second");
     EXPECT_EQ(hypha::nodeName(), "first");
 }
 
 TEST_F(NodeFixture, NodeInstallsTheFrameworkClock)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     const hypha::Time before = hypha::now();
     EXPECT_FALSE(before.isZero());
@@ -137,7 +142,7 @@ TEST_F(NodeFixture, NodeInstallsTheFrameworkClock)
 TEST_F(NodeFixture, NodeReleaseKeepsAnExternallySelectedClock)
 {
     {
-        hypha::Node node("node_test");
+        hypha::testing::Bus node("node_test");
         ASSERT_TRUE(hypha::isSimTime());
     }
     EXPECT_TRUE(hypha::isSimTime());
@@ -145,7 +150,7 @@ TEST_F(NodeFixture, NodeReleaseKeepsAnExternallySelectedClock)
 
 TEST_F(NodeFixture, TimerFiresWhenItsPeriodElapses)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     int  fired = 0;
     auto timer = node.timer(100_ms, [&] {
@@ -167,7 +172,7 @@ TEST_F(NodeFixture, TimerFiresWhenItsPeriodElapses)
 
 TEST_F(NodeFixture, TimerCountsThePeriodsItCouldNotFireIn)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     int  fired = 0;
     auto timer = node.timer(100_ms, [&] {
@@ -189,7 +194,7 @@ TEST_F(NodeFixture, TimerCountsThePeriodsItCouldNotFireIn)
 
 TEST_F(NodeFixture, TimerStopsWhenItGoesOutOfScope)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     int fired = 0;
     {
@@ -208,12 +213,13 @@ TEST_F(NodeFixture, TimerStopsWhenItGoesOutOfScope)
 
 TEST_F(NodeFixture, NotifiedRunDrainsTheWholeQueue)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     int            received = 0;
     ReadingCounter callback{&received};
-    auto           pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/wait_queue")});
-    auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/wait_queue")}, callback);
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/wait_queue")});
+    auto sub =
+        hypha::testing::Bus().subscribe<Reading>(hypha::Topic{testTopic("/wait_queue")}, callback);
 
     ASSERT_TRUE(pub.publish(Reading{1, "one"}));
     ASSERT_TRUE(pub.publish(Reading{2, "two"}));
@@ -226,7 +232,7 @@ TEST_F(NodeFixture, NotifiedRunDrainsTheWholeQueue)
 
 TEST_F(NodeFixture, TimerWithoutAPositivePeriodIsRefused)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     const std::string refusal = hypha_test::refusalOf([&node] {
         static_cast<void>(node.timer(hypha::Duration(), [] {
@@ -236,16 +242,16 @@ TEST_F(NodeFixture, TimerWithoutAPositivePeriodIsRefused)
 
     // A timer that does fire still bounds the wait by its own period.
     const hypha::Duration period = 20_ms;
-    hypha::Timer          paced = node.timer(period, [] {
+    hypha::testing::Timer paced = node.timer(period, [] {
     });
     ASSERT_TRUE(paced.isValid());
 }
 
 TEST_F(NodeFixture, NotifiedSubscriberDeliversTheSample)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
-    auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/wait_state")});
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/wait_state")});
     const hypha_test::Receiver<Reading> received{testTopic("/wait_state")};
 
     ASSERT_TRUE(pub.publish(Reading{42, "ready"}));
@@ -259,14 +265,15 @@ TEST_F(NodeFixture, NotifiedSubscriberDeliversTheSample)
 
 TEST_F(NodeFixture, DispatchThreadDeliversWithoutManualPolling)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     std::atomic<int>        received{0};
     std::mutex              mutex;
     std::condition_variable condition;
     AsyncCounter            callback{&received, &mutex, &condition};
-    auto        pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/async")});
-    auto        sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/async")}, callback);
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/async")});
+    auto sub =
+        hypha::testing::Bus().subscribe<Reading>(hypha::Topic{testTopic("/async")}, callback);
     std::thread runnerThread([&node] {
         (void)node.run();
     });
@@ -286,14 +293,15 @@ TEST_F(NodeFixture, DispatchThreadDeliversWithoutManualPolling)
 
 TEST_F(NodeFixture, DispatchThreadStopLeavesTheNodeUsable)
 {
-    hypha::Node node("node_test");
+    hypha::testing::Bus node("node_test");
 
     std::atomic<int>        received{0};
     std::mutex              mutex;
     std::condition_variable condition;
     AsyncCounter            callback{&received, &mutex, &condition};
-    auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/async_stop")});
-    auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/async_stop")}, callback);
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/async_stop")});
+    auto sub =
+        hypha::testing::Bus().subscribe<Reading>(hypha::Topic{testTopic("/async_stop")}, callback);
 
     std::thread runnerThread([&node] {
         (void)node.run();
@@ -317,13 +325,13 @@ TEST_F(NodeFixture, DispatchThreadStopLeavesTheNodeUsable)
 
 TEST_F(NodeFixture, PlainMainStyleNodeWorksEndToEnd)
 {
-    hypha::Node node("demo_node");
+    hypha::testing::Bus node("demo_node");
 
-    auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/demo")});
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/demo")});
 
     int  received = 0;
-    auto sub = hypha::Node().subscribe<Reading>(
-        hypha::Topic{testTopic("/demo")}, [&](const hypha::MessagePtr<Reading>& msg) {
+    auto sub = hypha::testing::Bus().subscribe<Reading>(
+        hypha::Topic{testTopic("/demo")}, [&](const hypha::testing::MessagePtr<Reading>& msg) {
             received += msg->value;
         }
     );
@@ -342,8 +350,8 @@ TEST_F(NodeFixture, PlainMainStyleNodeWorksEndToEnd)
 
 TEST(NodeSetup, TimerWithoutANodePreservesStatus)
 {
-    hypha::Node       node;
-    const std::string refusal = hypha_test::refusalOf([&node] {
+    hypha::testing::Bus node;
+    const std::string   refusal = hypha_test::refusalOf([&node] {
         static_cast<void>(node.timer(100_ms, [] {
         }));
     });
@@ -355,17 +363,18 @@ TEST(NodeSetup, TimerWithoutANodePreservesStatus)
 TEST(NodeSetup, AnEndpointOfASessionlessHandleSaysThatNoSessionExists)
 {
     const std::string publisher = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().advertise<Reading>("/x"));
+        static_cast<void>(hypha::testing::Bus().advertise<Reading>("/x"));
     });
     const std::string subscriber = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().subscribe<Reading>("/x"));
+        static_cast<void>(hypha::testing::Bus().subscribe<Reading>("/x"));
     });
     const std::string literal = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().advertise<Reading>(hypha::Topic{"/x"}));
+        static_cast<void>(hypha::testing::Bus().advertise<Reading>(hypha::Topic{"/x"}));
     });
     for (const std::string& refusal : {publisher, subscriber, literal}) {
         EXPECT_NE(refusal.find("no session exists"), std::string::npos) << refusal;
-        EXPECT_NE(refusal.find("create a named hypha::Node first"), std::string::npos) << refusal;
+        EXPECT_NE(refusal.find("create a named hypha::testing::Bus first"), std::string::npos)
+            << refusal;
         EXPECT_NE(refusal.find("InvalidState"), std::string::npos) << refusal;
     }
     EXPECT_NE(publisher.find("ports.outputs./x"), std::string::npos) << publisher;
@@ -405,7 +414,7 @@ TEST(NodeSetup, RequireReportsTheOperationAndOriginalStatus)
 {
     try {
         hypha::require(
-            std::expected<hypha::Timer, hypha::Status>(
+            std::expected<hypha::testing::Timer, hypha::Status>(
                 std::unexpected(hypha::Status::InvalidState)
             ),
             "status timer"
@@ -423,8 +432,8 @@ namespace {
 /// A timer callback that destroys its own timer on its first call.
 struct DestroyOwnTimer
 {
-    std::optional<hypha::Timer>* slot;
-    int*                         calls;
+    std::optional<hypha::testing::Timer>* slot;
+    int*                                  calls;
 
     void operator()() const
     {
@@ -437,9 +446,9 @@ struct DestroyOwnTimer
 
 TEST(TimerLifetime, ATimerDestroyedInItsOwnCallbackStopsAtOnceAndLogsNothing)
 {
-    hypha::Node                 node("timer_self_destroy");
-    std::optional<hypha::Timer> timer;
-    int                         calls = 0;
+    hypha::testing::Bus                  node("timer_self_destroy");
+    std::optional<hypha::testing::Timer> timer;
+    int                                  calls = 0;
     timer.emplace(node.timer(hypha::Duration::fromMillis(5), DestroyOwnTimer{&timer, &calls}));
 
     ::testing::internal::CaptureStderr();
@@ -453,10 +462,10 @@ TEST(TimerLifetime, ATimerDestroyedInItsOwnCallbackStopsAtOnceAndLogsNothing)
 
 TEST(TimerLifetime, ATimerCreatedInACallbackOnHostTimeFires)
 {
-    hypha::Node                 node("timer_in_callback");
-    std::optional<hypha::Timer> late;
-    int                         lateCalls = 0;
-    auto                        starter = node.timer(hypha::Duration::fromMillis(1), [&] {
+    hypha::testing::Bus                  node("timer_in_callback");
+    std::optional<hypha::testing::Timer> late;
+    int                                  lateCalls = 0;
+    auto                                 starter = node.timer(hypha::Duration::fromMillis(1), [&] {
         if (late.has_value()) {
             return;
         }

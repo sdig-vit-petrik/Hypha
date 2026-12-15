@@ -10,35 +10,36 @@ start the next step before it passes.
 
 The result is a hypha node that:
 
-- runs its work in a cycle node (a class derived from `hypha::CycleNode`);
+- runs its work in a node (a class derived from `hypha::Node`) whose step is its work;
 - reads every topic name from its `[ports.inputs.<name>]` and `[ports.outputs.<name>]` tables, and every
   tuning value from one TOML file;
 - keeps the original logic, formatting, comments and tests;
 - reports missing and stale inputs explicitly;
 - passes the checks of [section 9](ros1-migration-guide/reference.md#9-production-ready-checklist).
 
-Read first: [cpp-api.md](cpp-api.md) §2, §5.4 (cycle node), §9 (parameters), §11 (logging), and
+Read first: [cpp-api.md](cpp-api.md) §2, §5.4 (the node), §9 (parameters), §11 (logging), and
 [execution-model.md](execution-model.md) §2 and §3. The reference cycle node is
 [examples/scan_cycle](../examples/scan_cycle/README.md): its entry point, the contract of each input,
-and a test at each of three levels. The reference `ApplicationNode` is
+and a test at each of three levels. The reference node with a driver thread is
 [examples/sensor_pipeline](../examples/sensor_pipeline/README.md) (section 10).
 
-A node is a `hypha::CycleNode` with its ports as members, started by `hypha::runNode<App>()`
-([cpp-api.md](cpp-api.md) §5.4). A node whose ports are built at run time uses `hypha::Cycle`
-([cpp-api.md](cpp-api.md) §5.5). A node that owns worker threads, or a shim of a ROS client library, is a
-`hypha::ApplicationNode`, started by the same call ([section 10.1](ros1-migration-guide/application-node.md#101-which-target)).
+A node is a `hypha::Node` with its ports as members, started by `hypha::runNode<App>()`
+([cpp-api.md](cpp-api.md) §5.4). It is the only node type: its step runs at a rate, on the samples of
+its inputs, or on the rings of a bell that a driver thread rings
+([section 10.1](ros1-migration-guide/application-node.md#101-which-target)). A node whose ports are
+built at run time uses `hypha::Cycle` ([cpp-api.md](cpp-api.md) §5.5).
 
 ## 1. When to use this guide
 
 Use it for one ROS 1 C++ node that subscribes, computes and publishes, with or without timers,
-parameters and services. The procedure ends in a `CycleNode`:
+parameters and services. The procedure ends in a `Node`:
 
-- A node whose work runs from a timer becomes a rate cycle (`rate_hz`).
+- A node whose work runs from a timer becomes a rate node (`rate_hz`).
 - A node whose work runs on each sample of one or several inputs becomes a triggered cycle:
   `setTrigger(port)` on the `Arrivals` port of each such input, one step per sample at the sample's time
   ([Step 2](ros1-migration-guide/procedure.md#step-2-design-the-cycle)).
-- A `hypha::ApplicationNode` is only for a node that owns worker threads and a shim of a ROS client
-  library ([section 10](ros1-migration-guide/application-node.md#10-porting-an-event-driven-node-an-applicationnode)).
+- A node that owns worker threads (a driver) keeps its thread, and the thread rings a bell that runs the
+  step ([section 10](ros1-migration-guide/application-node.md#10-porting-an-event-driven-node-a-node-with-a-bell)).
 
 Do not use it, and ask the user first, when the node needs an item of [section 7](ros1-migration-guide/reference.md#7-stop-and-ask):
 hypha has no equivalent for them.
@@ -121,4 +122,4 @@ to the logic you keep.
 |---|---|
 | [the procedure](ros1-migration-guide/procedure.md) | 3. Procedure |
 | [map, messages, traps and checks](ros1-migration-guide/reference.md) | 4. ROS 1 to hypha map; 5. Message types and the minimal logic edits; 6. Traps; 7. Stop and ask; 8. Report hypha gaps and blockers; 9. Production-ready checklist |
-| [an ApplicationNode](ros1-migration-guide/application-node.md) | 10. Porting an event-driven node: an `ApplicationNode` |
+| [a node with a bell](ros1-migration-guide/application-node.md) | 10. Porting an event-driven node: a `Node` with a bell |

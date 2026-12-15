@@ -1,3 +1,4 @@
+#include "hypha/testing/bus.h"
 // A subscriber of views reads each sample in place: the fields are those the typed
 // subscriber decodes, from the same bytes, and a view kept past its callback stays valid,
 // within the loan budget by its slot and past it by a counted copy.
@@ -34,7 +35,7 @@ class TypedViewFixture : public ::testing::Test
         (void)this->node->runFor(hypha::Duration::fromMillis(5));
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 /// @p view's message, its `header.seq` (the publisher's count) cleared.
@@ -92,18 +93,18 @@ TEST_F(TypedViewFixture, AViewHasTheFieldsTheTypedSubscriberDecodesFromTheSameFr
     std::vector<PointCloud2> decoded;
     std::vector<PointCloud2> viewed;
     std::vector<bool>        inPlace;
-    auto                     typed = hypha::Node().subscribe<PointCloud2>(
-        hypha::Topic{topic}, [&decoded](const hypha::MessagePtr<PointCloud2>& message) {
+    auto                     typed = hypha::testing::Bus().subscribe<PointCloud2>(
+        hypha::Topic{topic}, [&decoded](const hypha::testing::MessagePtr<PointCloud2>& message) {
             decoded.push_back(*message);
         }
     );
-    auto views = hypha::Node().subscribe<hypha::View<PointCloud2>>(
+    auto views = hypha::testing::Bus().subscribe<hypha::View<PointCloud2>>(
         hypha::Topic{topic}, [&](const hypha::ViewPtr<PointCloud2>& view) {
             viewed.push_back(hypha::toMessage(*view));
             inPlace.push_back(view.use_count() == 1);
         }
     );
-    auto pub = hypha::Node().advertise<PointCloud2>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<PointCloud2>(hypha::Topic{topic});
 
     std::mt19937 random(255);
     for (int round = 0; round < 40; ++round) {
@@ -119,12 +120,12 @@ TEST_F(TypedViewFixture, AViewHeldPastItsCallbackOwnsACopyOfItsBytes)
 {
     const std::string                  topic = testTopic("/image");
     std::vector<hypha::ViewPtr<Image>> kept;
-    auto                               views = hypha::Node().subscribe<hypha::View<Image>>(
+    auto                               views = hypha::testing::Bus().subscribe<hypha::View<Image>>(
         hypha::Topic{topic}, [&kept](const hypha::ViewPtr<Image>& view) {
             kept.push_back(view);
         }
     );
-    auto pub = hypha::Node().advertise<Image>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<Image>(hypha::Topic{topic});
 
     for (uint8_t seed = 1; seed <= 3; ++seed) {
         ASSERT_TRUE(pub.publish(seed == 3 ? image(32, 16, 3) : image(64, 48, seed)));
@@ -143,13 +144,13 @@ TEST_F(TypedViewFixture, ReplacingTheHeldViewInTheCallbackKeepsTheNewestFrame)
     const std::string     topic = testTopic("/image");
     hypha::ViewPtr<Image> latest;
     std::vector<Image>    seen;
-    auto                  views = hypha::Node().subscribe<hypha::View<Image>>(
+    auto                  views = hypha::testing::Bus().subscribe<hypha::View<Image>>(
         hypha::Topic{topic}, [&](const hypha::ViewPtr<Image>& view) {
             latest = view;
             seen.push_back(hypha::toMessage(*latest));
         }
     );
-    auto pub = hypha::Node().advertise<Image>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<Image>(hypha::Topic{topic});
     for (uint8_t seed = 1; seed <= 5; ++seed) {
         ASSERT_TRUE(pub.publish(image(16, 4, seed)));
         this->deliver();

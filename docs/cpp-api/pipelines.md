@@ -4,9 +4,10 @@ Part of the [C++ API guide](../cpp-api.md) (sections 12). Section numbers are th
 
 ## 12. Patterns for event-driven sensor pipelines
 
-A sensor pipeline is a chain of processes; each stage is a callback subscriber that publishes (section
-5.2) or a triggered cycle (section 5.4). `examples/large_payload` sends megabyte frames on raw loans;
-`examples/sensor_pipeline` runs an IMU and point clouds through a worker thread.
+A sensor pipeline is a chain of processes; each stage is a triggered node (section 5.4): an
+`Arrivals` input that steps the node, and an `Output` that sends the result (section 5.2).
+`examples/large_payload` sends megabyte frames on loans; `examples/sensor_pipeline` runs an IMU and
+point clouds through a driver thread that rings a bell.
 
 ### 12.1 Every publisher notifies; the reader decides
 
@@ -16,10 +17,11 @@ topic wakes a late joiner with the retained sample; a join with no retained samp
 
 ### 12.2 Callbacks and thread ownership
 
-The thread in `run()` runs every callback, once per queued sample. A publish in a callback wakes the
-next process; it never runs downstream code on its own stack. One endpoint belongs to one thread at a
-time. Destroy the `Node` after `run()` returns. A worker thread that publishes, and
-`Timer::missedCount()`: [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#106-threads).
+The node's thread runs every step: once per trigger sample, per tick of a rate or per ring of a bell.
+A send in a step wakes the next process; it never runs downstream code on its own stack. One port
+belongs to the step thread: a driver's thread rings the bell and never sends (section 2.5). Destroy
+the node after the run returns. A worker thread that feeds a step:
+[ros1-migration-guide.md](../ros1-migration-guide/application-node.md#106-threads).
 
 ### 12.3 Failure and ordering contract
 
@@ -37,8 +39,8 @@ time. Destroy the `Node` after `run()` returns. A worker thread that publishes, 
 
 ### 12.4 Shared-memory lifetime
 
-A raw callback's byte view lives until the callback returns; a typed subscriber decodes into an owning
-message. A wake does not synchronize streams: a deskew stage keeps its own bounded IMU history and,
+A `View` input's bytes live as long as its `ViewPtr` (section 5.0); an `Arrivals<M>` input decodes
+into an owning message. A wake does not synchronize streams: a deskew stage keeps its own bounded IMU history and,
 without coverage, sends an explicit rejected output, never an uncorrected scan.
 
 ### 12.5 Sizing and validation

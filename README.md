@@ -65,35 +65,43 @@ hypha_add_node(doubler src/doubler.cpp)
 
 ```cpp
 #include <hypha/hypha.h>
-#include <hypha_log/hypha_log.h>
 #include <std_msgs/Float64.h>
 
-HYPHA_LOG_MODULE_INIT("doubler")
+// A node: ports are members, step() is its work. It steps on each sample of `input`.
+class Doubler final : public hypha::Node {
+  void setup() override { this->setTrigger(this->input); }
 
-struct Doubler {
-  hypha::Publisher<std_msgs::Float64>* out;
-
-  void operator()(const hypha::Subscriber<std_msgs::Float64>::ConstPtr& input) const {
-    std_msgs::Float64 msg;
-    msg.data = input->data * 2.0;
-    if (!this->out->publish(msg)) {
-      HYPHA_LOG_WARN_THROTTLE(1.0, "publish failed: {}",
-                              this->out->lastPublishStatus().name());
+  void step(const hypha::CycleTime&) override {
+    for (const std_msgs::Float64& sample : this->input.samples()) {
+      std_msgs::Float64 msg;
+      msg.data = sample.data * 2.0;
+      this->output.send(msg);
     }
   }
+
+  Arrivals<std_msgs::Float64> input{*this, "input"};
+  Output<std_msgs::Float64>   output{*this, "output", hypha::perStep(8)};
 };
 
-int main() {
-  hypha::Node node("doubler");
-  auto out = node.advertise<std_msgs::Float64>(hypha::Topic{"/output/data"});
-  const Doubler doubler{&out};
-  auto in = node.subscribe<std_msgs::Float64>(hypha::Topic{"/sensors/data"}, doubler);
-  return node.run().ok() ? 0 : 1; // runs until SIGINT or SIGTERM
+int main(int argc, char** argv) {
+  return hypha::runNode<Doubler>(argc, argv, "doubler");  // runs until SIGINT or SIGTERM
 }
 ```
 
-A node with its own messages calls `hypha_generate_messages()`. A node that runs at a rate,
-or on its inputs, with a TOML file and checked inputs, derives from `hypha::CycleNode`
+The topics come from the parameter file, the program's one argument:
+
+```toml
+[ports.inputs.input]
+topic = "/sensors/data"
+silence_ms = 0           # no age limit
+
+[ports.outputs.output]
+topic = "/output/data"
+```
+
+A node with its own messages calls `hypha_generate_messages()`. A node that runs at a rate sets
+`rate_hz` under `[cycle]` instead of a trigger, and gives each input a `silence_ms` limit so a stale input
+is a checked verdict. A node that owns a driver thread rings a bell from it
 ([cpp-api.md](docs/cpp-api.md), [examples](examples/README.md)).
 
 Look at the running system:
@@ -122,7 +130,7 @@ Coverage, Miri, fuzzing and sanitizers: [getting-started.md](docs/getting-starte
 | Document | Covers |
 |---|---|
 | [Getting started](docs/getting-started.md) | Build, install, CMake, shared-memory trouble |
-| [C++ API](docs/cpp-api.md) | Nodes, cycles, ports, input checks, loans, timers, parameters, TF, services |
+| [C++ API](docs/cpp-api.md) | Nodes, cycles, ports, input checks, loans, bells, parameters, TF, services |
 | [ROS 1 migration](docs/ros1-migration-guide.md) | Porting a ROS 1 C++ node |
 | [Execution model](docs/execution-model.md) | `WaitSet`, cycles, callbacks, timers, simulated time |
 | [CLI tools](docs/tools.md) | Every `hypha` command |

@@ -1,7 +1,9 @@
 # Execution model
 
-How hypha runs callbacks, timers, cycles and replays. The rules hold for the C++ SDK,
-the Rust SDK and the C ABI; the examples use the C++ names.
+How hypha runs cycles, callbacks, timers and replays. The rules hold for the C++ SDK,
+the Rust SDK and the C ABI. A C++ node is a `hypha::Node`: it runs one cycle, and `runNode`
+serves its `WaitSet`. Plain callbacks and timers are the Rust SDK's and the C ABI's; in C++ they
+exist only as `hypha::testing::Bus` endpoints, for tests ([cpp-api.md](cpp-api.md) §2.8).
 
 A stop (SIGINT, SIGTERM, `requestStop()`, the node going away) takes effect at a dispatch
 boundary: a running callback finishes, and the run returns before the next one. Destroy
@@ -18,15 +20,16 @@ port a node.
 
 | ROS 1 | hypha | What differs |
 |---|---|---|
-| `ros::spin()` | `Node::run()` | Returns a `RunResult` that you must check. |
-| `ros::spinOnce()` | `Node::runFor(limit)` | No one-cycle call; run for a bounded time. |
+| `ros::spin()` | `runNode<App>()` | Returns an exit code (cpp-api.md §5.4). Rust: `WaitSet::run()` returns a `RunResult` that you must check. |
+| `ros::spinOnce()` | none in a node; `testing::Bus::runFor(limit)` in a test | No one-cycle call; run for a bounded time. |
 | `ros::AsyncSpinner(N)`, `MultiThreadedSpinner` | none | hypha creates no thread. Callbacks of one `WaitSet` never overlap. |
 | `ros::CallbackQueue`, `getGlobalCallbackQueue()` | `WaitSet` | One per node (`hypha_node_default_waitset`). Samples wait in shared memory. |
-| `nh.subscribe(topic, 10, cb)` | `node.subscribe<T>(hypha::Topic{topic}, cb)` | Wakes on each sample (section 7). |
-| `ros::Rate` + `sleep()`, `ros::Timer` | `Node::timer` | Monotonic clock on host time, `/clock` on simulated time. Missed periods never fire as a burst (section 11). |
+| `nh.subscribe(topic, 10, cb)` | an `Arrivals<T>` port and `setTrigger()`, or a `Latest<T>` port | The step runs once per sample, or reads the newest value (sections 6.6, 7). |
+| `ros::Rate` + `sleep()`, `ros::Timer` | `setRate()` | Monotonic clock on host time, `/clock` on simulated time. Missed periods never fire as a burst (section 11). |
+| a driver's thread that publishes | a bell | The thread calls `bell.ring()`; the step sends (section 6.6 item 9). |
 | `ros::ok()` | `hypha::ok()` | Same. |
-| `ros::shutdown()` | destroy the `Node` | The bus is released with the `Node`. |
-| `const Msg::ConstPtr&` kept | typed callback: keep it; raw callback: copy it | Section 10.3. |
+| `ros::shutdown()` | `hypha::requestStop()` | The run returns, and the bus is released with the node. |
+| `const Msg::ConstPtr&` kept | an `Arrivals<M>` sample: keep it; a `View`: keep `toMessage()` | Section 10.3. |
 | roscore | none | Nodes find each other through shared memory. |
 
 ## 3. The framework creates no thread
@@ -43,10 +46,10 @@ run():
 
 | Part | What it is |
 |---|---|
-| Node session | One per process. The first `hypha::Node` creates it. |
+| Node session | One per process. The first node (`runNode` or a `testing::Bus`) creates it. |
 | `WaitSet` | The registrations of a node and the thread that runs them. A node has exactly one. |
 | Attachment | One subscription, timer, cycle or housekeeping job, with an id. |
-| Callback | Your function, on the thread that called `run()`. |
+| Callback | Your function, on the thread that called `run()`: a node's step, or a callback of a plain endpoint. |
 
 What follows from this:
 
@@ -60,7 +63,8 @@ What follows from this:
   cannot be destroyed (`InvalidState`).
 - One thread per node. A slow callback delays every other callback of the node. Work
   that must not wait goes to a thread you create, with your own locking, or to another
-  process.
+  process. A thread of a C++ node never calls hypha: it rings the node's bell, and the step
+  sends (section 6.6 item 9).
 
 ## 4. Running: `run`, `runFor`, `requestStop`
 
@@ -82,16 +86,21 @@ framework stamp onto the monotonic clock in one private function of the trigger 
 (`hypha_cycle`): `steady - max(wall - stamp, 0)`.
 
 ```cpp
-hypha::Node node("my_node");
-const hypha::RunResult result = node.run();   // blocks until something stops it
+return hypha::runNode<MyNode>(argc, argv, "my_node");   // blocks until something stops it
+```
+
+```cpp
+hypha::testing::Bus bus("my_test");                     // a test, with its own endpoints
+const hypha::RunResult result = bus.run();              // blocks until something stops it
 if (!result.ok()) {
     return 1;   // the call failed, or the run reported a failure
 }
 ```
 
-`run()` serves the node's `WaitSet` on the calling thread until `requestStop()`, a
-callback's stop, or a failure. `RunResult` is `[[nodiscard]]`: a failed run and a stopped
-run are different outcomes.
+`runNode` serves the node's `WaitSet` on the calling thread until `requestStop()`, a
+`failRun()`, or a failure, and returns the exit code of cpp-api.md §5.4. `Bus::run()` (Rust:
+`WaitSet::run()`) does the same for plain endpoints. `RunResult` is `[[nodiscard]]`: a failed run
+and a stopped run are different outcomes.
 
 `runFor(limit)` is `run()` with a deadline in real time; at the deadline it stops as
 `requestStop()` does and reports a normal stop. It always takes its first turn, so due
@@ -107,10 +116,10 @@ requested while nothing runs is kept, so the next run returns at once. The C ABI
 
 | You wanted | Do this |
 |---|---|
-| pump callbacks for a moment | `runFor(limit)` |
-| run until told to stop | `run()`, and `requestStop()` from elsewhere |
-| periodic work | a timer, served inside `run()` |
-| several inputs, periodically | a `CycleNode` or `Cycle` (section 6.1) |
+| pump callbacks for a moment | `runFor(limit)` (a test's `Bus`, Rust `WaitSet`) |
+| run until told to stop | `runNode`, and `requestStop()` from elsewhere |
+| periodic work | a rate (`setRate()`) |
+| several inputs, periodically | a `Node` or `Cycle` (section 6.1) |
 
 ### 4.2 Restart
 

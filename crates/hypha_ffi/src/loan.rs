@@ -1,12 +1,13 @@
 //! The C ABI wrappers of `hypha_node::loan`.
 
 use crate::HyphaStatus;
+#[cfg(feature = "testing")]
+use crate::boundary::handle_mut;
 use crate::boundary::try_guard;
-use crate::boundary::{handle_mut, handle_ref, take_box, write_out};
-use hypha_node::safe::{
-    HyphaLoan, HyphaPublisher, loan_send, loan_shrink, publisher_loan_frame,
-    publisher_reserve_frame,
-};
+use crate::boundary::{handle_ref, take_box, write_out};
+use hypha_node::safe::{HyphaLoan, HyphaPublisher, loan_send, publisher_loan_frame};
+#[cfg(feature = "testing")]
+use hypha_node::safe::{loan_shrink, publisher_reserve_frame};
 
 /// Borrow a payload buffer of `payload_size` bytes for one sample.
 ///
@@ -52,10 +53,12 @@ pub unsafe extern "C" fn hypha_publisher_loan_frame(
 /// `PoolExhausted` when the pool has no free buffer, `LoanLimit` when the publisher's
 /// callers hold all its loans (send or drop one, then ask again); every other status, the
 /// outputs and the safety rules are those of `hypha_publisher_loan_frame`. The bytes are
-/// zeros. The C++ typed loan (`Publisher<M>::loan`) uses it.
+/// zeros. The C++ typed loan of `testing::Publisher<M>::loan` uses it; the function exists
+/// in a build with the `testing` feature only.
 ///
 /// # Safety
 /// As `hypha_publisher_loan_frame`.
+#[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_publisher_reserve_frame(
     publisher: *mut HyphaPublisher,
@@ -89,10 +92,12 @@ pub unsafe extern "C" fn hypha_publisher_reserve_frame(
 /// `hypha_publisher_loan_frame` stays valid; subscribers receive `payload_size` bytes.
 /// The slot keeps its size in the pool; the frame header's `payload_len` carries the
 /// shorter length, and the CRC covers exactly those bytes. A null `loan` and a `payload_size` longer than the
-/// loan are `InvalidArgument`, and the loan is unchanged. It may be called more than once.
+/// loan are `InvalidArgument`, and the loan is unchanged. It may be called more than once. The
+/// function exists in a build with the `testing` feature only.
 ///
 /// # Safety
 /// `loan` must come from `hypha_publisher_loan_frame` and not yet be sent or dropped.
+#[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_loan_shrink(
     loan: *mut HyphaLoan,

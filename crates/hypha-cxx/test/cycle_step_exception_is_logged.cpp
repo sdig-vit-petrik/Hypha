@@ -1,9 +1,10 @@
 // An exception that leaves a cycle step ends the run with Panic. Its text and the
 // cycle name are logged once, before the run stops. A composed (L2) cycle and a
-// CycleNode (L3) share the same runner, so both are covered.
+// Node (L3) share the same runner, so both are covered.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -41,7 +42,7 @@ class CycleStepLogFixture : public ::testing::Test
         this->node.emplace(kNodeName);
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 struct ThrowingStep
@@ -52,10 +53,10 @@ struct ThrowingStep
     }
 };
 
-class ThrowingNode final : public hypha::CycleNode
+class ThrowingNode final : public hypha::Node
 {
   public:
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(10.0));
     }
@@ -70,7 +71,7 @@ TEST_F(CycleStepLogFixture, AComposedStepExceptionIsLoggedOnceWithTheCycleName)
 {
     hypha::Cycle cycle(kComposedName);
     cycle.setRate(hypha::Hz(10.0));
-    ASSERT_TRUE(cycle.start(*node, ThrowingStep{}).has_value());
+    ASSERT_TRUE(cycle.start(ThrowingStep{}).has_value());
 
     hypha_test::advance(100_ms);
     ::testing::internal::CaptureStderr();
@@ -87,8 +88,8 @@ TEST_F(CycleStepLogFixture, AComposedStepExceptionIsLoggedOnceWithTheCycleName)
 TEST_F(CycleStepLogFixture, ACycleNodeStepExceptionIsLoggedOnceWithTheCycleName)
 {
     ThrowingNode app;
-    app.setup(*node);
-    ASSERT_TRUE(app.start(*node).has_value());
+    app.setup();
+    ASSERT_TRUE(app.start().has_value());
 
     hypha_test::advance(100_ms);
     ::testing::internal::CaptureStderr();

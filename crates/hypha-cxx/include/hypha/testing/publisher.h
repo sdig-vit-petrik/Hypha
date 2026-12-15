@@ -1,8 +1,18 @@
 #pragma once
 
+/// @file
+/// testing::Publisher: the typed publisher of a testing::Bus. A node sends through an Output.
+
+#include "hypha/hypha_ffi.h"
+
+#if !defined(HYPHA_FEATURE_TESTING)
+#    error "hypha/testing/publisher.h: a vehicle build (HYPHA_VEHICLE) has no testing::Bus"
+#endif
+
 #include "hypha/backend/session.h"
 #include "hypha/backend/typed.h"
 #include "hypha/hypha_ffi.h"
+#include "hypha/loan.h"
 #include "hypha/options.h"
 #include "hypha/status.h"
 #include "hypha/topic.h"
@@ -15,11 +25,11 @@
 #include <string>
 #include <utility>
 
-namespace hypha {
+namespace hypha::testing {
 
-class Node;
+class Bus;
 
-/// @brief Typed publisher. Node::advertise() creates one.
+/// @brief Typed publisher. Bus::advertise() creates one.
 ///
 /// Threading: publish() runs on one thread at a time. Copies share one endpoint
 /// and one `header.seq` counter.
@@ -116,7 +126,7 @@ class Publisher
     }
 
   private:
-    friend class Node;
+    friend class Bus;
 
     /// @throws ConfigError when its port table is missing or refused; StatusError for any
     ///         other refusal.
@@ -137,4 +147,4 @@ class Publisher
     Status                                       lastStatus_{HYPHA_STATUS_OK};
 };
 
-}  // namespace hypha
+}  // namespace hypha::testing

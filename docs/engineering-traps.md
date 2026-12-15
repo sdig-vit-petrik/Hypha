@@ -205,7 +205,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   signal. Register yours before the node, or check your own flag, so the app
   reaches its own cleanup instead of dying in raw mode. See
   `hypha topic`.
-- A data frame carries a schema hash, not a type identity. `RawSample`'s
+- A data frame carries a schema hash, not a type identity. `testing::RawSample`'s
   `data_type` and `md5` are empty on receive paths; the wire header holds only
   `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash` or
   `hypha::SchemaIdentityCache`. Never key deduplication,
@@ -264,7 +264,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   an `Arc<HyphaSubscriber>`: `hypha_waitset_attach_subscription` takes a second owner for
   the registration, so the subscriber lives until `hypha_waitset_detach` or the destruction
   of the `WaitSet`, whatever the caller does with its handle. A registration holds no
-  callback: the C++ session keeps each handler in its own map by attachment id, and an item
+  callback: the C++ library keeps each handler of a `testing::Bus` in its own map by attachment id, and an item
   of an id it no longer holds is given back as done. A timer is owned by its attachment:
   `hypha_waitset_attach_timer` takes a period, not a timer. `SubscriberHandle`/`TimerHandle` in
   `backend/subscriber_handle.h` and `backend/timer.h` detach before they give up

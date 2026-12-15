@@ -5,8 +5,9 @@
 #
 # Replays the recorded inputs into hypha_cloud_processor twice on simulated time, from
 # the build tree of ./build.sh, and records the output of each run. The processor is a
-# plain callback node, so it takes no part in the replay lockstep (#153): the player
-# waits for the recorder only, and the processor's callbacks run as their samples arrive.
+# triggered node whose own thread rings a bell, so each cloud steps in the replay lockstep.
+# The worker's reply is not recorded (a bell is not): it comes back as the worker finishes,
+# and each centroid carries the stamp of its cloud.
 #   run_a, run_b  processor.toml: both outputs must match by header stamp
 # The run uses its own bus domain, sp_<pid>, and stops only the processes it started.
 # Exit 0 when every check passes, 1 otherwise.
@@ -27,7 +28,7 @@ while [ "$#" -gt 0 ]; do
         --compare) compare_bin="$2"; shift 2 ;;
         --fixture) fixture="$2"; shift 2 ;;
         --work) work_dir="$2"; shift 2 ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
         *) echo "replay_check: unknown argument '$1'" >&2; exit 2 ;;
     esac
 done
@@ -185,22 +186,26 @@ echo "replay_check: fixture ${fixture}: ${clouds} clouds; domain ${domain}; work
 failures=0
 
 # A normal run accounts for every cloud it received: processed or dropped at the hand-over,
-# and every processed cloud published. The replay does not pace the node (#153), so a
-# loaded host may make the hand-over drop; that is counted.
+# and every processed cloud published or still pending in the result queue when the node
+# stopped. The worker is not paced by the replay, so a loaded host may make the hand-over
+# drop; that is counted.
 check_clean_run() {
     local run="$1"
     local out="${work_dir}/${run}.processor.out"
-    local received processed dropped published failed bad
+    local received processed dropped published pending result_dropped bad
     received="$(final_value "${out}" cloud received)"
     processed="$(final_value "${out}" node processed)"
     dropped="$(final_value "${out}" node handover_dropped)"
     published="$(final_value "${out}" node published)"
-    failed="$(final_value "${out}" node publish_failed)"
+    pending="$(final_value "${out}" node pending)"
+    result_dropped="$(final_value "${out}" node result_dropped)"
     bad="$(final_value "${out}" node bad_cloud)"
-    if [ "${received:-x}" != "$((processed + dropped))" ] || [ "${processed}" != "${published}" ] ||
-        [ "${failed}" != 0 ] || [ "${bad}" != 0 ] || [ "${received}" -eq 0 ]; then
+    if [ "${received:-x}" != "$((processed + dropped))" ] ||
+        [ "${processed}" != "$((published + pending + result_dropped))" ] ||
+        [ "${result_dropped}" != 0 ] || [ "${bad}" != 0 ] || [ "${received}" -eq 0 ]; then
         echo "replay_check: ${run}: received ${received}, processed ${processed}, dropped" \
-            "${dropped}, published ${published}, failed ${failed}, bad ${bad}" >&2
+            "${dropped}, published ${published}, pending ${pending}, result_dropped" \
+            "${result_dropped}, bad ${bad}" >&2
         failures=$((failures + 1))
     fi
 }

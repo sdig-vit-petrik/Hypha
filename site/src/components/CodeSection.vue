@@ -5,7 +5,7 @@ import VibeSticker from './VibeSticker.vue'
 // hello_cycle of the playground (ports/hello_cycle), the template for new ports.
 // Static, hand-marked text: k keyword, t type, c comment, s string, n number.
 const cpp = `<span class="c">// A cycle node: each step reads the newest input and sends input × gain.</span>
-<span class="k">class</span> <span class="t">HelloCycle</span> <span class="k">final</span> : <span class="k">public</span> <span class="t">hypha::CycleNode</span> {
+<span class="k">class</span> <span class="t">HelloCycle</span> <span class="k">final</span> : <span class="k">public</span> <span class="t">hypha::Node</span> {
   <span class="k">public</span>:
     <span class="t">Latest</span>&lt;<span class="t">std_msgs::Float64</span>&gt; input{*<span class="k">this</span>, <span class="s">"input"</span>};
     <span class="t">Output</span>&lt;<span class="t">std_msgs::Float64</span>&gt; output{*<span class="k">this</span>, <span class="s">"output"</span>};

@@ -1,4 +1,5 @@
-#include "hypha/raw_publisher.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -11,7 +12,7 @@
 
 #include <optional>
 
-using hypha::Publisher;
+using hypha::testing::Publisher;
 using hypha_test::Reading;
 using hypha_test::testTopic;
 
@@ -26,23 +27,23 @@ class PublisherFixture : public ::testing::Test
         this->node.emplace("publisher_test");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 }  // namespace
 
 TEST_F(PublisherFixture, EmptyTopicYieldsADisabledPublisher)
 {
-    auto pub = hypha::Publisher<Reading>();
+    auto pub = hypha::testing::Publisher<Reading>();
     EXPECT_FALSE(pub.enabled());
     EXPECT_TRUE(pub.topic().empty());
 }
 
 TEST_F(PublisherFixture, SubscriberCountFollowsTheListenerLifetime)
 {
-    auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/readings")});
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/readings")});
     {
-        auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/readings")});
+        auto sub = hypha::testing::Bus().subscribe<Reading>(hypha::Topic{testTopic("/readings")});
         ASSERT_TRUE(pub.subscriberCount().has_value());
         EXPECT_EQ(pub.subscriberCount().value(), 1U);
     }
@@ -52,7 +53,7 @@ TEST_F(PublisherFixture, SubscriberCountFollowsTheListenerLifetime)
 
 TEST_F(PublisherFixture, EagerPublishIgnoresSubscriberCount)
 {
-    auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/readings")});
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/readings")});
     ASSERT_TRUE(pub.subscriberCount().has_value());
     ASSERT_EQ(pub.subscriberCount().value(), 0U);
 
@@ -62,7 +63,7 @@ TEST_F(PublisherFixture, EagerPublishIgnoresSubscriberCount)
 
 TEST_F(PublisherFixture, DisabledPublisherReportsInvalidState)
 {
-    auto pub = hypha::Publisher<Reading>();
+    auto pub = hypha::testing::Publisher<Reading>();
 
     EXPECT_FALSE(pub.publish(Reading{1, "a"}));
     EXPECT_EQ(pub.lastPublishStatus(), hypha::Status::InvalidState);
@@ -70,7 +71,7 @@ TEST_F(PublisherFixture, DisabledPublisherReportsInvalidState)
 
 TEST_F(PublisherFixture, LatchedPublisherPublishesWithoutSubscriberSoLateSubscriberGetsTheValue)
 {
-    auto pub = hypha::Node().advertise<Reading>(
+    auto pub = hypha::testing::Bus().advertise<Reading>(
         hypha::Topic{testTopic("/latched_readings")}, hypha::latched
     );
     ASSERT_TRUE(pub.enabled());
@@ -78,8 +79,9 @@ TEST_F(PublisherFixture, LatchedPublisherPublishesWithoutSubscriberSoLateSubscri
     ASSERT_TRUE(pub.publish(Reading{42, "answer"}));
 
     int  seen = 0;
-    auto sub = hypha::Node().subscribe<Reading>(
-        hypha::Topic{testTopic("/latched_readings")}, [&](const hypha::MessagePtr<Reading>& msg) {
+    auto sub = hypha::testing::Bus().subscribe<Reading>(
+        hypha::Topic{testTopic("/latched_readings")},
+        [&](const hypha::testing::MessagePtr<Reading>& msg) {
             seen = msg->value;
         }
     );
@@ -89,10 +91,10 @@ TEST_F(PublisherFixture, LatchedPublisherPublishesWithoutSubscriberSoLateSubscri
 
 /// A raw publisher of @p M's identity with the payload limit @p limit.
 template <typename M>
-std::expected<hypha::RawPublisher, hypha::Status>
+std::expected<hypha::testing::RawPublisher, hypha::Status>
 rawPublisherOf(const std::string& topic, uint64_t limit)
 {
-    return hypha::rawPublisher(
+    return hypha::testing::rawPublisher(
         testTopic(topic),
         {.dataType = hypha::codec::dataType<M>(),
          .md5 = hypha::codec::md5Sum<M>(),
@@ -107,7 +109,7 @@ TEST_F(PublisherFixture, AFixedSizeTypeIsBoundedToItsEncodedSize)
 {
     static_assert(ros::message_traits::IsFixedSize<geometry_msgs::Pose>::value);
     // No bound on purpose: the fixed size still bounds the publisher to 56 bytes.
-    auto pub = hypha::rawPublisher(
+    auto pub = hypha::testing::rawPublisher(
         testTopic("/bounded_raw_pose"),
         {.dataType = hypha::codec::dataType<geometry_msgs::Pose>(),
          .md5 = hypha::codec::md5Sum<geometry_msgs::Pose>(),
@@ -143,11 +145,11 @@ TEST_F(PublisherFixture, AVariableSizeImagePublisherIsGrowableUnlessItNamesALimi
 {
     EXPECT_NO_THROW(
         static_cast<void>(
-            hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/camera")})
+            hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/camera")})
         )
     );
     EXPECT_TRUE(
-        hypha::Node()
+        hypha::testing::Bus()
             .advertise<sensor_msgs::Image>(
                 hypha::Topic{testTopic("/camera_bounded")}, hypha::maxPayloadDynamic(1U << 20U)
             )
@@ -157,7 +159,7 @@ TEST_F(PublisherFixture, AVariableSizeImagePublisherIsGrowableUnlessItNamesALimi
 
 TEST_F(PublisherFixture, AFixedSizeMessageArrivesThroughItsBoundedPublisher)
 {
-    auto pub = hypha::Node().advertise<geometry_msgs::Pose>(
+    auto pub = hypha::testing::Bus().advertise<geometry_msgs::Pose>(
         hypha::Topic{testTopic("/bounded_pose")}, hypha::latched
     );
     ASSERT_TRUE(pub.enabled());
@@ -167,9 +169,9 @@ TEST_F(PublisherFixture, AFixedSizeMessageArrivesThroughItsBoundedPublisher)
     ASSERT_TRUE(pub.publish(pose));
 
     double seenX = 0.0;
-    auto   sub = hypha::Node().subscribe<geometry_msgs::Pose>(
+    auto   sub = hypha::testing::Bus().subscribe<geometry_msgs::Pose>(
         hypha::Topic{testTopic("/bounded_pose")},
-        [&seenX](const hypha::MessagePtr<geometry_msgs::Pose>& msg) {
+        [&seenX](const hypha::testing::MessagePtr<geometry_msgs::Pose>& msg) {
             seenX = msg->position.x;
         }
     );

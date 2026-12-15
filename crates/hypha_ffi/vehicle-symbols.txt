@@ -41,7 +41,6 @@ T hypha_last_error
 T hypha_lifecycle_end
 T hypha_loan_drop
 T hypha_loan_send
-T hypha_loan_shrink
 T hypha_log_enabled
 T hypha_log_module_register
 T hypha_log_write
@@ -60,14 +59,10 @@ T hypha_param_validate_number
 T hypha_publish
 T hypha_publisher_destroy
 T hypha_publisher_loan_frame
-T hypha_publisher_reserve_frame
 T hypha_publisher_subscriber_count
 T hypha_subscribe_typed
 T hypha_subscriber_destroy
-T hypha_subscriber_state
-T hypha_subscriber_topic
 T hypha_topic_validate_public_name
-T hypha_waitset_attach_subscription
 T hypha_waitset_attach_timer
 T hypha_waitset_detach
 T hypha_waitset_done

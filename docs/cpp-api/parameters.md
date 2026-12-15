@@ -73,7 +73,7 @@ for (const auto sensor : settings.list("sensors")) {
   A cycle input accepts such a key only if the application read it before `start()` (constructor or
   `setup()`; `started()` comes after), else `start()` fails as unknown key (section 5.4). Framework keys
   are never application keys: `silence_mss`, or `stagnation_ms` without `setAlive()`, is refused even
-  when read. An output's table, or a subscriber's of an `ApplicationNode`, has no check at `start()`: a
+  when read. An output's table has no check at `start()`: a
   key never read there is an unread key (below).
 - Reserved names: `node`, `ports` and `log` are the framework's: `node.name` (section 2), the port
   tables, and `[log]` (section 11), whose keys the parameter API does not return. The top-level keys
@@ -137,10 +137,10 @@ A cycle's step times are `cycle.health()` (steps, last and longest step, overrun
 process only. `hypha topic delay <input> <output>` gives the time from an input to an output
 ([tools.md](../tools.md)).
 
-A program with its own `main()` publishes the state itself. `hypha top` ([tools.md](../tools.md))
+A `testing::Bus` publishes no state: a test publishes it itself. `hypha top` ([tools.md](../tools.md))
 shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg` and
 `RequiredInput.msg`. C ABI: `hypha_node_state` returns `TooLarge` with the needed length.
 
-`hypha::listTopics()` (`hypha/raw_api.h`) lists every stream of the domain with its publishers and
-subscribers outside this node; it throws before a Node exists. `hypha node info` and `hypha top`
+`hypha::listTopics()` (`hypha/graph.h`) lists every stream of the domain with its publishers and
+subscribers outside this node; it fails before a session exists. `hypha node info` and `hypha top`
 build the graph of the nodes from the same listing.

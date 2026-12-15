@@ -88,10 +88,9 @@ pub use lifecycle::{
     HYPHA_EXIT_CLEAN, HYPHA_EXIT_CONFIGURATION, HYPHA_EXIT_RUNTIME, HYPHA_EXIT_USAGE,
     HyphaLifecycleFailure, HyphaLifecyclePhase, hypha_lifecycle_end,
 };
-pub use loan::{
-    hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
-    hypha_publisher_reserve_frame,
-};
+pub use loan::{hypha_loan_drop, hypha_loan_send, hypha_publisher_loan_frame};
+#[cfg(feature = "testing")]
+pub use loan::{hypha_loan_shrink, hypha_publisher_reserve_frame};
 pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
 #[cfg(feature = "graph")]
 pub use node::{
@@ -119,16 +118,17 @@ pub use step_cycle::{
     hypha_step_cycle_deliver_input, hypha_step_cycle_destroy, hypha_step_cycle_input_silence,
     hypha_step_cycle_sent_count, hypha_step_cycle_sent_message, hypha_step_cycle_set_input,
 };
-pub use subscriber::{
-    hypha_subscribe_typed, hypha_subscriber_destroy, hypha_subscriber_state, hypha_subscriber_topic,
-};
+pub use subscriber::{hypha_subscribe_typed, hypha_subscriber_destroy};
+#[cfg(feature = "testing")]
+pub use subscriber::{hypha_subscriber_state, hypha_subscriber_topic};
 pub use value_types::{
     HyphaConfigValue, HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaNumberConstraint,
     HyphaWaitSetRunReport,
 };
+#[cfg(feature = "testing")]
+pub use waitset::hypha_waitset_attach_subscription;
 pub use waitset::{
     HyphaAttachmentId, HyphaDelivery, HyphaWaitSet, HyphaWork, hypha_node_default_waitset,
-    hypha_waitset_attach_subscription, hypha_waitset_attach_timer, hypha_waitset_detach,
-    hypha_waitset_done, hypha_waitset_next, hypha_waitset_request_failure,
-    hypha_waitset_request_stop,
+    hypha_waitset_attach_timer, hypha_waitset_detach, hypha_waitset_done, hypha_waitset_next,
+    hypha_waitset_request_failure, hypha_waitset_request_stop,
 };

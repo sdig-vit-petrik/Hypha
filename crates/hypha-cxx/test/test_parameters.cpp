@@ -1,3 +1,5 @@
+#include "hypha/testing/bus.h"
+
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -48,8 +50,8 @@ class ParameterFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 }  // namespace
@@ -97,17 +99,17 @@ TEST_F(ParameterFixture, AnAbsentOptionalIsEmptyAndAMalformedOneThrows)
 
 TEST_F(ParameterFixture, ATopicFromThePortsInputsTableOpensTheEndpoint)
 {
-    auto sub = hypha::Node().subscribe<hypha_test::Reading>("scan");
+    auto sub = hypha::testing::Bus().subscribe<hypha_test::Reading>("scan");
     EXPECT_TRUE(sub.enabled());
     EXPECT_EQ(sub.topic(), "/sensors/scan");
 }
 
 TEST_F(ParameterFixture, APublisherReadsTheOutputsTableAndNotTheInputsTable)
 {
-    auto fromOutputs = hypha::Node().advertise<hypha_test::Reading>("own");
+    auto fromOutputs = hypha::testing::Bus().advertise<hypha_test::Reading>("own");
     EXPECT_TRUE(fromOutputs.enabled());
     const std::string refusal = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().advertise<hypha_test::Reading>("scan"));
+        static_cast<void>(hypha::testing::Bus().advertise<hypha_test::Reading>("scan"));
     });
     EXPECT_NE(refusal.find("NotAvailable"), std::string::npos) << refusal;
 }
@@ -115,16 +117,17 @@ TEST_F(ParameterFixture, APublisherReadsTheOutputsTableAndNotTheInputsTable)
 TEST_F(ParameterFixture, ASubscriberReadsTheInputsTableAndNotTheOutputsTable)
 {
     const std::string refusal = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().subscribe<hypha_test::Reading>("own"));
+        static_cast<void>(hypha::testing::Bus().subscribe<hypha_test::Reading>("own"));
     });
     EXPECT_NE(refusal.find("NotAvailable"), std::string::npos) << refusal;
 }
 
 TEST_F(ParameterFixture, AnUnsetOptionalTopicDisablesTheEndpoint)
 {
-    auto sub =
-        hypha::Node().subscribe<hypha_test::Reading>("missing_input", {}, hypha::optionalTopic);
-    auto pub = hypha::Node().advertise<hypha_test::Reading>("out", hypha::optionalTopic);
+    auto sub = hypha::testing::Bus().subscribe<hypha_test::Reading>(
+        "missing_input", {}, hypha::optionalTopic
+    );
+    auto pub = hypha::testing::Bus().advertise<hypha_test::Reading>("out", hypha::optionalTopic);
     EXPECT_FALSE(sub.enabled());
     EXPECT_FALSE(pub.enabled());
 }
@@ -132,7 +135,7 @@ TEST_F(ParameterFixture, AnUnsetOptionalTopicDisablesTheEndpoint)
 TEST_F(ParameterFixture, ARequiredPortWithoutATableIsRefusedAndTheRefusalNamesIt)
 {
     const std::string refusal = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().advertise<hypha_test::Reading>("unwired"));
+        static_cast<void>(hypha::testing::Bus().advertise<hypha_test::Reading>("unwired"));
     });
     EXPECT_NE(refusal.find("ports.outputs.unwired"), std::string::npos) << refusal;
     EXPECT_NE(refusal.find("NotAvailable"), std::string::npos) << refusal;
@@ -142,11 +145,11 @@ TEST_F(ParameterFixture, AMissingPortTableIsAConfigurationFaultForBothEndpoints)
 {
     // runNode returns 78 for a ConfigError and 70 for any other exception.
     EXPECT_THROW(
-        static_cast<void>(hypha::Node().advertise<hypha_test::Reading>("unwired")),
+        static_cast<void>(hypha::testing::Bus().advertise<hypha_test::Reading>("unwired")),
         hypha::ConfigError
     );
     EXPECT_THROW(
-        static_cast<void>(hypha::Node().subscribe<hypha_test::Reading>("unwired")),
+        static_cast<void>(hypha::testing::Bus().subscribe<hypha_test::Reading>("unwired")),
         hypha::ConfigError
     );
 }
@@ -154,7 +157,7 @@ TEST_F(ParameterFixture, AMissingPortTableIsAConfigurationFaultForBothEndpoints)
 TEST_F(ParameterFixture, AnEmptyLiteralTopicIsRefused)
 {
     const std::string refusal = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().subscribe<hypha_test::Reading>(hypha::Topic{}));
+        static_cast<void>(hypha::testing::Bus().subscribe<hypha_test::Reading>(hypha::Topic{}));
     });
     EXPECT_NE(refusal.find("InvalidArgument"), std::string::npos) << refusal;
 }
@@ -162,7 +165,7 @@ TEST_F(ParameterFixture, AnEmptyLiteralTopicIsRefused)
 TEST_F(ParameterFixture, AnEmptyLiteralTopicIsARuntimeErrorAndNoConfigurationFault)
 {
     try {
-        static_cast<void>(hypha::Node().subscribe<hypha_test::Reading>(hypha::Topic{}));
+        static_cast<void>(hypha::testing::Bus().subscribe<hypha_test::Reading>(hypha::Topic{}));
         FAIL() << "the empty topic was accepted";
     } catch (const hypha::ConfigError& error) {
         FAIL() << "a literal topic is no configuration fault: " << error.what();

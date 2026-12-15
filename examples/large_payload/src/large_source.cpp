@@ -1,18 +1,29 @@
-/// Publishes large frames and reports what the publish path itself costs.
+/// Sends large frames and reports what the send path itself costs.
 ///
 ///   large_source --size-mb 2 --rate 200 --count 2000
+///
+/// A rate hypha::Node: one step a period, one frame a step, written once into a loan of its
+/// output. hypha::runNode takes one argument, the parameter file, so main parses the flags
+/// itself and gives runNode a small parameter file of the port table (bench_util.h).
+///
+/// The cost has three parts: the loan, the fill of the frame, and the send. send() only
+/// registers the frame; the transport publishes it when the step returns, so that part is not
+/// in the numbers.
 
-#include "hypha/raw_publisher.h"
 #include <hypha/hypha.h>
 
 #include "bench_util.h"
 #include "large_frame_type.h"
 
+#include <sensor_msgs/Image.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -23,6 +34,16 @@ struct Options
     double rateHz{200.0};
     int    count{2000};
     int    warmup{50};
+};
+
+/// What a run counted. The node writes it and main reads it after runNode returns.
+struct Report
+{
+    std::vector<int64_t> loanNs;
+    std::vector<int64_t> fillNs;
+    std::vector<int64_t> sendNs;
+    uint64_t             sent{0};
+    uint64_t             refused{0};
 };
 
 Options parseOptions(int argc, char** argv)
@@ -43,147 +64,131 @@ Options parseOptions(int argc, char** argv)
     return options;
 }
 
-}  // namespace
-
-/// One publish per timer period, with the cost of each stage recorded.
-struct Source
+/// One frame per step, with the cost of each stage recorded.
+class Source final : public hypha::Node
 {
-    hypha::Node&        node;
-    const Options&      options;
-    hypha::RawPublisher publisher;
+  public:
+    // Each slot of the output's pool holds one frame.
+    Output<sensor_msgs::Image> frames;
 
-    std::vector<int64_t> loanNs;
-    std::vector<int64_t> fillNs;
-    std::vector<int64_t> publishNs;
-
-    uint64_t sent{0};
-    uint64_t refused{0};
-    uint64_t failed{0};
-    int      sequence{0};
-
-    void step()
+    Source(const Options& options, Report* report)
+        : frames(
+              *this,
+              "frames",
+              maxPayloadDynamic(options.sizeBytes + hypha_bench::LARGE_FRAME_HEAD_ROOM)
+          )
+        , options_(options)
+        , report_(report)
+        , head_(hypha_bench::frameHead(options.sizeBytes))
+        , frameBytes_(hypha_bench::frameBytes(options.sizeBytes))
     {
-        if (this->sequence >= this->options.count) {
+    }
+
+    void setup() override
+    {
+        HYPHA_LOG_INFO(
+            "large_source: {} MB at {} Hz",
+            this->options_.sizeBytes / (1024 * 1024),
+            this->options_.rateHz
+        );
+        this->setRate(hypha::Hz(this->options_.rateHz));
+    }
+
+    void step(const hypha::CycleTime& /*time*/) override
+    {
+        if (this->sequence_ >= this->options_.count) {
             hypha::requestStop();
             return;
         }
-        const int     current = this->sequence++;
+        const int     current = this->sequence_++;
         const int64_t loanStarted = hypha_bench::wallNowNanos();
 
-        std::expected<hypha::LoanedBuffer, hypha::Status> loaned =
-            this->publisher.loan(this->options.sizeBytes);
+        std::expected<hypha::Loan<sensor_msgs::Image>, hypha::Status> loaned =
+            this->frames.loan(this->head_, this->frameBytes_);
         if (!loaned.has_value()) {
             HYPHA_LOG_WARN_THROTTLE(
                 1.0, "large_source: loan refused with status {}", loaned.error().asInt()
             );
-            ++this->refused;
+            ++this->report_->refused;
             return;
         }
         const int64_t loanDone = hypha_bench::wallNowNanos();
 
         // Fill first, then stamp: the send time must not include the time spent
         // writing the payload, or the measurement reports memory bandwidth.
-        std::memset(loaned->data(), 0xA5, loaned->size());
+        std::memset(loaned->data().data(), 0xA5, loaned->data().size());
         const int64_t sentAt = hypha_bench::wallNowNanos();
-        std::memcpy(loaned->data(), &current, sizeof(current));
-        std::memcpy(loaned->data() + sizeof(current), &sentAt, sizeof(sentAt));
+        loaned->message().header.stamp = hypha::rosTimeFromNanos(sentAt);
 
-        const hypha::Status sendStatus = this->publisher.publishLoan(std::move(*loaned));
-        const int64_t       publishDone = hypha_bench::wallNowNanos();
-        const bool          sendOk = sendStatus == hypha::Status::Ok;
-        if (sendOk) {
-            ++this->sent;
-        } else {
-            ++this->failed;
-            HYPHA_LOG_WARN_THROTTLE(
-                1.0, "large_source: publish failed with status {}", sendStatus.asInt()
-            );
-        }
+        this->frames.send(std::move(*loaned));
+        const int64_t sendDone = hypha_bench::wallNowNanos();
+        ++this->report_->sent;
 
-        const bool pastWarmup = current >= this->options.warmup;
-        if (sendOk && pastWarmup) {
-            this->loanNs.push_back(loanDone - loanStarted);
-            this->fillNs.push_back(sentAt - loanDone);
-            this->publishNs.push_back(publishDone - sentAt);
+        const bool pastWarmup = current >= this->options_.warmup;
+        if (pastWarmup) {
+            this->report_->loanNs.push_back(loanDone - loanStarted);
+            this->report_->fillNs.push_back(sentAt - loanDone);
+            this->report_->sendNs.push_back(sendDone - sentAt);
         }
     }
+
+  private:
+    Options            options_;
+    Report*            report_;
+    sensor_msgs::Image head_;
+    size_t             frameBytes_;
+    int                sequence_{0};
 };
 
-int runSource(hypha::Node& node, const Options& options)
-{
-    HYPHA_LOG_INFO(
-        "large_source: {} MB at {} Hz", options.sizeBytes / (1024 * 1024), options.rateHz
-    );
-
-    std::expected<hypha::RawPublisher, hypha::Status> created = hypha::rawPublisher(
-        "/large_frames",
-        hypha_bench::LARGE_FRAME_TYPE,
-        // Bound the payload to the frame size: each slot of the pool holds one frame, and
-        // the pool grows and shrinks its slot count with the sinks that join and leave.
-        hypha::maxPayloadDynamic(options.sizeBytes)
-    );
-    if (!created) {
-        HYPHA_LOG_ERROR(
-            "large_source: publisher creation failed with status {}", created.error().asInt()
-        );
-        return 1;
-    }
-    const auto reserved = [&options] {
-        std::vector<int64_t> samples;
-        samples.reserve(static_cast<size_t>(options.count));
-        return samples;
-    };
-    Source source{node, options, std::move(*created), reserved(), reserved(), reserved()};
-
-    // A rate that is not positive gives a period the timer refuses.
-    const std::expected<hypha::Timer, hypha::Status> timer =
-        node.timer(hypha::Duration::fromSeconds(1.0 / options.rateHz), [&source] {
-            source.step();
-        });
-    if (!timer) {
-        HYPHA_LOG_ERROR(
-            "large_source: timer creation failed with status {}", timer.error().asInt()
-        );
-        return 1;
-    }
-
-    const hypha::RunResult run = node.run();
-    if (!run.ok()) {
-        HYPHA_LOG_ERROR(
-            "the executor failed with status {}", static_cast<int>(run.status().asInt())
-        );
-        return 1;
-    }
-
-    std::sort(source.loanNs.begin(), source.loanNs.end());
-    std::sort(source.fillNs.begin(), source.fillNs.end());
-    std::sort(source.publishNs.begin(), source.publishNs.end());
-    HYPHA_LOG_INFO(
-        "large_source: sent={} refused={} failed={} loan_p50={}us fill_p50={}us put_p50={}us "
-        "put_p99={}us",
-        source.sent,
-        source.refused,
-        source.failed,
-        hypha_bench::percentileUs(source.loanNs, 0.50),
-        hypha_bench::percentileUs(source.fillNs, 0.50),
-        hypha_bench::percentileUs(source.publishNs, 0.50),
-        hypha_bench::percentileUs(source.publishNs, 0.99)
-    );
-
-    // A frame that was refused or failed to send is a lost frame. The exit
-    // status must say so.
-    const bool anyLost = source.failed > 0 || source.refused > 0;
-    return anyLost ? 1 : 0;
-}
+}  // namespace
 
 int main(int argc, char** argv)
 {
     const Options options = parseOptions(argc, argv);
+    // A rate that is not positive has no period.
+    if (!(options.rateHz > 0.0)) {
+        HYPHA_LOG_ERROR("large_source: --rate must be positive");
+        return 2;
+    }
+    Report     report;
+    const auto reserved = [&options] {
+        std::vector<int64_t> samples;
+        samples.reserve(static_cast<size_t>(std::max(options.count, 0)));
+        return samples;
+    };
+    report.loanNs = reserved();
+    report.fillNs = reserved();
+    report.sendNs = reserved();
+
+    int exitCode = 1;
     try {
-        hypha::Node node("large_source");
-        return runSource(node, options);
+        hypha_bench::ParameterFile ports("large_source", hypha_bench::SOURCE_PORTS);
+        std::array<char*, 2>       arguments = ports.arguments(argv[0]);
+        exitCode = hypha::runNode<Source>(
+            static_cast<int>(arguments.size()), arguments.data(), "large_source", options, &report
+        );
     } catch (const std::exception& error) {
         HYPHA_LOG_ERROR("large_source: {}", error.what());
         return 1;
     }
+    if (exitCode != hypha::kExitClean) {
+        return exitCode;
+    }
+
+    std::sort(report.loanNs.begin(), report.loanNs.end());
+    std::sort(report.fillNs.begin(), report.fillNs.end());
+    std::sort(report.sendNs.begin(), report.sendNs.end());
+    HYPHA_LOG_INFO(
+        "large_source: sent={} refused={} loan_p50={}us fill_p50={}us send_p50={}us "
+        "send_p99={}us",
+        report.sent,
+        report.refused,
+        hypha_bench::percentileUs(report.loanNs, 0.50),
+        hypha_bench::percentileUs(report.fillNs, 0.50),
+        hypha_bench::percentileUs(report.sendNs, 0.50),
+        hypha_bench::percentileUs(report.sendNs, 0.99)
+    );
+
+    // A frame that was refused is a lost frame. The exit status must say so.
+    return report.refused > 0 ? 1 : 0;
 }

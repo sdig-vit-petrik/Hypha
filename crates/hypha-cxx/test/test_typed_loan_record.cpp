@@ -2,6 +2,7 @@
 // with the bytes publish(const M&) would send for the same messages, length included.
 
 #include <hypha/hypha.h>
+#include <hypha/testing/bus.h>
 #include <hypha/testing/mcap_file.h>
 
 #include <gtest/gtest.h>
@@ -83,7 +84,7 @@ class Recorder
     }
 
     /// @brief True once the recorder said it follows a topic, within @p seconds.
-    bool waitUntilFollowing(hypha::Node& node, double seconds)
+    bool waitUntilFollowing(hypha::testing::Bus& node, double seconds)
     {
         const auto deadline =
             std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
@@ -108,7 +109,7 @@ class Recorder
     }
 
     /// @brief Stop it with SIGINT, serving @p node meanwhile; its exit status.
-    std::optional<int> stop(hypha::Node& node)
+    std::optional<int> stop(hypha::testing::Bus& node)
     {
         kill(this->pid_, SIGINT);
         for (int round = 0; round < 1000; ++round) {
@@ -137,9 +138,9 @@ TEST(TypedLoanRecord, ARecorderStoresTheBytesOfCloudsShrunkAtThePublish)
         std::filesystem::temp_directory_path()
         / ("typed_loan_record_" + std::to_string(getpid()) + ".mcap");
     std::filesystem::remove(output);
-    hypha::Node node("typed_loan_record");
-    auto        pub = node.advertise<sensor_msgs::PointCloud2>(hypha::Topic{topic});
-    Recorder    recorder(topic, output.string());
+    hypha::testing::Bus node("typed_loan_record");
+    auto                pub = node.advertise<sensor_msgs::PointCloud2>(hypha::Topic{topic});
+    Recorder            recorder(topic, output.string());
     ASSERT_TRUE(recorder.waitUntilFollowing(node, 30.0)) << "the recorder never followed " << topic;
 
     std::vector<std::vector<uint8_t>> expected;

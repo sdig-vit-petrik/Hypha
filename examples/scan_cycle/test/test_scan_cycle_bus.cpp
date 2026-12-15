@@ -7,6 +7,7 @@
 //   speed 6.0 sent at T0+400 ms     -> command 2.0 from T0+410 ms (recovered)
 
 #include <hypha/hypha.h>
+#include <hypha/testing/bus.h>
 
 HYPHA_LOG_MODULE_INIT("scan_cycle")
 
@@ -43,7 +44,7 @@ struct CollectCommands
 {
     std::vector<Received>* received;
 
-    void operator()(const hypha::MessagePtr<Command>& message) const
+    void operator()(const hypha::testing::MessagePtr<Command>& message) const
     {
         const int64_t secs = static_cast<int64_t>(message->header.stamp.secs);
         const int64_t nsecs = static_cast<int64_t>(message->header.stamp.nsecs);
@@ -53,7 +54,9 @@ struct CollectCommands
 
 /// Runs @p node until a command stamped @p stampNanos or later has arrived; false after
 /// 20 s of real time or when a run fails.
-bool runUntilStamp(hypha::Node& node, const std::vector<Received>& received, int64_t stampNanos)
+bool runUntilStamp(
+    hypha::testing::Bus& node, const std::vector<Received>& received, int64_t stampNanos
+)
 {
     const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (received.empty() || received.back().stampNanos < stampNanos) {
@@ -70,7 +73,10 @@ bool runUntilStamp(hypha::Node& node, const std::vector<Received>& received, int
 /// Moves simulated time to @p targetNanos in steps of 50 ms and runs the node through
 /// each, so the subscriber reads the commands of one slice before the next is published.
 bool advanceTo(
-    hypha::Node& node, const std::vector<Received>& received, int64_t fromNanos, int64_t targetNanos
+    hypha::testing::Bus&         node,
+    const std::vector<Received>& received,
+    int64_t                      fromNanos,
+    int64_t                      targetNanos
 )
 {
     constexpr int64_t slice = 50 * kMilli;
@@ -96,13 +102,13 @@ TEST(ScanCycleBus, TheCommandFollowsTheSpeedThroughSilenceAndRecovery)
     ASSERT_TRUE(hypha::enableSimTime(Time::fromNanos(kStart)));
     std::vector<Received> received;
     {
-        hypha::Node                            node("scan_cycle_bus_test", SCAN_CYCLE_TEST_CONFIG);
+        hypha::testing::Bus                    node("scan_cycle_bus_test", SCAN_CYCLE_TEST_CONFIG);
         ScanCycle                              cycle;
-        const std::expected<void, std::string> started = cycle.start(node);
+        const std::expected<void, std::string> started = cycle.start();
         ASSERT_TRUE(started.has_value()) << started.error();
-        hypha::Publisher<Float64> speed =
-            hypha::Node().advertise<Float64>(hypha::Topic{"/scan_cycle_test/speed"});
-        hypha::Subscriber<Command> commands = hypha::Node().subscribe<Command>(
+        hypha::testing::Publisher<Float64> speed =
+            hypha::testing::Bus().advertise<Float64>(hypha::Topic{"/scan_cycle_test/speed"});
+        hypha::testing::Subscriber<Command> commands = hypha::testing::Bus().subscribe<Command>(
             hypha::Topic{"/scan_cycle_bus_test/command"}, CollectCommands{&received}
         );
 

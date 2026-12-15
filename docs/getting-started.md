@@ -34,8 +34,9 @@ files in `<prefix>/share/hypha/install_manifest.txt` and removes a file of the p
 that the new one no longer holds, so no stale header stays in the prefix. The CMake
 options `HYPHA_BUILD_APPS` and `HYPHA_BUILD_EXAMPLES` (both `ON`) add the tools and the
 examples to the build and the install. The option `HYPHA_VEHICLE` (`OFF`) builds the vehicle
-library and SDK: no simulated time, no replay, no `testing::StepHarness`, no `listNodes()`
-or `listTopics()`, and no tests, tools or examples.
+library and SDK: no simulated time, no replay, no `testing::StepHarness`, no `testing::Bus`
+or other header under `hypha/testing/`, no `listNodes()` or `listTopics()`, and no tests, tools or
+examples.
 
 Add a node with `hypha_add_node()`. It links `hypha::sdk` and sets the RPATH, so the
 installed binary finds `libhypha_ffi`:

@@ -2,7 +2,8 @@
 // header is the only identity that crosses the wire, so every typed receive path must
 // compare it, not only the callback path.
 
-#include "hypha/raw_publisher.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -158,14 +159,14 @@ class SchemaIdentityFixture : public ::testing::Test
         this->node.emplace("schema_identity");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 struct BetaCollector
 {
     int* count;
 
-    void operator()(const hypha::MessagePtr<BetaCount>&) const
+    void operator()(const hypha::testing::MessagePtr<BetaCount>&) const
     {
         *this->count += 1;
     }
@@ -174,11 +175,11 @@ struct BetaCollector
 TEST_F(SchemaIdentityFixture, CallbackRefusesAnotherTypeWithTheSameLayout)
 {
     const std::string topic = testTopic("identity_callback");
-    auto              publisher = hypha::Node().advertise<AlphaCount>(hypha::Topic{topic});
+    auto              publisher = hypha::testing::Bus().advertise<AlphaCount>(hypha::Topic{topic});
 
-    int                          received = 0;
-    hypha::Subscriber<BetaCount> subscriber =
-        hypha::Node().subscribe<BetaCount>(hypha::Topic{topic}, BetaCollector{&received});
+    int                                   received = 0;
+    hypha::testing::Subscriber<BetaCount> subscriber =
+        hypha::testing::Bus().subscribe<BetaCount>(hypha::Topic{topic}, BetaCollector{&received});
 
     ASSERT_TRUE(publisher.publish(AlphaCount{7}));
     (void)node->runFor(hypha::Duration::fromMillis(1));
@@ -189,11 +190,11 @@ TEST_F(SchemaIdentityFixture, CallbackRefusesAnotherTypeWithTheSameLayout)
 TEST_F(SchemaIdentityFixture, CallbackAcceptsTheDeclaredType)
 {
     const std::string topic = testTopic("identity_callback_ok");
-    auto              publisher = hypha::Node().advertise<BetaCount>(hypha::Topic{topic});
+    auto              publisher = hypha::testing::Bus().advertise<BetaCount>(hypha::Topic{topic});
 
-    int                          received = 0;
-    hypha::Subscriber<BetaCount> subscriber =
-        hypha::Node().subscribe<BetaCount>(hypha::Topic{topic}, BetaCollector{&received});
+    int                                   received = 0;
+    hypha::testing::Subscriber<BetaCount> subscriber =
+        hypha::testing::Bus().subscribe<BetaCount>(hypha::Topic{topic}, BetaCollector{&received});
 
     ASSERT_TRUE(publisher.publish(BetaCount{7}));
     (void)node->runFor(hypha::Duration::fromMillis(1));
@@ -206,7 +207,7 @@ TEST_F(SchemaIdentityFixture, AZeroSchemaHashDoesNotBypassTheCallbackCheck)
     const std::string topic = testTopic("identity_zero_callback");
     // An empty MD5 makes the publisher stamp a zero schema hash. The payload
     // still decodes as BetaCount, so only the identity rule can refuse it.
-    auto publisher = hypha::rawPublisher(
+    auto publisher = hypha::testing::rawPublisher(
                          topic,
                          {.dataType = "hypha_test/BetaCount",
                           .md5 = "00000000000000000000000000000000",
@@ -215,9 +216,9 @@ TEST_F(SchemaIdentityFixture, AZeroSchemaHashDoesNotBypassTheCallbackCheck)
                          .value();
     ASSERT_TRUE(publisher.isValid());
 
-    int                          received = 0;
-    hypha::Subscriber<BetaCount> subscriber =
-        hypha::Node().subscribe<BetaCount>(hypha::Topic{topic}, BetaCollector{&received});
+    int                                   received = 0;
+    hypha::testing::Subscriber<BetaCount> subscriber =
+        hypha::testing::Bus().subscribe<BetaCount>(hypha::Topic{topic}, BetaCollector{&received});
 
     const std::vector<uint8_t> payload{7U, 0U, 0U, 0U};
     EXPECT_EQ(publisher.publish(payload), hypha::Status::Ok);

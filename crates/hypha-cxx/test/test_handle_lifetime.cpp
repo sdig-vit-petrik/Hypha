@@ -2,7 +2,8 @@
 // reads freed memory. A cycle that outlives the node must then be destroyed without
 // touching the released WaitSet.
 
-#include "hypha/cycle_node.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -29,7 +30,7 @@ class HandleLifetimeFixture : public ::testing::Test
         ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1000000000)));
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 struct CountingCallback
@@ -46,7 +47,7 @@ struct ReadingCollector
 {
     std::vector<int>* values;
 
-    void operator()(const hypha::MessagePtr<Reading>& message, uint64_t) const
+    void operator()(const hypha::testing::MessagePtr<Reading>& message, uint64_t) const
     {
         this->values->push_back(message->value);
     }
@@ -199,7 +200,7 @@ TEST_F(HandleLifetimeFixture, ReplacedSubscriberHandleStopsItsOwnCallback)
     this->node.emplace("handle_lifetime");
 
     const std::string topic = testTopic("handle_lifetime_sub");
-    auto              publisher = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    auto              publisher = hypha::testing::Bus().advertise<Reading>(hypha::Topic{topic});
 
     std::vector<int>                 replacedValues;
     std::vector<int>                 survivingValues;
@@ -238,7 +239,7 @@ TEST_F(HandleLifetimeFixture, SubscriberHandleReplacedByAnEmptyHandleStops)
     this->node.emplace("handle_lifetime");
 
     const std::string topic = testTopic("handle_lifetime_empty");
-    auto              publisher = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    auto              publisher = hypha::testing::Bus().advertise<Reading>(hypha::Topic{topic});
 
     std::vector<int>                 values;
     hypha::backend::SubscriberHandle subscriber =
@@ -271,16 +272,16 @@ TEST_F(HandleLifetimeFixture, TimerOfAnEarlierNodeDoesNotDetachASubscriptionOfTh
 {
     const std::string topic = testTopic("handle_lifetime_stale_timer");
 
-    std::optional<hypha::Node>  first;
-    hypha::backend::TimerHandle staleTimer;
-    int                         fired = 0;
+    std::optional<hypha::testing::Bus> first;
+    hypha::backend::TimerHandle        staleTimer;
+    int                                fired = 0;
     first.emplace("handle_lifetime_first");
     staleTimer = hypha::require(hypha::backend::createTimer(100_ms, CountingCallback{&fired}));
     ASSERT_TRUE(staleTimer.isValid());
     first.reset();
 
     this->node.emplace("handle_lifetime_second");
-    auto             publisher = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    auto             publisher = hypha::testing::Bus().advertise<Reading>(hypha::Topic{topic});
     std::vector<int> values;
     auto             subscriber = hypha::backend::subscribeMessages<Reading>(
         topic, hypha::backend::subscriberOptions(8), ReadingCollector{&values}
@@ -300,9 +301,9 @@ TEST_F(HandleLifetimeFixture, SubscriberOfAnEarlierNodeDoesNotDetachATimerOfTheN
 {
     const std::string topic = testTopic("handle_lifetime_stale_sub");
 
-    std::optional<hypha::Node>       first;
-    hypha::backend::SubscriberHandle staleSubscriber;
-    std::vector<int>                 staleValues;
+    std::optional<hypha::testing::Bus> first;
+    hypha::backend::SubscriberHandle   staleSubscriber;
+    std::vector<int>                   staleValues;
     first.emplace("handle_lifetime_first");
     {
         auto publisher = first->advertise<Reading>(hypha::Topic{topic});
@@ -346,10 +347,10 @@ TEST_F(HandleLifetimeFixture, NodeReleasesEachCycleBeforeItsWaitSet)
     hypha::Cycle cycle("shutdown_order");
     cycle.setRate(hypha::Hz(10.0));
     {
-        hypha::Node shutdownNode("cycle_shutdown_order");
-        auto        token = std::make_shared<int>(0);
+        hypha::testing::Bus shutdownNode("cycle_shutdown_order");
+        auto                token = std::make_shared<int>(0);
         stepToken = token;
-        const auto registered = cycle.start(shutdownNode, TokenStep{std::move(token)});
+        const auto registered = cycle.start(TokenStep{std::move(token)});
         ASSERT_TRUE(registered.has_value()) << registered.error();
         ASSERT_FALSE(stepToken.expired()) << "a registered cycle holds its step";
     }

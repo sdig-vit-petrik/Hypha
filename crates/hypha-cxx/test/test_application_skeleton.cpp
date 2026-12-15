@@ -1,9 +1,10 @@
-// What the ApplicationNode skeleton of docs/ros1-migration-guide.md section 10.2 no longer
+// What the Node skeleton of docs/ros1-migration-guide.md section 10.2 no longer
 // forces on a node (#213): a transform buffer as a plain member, a bound argument on
 // hypha::bind, a RosTime from seconds or nanoseconds, and a call that says the clock has a
 // value. Each of these first failed to compile or to behave.
 
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -87,13 +88,13 @@ TEST(Bind, TheBoundCallbackIsCopyableAndStoredByAStdFunction)
 TEST(Bind, ASubscriberCallsTheMemberWithItsInputIndex)
 {
     ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1'000'000'000)));
-    hypha::Node node("bind_arguments_test");
+    hypha::testing::Bus node("bind_arguments_test");
 
     struct Collector
     {
         std::vector<size_t> inputs;
 
-        void onReading(size_t input, const hypha::MessagePtr<Reading>&)
+        void onReading(size_t input, const hypha::testing::MessagePtr<Reading>&)
         {
             this->inputs.push_back(input);
         }

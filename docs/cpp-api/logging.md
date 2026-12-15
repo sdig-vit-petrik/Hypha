@@ -19,7 +19,7 @@ its module path with `::` written as `/`. The write failures and dropped console
 level = "info"                 # modules without an entry; default "debug"
 console = true                 # standard error; default true
 console_level = "info"         # default "trace"
-slow_callback_ms = 50          # 0 to 3600000; default: the period of a timer or a cycle, 10 for a subscription
+slow_callback_ms = 50          # 0 to 3600000; default: the period of a cycle, 10 for a subscription
 [log.sink.main]                # any number of named file sinks
 path = "log/scan_cycle.log"    # required; relative to this file
 level = "debug"                # default "info"

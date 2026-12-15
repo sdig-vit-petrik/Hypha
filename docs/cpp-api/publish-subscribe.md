@@ -4,34 +4,37 @@ Part of the [C++ API guide](../cpp-api.md) (sections 4 to 6). Section numbers ar
 
 ## 4. Publishing
 
-Outside a cycle, `node.advertise<M>(port | hypha::Topic{...}, options...)` creates a
-`hypha::Publisher<M>` (`examples/sensor_pipeline/src/sensor_source.cpp`; in a cycle, an
-`Output`). `node` may be `hypha::Node()` once a named `Node` exists (section 1); before that `advertise` throws
-`... InvalidState: no session exists`. Reference: `hypha/node.h`, `hypha/publisher.h`,
-`hypha/topic.h`, `hypha/options.h`.
+A node sends through an `Output<M>` member: `output.send(message)` in the step (section 5.4). Its
+topic is the port's `topic` in the parameter file, or a `hypha::Topic{...}` fixed in code.
+Reference: `hypha/cycle_output.h`, `hypha/topic.h`, `hypha/options.h`. A test feeds a topic with
+`bus.advertise<M>(port | hypha::Topic{...}, options...)`, which returns a `testing::Publisher<M>`
+(section 2.8). There is no plain publisher in production.
 
-- `publish()` is `[[nodiscard]]`: a refused send is a result, never a silent loss.
-  `lastPublishStatus()` names the reason. A cycle `Output::send` needs neither.
+- `send()` takes the message at once into one of the output's `perStep()` slots, and the messages
+  go out after the step returns, in send order. A refused send is counted and logged, never silent
+  (execution-model.md §6.1, failures §6.3). `testing::Publisher::publish()` is `[[nodiscard]]` and
+  `lastPublishStatus()` names the reason.
 - Size. A fixed-size message is bounded to its encoded size. Any other is growable unless
   `hypha::maxPayloadDynamic(bytes)` names its largest message; a larger one is `TooLarge`. A
-  growable publisher reserves its pool at its first slot size, 4096 bytes per sample. An image or
+  growable output reserves its pool at its first slot size, 4096 bytes per sample. An image or
   cloud names its bound, and its readers ask for short queues; section 7.1 sizes its pool, and
-  `examples/large_payload` is the raw version.
+  `examples/large_payload` is a large one.
 - `subscriberCount()` counts the subscribers of every node on the machine at that instant. It
   is not delivery. It returns `std::optional<size_t>`: empty means no count is available (a
-  disabled publisher, or a transport that cannot count), `0` means no subscriber now. Skip costly
+  disabled output, or a transport that cannot count), `0` means no subscriber now. Skip costly
   work only on a counted `0`. ROS 1 mapping:
   [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#104-time-status-and-logging).
 
-Writing a large message in place. `loan(head, capacityBytes)` reserves a slot for `head`'s
-small fields and returns a `Loan<M>` whose `data()` is the loaned field's bytes in shared memory
-(`hypha/loan.h`). The loaned field is the message's single top-level array of numbers, with only
+Writing a large message in place. In a step, `output.loan(head, capacityBytes)` reserves a slot
+for `head`'s small fields and returns a `Loan<M>` whose `data()` is the loaned field's bytes in
+shared memory (`hypha/loan.h`). The loaned field is the message's single top-level array of numbers, with only
 fixed-size numbers after it. The generator marks it (`hypha::message_traits::LoanedField`) in 15
 standard types: `Image`, `CompressedImage`, `PointCloud2`, `OccupancyGrid` and the eleven
 `*MultiArray` types. A message with two such arrays (`LaserScan`, `JointState`, `Joy`) has none,
 and `loan()` on it does not compile ("no single top-level array of numbers").
-`publish(std::move(loan), usedBytes)` encodes the small fields around the first `usedBytes` (may be
-fewer than reserved) and sends exactly what `publish(msg)` would, with the next `header.seq`.
+`output.send(std::move(loan), usedBytes)` registers the loan: the small fields are encoded around
+the first `usedBytes` (may be fewer than reserved), and it goes out after a successful step,
+in send order, with exactly the bytes `send(msg)` would send and the next `header.seq`.
 
 - The lengths of `head`'s strings and arrays (`frame_id`, `encoding`, `fields`) are fixed at the
   loan; their contents and the numbers (`width`, a stamp) may change through `loan.message()`
@@ -42,19 +45,20 @@ fewer than reserved) and sends exactly what `publish(msg)` would, with the next 
 - `data()` holds zeros until written, never an earlier frame's bytes: the loan zero-fills its slot,
   so writing part of it is safe. `publish(msg)` and `send(msg)` of a whole message pay no such
   fill: they encode into the slot and write every byte they send.
-- A span from `data()` is dead after the publish. Writing through it changes a sent frame, which
+- A span from `data()` is dead after the send. Writing through it changes a sent frame, which
   subscribers refuse as corrupt.
 - Nothing waits, and a refused loan loses no frame: ask again later. `PoolExhausted` is a full
-  pool; `LoanLimit` means this publisher's two loans are both held. (For `publish(msg)` the same
+  pool; `LoanLimit` means this output's two loans are both held. (For `send(msg)` the same
   refusals drop the message, and subscribers count it lost.)
-- A loan dropped unsent returns its slot and takes no `header.seq`. Another publisher's loan, a
+- A loan dropped unsent returns its slot and takes no `header.seq`. Another output's loan, a
   moved-from loan (`capacity()` 0), a size not in whole elements or past `capacity()`, or a
-  changed length is `InvalidArgument` at the publish: nothing is sent, no `header.seq` taken.
-- The CRC is computed at the publish, over the bytes in the slot.
+  changed length is `InvalidArgument` at the send, which fails the step: nothing is sent, no
+  `header.seq` taken.
+- The CRC is computed when the message goes out, over the bytes in the slot.
 
 ```cpp
 sensor_msgs::PointCloud2 head = cloudHead();           // frame_id, fields, point_step
-auto loan = points.loan(head, maxPoints * sizeof(CloudPoint));
+auto loan = points.loan(head, maxPoints * sizeof(CloudPoint));   // points is an Output
 if (!loan) { return; }               // PoolExhausted, LoanLimit, TooLarge: no frame lost
 size_t count = 0;
 for (const auto& p : decoded) {
@@ -62,14 +66,11 @@ for (const auto& p : decoded) {
 }
 loan->message().width = count;
 loan->message().row_step = count * sizeof(CloudPoint);
-(void)points.publish(std::move(*loan), count * sizeof(CloudPoint));
+points.send(std::move(*loan), count * sizeof(CloudPoint));
 ```
 
-In a cycle step the same works on an output: `Output<M>::loan(head, capacityBytes)` reserves a
-slot of this step, and `output.send(std::move(*loan), usedBytes)` registers it, shrunk. It goes out
-after a successful step, in send order, with the bytes `send(const M&)` would send
-(`hypha/cycle_output.h`). A step may hold several loans of several outputs and send other messages
-meanwhile. A loan counts against `perStep()` from the loan; dropped unsent it gives back its slot
+An output reserves, registers and sends in the order of the step (`hypha/cycle_output.h`). A step
+may hold several loans of several outputs and send other messages meanwhile. A loan counts against `perStep()` from the loan; dropped unsent it gives back its slot
 and count. A loan kept past its step returns its slot at the step's end, and sending it in a later
 step throws `std::logic_error`. A refused loan (`PoolExhausted`, `LoanLimit`, `ResourceLimit` past
 `perStep()`, `TooLarge`) does not fail the step. In a `testing::StepHarness` the loan is memory of
@@ -123,20 +124,22 @@ length would move the data, so the send refuses it (a step failure). Set them in
 
 ## 5. Subscribing
 
-To react to each message as it arrives, create a subscriber with a callback,
-`node.subscribe<M>(port | hypha::Topic{"/x"}, callback, options...)`, and run the node
-(`examples/sensor_pipeline/src/cloud_processor.cpp` binds two member functions with `hypha::bind`). A bare string
-names `[ports.inputs.<port>]` (section 9). Options: `hypha::queueSize(n)`, the depth of its
-queue (section 7), and, for a port, `hypha::optionalTopic` (section 5.3). The callback is optional. A literal topic wakes the run per
-sample; a `*` pattern is polled every 1 ms (execution-model.md §7-8). A cycle input port warns about
-a missing publisher like a subscriber, once per topic. Literal topic versus port name, and porting a
-ROS 1 node to an `ApplicationNode`:
-[ros1-migration-guide.md](../ros1-migration-guide/application-node.md#103-literal-topic-or-port-name). Reference:
-`hypha/subscriber.h` (type check, patterns, the no-publisher warning), `hypha/node.h`.
+A node reads through an input member of its cycle: an `Arrivals<M>` port sees every sample, in order,
+and a `Latest<M>` port sees the newest usable value (`examples/sensor_pipeline/src/cloud_processor.cpp`
+reads clouds through an `Arrivals`). A bare string names `[ports.inputs.<port>]` (section 9). Options:
+`hypha::perStep(n)` for the queue of an `Arrivals` port (section 7), `hypha::optionalTopic` for a
+port that may stay unwired (section 5.3). A port names one topic; a `*` pattern is not a cycle input
+(section 5.4). A cycle input port warns about a missing publisher, once per topic. To step on each
+sample, the port is a trigger (`setTrigger()`, section 5.4). Literal topic versus port name, and
+porting a ROS 1 callback:
+[ros1-migration-guide.md](../ros1-migration-guide/application-node.md#103-literal-topic-or-port-name).
+Reference: `hypha/cycle_latest.h`, `hypha/cycle_arrivals.h`, `hypha/node.h`. A test watches a topic
+with `bus.subscribe<M>(port | hypha::Topic{"/x"}, callback, options...)`, which returns a
+`testing::Subscriber<M>` (section 2.8); only the test API takes a callback or a `queueSize(n)`.
 
 Several types on one topic. A topic carries one stream per message type and version (its MD5).
-`subscribe<A>("/x")` and `subscribe<B>("/x")`, a `Latest<A>` and an `Arrivals<B>` on one port name,
-or two `Output`s of two types on one name are independent: each has its own stream, verdict,
+a `Latest<A>` and an `Arrivals<B>` on one topic, or two `Output`s of two types on one name are
+independent: each has its own stream, verdict,
 `silence_ms` and queue, and a frame of the other type is neither delivered nor counted as a
 fault. The stream is the MD5, not the type name: two names of one definition share a stream. This is
 how a message is migrated: version 1 and 2 of `pkg::Odometry` run on one topic while the nodes are
@@ -168,15 +171,18 @@ field (section 4) is a byte array: `Image`, `CompressedImage`, `PointCloud2`, `O
 Hypha-playground's `ports/hypha_companions` (`PointCloud2ConstIterator<float> x(*msg, "x")`).
 
 ```cpp
-void onCloud(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg) {
-    const std::span<const uint8_t> points = msg->data;   // the slot's bytes
-    for (size_t at = 0; at + msg->point_step <= points.size(); at += msg->point_step) { /* ... */ }
-    this->latest_ = hypha::toMessage(*msg);   // what outlives the callback is a message
+hypha::Arrivals<hypha::View<sensor_msgs::PointCloud2>> points{*this, "points"};
+
+void step(const hypha::CycleTime&) override {
+    for (const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg : this->points.samples()) {
+        const std::span<const uint8_t> bytes = msg->data;   // the slot's bytes
+        for (size_t at = 0; at + msg->point_step <= bytes.size(); at += msg->point_step) { /* ... */ }
+        this->latest_ = hypha::toMessage(*msg);   // what outlives the step is a message
+    }
 }
-auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onCloud);
 ```
 
-A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
+`Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
 `visitArrivalsInOrder()`, to its stamp function and its visitor), and
 `Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`). On
 host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
@@ -190,9 +196,9 @@ The lifetime is the ViewPtr's, and it is bounded:
 
 - Copies share one view; the bytes live while any copy lives. A `std::span` or pointer taken from a
   view lives no longer than its ViewPtr.
-- A subscription callback's view reads the slot only inside the callback. A copy held past it owns
-  a copy of its bytes, made once at that return and logged (at most once in 10 s). Nothing is
-  dropped and nothing dangles. To keep the data, keep `hypha::toMessage(*msg)`.
+- A `testing::Subscriber<View<M>>` callback's view reads the slot only inside the callback. A copy
+  held past it owns a copy of its bytes, made once at that return and logged (at most once in
+  10 s). Nothing is dropped and nothing dangles. To keep the data, keep `hypha::toMessage(*msg)`.
 - A copy held past a cycle step owns a copy of its bytes from there. The library logs a warning
   for it, because it may be a mistake. A node that holds views on purpose, such as one that groups
   clouds until a set is complete, says so with `held_.push_back(hypha::keep(msg))`: `keep` returns
@@ -203,14 +209,14 @@ The lifetime is the ViewPtr's, and it is bounded:
   `data` must read multi-byte numbers with `std::memcpy`:
   `reinterpret_cast<const float*>(msg->data.data())` is undefined behaviour (UBSan reports a
   misaligned access).
-- Do not read a ViewPtr on another thread before its callback or step returns: the return may move
-  the bytes into a copy.
+- Do not read a ViewPtr on another thread before its step (or a test callback) returns: the return
+  may move the bytes into a copy.
 
 ### 5.1 Freshness and the latest value
 
 Every frame carries its publisher's host-monotonic send time. Only cycle inputs judge freshness, at
 capture, below the C ABI, against each port's `silence_ms` ("Input supervision"). One topic can
-serve ports with different limits, and a callback subscriber never discards a frame for its age
+serve ports with different limits, and a `testing::Subscriber` never discards a frame for its age
 (execution-model.md §6). `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` acts on the verdict.
 Transport time is not source time: a value that needs sensor time carries it in its payload, such as a ROS
 `Header`. Arrival period and jitter do not decide validity; a tool that needs them measures the
@@ -225,22 +231,24 @@ counted lost ones ([communication-integrity.md](../communication-integrity.md)),
 sequence check. In a `StepHarness` sequence and publisher read zero; the send time reads zero after
 `set()` and the given time after `deliver()`.
 
-### 5.2 Two ways to read a subscription
+### 5.2 Two ways to read an input
 
-- Callback: one call per delivered sample, on the run thread. The run drains each queue and
-  calls back once per surviving sample, so the queue depth bounds the backlog. Use a named functor
-  (`CollectCommands` in `examples/scan_cycle/test/test_scan_cycle_bus.cpp`). A slow callback is counted and warned about (execution-model.md §5).
-- Cycle: one frozen capture of every input per step, then the sent outputs. Use
-  `hypha::CycleNode` (section 5.4) for a class, or `hypha::Cycle` (section 5.5) when ports are built
-  at run time. Missing and stale inputs reach the step as verdicts, and the application decides.
-  `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is a software PLC of this kind.
+- `Arrivals<M>`: the samples that arrived since the last step, oldest first, up to `perStep()`.
+  Use it when each message counts, a command or a measurement to fuse. With `setTrigger(port)`
+  the node steps once per sample, as a ROS callback ran once per message
+  (`examples/sensor_pipeline/src/cloud_processor.cpp`). The queue depth bounds the backlog.
+- `Latest<M>`: the newest usable value, judged against the port's `silence_ms` at each step. Use it
+  when the node acts on the current state at a rate (`examples/scan_cycle/inc/scan_cycle/scan_cycle.h`
+  is a software PLC of this kind). Missing and stale inputs reach the step as verdicts, and the
+  application decides.
 
-A `Subscriber<M>` keeps no message; its callback stores what it needs. Code that acts on a topic's
-newest value at a rate is a cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
-its registration commits, and `node.run()` serves it on the calling thread.
-`hypha::require(cycle.health())` and `hypha::require(port.state())` read health without
-capturing. Reference: `hypha/cycle_runtime.h` (`Cycle`), `hypha/cycle.h` (`Hz`, `CycleTime`, health
-records).
+A cycle freezes every input once per step, then sends the outputs. A port keeps no message beyond
+its step: the node stores what it needs in its members. Code that acts on a topic's newest value at
+a rate is a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
+its registration commits, and `runNode` serves it. `hypha::require(cycle.health())` and
+`hypha::require(port.state())` read health without capturing. Reference: `hypha/cycle_runtime.h`
+(`Cycle`), `hypha/cycle.h` (`Hz`, `CycleTime`, health records). In a test, a `testing::Subscriber`
+with a callback runs once per delivered sample on the bus's thread (execution-model.md §5).
 
 ### 5.3 Options
 
@@ -249,7 +257,7 @@ Options are tags in the declaration; the port table of the parameter file is the
 file is loaded before the application is constructed, so a member initializer can compute a port's
 options and even its name. `scan_cycle.h` declares an optional advisory input.
 
-| Tag | `Latest` | `Arrivals` | `Output` | `advertise` | `subscribe` |
+| Tag | `Latest` | `Arrivals` | `Output` | `Bus::advertise` | `Bus::subscribe` |
 |---|---|---|---|---|---|
 | `optionalTopic` | port | port | ✓ | port | port |
 | `advisory`, `unsupervised` | ✓ | ✓ | | | |
@@ -265,7 +273,7 @@ Any other combination does not compile. What each tag does: `hypha/options.h`.
 The `topic` of a port table: without `optionalTopic`, `topic = ""` fails with `InvalidArgument` and
 a missing key or table with `NotAvailable`; with it, both disable the port. An invalid name
 (`InvalidTopic`), a number or bool, and a plain entry `name = "/x"` (`InvalidArgument`) fail either
-way. Each is a refused configuration: `runNode` exits 78, and `Node::subscribe` and `Node::advertise`
+way. Each is a refused configuration: `runNode` exits 78, and `Bus::subscribe` and `Bus::advertise`
 throw `hypha::ConfigError`, so a table refused in `setup()` also exits 78.
 
 Three input tags answer three separate questions; none implies another:
@@ -296,13 +304,13 @@ bool masks() const  // ROS: hasExpired() || getMessage().data
 }
 ```
 
-## 6. Raw and type-erased API
+## 6. Raw bytes in tests
 
-A bridge, a test or a benchmark that cannot name its types at compile time sends a topic identity
-and bytes with `hypha::rawPublisher` (`<hypha/raw_publisher.h>`):
-`examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` reads
-them with `subscribeRawOfType`. A node whose types are compiled in publishes with
-`Publisher<M>`. A pattern subscription is the tools' (`hypha_sdk`); the C++ SDK has none.
+A bridge's test or a benchmark that cannot name its types at compile time sends a topic identity
+and bytes with `hypha::testing::rawPublisher` (`<hypha/testing/raw_publisher.h>`) and reads them with
+`hypha::testing::subscribeRawOfType` (`<hypha/testing/raw_api.h>`). They are test API: a production
+node's types are compiled in, and it sends through an `Output`. A pattern subscription is the
+tools' (`hypha_sdk`); the C++ SDK has none.
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so
   `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone.
@@ -310,4 +318,4 @@ them with `subscribeRawOfType`. A node whose types are compiled in publishes wit
   its queue, 1 to 256, or 0 for the default 32 (section 7).
 - A raw callback's bytes are valid only during the callback; copy them to keep them.
 
-Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `<hypha/raw_publisher.h>`.
+Reference: `<hypha/testing/raw_api.h>`, `<hypha/testing/raw.h>`, `<hypha/testing/raw_publisher.h>`.

@@ -4,6 +4,7 @@
 
 #include "hypha/config.h"
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 
@@ -47,8 +48,8 @@ class ConfigWalkFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 template <typename Read>

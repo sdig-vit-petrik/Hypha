@@ -7,10 +7,9 @@
 #include "hypha/backend/cycle.h"
 #include "hypha/backend/session.h"
 #include "hypha/backend/typed.h"
+#include "hypha/input_state.h"
 #include "hypha/message_stamp.h"
-#include "hypha/node.h"
 #include "hypha/status.h"
-#include "hypha/subscriber.h"
 #include "hypha/view.h"
 #include "hypha_base/time.h"
 

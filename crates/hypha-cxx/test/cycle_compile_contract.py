@@ -20,7 +20,7 @@ def main() -> int:
     args = parser.parse_args()
 
     common = r"""#include <hypha/hypha.h>
-#include <hypha/cycle_node.h>
+#include <hypha/testing/bus.h>
 #include <std_msgs/Float64.h>
 #include <std_msgs/String.h>
 #include <deque>
@@ -34,7 +34,7 @@ using String = std_msgs::String;
     cases = {
         "class_with_ports": (
             r"""
-struct Node final : hypha::CycleNode {
+struct Node final : hypha::Node {
   hypha::Latest<Float64> speed{*this, "topic_speed"};
   hypha::Arrivals<String> commands{*this, "topic_commands"};
   hypha::Output<Float64> status{*this, "topic_status"};
@@ -46,7 +46,7 @@ int run(int argc, char** argv) { return hypha::runNode<Node>(argc, argv, "node")
         ),
         "ports_take_tags_without_the_namespace": (
             r"""
-struct Node final : hypha::CycleNode {
+struct Node final : hypha::Node {
   explicit Node(bool required) : required_(required) {}
   bool required_;
   Latest<Float64> speed{*this, "speed", optionalTopic, unsupervised};
@@ -55,7 +55,7 @@ struct Node final : hypha::CycleNode {
   Output<Float64> status{*this, "status", latched, perStep(2), maxPayloadDynamic(1024)};
   void step(const hypha::CycleTime&) override {}
 };
-void endpoints(hypha::Node& node) {
+void endpoints(hypha::testing::Bus& node) {
   auto pub = node.advertise<Float64>("out", hypha::optionalTopic, hypha::latched, hypha::maxPayloadDynamic(0));
   auto fixed = node.advertise<Float64>(hypha::Topic{"/out"}, hypha::latched);
   auto sub = node.subscribe<Float64>("in", {}, hypha::optionalTopic);
@@ -102,8 +102,8 @@ void use(hypha::Cycle& cycle) {
         "a_step_that_is_not_callable_with_cycle_time_does_not_compile": (
             r"""
 struct WrongStep { void operator()(int) const {} };
-void startWrong(hypha::Cycle& cycle, hypha::Node& node) {
-  (void)cycle.start(node, WrongStep{});
+void startWrong(hypha::Cycle& cycle) {
+  (void)cycle.start(WrongStep{});
 }
 """,
             ("invocable",),
@@ -137,7 +137,7 @@ void bind(hypha::Cycle& cycle) {
         ),
         "a_subscriber_takes_only_optional_topic": (
             r"""
-void endpoints(hypha::Node& node) {
+void endpoints(hypha::testing::Bus& node) {
   auto sub = node.subscribe<Float64>("in", {}, hypha::latched);
   (void)sub;
 }
@@ -155,14 +155,14 @@ void bind(hypha::Cycle& cycle) {
         ),
         "endpoint_options": (
             r"""
-struct Node final : hypha::CycleNode {
+struct Node final : hypha::Node {
   Latest<Float64> speed{*this, "speed", hypha::advisory};
   Arrivals<Float64> queued{*this, "queued", perStep(64)};
   Arrivals<String> frames{*this, "frames", perStep(2)};
   Output<String> image{*this, "image", latched, maxPayloadDynamic(1 << 20)};
   void step(const hypha::CycleTime&) override {}
 };
-void endpoints(hypha::Node& node) {
+void endpoints(hypha::testing::Bus& node) {
   auto pub = node.advertise<Float64>("out", hypha::latched, hypha::maxPayloadDynamic(64));
   auto fixed = node.advertise<Float64>(hypha::Topic{"/out"});
   auto sub = node.subscribe<Float64>("in", {}, hypha::optionalTopic);
@@ -175,7 +175,7 @@ void endpoints(hypha::Node& node) {
         ),
         "max_payload_is_replaced_by_max_payload_dynamic": (
             r"""
-void endpoints(hypha::Node& node) {
+void endpoints(hypha::testing::Bus& node) {
   auto pub = node.advertise<String>("out", hypha::maxPayload(1024));
   (void)pub;
 }
@@ -184,30 +184,12 @@ void endpoints(hypha::Node& node) {
         ),
         "growable_is_gone": (
             r"""
-void endpoints(hypha::Node& node) {
+void endpoints(hypha::testing::Bus& node) {
   auto pub = node.advertise<String>("out", hypha::growable);
   (void)pub;
 }
 """,
             ("growable",),
-        ),
-        "service_application_runner": (
-            r"""
-struct App final : hypha::ApplicationNode {
-  void setup(hypha::Node&) override {}
-};
-int run(int argc, char** argv) { return hypha::runNode<App>(argc, argv, "service"); }
-""",
-            None,
-        ),
-        "cycle_start_cannot_be_overridden": (
-            r"""
-struct App final : hypha::CycleNode {
-  void step(const hypha::CycleTime&) override {}
-  std::expected<void, std::string> start(hypha::Node&) { return {}; }
-};
-""",
-            ("final",),
         ),
         "sharing_is_gone": (
             r"""
@@ -221,7 +203,7 @@ void share(hypha::Cycle& cycle) {
         ),
         "a_node_forwards_constructor_arguments": (
             r"""
-struct Node final : hypha::CycleNode {
+struct Node final : hypha::Node {
   Node(int gain, std::string label) : gain_(gain), label_(std::move(label)) {}
   void step(const hypha::CycleTime&) override {}
   int gain_;
@@ -237,10 +219,10 @@ struct Relay {
   std::deque<hypha::Latest<Float64>>* inputs;
   void operator()(const hypha::CycleTime&) const {}
 };
-std::expected<void, std::string> start(hypha::Node& node, hypha::Cycle& cycle) {
+std::expected<void, std::string> start(hypha::Cycle& cycle) {
   std::deque<hypha::Latest<Float64>> inputs;
   inputs.emplace_back(cycle, "topic_a");
-  return cycle.start(node, Relay{&inputs});
+  return cycle.start(Relay{&inputs});
 }
 """,
             None,
@@ -265,7 +247,7 @@ void bind(hypha::Cycle& cycle) {
         ),
         "one_bad_member_is_the_only_error_of_a_node": (
             r"""
-struct Node final : hypha::CycleNode {
+struct Node final : hypha::Node {
   hypha::Latest<Float64> speed{*this, "topic_speed"};
   hypha::Arrivals<String> commands{*this, "topic_commands"};
   hypha::Output<Float64> status{*this, "topic_status"};
@@ -275,9 +257,9 @@ struct Node final : hypha::CycleNode {
 """,
             ("DoesNotExist",),
         ),
-        "cycle_node_without_step": (
+        "node_without_step": (
             r"""
-struct Node final : hypha::CycleNode {
+struct Node final : hypha::Node {
 };
 Node instance;
 """,
@@ -286,7 +268,7 @@ Node instance;
         "publish_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-void publishOne(hypha::Publisher<Float64>& p) {
+void publishOne(hypha::testing::Publisher<Float64>& p) {
   p.publish(Float64{1.0});
 }
 """,
@@ -295,9 +277,9 @@ void publishOne(hypha::Publisher<Float64>& p) {
         "raw_publish_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/raw_publisher.h"
+#include "hypha/testing/raw_publisher.h"
 #include <vector>
-void sendRaw(const hypha::RawPublisher& p) {
+void sendRaw(const hypha::testing::RawPublisher& p) {
   p.publish(std::vector<uint8_t>{0x01});
 }
 """,
@@ -306,9 +288,9 @@ void sendRaw(const hypha::RawPublisher& p) {
         "publish_loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/raw_publisher.h"
-void sendLoan(hypha::RawPublisher& p) {
-  std::expected<hypha::LoanedBuffer, hypha::Status> loaned = p.loan(8);
+#include "hypha/testing/raw_publisher.h"
+void sendLoan(hypha::testing::RawPublisher& p) {
+  std::expected<hypha::testing::LoanedBuffer, hypha::Status> loaned = p.loan(8);
   if (!loaned) {
     return;
   }
@@ -320,8 +302,8 @@ void sendLoan(hypha::RawPublisher& p) {
         "loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/raw_publisher.h"
-void reserveLoan(const hypha::RawPublisher& p) {
+#include "hypha/testing/raw_publisher.h"
+void reserveLoan(const hypha::testing::RawPublisher& p) {
   p.loan(8);
 }
 """,

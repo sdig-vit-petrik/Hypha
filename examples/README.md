@@ -10,15 +10,14 @@ measures the framework; it is not a template for an application node.
 
 | Example | Copy it for | What it is |
 |---|---|---|
-| [scan_cycle](scan_cycle/README.md) | a cycle node (`hypha::CycleNode`) | The reference cycle node: a `runNode` entry point, parameters checked in the constructor, the contract of each input stated, the stamp from `CycleTime`, and tests at three levels (logic, `StepHarness`, bus). |
-| [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, payload bounds, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
+| [scan_cycle](scan_cycle/README.md) | a node with a rate (`hypha::Node`) | The reference rate node: a `runNode` entry point, parameters checked in the constructor, the contract of each input stated, the stamp from `CycleTime`, and tests at three levels (logic, `StepHarness`, bus). |
+| [sensor_pipeline](sensor_pipeline/README.md) | a node whose own thread rings a bell | The reference event-driven node: a trigger and a bell instead of a rate, a worker thread started in `started()` that rings the bell and is joined in the destructor, payload bounds, loss and hand-over counters, a start-up exit-code test, and a replay check on a recorded fixture. Its source is a rate node. |
 | `large_payload` | nothing | A measurement of large samples and loans, driven by scripts that read 0 or 1; the evidence of NFR-12. |
 | `load` | a workload file of `hypha load` | `smoke.toml`: three processes, a slow reader and the recorder; `hypha load examples/load/smoke.toml --report smoke.json` ([tools.md](../docs/tools.md)). |
 
 What a reference shows, and where the rule is:
 
-1. Entry point: a cycle node and an event-driven node are each one call of `hypha::runNode`,
-   which brings the exit codes, `~/state` and the refusal of an unread key
+1. Entry point: every node is one call of `hypha::runNode`, which brings the exit codes, `~/state` and the refusal of an unread key
    ([ros1-migration-guide.md](../docs/ros1-migration-guide.md) §10.2).
 2. Input contracts: `Latest` for a snapshot, bounded `Arrivals` for work on each message,
    `optionalTopic` for wiring, `advisory` for health, and what never-arrived, silence,
@@ -43,7 +42,7 @@ HYPHA_DOMAIN=demo build/examples/scan_cycle/hypha_scan_cycle examples/scan_cycle
 HYPHA_DOMAIN=demo hypha topic pub /odom_speed 'data = 5.0' --type std_msgs/Float64 --rate 20
 ```
 
-`scan_cycle` is a `hypha::CycleNode` class started with `hypha::runNode`, with its inputs
+`scan_cycle` is a `hypha::Node` class started with `hypha::runNode`, with its inputs
 (`Latest`) and output (`Output`) as members. The runtime freezes every input before it calls
 `step()`, and an output publishes only when `step()` calls `send()` on it.
 
@@ -61,10 +60,12 @@ HYPHA_DOMAIN=demo hypha topic pub /odom_speed 'data = 5.0' --type std_msgs/Float
   SIGINT and SIGTERM stop the run and release the node. Stopping the publisher leaves the node
   with a stale-input verdict after its limit.
 
-`sensor_pipeline` is an `hypha::ApplicationNode`: a 400 Hz IMU, 10 Hz point clouds, one timer,
-and a worker thread that takes each cloud from a bounded queue and publishes its centroid. It prints its loss, timer and
-hand-over counters, and its `replay_check.sh` replays a recorded fixture on simulated time and
-compares two runs by header stamp ([its README](sensor_pipeline/README.md)).
+`sensor_pipeline` is two `hypha::Node` classes: a source with a 400 Hz IMU and 10 Hz point
+clouds, and a processor whose step runs on each cloud and each ring of a bell. A worker thread
+takes each cloud from a bounded queue, computes its centroid and rings the bell; the step sends the
+centroid. The processor prints its loss and hand-over counters, and its `replay_check.sh` replays a
+recorded fixture on simulated time and compares two runs by header stamp
+([its README](sensor_pipeline/README.md)).
 
 ## Build and test
 

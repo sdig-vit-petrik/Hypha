@@ -4,9 +4,10 @@
 // port table, read before the cycle starts. A ROS timeout of 0.0 (no timeout) is
 // `silence_ms = 0` in the table: the node never reads `silence_ms` itself (#238).
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -36,7 +37,7 @@ using namespace hypha::literals;
 
 namespace {
 
-class TwistMux final : public hypha::CycleNode
+class TwistMux final : public hypha::Node
 {
   public:
     TwistMux(
@@ -387,9 +388,9 @@ class TwistMuxBus : public ::testing::Test
     }
 
     template <typename M>
-    hypha::Publisher<M> publisherOf(const std::string& port)
+    hypha::testing::Publisher<M> publisherOf(const std::string& port)
     {
-        return hypha::Node().advertise<M>(hypha::Topic{topicFor(port)});
+        return hypha::testing::Bus().advertise<M>(hypha::Topic{topicFor(port)});
     }
 
     /// Runs the node in 1 ms slices until @p done holds, or a real-time bound passes.
@@ -404,8 +405,8 @@ class TwistMuxBus : public ::testing::Test
         return true;
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 /// The node's state, as `~/state` reports it now.
@@ -420,7 +421,7 @@ struct Collect
 {
     std::vector<double>* xs;
 
-    void operator()(const hypha::Subscriber<Twist>::ConstPtr& message) const
+    void operator()(const hypha::testing::Subscriber<Twist>::ConstPtr& message) const
     {
         this->xs->push_back(message->linear.x);
     }
@@ -432,11 +433,11 @@ TEST_F(TwistMuxBus, ATieAtOneInstantOnTheBusForwardsOnlyTheHigher)
 {
     this->start(true);
     TwistMux   mux(kVelocities, kStop);
-    const auto started = mux.start(*this->node);
+    const auto started = mux.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     std::vector<double> forwarded;
     auto                output =
-        hypha::Node().subscribe<Twist>(hypha::Topic{topicFor("out")}, Collect{&forwarded});
+        hypha::testing::Bus().subscribe<Twist>(hypha::Topic{topicFor("out")}, Collect{&forwarded});
     auto lock = this->publisherOf<Bool>("e_stop");
     auto joystick = this->publisherOf<Twist>("joystick");
     auto navigation = this->publisherOf<Twist>("navigation");
@@ -457,7 +458,7 @@ TEST_F(TwistMuxBus, IdleVelocityInputsDoNotDegradeState)
 {
     this->start(false);
     TwistMux mux(kVelocities, kStop);
-    ASSERT_TRUE(mux.start(*this->node));
+    ASSERT_TRUE(mux.start());
     auto lock = this->publisherOf<Bool>("e_stop");
     ASSERT_TRUE(lock.publish(Bool{}));
     // A fallback after the 500 ms of the velocities captures the lock and the idle inputs.
@@ -469,7 +470,7 @@ TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedLeaveTheNodeHealthy)
 {
     this->start(false, 0);
     TwistMux mux(kVelocities, kStop);
-    ASSERT_TRUE(mux.start(*this->node));
+    ASSERT_TRUE(mux.start());
     auto lock = this->publisherOf<Bool>("e_stop");
     ASSERT_TRUE(lock.publish(Bool{}));
     // The joystick's 500 ms are the only fallback: the navigation has no limit.
@@ -484,7 +485,7 @@ TEST_F(TwistMuxBus, ANeverArrivedTimedLockMasksWithoutDegradingState)
 {
     this->start(false);
     TwistMux mux(kVelocities, kStop);
-    ASSERT_TRUE(mux.start(*this->node));
+    ASSERT_TRUE(mux.start());
     ASSERT_TRUE(this->node->runFor(700_ms).ok());
     EXPECT_EQ(nodeStateNow(), hypha_msgs::NodeState::INPUTS_USABLE) << "every input is advisory";
     EXPECT_EQ(mux.lock("e_stop").verdict(), hypha::InputVerdict::NeverArrived);

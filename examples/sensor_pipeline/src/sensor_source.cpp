@@ -1,5 +1,5 @@
-/// hypha_sensor_source: a synthetic vehicle with an IMU, a LiDAR and odometry, an
-/// ApplicationNode started by runNode.
+/// hypha_sensor_source: a synthetic vehicle with an IMU, a LiDAR and odometry, a rate
+/// hypha::Node started by runNode. One step runs at tick_hz and sends every output that is due.
 ///
 ///   hypha_sensor_source examples/sensor_pipeline/config/source.toml
 
@@ -21,7 +21,6 @@
 #include <numbers>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 HYPHA_LOG_MODULE_INIT("sensor_source")
@@ -105,21 +104,50 @@ sensor_msgs::PointField floatField(const char* name, uint32_t offset)
     return field;
 }
 
-/// Publishes every output of one tick. Lives on the run() thread: the timer calls it.
-class SensorSource
+/// The node. The constructor reads the parameters, so a bad file ends the run with exit 78
+/// before the bus is joined. setup() sets the rate; step() sends every output of one tick.
+class SensorSourceNode final : public hypha::Node
 {
   public:
-    SensorSource(
-        const SourceSettings&                      settings,
-        hypha::Publisher<sensor_msgs::Imu>         imu,
-        hypha::Publisher<sensor_msgs::PointCloud2> cloud,
-        hypha::Publisher<tf2_msgs::TFMessage>      tf
-    )
-        : settings_(settings), imu_(std::move(imu)), cloud_(std::move(cloud)), tf_(std::move(tf))
+    Output<sensor_msgs::Imu> imu{*this, "imu", maxPayloadDynamic(sensor_pipeline::IMU_MAX_BYTES)};
+    Output<sensor_msgs::PointCloud2> cloud{
+        *this, "cloud", maxPayloadDynamic(sensor_pipeline::CLOUD_MAX_BYTES)
+    };
+    Output<tf2_msgs::TFMessage> tf{*this, "tf", maxPayloadDynamic(sensor_pipeline::TF_MAX_BYTES)};
+
+    SensorSourceNode() : settings_(readSettings())
     {
     }
 
-    void tick()
+    SensorSourceNode(const SensorSourceNode&) = delete;
+    SensorSourceNode& operator=(const SensorSourceNode&) = delete;
+
+    ~SensorSourceNode() override
+    {
+        if (this->started_) {
+            std::printf(
+                "sensor_source: ticks=%llu clouds=%llu missed=%llu\n",
+                static_cast<unsigned long long>(this->ticks_),
+                static_cast<unsigned long long>(this->clouds_),
+                static_cast<unsigned long long>(this->missed_)
+            );
+            std::fflush(stdout);
+        }
+    }
+
+    void setup() override
+    {
+        this->setRate(hypha::Hz(this->settings_.tickHz));
+    }
+
+    void started() override
+    {
+        this->started_ = true;
+        std::printf("sensor_source: ready\n");
+        std::fflush(stdout);
+    }
+
+    void step(const hypha::CycleTime& time) override
     {
         const bool stopReached = this->settings_.stopAfterTicks.has_value()
                               && this->ticks_ >= *this->settings_.stopAfterTicks;
@@ -127,53 +155,37 @@ class SensorSource
             hypha::requestStop();
             return;
         }
-        const hypha::Time         now = hypha::now();
-        const hypha_msgs::RosTime stamp = hypha::toRosTime(now);
+        this->missed_ += time.missed;
         const double seconds = static_cast<double>(this->ticks_) / this->settings_.tickHz;
         const double yaw = this->settings_.yawRateRadps * seconds;
 
-        this->publishImu(stamp, yaw);
+        this->sendImu(time.stamp, yaw);
         const bool tfTick = this->ticks_ % this->settings_.tfEveryTicks == 0U;
         if (tfTick) {
-            this->publishTf(stamp, seconds, yaw);
+            this->sendTf(time.stamp, seconds, yaw);
         }
         const bool cloudTick = this->ticks_ % this->settings_.cloudEveryTicks == 0U;
         if (cloudTick) {
-            this->publishCloud(stamp);
+            this->sendCloud(time.stamp);
         }
         ++this->ticks_;
     }
 
-    uint64_t ticks() const
-    {
-        return this->ticks_;
-    }
-
-    uint64_t unsent() const
-    {
-        return this->unsent_;
-    }
-
-    uint64_t clouds() const
-    {
-        return this->clouds_;
-    }
-
   private:
-    void publishImu(const hypha_msgs::RosTime& stamp, double yaw)
+    void sendImu(const hypha_msgs::RosTime& stamp, double yaw)
     {
-        sensor_msgs::Imu imu;
-        imu.header.stamp = stamp;
-        imu.header.frame_id = this->settings_.imuFrame;
-        imu.orientation.z = std::sin(yaw / 2.0);
-        imu.orientation.w = std::cos(yaw / 2.0);
-        imu.angular_velocity.z = this->settings_.yawRateRadps;
-        imu.linear_acceleration.x = this->settings_.speedMps * this->settings_.yawRateRadps;
-        imu.linear_acceleration.z = 9.81;
-        this->count(this->imu_.publish(imu), "imu");
+        sensor_msgs::Imu sample;
+        sample.header.stamp = stamp;
+        sample.header.frame_id = this->settings_.imuFrame;
+        sample.orientation.z = std::sin(yaw / 2.0);
+        sample.orientation.w = std::cos(yaw / 2.0);
+        sample.angular_velocity.z = this->settings_.yawRateRadps;
+        sample.linear_acceleration.x = this->settings_.speedMps * this->settings_.yawRateRadps;
+        sample.linear_acceleration.z = 9.81;
+        this->imu.send(sample);
     }
 
-    void publishTf(const hypha_msgs::RosTime& stamp, double seconds, double yaw)
+    void sendTf(const hypha_msgs::RosTime& stamp, double seconds, double yaw)
     {
         // A constant speed along a constant turn: the arc of radius speed / yaw rate.
         const double                    distance = this->settings_.speedMps * seconds;
@@ -193,30 +205,30 @@ class SensorSource
         pose.transform.rotation.w = std::cos(yaw / 2.0);
         tf2_msgs::TFMessage message;
         message.transforms.push_back(pose);
-        this->count(this->tf_.publish(message), "/tf");
+        this->tf.send(message);
     }
 
     /// A ring of beams around the sensor. The range of each beam changes with the cloud
     /// index, so each cloud has another centroid.
-    void publishCloud(const hypha_msgs::RosTime& stamp)
+    void sendCloud(const hypha_msgs::RosTime& stamp)
     {
         const uint32_t           rings = this->settings_.cloudRings;
         const uint32_t           columns = this->settings_.cloudColumns;
         const uint32_t           pointStep = 4U * sizeof(float);
-        sensor_msgs::PointCloud2 cloud;
-        cloud.header.stamp = stamp;
-        cloud.header.frame_id = this->settings_.lidarFrame;
-        cloud.height = rings;
-        cloud.width = columns;
-        cloud.fields.push_back(floatField("x", 0U));
-        cloud.fields.push_back(floatField("y", 4U));
-        cloud.fields.push_back(floatField("z", 8U));
-        cloud.fields.push_back(floatField("intensity", 12U));
-        cloud.is_bigendian = false;
-        cloud.point_step = pointStep;
-        cloud.row_step = pointStep * columns;
-        cloud.is_dense = true;
-        cloud.data.reserve(static_cast<size_t>(cloud.row_step) * rings);
+        sensor_msgs::PointCloud2 message;
+        message.header.stamp = stamp;
+        message.header.frame_id = this->settings_.lidarFrame;
+        message.height = rings;
+        message.width = columns;
+        message.fields.push_back(floatField("x", 0U));
+        message.fields.push_back(floatField("y", 4U));
+        message.fields.push_back(floatField("z", 8U));
+        message.fields.push_back(floatField("intensity", 12U));
+        message.is_bigendian = false;
+        message.point_step = pointStep;
+        message.row_step = pointStep * columns;
+        message.is_dense = true;
+        message.data.reserve(static_cast<size_t>(message.row_step) * rings);
         const double phase = 0.1 * static_cast<double>(this->clouds_);
         for (uint32_t ring = 0; ring < rings; ++ring) {
             const double ringFraction =
@@ -227,94 +239,26 @@ class SensorSource
                                      / static_cast<double>(columns);
                 const double range = 10.0 + 4.0 * std::cos(azimuth - phase);
                 appendFloat(
-                    cloud.data, static_cast<float>(range * std::cos(elevation) * std::cos(azimuth))
+                    message.data,
+                    static_cast<float>(range * std::cos(elevation) * std::cos(azimuth))
                 );
                 appendFloat(
-                    cloud.data, static_cast<float>(range * std::cos(elevation) * std::sin(azimuth))
+                    message.data,
+                    static_cast<float>(range * std::cos(elevation) * std::sin(azimuth))
                 );
-                appendFloat(cloud.data, static_cast<float>(range * std::sin(elevation)));
-                appendFloat(cloud.data, static_cast<float>(ring));
+                appendFloat(message.data, static_cast<float>(range * std::sin(elevation)));
+                appendFloat(message.data, static_cast<float>(ring));
             }
         }
-        this->count(this->cloud_.publish(cloud), "cloud");
+        this->cloud.send(message);
         ++this->clouds_;
     }
 
-    void count(bool sent, const char* what)
-    {
-        if (sent) {
-            return;
-        }
-        ++this->unsent_;
-        HYPHA_LOG_WARN_THROTTLE(1.0, "{} not sent ({} unsent so far)", what, this->unsent_);
-    }
-
-    const SourceSettings&                      settings_;
-    hypha::Publisher<sensor_msgs::Imu>         imu_;
-    hypha::Publisher<sensor_msgs::PointCloud2> cloud_;
-    hypha::Publisher<tf2_msgs::TFMessage>      tf_;
-    uint64_t                                   ticks_{0};
-    uint64_t                                   clouds_{0};
-    uint64_t                                   unsent_{0};
-};
-
-/// The node. The constructor reads the parameters, so a bad file ends the run with exit 78
-/// before the bus is joined. setup() creates the endpoints and the timer.
-class SensorSourceNode final : public hypha::ApplicationNode
-{
-  public:
-    SensorSourceNode() : settings_(readSettings())
-    {
-    }
-
-    SensorSourceNode(const SensorSourceNode&) = delete;
-    SensorSourceNode& operator=(const SensorSourceNode&) = delete;
-
-    ~SensorSourceNode() override
-    {
-        if (this->started_) {
-            std::printf(
-                "sensor_source: ticks=%llu clouds=%llu unsent=%llu timer_missed=%llu\n",
-                static_cast<unsigned long long>(this->source_->ticks()),
-                static_cast<unsigned long long>(this->source_->clouds()),
-                static_cast<unsigned long long>(this->source_->unsent()),
-                static_cast<unsigned long long>(this->ticker_.missedCount())
-            );
-            std::fflush(stdout);
-        }
-    }
-
-    void setup(hypha::Node& node) override
-    {
-        this->source_.emplace(
-            this->settings_,
-            node.advertise<sensor_msgs::Imu>(
-                "imu", hypha::maxPayloadDynamic(sensor_pipeline::IMU_MAX_BYTES)
-            ),
-            node.advertise<sensor_msgs::PointCloud2>(
-                "cloud", hypha::maxPayloadDynamic(sensor_pipeline::CLOUD_MAX_BYTES)
-            ),
-            node.advertise<tf2_msgs::TFMessage>(
-                hypha::Topic{"/tf"}, hypha::maxPayloadDynamic(sensor_pipeline::TF_MAX_BYTES)
-            )
-        );
-        const hypha::Duration period =
-            hypha::Duration::fromNanos(std::llround(1e9 / this->settings_.tickHz));
-        this->ticker_ = node.timer(period, hypha::bind<&SensorSource::tick>(*this->source_));
-    }
-
-    void started(hypha::Node& /*node*/) override
-    {
-        this->started_ = true;
-        std::printf("sensor_source: ready\n");
-        std::fflush(stdout);
-    }
-
-  private:
-    const SourceSettings        settings_;
-    std::optional<SensorSource> source_;
-    hypha::Timer                ticker_;
-    bool                        started_{false};
+    const SourceSettings settings_;
+    uint64_t             ticks_{0};
+    uint64_t             clouds_{0};
+    uint64_t             missed_{0};
+    bool                 started_{false};
 };
 
 }  // namespace

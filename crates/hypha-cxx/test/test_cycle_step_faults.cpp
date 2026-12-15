@@ -1,9 +1,10 @@
 // What a running cycle does when its rate, its step or its input data is bad,
 // and how a queued port reads a fast source.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include "hypha/raw_publisher.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_publisher.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -55,8 +56,8 @@ class CycleStepFaultFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 struct NoopStep
@@ -131,47 +132,45 @@ struct ImuStep
 
 TEST_F(CycleStepFaultFixture, UnrepresentableCycleRatesRefuseStart)
 {
-    hypha::Node& nodeRef = *this->node;
-
     hypha::Cycle tooSlow("cycle_rate_too_slow");
     tooSlow.setRate(hypha::Hz(1.0e-300));
-    const auto slowStart = tooSlow.start(nodeRef, NoopStep{});
+    const auto slowStart = tooSlow.start(NoopStep{});
     ASSERT_FALSE(slowStart.has_value());
     EXPECT_NE(slowStart.error().find("InvalidArgument"), std::string::npos);
 
     const double boundaryRate = std::ldexp(1.0e9, -63);
     hypha::Cycle outsideInt64("cycle_rate_int64_boundary");
     outsideInt64.setRate(hypha::Hz(std::nextafter(boundaryRate, 0.0)));
-    EXPECT_FALSE(outsideInt64.start(nodeRef, NoopStep{}).has_value());
+    EXPECT_FALSE(outsideInt64.start(NoopStep{}).has_value());
 
     hypha::Cycle insideInt64("cycle_rate_inside_int64");
     insideInt64.setRate(
         hypha::Hz(std::nextafter(boundaryRate, std::numeric_limits<double>::infinity()))
     );
-    EXPECT_TRUE(insideInt64.start(nodeRef, NoopStep{}).has_value());
+    EXPECT_TRUE(insideInt64.start(NoopStep{}).has_value());
 
     hypha::Cycle infinite("cycle_rate_infinite");
     infinite.setRate(hypha::Hz(std::numeric_limits<double>::infinity()));
-    EXPECT_FALSE(infinite.start(nodeRef, NoopStep{}).has_value());
+    EXPECT_FALSE(infinite.start(NoopStep{}).has_value());
 
     hypha::Cycle subNanosecond("cycle_rate_too_fast");
     subNanosecond.setRate(hypha::Hz(1.0e12));
-    EXPECT_FALSE(subNanosecond.start(nodeRef, NoopStep{}).has_value());
+    EXPECT_FALSE(subNanosecond.start(NoopStep{}).has_value());
 
     hypha::Cycle notSet("cycle_rate_not_set");
-    EXPECT_FALSE(notSet.start(nodeRef, NoopStep{}).has_value());
+    EXPECT_FALSE(notSet.start(NoopStep{}).has_value());
 }
 
 TEST_F(CycleStepFaultFixture, AnExceptionInTheStepFailsTheRunWithPanic)
 {
-    hypha::Node&           nodeRef = *this->node;
+    hypha::testing::Bus&   nodeRef = *this->node;
     hypha::Cycle           cycle("cycle_step_throw");
     hypha::Latest<Float64> input{
         cycle, hypha::Topic{faultTopic("throw_input")}, hypha::unsupervised
     };
     cycle.setRate(hypha::Hz(10.0));
     int calls = 0;
-    ASSERT_TRUE(cycle.start(nodeRef, ThrowingStep{&calls}).has_value());
+    ASSERT_TRUE(cycle.start(ThrowingStep{&calls}).has_value());
 
     ::testing::internal::CaptureStderr();
     hypha_test::advance(100_ms);
@@ -189,10 +188,10 @@ TEST_F(CycleStepFaultFixture, AnExceptionInTheStepFailsTheRunWithPanic)
 
 TEST_F(CycleStepFaultFixture, AnAllocationFailureInTheStepReportsResourceLimit)
 {
-    hypha::Node& nodeRef = *this->node;
-    hypha::Cycle cycle("cycle_step_bad_alloc");
+    hypha::testing::Bus& nodeRef = *this->node;
+    hypha::Cycle         cycle("cycle_step_bad_alloc");
     cycle.setRate(hypha::Hz(10.0));
-    ASSERT_TRUE(cycle.start(nodeRef, AllocatingStep{}).has_value());
+    ASSERT_TRUE(cycle.start(AllocatingStep{}).has_value());
 
     hypha_test::advance(100_ms);
     const hypha::RunResult run = nodeRef.runFor(1_ms);
@@ -203,11 +202,11 @@ TEST_F(CycleStepFaultFixture, AnAllocationFailureInTheStepReportsResourceLimit)
 
 TEST_F(CycleStepFaultFixture, ASampleLargerThanItsOutputsBoundNamesTheOutputTheTopicAndTheBound)
 {
-    hypha::Node&                    nodeRef = *this->node;
+    hypha::testing::Bus&            nodeRef = *this->node;
     hypha::Cycle                    cycle("cycle_step_too_large");
     hypha::Output<std_msgs::String> command{cycle, "command", hypha::maxPayloadDynamic(16)};
     cycle.setRate(hypha::Hz(10.0));
-    ASSERT_TRUE(cycle.start(nodeRef, LongSendStep{&command}).has_value());
+    ASSERT_TRUE(cycle.start(LongSendStep{&command}).has_value());
 
     ::testing::internal::CaptureStderr();
     hypha_test::advance(100_ms);
@@ -224,9 +223,9 @@ TEST_F(CycleStepFaultFixture, ASampleLargerThanItsOutputsBoundNamesTheOutputTheT
 }
 
 /// A raw publisher of Float64 frames on @p topic, which sends any bytes.
-hypha::RawPublisher float64Raw(const std::string& topic)
+hypha::testing::RawPublisher float64Raw(const std::string& topic)
 {
-    return hypha::rawPublisher(
+    return hypha::testing::rawPublisher(
                topic,
                {.dataType = hypha::codec::dataType<Float64>(),
                 .md5 = hypha::codec::md5Sum<Float64>(),
@@ -291,15 +290,15 @@ uint64_t undecodableOfNode()
 
 TEST_F(CycleStepFaultFixture, AnUndecodableSampleDoesNotFailTheRunAndIsCountedInTheNodeState)
 {
-    hypha::Node&      nodeRef = *this->node;
-    const std::string inputTopic = faultTopic("fault_input");
-    auto              raw = float64Raw(inputTopic);
+    hypha::testing::Bus& nodeRef = *this->node;
+    const std::string    inputTopic = faultTopic("fault_input");
+    auto                 raw = float64Raw(inputTopic);
     ASSERT_TRUE(raw.isValid());
     hypha::Cycle           cycle("decode_failure");
     hypha::Latest<Float64> input{cycle, hypha::Topic{inputTopic}, hypha::unsupervised};
     cycle.setRate(hypha::Hz(10.0));
     LatestSeen seen;
-    ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
+    ASSERT_TRUE(cycle.start(RecordLatest{&seen, &input}).has_value());
 
     ASSERT_EQ(raw.publish(float64Bytes(1.5)), hypha::Status::Ok);
     hypha_test::advance(100_ms);
@@ -328,14 +327,14 @@ TEST_F(CycleStepFaultFixture, AnUndecodableSampleDoesNotFailTheRunAndIsCountedIn
 
 TEST_F(CycleStepFaultFixture, AGoodSampleAndTheBadOnesAfterItInOneDrainLeaveTheGoodValue)
 {
-    hypha::Node&           nodeRef = *this->node;
+    hypha::testing::Bus&   nodeRef = *this->node;
     const std::string      inputTopic = faultTopic("good_then_bad");
     auto                   raw = float64Raw(inputTopic);
     hypha::Cycle           cycle("good_then_bad");
     hypha::Latest<Float64> input{cycle, hypha::Topic{inputTopic}, hypha::unsupervised};
     cycle.setRate(hypha::Hz(10.0));
     LatestSeen seen;
-    ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
+    ASSERT_TRUE(cycle.start(RecordLatest{&seen, &input}).has_value());
 
     // Under simulated time the drain keeps every frame: the capture selects the newest bad
     // one first. 31 bad frames and the good one fill the default queue of 32.
@@ -365,7 +364,7 @@ TEST_F(CycleStepFaultFixture, AGoodSampleAndTheBadOnesAfterItInOneDrainLeaveTheG
 
 TEST_F(CycleStepFaultFixture, BadSamplesOfTwoPublishersBeyondThePortsQueueKeepTheValueBefore)
 {
-    hypha::Node&           nodeRef = *this->node;
+    hypha::testing::Bus&   nodeRef = *this->node;
     const std::string      inputTopic = faultTopic("two_bad_publishers");
     auto                   first = float64Raw(inputTopic);
     auto                   second = float64Raw(inputTopic);
@@ -373,7 +372,7 @@ TEST_F(CycleStepFaultFixture, BadSamplesOfTwoPublishersBeyondThePortsQueueKeepTh
     hypha::Latest<Float64> input{cycle, hypha::Topic{inputTopic}, hypha::unsupervised};
     cycle.setRate(hypha::Hz(10.0));
     LatestSeen seen;
-    ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
+    ASSERT_TRUE(cycle.start(RecordLatest{&seen, &input}).has_value());
 
     ASSERT_EQ(first.publish(float64Bytes(1.5)), hypha::Status::Ok);
     hypha_test::advance(100_ms);
@@ -403,14 +402,14 @@ TEST_F(CycleStepFaultFixture, BadSamplesOfTwoPublishersBeyondThePortsQueueKeepTh
 
 TEST_F(CycleStepFaultFixture, AFirstSampleThatDoesNotDecodeLeavesTheInputNeverArrived)
 {
-    hypha::Node&           nodeRef = *this->node;
+    hypha::testing::Bus&   nodeRef = *this->node;
     const std::string      inputTopic = faultTopic("first_bad");
     auto                   raw = float64Raw(inputTopic);
     hypha::Cycle           cycle("first_bad");
     hypha::Latest<Float64> input{cycle, hypha::Topic{inputTopic}, hypha::unsupervised};
     cycle.setRate(hypha::Hz(10.0));
     LatestSeen seen;
-    ASSERT_TRUE(cycle.start(nodeRef, RecordLatest{&seen, &input}).has_value());
+    ASSERT_TRUE(cycle.start(RecordLatest{&seen, &input}).has_value());
 
     ::testing::internal::CaptureStderr();
     ASSERT_EQ(raw.publish(std::vector<uint8_t>{0x01}), hypha::Status::Ok);
@@ -425,14 +424,14 @@ TEST_F(CycleStepFaultFixture, AFirstSampleThatDoesNotDecodeLeavesTheInputNeverAr
 
 TEST_F(CycleStepFaultFixture, ArrivalsDeliversTheGoodSamplesAroundABadOneInOrder)
 {
-    hypha::Node&             nodeRef = *this->node;
+    hypha::testing::Bus&     nodeRef = *this->node;
     const std::string        inputTopic = faultTopic("arrivals_bad");
     auto                     raw = float64Raw(inputTopic);
     hypha::Cycle             cycle("arrivals_bad");
     hypha::Arrivals<Float64> input{cycle, hypha::Topic{inputTopic}, hypha::unsupervised};
     cycle.setRate(hypha::Hz(10.0));
     std::vector<double> seen;
-    ASSERT_TRUE(cycle.start(nodeRef, RecordArrivals{&seen, &input}).has_value());
+    ASSERT_TRUE(cycle.start(RecordArrivals{&seen, &input}).has_value());
 
     ::testing::internal::CaptureStderr();
     ASSERT_EQ(raw.publish(float64Bytes(1.0)), hypha::Status::Ok);
@@ -461,7 +460,7 @@ struct ReadUnchecked
 
 TEST_F(CycleStepFaultFixture, AStepThatReadsAnInputThatIsNotUsableFailsTheRunAndSendsNothing)
 {
-    hypha::Node&                        nodeRef = *this->node;
+    hypha::testing::Bus&                nodeRef = *this->node;
     const hypha_test::Receiver<Float64> sent{faultTopic("fault_output")};
     hypha::Cycle                        cycle("unchecked_read");
     hypha::Latest<Float64>              input{
@@ -469,7 +468,7 @@ TEST_F(CycleStepFaultFixture, AStepThatReadsAnInputThatIsNotUsableFailsTheRunAnd
     };
     hypha::Output<Float64> command{cycle, "command"};
     cycle.setRate(hypha::Hz(10.0));
-    ASSERT_TRUE(cycle.start(nodeRef, ReadUnchecked{&input, &command}).has_value());
+    ASSERT_TRUE(cycle.start(ReadUnchecked{&input, &command}).has_value());
 
     ::testing::internal::CaptureStderr();
     hypha_test::advance(100_ms);
@@ -485,15 +484,15 @@ TEST_F(CycleStepFaultFixture, AStepThatReadsAnInputThatIsNotUsableFailsTheRunAnd
 
 TEST_F(CycleStepFaultFixture, ANonCanonicalRosTrueReachesTheStepAsTrue)
 {
-    hypha::Node&      nodeRef = *this->node;
-    const std::string inputTopic = faultTopic("flag");
-    auto              raw = hypha::rawPublisher(
-                                inputTopic,
-                                {.dataType = hypha::codec::dataType<std_msgs::Bool>(),
-                                 .md5 = hypha::codec::md5Sum<std_msgs::Bool>(),
-                                 .definition = hypha::codec::definition<std_msgs::Bool>()}
+    hypha::testing::Bus& nodeRef = *this->node;
+    const std::string    inputTopic = faultTopic("flag");
+    auto                 raw = hypha::testing::rawPublisher(
+                                   inputTopic,
+                                   {.dataType = hypha::codec::dataType<std_msgs::Bool>(),
+                                    .md5 = hypha::codec::md5Sum<std_msgs::Bool>(),
+                                    .definition = hypha::codec::definition<std_msgs::Bool>()}
     )
-                                .value();
+                                   .value();
     ASSERT_TRUE(raw.isValid());
 
     hypha::Cycle                  cycle("ros_bool");
@@ -501,7 +500,7 @@ TEST_F(CycleStepFaultFixture, ANonCanonicalRosTrueReachesTheStepAsTrue)
     cycle.setRate(hypha::Hz(10.0));
     int  calls = 0;
     bool lastFlag = false;
-    ASSERT_TRUE(cycle.start(nodeRef, FlagStep{&calls, &lastFlag, &flag}).has_value());
+    ASSERT_TRUE(cycle.start(FlagStep{&calls, &lastFlag, &flag}).has_value());
 
     // A ROS 1 publisher may send any nonzero byte for true; 0x20 was seen live.
     ASSERT_EQ(raw.publish(std::vector<uint8_t>{0x20}), hypha::Status::Ok);
@@ -518,9 +517,9 @@ TEST_F(CycleStepFaultFixture, ANonCanonicalRosTrueReachesTheStepAsTrue)
 
 TEST_F(CycleStepFaultFixture, OneKilohertzSamplesReachAHundredHertzArrivalsPortInOrder)
 {
-    hypha::Node&      nodeRef = *this->node;
-    const std::string topic = faultTopic("imu_fast");
-    auto              publisher = hypha::Node().advertise<Float64>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    const std::string    topic = faultTopic("imu_fast");
+    auto                 publisher = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
 
     hypha::Cycle             cycle("cycle_imu_queued");
@@ -530,7 +529,7 @@ TEST_F(CycleStepFaultFixture, OneKilohertzSamplesReachAHundredHertzArrivalsPortI
     cycle.setRate(hypha::Hz(100.0));
     int                 calls = 0;
     std::vector<double> received;
-    const auto          started = cycle.start(nodeRef, ImuStep{&calls, &samples, &received});
+    const auto          started = cycle.start(ImuStep{&calls, &samples, &received});
     ASSERT_TRUE(started.has_value()) << started.error();
 
     for (int batch = 0; batch < 2; ++batch) {

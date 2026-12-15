@@ -1,3 +1,4 @@
+#include "hypha/testing/bus.h"
 // The standard services of ROS 1 that the SDK ships beside the messages of their package
 // (nav_msgs/GetMap, sensor_msgs/SetCameraInfo, ...): each under its ROS name and with the
 // MD5 of ROS (the values of ROS 1's genmsg, also pinned in hypha_msgdef's golden_srv_md5.txt).
@@ -130,7 +131,7 @@ class StandardServiceFixture : public ::testing::Test
         std::optional<M> received;
         auto             subscriber = this->node->template subscribe<M>(
             hypha::Topic{topic},
-            [&received](const typename hypha::Subscriber<M>::ConstPtr& sample) {
+            [&received](const typename hypha::testing::Subscriber<M>::ConstPtr& sample) {
                 received = *sample;
             }
         );
@@ -141,7 +142,7 @@ class StandardServiceFixture : public ::testing::Test
         return received;
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 TEST_F(StandardServiceFixture, AGetMapReplyTravelsOnATopicAsAMessage)

@@ -1,15 +1,15 @@
-# hypha_cloud_processor: a hypha::ApplicationNode with one timer and one worker thread.
-report_period_ms = 500     # the timer: one diagnostics report every 500 ms
-handover_depth = 2         # clouds queued between the run() thread and the worker
+# hypha_cloud_processor: a hypha::Node with a bell and one worker thread.
+report_period_ms = 500     # one diagnostics report every 500 ms; also the bell's silence limit
+handover_depth = 2         # clouds queued between the step thread and the worker
 
 [node]
 name = "cloud_processor"
 
-# Slow mode: a deliberate overload, to show a queue overflow and missed timer periods.
+# Slow mode: a deliberate overload, to show a queue overflow and a stalled step.
 [slow]
 enabled = false
 worker_delay_ms = 300      # per cloud; clouds arrive every 100 ms
-stall_ms = 1500            # the timer callback blocks the run() thread this long
+stall_ms = 1500            # a report blocks the step thread this long
 
 [ports.inputs.imu]
 topic = "/imu"

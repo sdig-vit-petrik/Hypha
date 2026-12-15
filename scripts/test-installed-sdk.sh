@@ -264,33 +264,23 @@ cat >"${RUN_NODE_DIR}/main.cpp" <<'EOF_RUN_NODE'
 #include <hypha/hypha.h>
 #include <std_srvs/SetBool.h>
 
-// The probe sends a std_srvs/SetBool request on a topic of its own and stops its run when
-// the request arrives, so it needs no other process. A .srv half is a plain message.
-class Probe final : public hypha::CycleNode
+// The probe steps once at a rate and stops its run in the first step, so it needs no other
+// process. A .srv half is a plain message: the probe builds one.
+class Probe final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
-        this->requests = node.subscribe<std_srvs::SetBool::Request>(
-            hypha::Topic{"~/set_enabled/request"},
-            [](const hypha::Subscriber<std_srvs::SetBool::Request>::ConstPtr& request) {
-                if (request->data) {
-                    hypha::requestStop();
-                }
-            });
-        this->sender = node.advertise<std_srvs::SetBool::Request>(
-            hypha::Topic{"~/set_enabled/request"});
     }
 
     void step(const hypha::CycleTime&) override
     {
-        static_cast<void>(this->sender.publish({.data = true}));
+        const std_srvs::SetBool::Request request{.data = true};
+        if (request.data) {
+            hypha::requestStop();
+        }
     }
-
-  private:
-    hypha::Subscriber<std_srvs::SetBool::Request> requests;
-    hypha::Publisher<std_srvs::SetBool::Request>  sender;
 };
 
 int main(int argc, char** argv)

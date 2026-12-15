@@ -20,7 +20,7 @@
 
 namespace scan_cycle {
 
-class ScanCycle final : public hypha::CycleNode
+class ScanCycle final : public hypha::Node
 {
   public:
     using Float64 = std_msgs::Float64;

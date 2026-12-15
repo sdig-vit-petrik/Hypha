@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 
@@ -68,7 +69,9 @@ inline void advance(hypha::Duration d)
 /// wait ends with false after @p limit of host time, or when a run fails.
 template <typename Done>
 bool runUntil(
-    hypha::Node& node, Done&& done, std::chrono::milliseconds limit = std::chrono::seconds(20)
+    hypha::testing::Bus&      node,
+    Done&&                    done,
+    std::chrono::milliseconds limit = std::chrono::seconds(20)
 )
 {
     const auto deadline = std::chrono::steady_clock::now() + limit;
@@ -121,11 +124,11 @@ size_t printed(const std::string& text, Write&& write)
 }
 
 /// @brief What a subscriber's callback received: the newest message and the count. Pass
-///        callback() to Node::subscribe(); the record outlives the subscriber.
+///        callback() to Bus::subscribe(); the record outlives the subscriber.
 template <typename M>
 class Received
 {
-    using ConstPtr = typename hypha::Subscriber<M>::ConstPtr;
+    using ConstPtr = typename hypha::testing::Subscriber<M>::ConstPtr;
 
     struct State
     {
@@ -174,7 +177,7 @@ class Receiver : public Received<M>
 {
   public:
     explicit Receiver(const std::string& topic)
-        : subscriber_(hypha::Node().subscribe<M>(hypha::Topic{topic}, this->callback()))
+        : subscriber_(hypha::testing::Bus().subscribe<M>(hypha::Topic{topic}, this->callback()))
     {
     }
 
@@ -184,11 +187,11 @@ class Receiver : public Received<M>
     }
 
   private:
-    hypha::Subscriber<M> subscriber_;
+    hypha::testing::Subscriber<M> subscriber_;
 };
 
 /// @brief A composed cycle whose step is a method, so a test runs several on one node.
-///        A node has one CycleNode, which takes the node's name; this one has its own.
+///        A process has one Node, which takes the node's name; this one has its own.
 class StepCycle : public hypha::Cycle
 {
   public:
@@ -196,9 +199,9 @@ class StepCycle : public hypha::Cycle
 
     virtual void step(const hypha::CycleTime& time) = 0;
 
-    std::expected<void, std::string> start(hypha::Node& node)
+    std::expected<void, std::string> start()
     {
-        return hypha::Cycle::start(node, CallStep{this});
+        return hypha::Cycle::start(CallStep{this});
     }
 
   private:

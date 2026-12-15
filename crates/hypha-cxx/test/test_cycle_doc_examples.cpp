@@ -1,9 +1,10 @@
 // The cycle examples of the documentation build as written: a missing overload or a
 // renamed call fails the build. The tests run the step tests of cpp-api section 5.4.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
@@ -34,7 +35,7 @@ struct Relay
     }
 };
 
-[[maybe_unused]] void buildRelay(hypha::Node& node, const std::vector<std::string>& topicParameters)
+[[maybe_unused]] void buildRelay(const std::vector<std::string>& topicParameters)
 {
     hypha::Cycle                                 cycle("relay");
     std::deque<hypha::Latest<std_msgs::Float64>> inputs;  // deque: elements never move
@@ -43,18 +44,18 @@ struct Relay
     }
     hypha::Output<std_msgs::Float64> sum{cycle, "topic_sum"};
     cycle.setRate(hypha::Hz(50.0));
-    hypha::require(cycle.start(node, Relay{&inputs, &sum}));
+    hypha::require(cycle.start(Relay{&inputs, &sum}));
 }
 
 // cpp-api 5.4: the level 3 node class.
-class Controller final : public hypha::CycleNode
+class Controller final : public hypha::Node
 {
   public:
     hypha::Latest<std_msgs::Float64>   speed{*this, "topic_speed"};
     hypha::Arrivals<std_msgs::Float64> setpoints{*this, "topic_setpoint"};
     hypha::Output<std_msgs::Float64>   command{*this, "topic_command"};
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
     }

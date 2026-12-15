@@ -19,8 +19,8 @@ wired or has never received a sample is `NeverArrived`; one past its limit is `S
 ### 6.1 Cycle execution
 
 A cycle is a periodic (or triggered) registration on the node's `WaitSet`. State lives in
-the members of the `hypha::CycleNode`; its `Latest`, `Arrivals` and `Output` ports hold the
-typed capture of each call to `void step(const hypha::CycleTime& time)`. A `CycleNode`
+the members of the `hypha::Node`; its `Latest`, `Arrivals` and `Output` ports hold the
+typed capture of each call to `void step(const hypha::CycleTime& time)`. A `Node`
 takes its rate from `rate_hz` in `[cycle]` or from `setRate()` in `setup()`, and its
 triggers from `setTrigger(port)`. The cycle has the node's name; a composed `hypha::Cycle`
 has its own and uses `setRate()`.

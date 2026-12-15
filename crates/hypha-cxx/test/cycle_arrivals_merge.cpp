@@ -1,6 +1,6 @@
 // visitArrivalsInOrder(): a stable chronological merge of several Arrivals batches.
 
-#include "hypha/cycle_node.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
 
 #include <gtest/gtest.h>

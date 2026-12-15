@@ -3,8 +3,10 @@
 #include "hypha/backend/raw_publisher.h"
 #include "hypha/backend/subscriber_handle.h"
 #include "hypha/hypha_ffi.h"
-#include "hypha/raw.h"
 #include "hypha/status.h"
+#if defined(HYPHA_FEATURE_TESTING)
+#    include "hypha/testing/raw.h"
+#endif
 
 #include <expected>
 #include <functional>
@@ -41,14 +43,16 @@ RawPublisherHandle publishRaw(
     const HyphaPublisherOptions& options
 );
 
+#if defined(HYPHA_FEATURE_TESTING)
 /// Attach a callback subscriber. An empty @p dataType means an untyped subscriber.
 std::expected<SubscriberHandle, Status> attachSubscription(
-    const std::string&                           pattern,
-    std::function<void(const hypha::RawSample&)> callback,
-    const std::optional<std::string>&            dataType,
-    const std::string&                           md5,
-    const std::string&                           definition,
-    const HyphaSubscriberOptions&                options
+    const std::string&                                    pattern,
+    std::function<void(const hypha::testing::RawSample&)> callback,
+    const std::optional<std::string>&                     dataType,
+    const std::string&                                    md5,
+    const std::string&                                    definition,
+    const HyphaSubscriberOptions&                         options
 );
+#endif
 
 }  // namespace hypha::backend

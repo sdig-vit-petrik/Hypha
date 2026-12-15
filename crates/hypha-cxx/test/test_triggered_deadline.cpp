@@ -1,9 +1,10 @@
 // A step of a triggered cycle asks for its next wake-up at an instant of its own (#465).
 // Host time here; the simulated-time proof is crates/hypha_node/tests/runtime/trigger_steps.rs.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -34,7 +35,7 @@ enum class Ask { Set, SetThenClear };
 
 /// A triggered cycle with an unsupervised trigger: no fallback runs, so a second step can
 /// only come from the deadline.
-class Asking final : public hypha::CycleNode
+class Asking final : public hypha::Node
 {
   public:
     Asking(const std::string& topic, Ask ask)
@@ -65,7 +66,7 @@ class Asking final : public hypha::CycleNode
 };
 
 template <typename Cycle>
-bool runUntil(hypha::Node& node, const Cycle& cycle, size_t steps)
+bool runUntil(hypha::testing::Bus& node, const Cycle& cycle, size_t steps)
 {
     const auto bound = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (cycle.seen.size() < steps) {
@@ -77,7 +78,7 @@ bool runUntil(hypha::Node& node, const Cycle& cycle, size_t steps)
 }
 
 /// A rate cycle, which has no samples to wake and so refuses a deadline.
-class RateAsking final : public hypha::CycleNode
+class RateAsking final : public hypha::Node
 {
   public:
     RateAsking()
@@ -98,7 +99,7 @@ class RateAsking final : public hypha::CycleNode
 };
 
 /// A triggered cycle that its bell alone steps: no trigger, no rate.
-class Ringing final : public hypha::CycleNode
+class Ringing final : public hypha::Node
 {
   public:
     Ringing() : bell(this->addBell())
@@ -121,9 +122,9 @@ class Ringing final : public hypha::CycleNode
 
 TEST(TriggeredBell, ARingFromAnotherThreadRunsOneBellStepAndRingsBeforeItMerge)
 {
-    hypha::Node node("triggered_bell_test");
-    Ringing     cycle;
-    ASSERT_TRUE(cycle.start(node));
+    hypha::testing::Bus node("triggered_bell_test");
+    Ringing             cycle;
+    ASSERT_TRUE(cycle.start());
     ASSERT_TRUE(node.runFor(30_ms).ok());
     EXPECT_EQ(cycle.seen.size(), 0U) << "no ring, no step";
     for (size_t rings = 1; rings <= 3; ++rings) {
@@ -144,11 +145,11 @@ TEST(TriggeredBell, ARingFromAnotherThreadRunsOneBellStepAndRingsBeforeItMerge)
 
 TEST(TriggeredBell, ABellRefusesWhatItCannotServeBeforeAndAfterStart)
 {
-    hypha::Node node("triggered_bell_refuse_test");
-    Ringing     cycle;
+    hypha::testing::Bus node("triggered_bell_refuse_test");
+    Ringing             cycle;
     EXPECT_TRUE(cycle.bell.ring().error() == hypha::Status::InvalidState) << "before start()";
     EXPECT_THROW(cycle.addBell(), std::logic_error) << "a second bell";
-    ASSERT_TRUE(cycle.start(node));
+    ASSERT_TRUE(cycle.start());
     EXPECT_THROW(cycle.addBell(), std::logic_error) << "after start()";
     EXPECT_TRUE(hypha::Bell{}.ring().error() == hypha::Status::InvalidState) << "an empty bell";
 
@@ -158,12 +159,12 @@ TEST(TriggeredBell, ABellRefusesWhatItCannotServeBeforeAndAfterStart)
 
 TEST(TriggeredBell, ARingAfterItsCycleIsGoneIsDisconnected)
 {
-    hypha::Node node("triggered_bell_gone_test");
-    hypha::Bell kept;
+    hypha::testing::Bus node("triggered_bell_gone_test");
+    hypha::Bell         kept;
     {
         hypha::Cycle cycle("bell_gone");
         kept = cycle.addBell();
-        ASSERT_TRUE(cycle.start(node, [](const hypha::CycleTime&) {
+        ASSERT_TRUE(cycle.start([](const hypha::CycleTime&) {
         }));
         EXPECT_TRUE(kept.ring());
     }
@@ -172,20 +173,20 @@ TEST(TriggeredBell, ARingAfterItsCycleIsGoneIsDisconnected)
 
 TEST(TriggeredBell, ARateCycleWithABellFailsToStart)
 {
-    hypha::Node node("triggered_bell_rate_test");
-    RateAsking  cycle;
+    hypha::testing::Bus node("triggered_bell_rate_test");
+    RateAsking          cycle;
     static_cast<void>(cycle.addBell());
-    const auto started = cycle.start(node);
+    const auto started = cycle.start();
     ASSERT_FALSE(started);
     EXPECT_NE(started.error().find("bell"), std::string::npos) << started.error();
 }
 
 TEST(TriggeredDeadline, AStepRunsAtItsInstantWithNoSampleAndNoStaleTrigger)
 {
-    hypha::Node node("triggered_deadline_test");
-    const auto  topic = hypha_test::testTopic("/deadline_in");
-    Asking      cycle(topic, Ask::Set);
-    ASSERT_TRUE(cycle.start(node));
+    hypha::testing::Bus node("triggered_deadline_test");
+    const auto          topic = hypha_test::testTopic("/deadline_in");
+    Asking              cycle(topic, Ask::Set);
+    ASSERT_TRUE(cycle.start());
     auto publisher = node.advertise<Float64>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
     ASSERT_TRUE(runUntil(node, cycle, 2));
@@ -202,10 +203,10 @@ TEST(TriggeredDeadline, AStepRunsAtItsInstantWithNoSampleAndNoStaleTrigger)
 
 TEST(TriggeredDeadline, AClearedRequestRunsNoStep)
 {
-    hypha::Node node("triggered_deadline_clear_test");
-    const auto  topic = hypha_test::testTopic("/deadline_clear_in");
-    Asking      cycle(topic, Ask::SetThenClear);
-    ASSERT_TRUE(cycle.start(node));
+    hypha::testing::Bus node("triggered_deadline_clear_test");
+    const auto          topic = hypha_test::testTopic("/deadline_clear_in");
+    Asking              cycle(topic, Ask::SetThenClear);
+    ASSERT_TRUE(cycle.start());
     auto publisher = node.advertise<Float64>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
     ASSERT_TRUE(runUntil(node, cycle, 1));
@@ -215,9 +216,9 @@ TEST(TriggeredDeadline, AClearedRequestRunsNoStep)
 
 TEST(TriggeredDeadline, ARateCycleRefusesADeadline)
 {
-    hypha::Node node("rate_deadline_test");
-    RateAsking  cycle;
-    ASSERT_TRUE(cycle.start(node));
+    hypha::testing::Bus node("rate_deadline_test");
+    RateAsking          cycle;
+    ASSERT_TRUE(cycle.start());
     ASSERT_TRUE(node.runFor(30_ms).ok());
     ASSERT_FALSE(cycle.refusals.empty());
     EXPECT_NE(cycle.refusals.front().find("needs a triggered cycle"), std::string::npos)
@@ -226,11 +227,11 @@ TEST(TriggeredDeadline, ARateCycleRefusesADeadline)
 
 TEST(TriggeredDeadline, ADeadlineOutsideAStepIsRefused)
 {
-    hypha::Node node("outside_deadline_test");
-    const auto  topic = hypha_test::testTopic("/deadline_outside_in");
-    Asking      cycle(topic, Ask::Set);
+    hypha::testing::Bus node("outside_deadline_test");
+    const auto          topic = hypha_test::testTopic("/deadline_outside_in");
+    Asking              cycle(topic, Ask::Set);
     EXPECT_THROW(cycle.setDeadline(hypha::Time::fromNanos(1)), std::logic_error);
-    ASSERT_TRUE(cycle.start(node));
+    ASSERT_TRUE(cycle.start());
     EXPECT_THROW(cycle.clearDeadline(), std::logic_error);
 }
 

@@ -26,6 +26,7 @@ pub(crate) unsafe fn handle_ref<'a, T>(handle: *const T) -> Result<&'a T, HyphaS
 ///
 /// # Safety
 /// `handle` must be null or point to a live `T` that nothing else touches for `'a`.
+#[cfg(feature = "testing")]
 pub(crate) unsafe fn handle_mut<'a, T>(handle: *mut T) -> Result<&'a mut T, HyphaStatus> {
     // SAFETY: non-null by the check in `as_mut`; live and exclusive for `'a` by the caller.
     unsafe { handle.as_mut() }.ok_or(HyphaStatus::InvalidArgument)

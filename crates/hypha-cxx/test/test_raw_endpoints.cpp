@@ -1,6 +1,7 @@
 // Raw endpoints on the Rust core: bytes, identity, transport age and schema lookup.
 
-#include "hypha/raw_publisher.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -27,7 +28,7 @@ struct Collector
 {
     std::vector<std::string>* seen;
 
-    void operator()(const hypha::RawSample& sample) const
+    void operator()(const hypha::testing::RawSample& sample) const
     {
         this->seen->emplace_back(sample.bytes.begin(), sample.bytes.end());
     }
@@ -38,7 +39,7 @@ struct AgeCollector
 {
     std::vector<int64_t>* ages;
 
-    void operator()(const hypha::RawSample& sample) const
+    void operator()(const hypha::testing::RawSample& sample) const
     {
         this->ages->push_back(sample.transportAge.nanos());
     }
@@ -46,29 +47,29 @@ struct AgeCollector
 
 struct SelfRemovingCollector
 {
-    std::optional<hypha::RawSubscriber>* subscriber;
-    size_t*                              deliveries;
+    std::optional<hypha::testing::RawSubscriber>* subscriber;
+    size_t*                                       deliveries;
 
-    void operator()(const hypha::RawSample&) const
+    void operator()(const hypha::testing::RawSample&) const
     {
         *this->deliveries += 1;
         this->subscriber->reset();
     }
 };
 
-const hypha::RawType BYTES{
+const hypha::testing::RawType BYTES{
     .dataType = "t/Bytes", .md5 = "00000000000000000000000000000000", .definition = ""
 };
 
-hypha::RawPublisher bytesPublisher(const std::string& topic)
+hypha::testing::RawPublisher bytesPublisher(const std::string& topic)
 {
-    return hypha::rawPublisher(topic, BYTES).value();
+    return hypha::testing::rawPublisher(topic, BYTES).value();
 }
 
 class RawEndpoints : public ::testing::Test
 {
   protected:
-    hypha::Node node{"test_raw_endpoints"};
+    hypha::testing::Bus node{"test_raw_endpoints"};
 };
 
 }  // namespace
@@ -81,7 +82,8 @@ TEST_F(RawEndpoints, ARawSampleCarriesItsTransportAge)
     const std::string topic = testTopic("/raw/transport_age");
 
     std::vector<int64_t> ages;
-    auto subscriber = hypha::subscribeRawOfType(topic, BYTES, AgeCollector{&ages}, 0).value();
+    auto                 subscriber =
+        hypha::testing::subscribeRawOfType(topic, BYTES, AgeCollector{&ages}, 0).value();
     auto publisher = bytesPublisher(topic);
 
     ASSERT_EQ(publisher.publish(bytesOf("aged")), hypha::Status::Ok);
@@ -98,7 +100,7 @@ TEST_F(RawEndpoints, EveryByteValueAndAnEmptyPayloadSurvive)
 {
     const std::string        topic = testTopic("/raw/bytes");
     std::vector<std::string> seen;
-    auto subscriber = hypha::subscribeRawOfType(topic, BYTES, Collector{&seen}, 0).value();
+    auto subscriber = hypha::testing::subscribeRawOfType(topic, BYTES, Collector{&seen}, 0).value();
     auto publisher = bytesPublisher(topic);
 
     std::vector<uint8_t> payload(256);
@@ -116,11 +118,13 @@ TEST_F(RawEndpoints, EveryByteValueAndAnEmptyPayloadSurvive)
 
 TEST_F(RawEndpoints, ACallbackMayDestroyItsOwnSubscriber)
 {
-    const std::string                   topic = testTopic("/raw/self_remove");
-    size_t                              deliveries = 0;
-    std::optional<hypha::RawSubscriber> subscriber;
+    const std::string                            topic = testTopic("/raw/self_remove");
+    size_t                                       deliveries = 0;
+    std::optional<hypha::testing::RawSubscriber> subscriber;
     subscriber.emplace(
-        hypha::subscribeRawOfType(topic, BYTES, SelfRemovingCollector{&subscriber, &deliveries}, 2)
+        hypha::testing::subscribeRawOfType(
+            topic, BYTES, SelfRemovingCollector{&subscriber, &deliveries}, 2
+        )
             .value()
     );
     auto publisher = bytesPublisher(topic);

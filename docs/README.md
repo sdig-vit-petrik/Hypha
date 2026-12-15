@@ -27,31 +27,29 @@ IEC 61508-3:2010 and IEC 61784-3 are background references; hypha claims complia
 Which kind of node to write:
 
 ```text
-Does the program run until it is stopped?
-├─ no: a probe, a tool, a test client ──────────────────── hypha::Node with its own main() (cpp-api.md §2)
-└─ yes
-   ├─ Does it own threads, or wrap a vendor SDK that calls back on its own threads?
-   │  └─ yes ───────────────────────────────────────────── hypha::ApplicationNode (cpp-api.md §2.5, §2.6)
-   └─ no: its work is a step over its inputs
-      ├─ Are its ports known at compile time, in one class?
-      │  ├─ no: built from a parameter list, or two rates on one state ─ hypha::Cycle (cpp-api.md §5.5)
-      │  └─ yes ──────────────────────────────────────────── hypha::CycleNode (cpp-api.md §5.4)
-      └─ When does the step run?
-         ├─ at a fixed rate ──────────────────────────────── rate_hz in [cycle]
-         ├─ on each sample of some inputs ───────────────── setTrigger(port), once per input
-         └─ a second, slower rate inside the step ───────── polled by the step (cpp-api.md §5.4)
+Every node is a hypha::Node (cpp-api.md §1, §5.4). Its step runs:
+├─ at a fixed rate ──────────────────────────────────────── rate_hz in [cycle], or setRate()
+├─ on each sample of some inputs ────────────────────────── setTrigger(port), once per input
+├─ when its own thread asks (a driver, a vendor SDK) ────── addBell(); the thread calls ring() (cpp-api.md §2.5, §2.6)
+└─ a second, slower rate inside the step ────────────────── polled by the step (cpp-api.md §5.4)
+
+Are its ports known at compile time, in one class?
+├─ yes ──────────────────────────────────────────────────── ports as members of the Node
+└─ no: built from a parameter list, or two rates on one state ─ hypha::Cycle (cpp-api.md §5.5)
+
+A test or probe that feeds a node with plain publishers and subscribers ─ hypha::testing::Bus (cpp-api.md §2.8)
 ```
 
-A cycle gives each input a verdict, holds its outputs until the step succeeds, and replays
-deterministically. An `ApplicationNode` gives none of that; choose it only for the threads
-([ros1-migration-guide.md](ros1-migration-guide.md) §10.1 compares the two).
+A node gives each input a verdict, holds its outputs until the step succeeds, and replays
+deterministically, except a node that a bell steps, which a playback replaces with its
+recorded topics ([execution-model.md](execution-model.md) §6.6).
 
 ## 1. Developer guides
 
 | Document | Topic |
 |---|---|
 | [getting-started.md](getting-started.md) | Build, install, CMake integration, shared-memory cleanup |
-| [cpp-api.md](cpp-api.md) | The C++23 SDK by task: `CycleNode`, ports, loans, timers, parameters, TF, services |
+| [cpp-api.md](cpp-api.md) | The C++23 SDK by task: `Node`, ports, loans, bells, parameters, TF, services |
 | [execution-model.md](execution-model.md) | `WaitSet`, cycles, callbacks, timers, simulated time |
 | [ros1-migration-guide.md](ros1-migration-guide.md) | Porting a ROS 1 C++ node |
 | [tools.md](tools.md) | The CLI tools (`hypha topic`, `top`, `record`, `play`, `launch`, `intercept`, `clean`, `load`, ...) |

@@ -8,15 +8,15 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
 
 - A stream admits at most 64 publishers and 64 subscribers. A stream is one type, or one version of
   a type, on a topic name (section 5). The 65th publisher or subscriber is refused with
-  `ResourceLimit`, and the log names the topic and the limit: `advertise` and `subscribe` throw, a
-  cycle fails `start()`.
+  `ResourceLimit`, and the log names the topic and the limit: a cycle fails `start()`, and
+  `testing::Bus::advertise` and `subscribe` throw.
 - Every subscriber is equal. Tools, bridges, the recorder and the player are ordinary subscribers.
   A subscriber may open a topic before its publisher, so the start order of nodes and tools does not
   matter.
 - Each subscriber has its own queue of 1 to 256 samples, 32 by default. `hypha::queueSize(n)` sets
-  it on `Node::subscribe` (ROS's `queue_size`), `hypha::perStep(n)` on an `Arrivals` port, and the
-  `depth` argument on `hypha::subscribeRawOfType`. A `Latest` port has the default queue. A queue
-  above 256 is `InvalidArgument`: `subscribe` throws, a cycle fails `start()`. A full queue drops its
+  it on `testing::Bus::subscribe` (ROS's `queue_size`), `hypha::perStep(n)` on an `Arrivals` port,
+  and the `depth` argument on `hypha::testing::subscribeRawOfType`. A `Latest` port has the default queue. A queue
+  above 256 is `InvalidArgument`: a cycle fails `start()`, and `Bus::subscribe` throws. A full queue drops its
   oldest sample, and a publisher never waits.
 - A queue holds at most 64 MiB of samples in one publisher's port: a queue of `n` is held to
   `max(1, 64 MiB / sample)` samples, where a sample is the message bound plus 56 bytes, rounded up to
@@ -35,7 +35,7 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   sends in one period of its cycle (`replay-flow-control.md` §6.7).
 - Shared topics: each port that reads a topic opens its own subscriber, with its own queue and
   its own chunk in each publisher's port (`cycles.md`, "Ports on one topic").
-- Subscriber state: `sub.state()` returns a `hypha::InputState`. `loss.sequence` counts frames lost
+- Subscriber state: `sub.state()` of a `testing::Subscriber` returns a `hypha::InputState`. `loss.sequence` counts frames lost
   before they were read, but not those of a publisher that died and was reclaimed (within about
   5 s) while they were queued in chunks the subscriber had not mapped: those are dropped
   uncounted, and the no-publisher warning and the input's silence limit report the loss. A queue overflow adds to it. A loss before a publisher's first accepted
@@ -44,7 +44,7 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   as not newer (a lost frame raises `loss.sequence`, not `notNewer`). `invalidFrame`,
   `corruptPayload` and `schemaMismatch` count the other refusals. `loanBudget`, `loanHeld` and
   `loanRefused` describe held samples. It reads from any thread while the node runs and gives zeros
-  for a disabled subscriber. A `RawSubscriber` has the same two calls; a cycle port has neither.
+  for a disabled subscriber. A `testing::RawSubscriber` has the same two calls; a cycle port has neither.
 
 ### 7.1 Sizing the pool of a large message
 
@@ -88,7 +88,7 @@ A large message needs a payload bound and short queues:
 
    ```cpp
    hypha::Output<sensor_msgs::Image> image{*this, "image", hypha::maxPayloadDynamic(bound)};
-   auto frames = node.subscribe<sensor_msgs::Image>("image", onFrame, hypha::queueSize(2));
+   hypha::Arrivals<sensor_msgs::Image> frames{*this, "image", hypha::perStep(2)};
    ```
 
 3. Check the cost with `hypha topic pool` ([tools/observing.md](../tools/observing.md)).

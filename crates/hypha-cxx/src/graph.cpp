@@ -1,12 +1,16 @@
-#include "hypha/backend/introspection.h"
+#include "hypha/graph.h"
+
+#include "hypha/backend/session.h"
 #include "hypha/hypha_ffi.h"
+#include "hypha/status.h"
 
 #include <cstddef>
 #include <expected>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
-namespace hypha::backend {
+namespace hypha {
 namespace {
 
 /// One listing of the bus, released when it goes out of scope.
@@ -64,8 +68,12 @@ std::vector<hypha::NodeInfo> listNodes()
     return out;
 }
 
-std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
+std::expected<std::vector<hypha::TopicInfo>, Status> listTopics()
 {
+    HyphaNode* node = backend::nodeHandle();
+    if (node == nullptr) {
+        throw std::runtime_error("hypha: listTopics() before a node exists");
+    }
     const GraphSnapshot snapshot(node);
     if (snapshot.status != Status::Ok) {
         return std::unexpected(snapshot.status);
@@ -89,4 +97,4 @@ std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
     return out;
 }
 
-}  // namespace hypha::backend
+}  // namespace hypha

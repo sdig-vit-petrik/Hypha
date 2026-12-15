@@ -215,7 +215,8 @@ void TopicSource::requireSession() const
     if (backend::nodeHandle() != nullptr) {
         return;
     }
-    const std::string reason = "no session exists; create a named hypha::Node first";
+    const std::string reason = "no session exists; runNode() joins one, and a test can create a "
+                               "named hypha::testing::Bus first";
     const std::string text = failureText(this->describe(), Status::InvalidState, reason);
     if (this->fromParam()) {
         throw ConfigError(text, Status::InvalidState, reason);

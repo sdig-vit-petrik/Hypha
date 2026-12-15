@@ -29,7 +29,7 @@ section 7, stop and ask.
 
 ### Step 2: Design the cycle
 
-Map the inventory to one cycle per timer rate or per set of event inputs.
+Map the inventory to one node cycle per timer rate or per set of event inputs.
 
 - A node with one timer has one rate cycle.
 - A node with no timer, whose work runs in the callbacks of one or several subscriptions, has one
@@ -37,17 +37,17 @@ Map the inventory to one cycle per timer rate or per set of event inputs.
 - A second timer whose callback works on the node's state (a slower loop, a status publish, a gains
   update) is a grid the step polls first: `hypha::companions::CycleTimer` of Hypha-playground's
   `ports/hypha_companions`.
-- One process has one `CycleNode`. A second step with inputs of its own is a composed `hypha::Cycle` with
+- One process has one `Node`. A second step with inputs of its own is a composed `hypha::Cycle` with
   its own name.
 
 | ROS 1 | hypha cycle |
 |---|---|
-| Timer callback that computes and publishes | The cycle node's `step()`, at `rate_hz` in `[cycle]`. |
+| Timer callback that computes and publishes | The node's `step()`, at `rate_hz` in `[cycle]`. |
 | Each subscription whose callback computes and publishes, in a node with no timer | A `hypha::Arrivals<T>` member made a trigger with `setTrigger(port)` in `setup()`, one call per such subscription, and no `rate_hz`. `step()` runs once per sample of any trigger: the port that fired holds that one sample in `samples()`, every other trigger none. The step calls the original callback of the port whose `samples()` is not empty. |
 | Subscription whose callback only stores the latest value | A `hypha::Latest<T>` member. |
 | Subscription whose callback does work per message (counts, integrates, buffers, filters) | A `hypha::Arrivals<T>` member. The step calls the original callback once per sample, in order. |
 | Publisher | A `hypha::Output<T>` member; call `send(message)`. |
-| Member variables the logic changes | Members of the cycle node. Use the original logic class as a member when there is one. |
+| Member variables the logic changes | Members of the node. Use the original logic class as a member when there is one. |
 | Constant tuning (`gain`, limits) | Members, read from TOML in the constructor or `setup()`. |
 | Own staleness check (`now - stamp > timeout`) | The port's `silence_ms` (carry the old timeout's value); read `usable()` or `stale()`. Delete the timeout parameter. A use of the source time as data stays (logic). |
 | A timeout of 0.0 (valid until replaced, as `twist_mux`'s locks and inputs) | `silence_ms = 0` in the port's table: no time limit; `NeverArrived` before the first sample, `Usable` after, never stale. Code that treated an expired input and a never-set untimed one differently reads `port.untimed()`, not `silence_ms`. An input that may never be published (a pause switch) is also `advisory`, so `~/state` does not wait for it. A trigger with `silence_ms = 0` runs no fallback of its own. Leaving the key out is refused: there is no untimed input by omission. An input with no limit in any deployment is tagged `unsupervised` instead. |
@@ -231,7 +231,7 @@ HYPHA_LOG_MODULE_INIT("speed_controller")
 namespace {
 using Float64 = std_msgs::Float64;
 
-class SpeedControllerNode final : public hypha::CycleNode
+class SpeedControllerNode final : public hypha::Node
 {
   public:
     SpeedControllerNode()
@@ -294,7 +294,7 @@ What changed and why:
 
 When the logic lives in the node class's methods rather than a separate class, keep that class: remove
 its ROS members (`ros::Subscriber`, `ros::Publisher`, `ros::Timer`, `NodeHandle`) and constructor glue,
-derive it from `hypha::CycleNode`, and add the ports as members. Do not move method bodies.
+derive it from `hypha::Node`, and add the ports as members. Do not move method bodies.
 
 Check: the node compiles with no ROS header and no `ros::` name.
 
@@ -302,10 +302,10 @@ Check: the node compiles with no ROS header and no `ros::` name.
 
 - gtest tests of logic compile against hypha message types with the include edits of section 5. Do
   not change their assertions or names.
-- Tests of a callback or a timer of a cycle node run its `step` through
-  `hypha::testing::StepHarness` (`hypha/testing.h`), without starting the node. An `ApplicationNode`'s
-  callback has no step and `StepHarness` does not run it: test its logic as here, and its start-up and
-  bus as in [section 10.10](application-node.md#1010-test-an-application). Keep the test name and every assertion, and add
+- Tests of a callback or a timer of a node run its `step` through
+  `hypha::testing::StepHarness` (`hypha/testing.h`), without starting the node. A node that a driver
+  thread runs through a bell is tested the same way, and its start-up and bus as in
+  [section 10.10](application-node.md#1010-test-an-application). Keep the test name and every assertion, and add
   one test for each verdict the ROS test did not cover: usable, stale, never arrived.
 
 ```cpp
@@ -366,7 +366,7 @@ TEST(ImuFilterStep, ReadsTheMagnetometerWhenItIsUsable)
 }
 ```
 
-  The `ConfigContext` (or a `Node` that holds the file) must exist before the harness, which reads the
+  The `ConfigContext` (or a `hypha::testing::Bus` that holds the file) must exist before the harness, which reads the
   `topic` then. Only one exists at a time, so the branch for a port that is left out (`topic = ""` or no
   table) is a second fixture with its own file and `ConfigContext`.
 - Recorded regression tests (golden fixtures of a ROS bag and the ROS node's outputs): convert each
@@ -383,7 +383,7 @@ TEST(ImuFilterStep, ReadsTheMagnetometerWhenItIsUsable)
 ```cpp
 TEST(DetectorGolden, Fixture01MatchesTheRosNode)
 {
-    hypha::Node                 node("detector_golden", "test/detector_test.toml");
+    hypha::testing::Bus         bus("detector_golden", "test/detector_test.toml");
     Detector                    detector;
     hypha::testing::StepHarness harness{detector};
     hypha::testing::McapReplay  replay{"test/fixtures/01.mcap", hypha::Hz(20.0)};
@@ -399,9 +399,9 @@ TEST(DetectorGolden, Fixture01MatchesTheRosNode)
 }
 ```
 
-- An `ApplicationNode` has no step: see [section 10.10](application-node.md#1010-test-an-application).
+- A node with a driver thread: see [section 10.10](application-node.md#1010-test-an-application).
 - rostest tests need a ROS master and do not run under hypha. Port the harness to a test that starts
-  the node with a test TOML and drives it with `runFor()`, or to step tests. Keep every case; report a
+  the node with a test TOML and drives it with a `hypha::testing::Bus` and `runFor()`, or to step tests. Keep every case; report a
   case you cannot port.
 - Put tests in the node's test folder, in files named for the behaviour they test, with positive and
   negative cases.
@@ -431,7 +431,7 @@ Reading the diff is not verification. Run the binary.
 7. Compare the outputs with the ROS node for the same input: record both (`hypha record`), or run the ROS
    node through the bridge beside the hypha node. Replay a recorded input with `hypha play --topics
    <inputs>` and the input topics only: golden outputs must never reach the live output topics. For an
-   `ApplicationNode`, `examples/sensor_pipeline/replay_check.sh` runs this replay and compares two outputs
+   node with a bell, `examples/sensor_pipeline/replay_check.sh` runs this replay and compares two outputs
    by stamp ([section 10.9](application-node.md#109-a-runnable-sensor-node-and-its-replay-check)).
 8. Negative start checks: remove a required `[ports.inputs.<name>]` table, write a number as text, pass a
    second argument. Each stops the node with a message and a non-zero exit status.

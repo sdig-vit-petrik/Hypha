@@ -1,7 +1,6 @@
 #pragma once
 
 #include "hypha/hypha_ffi.h"
-#include "hypha/raw.h"
 #include "hypha/status.h"
 
 #include <cstdint>
@@ -10,13 +9,6 @@
 #include <vector>
 
 namespace hypha::backend {
-
-#if defined(HYPHA_FEATURE_GRAPH)
-std::vector<hypha::NodeInfo> listNodes();
-
-/// Every stream of the domain, with its publishers and subscribers outside `node`.
-std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node);
-#endif
 
 /// The encoded NodeState of `node`, judged now.
 std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node);

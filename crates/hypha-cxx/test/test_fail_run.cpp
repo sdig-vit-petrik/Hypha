@@ -1,6 +1,7 @@
 // failRun() ends the run as failed and holds the outputs of the step it is called in.
 
-#include "hypha/cycle_node.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -40,12 +41,12 @@ class FailRunFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 /// Sends on `before`, fails, sends on `after`, in its first step.
-class FailsInItsStep final : public hypha::CycleNode
+class FailsInItsStep final : public hypha::Node
 {
   public:
     hypha::Output<Float64> before{*this, "before"};
@@ -62,7 +63,7 @@ class FailsInItsStep final : public hypha::CycleNode
 };
 
 /// Counts its steps and sends on `before` in each.
-class CountsSteps final : public hypha::CycleNode
+class CountsSteps final : public hypha::Node
 {
   public:
     hypha::Output<Float64> before{*this, "before"};
@@ -141,7 +142,7 @@ TEST_F(FailRunFixture, FailRunInAStepSendsNoneOfTheStepsOutputsAndFailsTheRunRes
     const hypha_test::Receiver<Float64> after{hypha_test::testTopic("/after")};
     FailsInItsStep                      app;
     app.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(app.start(*this->node).has_value());
+    ASSERT_TRUE(app.start().has_value());
 
     ::testing::internal::CaptureStderr();
     const hypha::RunResult result = this->node->run();
@@ -158,7 +159,7 @@ TEST_F(FailRunFixture, FailRunFromAThreadFailsTheResultAndEndsTheRun)
 {
     CountsSteps app;
     app.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(app.start(*this->node).has_value());
+    ASSERT_TRUE(app.start().has_value());
 
     std::thread            worker(FailAfterAStep{&app});
     const hypha::RunResult result = this->node->run();
@@ -179,7 +180,7 @@ TEST_F(FailRunFixture, AFailureRequestedBeforeTheRunFailsItAtOnce)
     const hypha_test::Receiver<Float64> before{hypha_test::testTopic("/before")};
     CountsSteps                         app;
     app.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(app.start(*this->node).has_value());
+    ASSERT_TRUE(app.start().has_value());
 
     app.fail("refused before the run");
     const hypha::RunResult result = this->node->runFor(1000_ms);
@@ -195,7 +196,7 @@ TEST_F(FailRunFixture, RequestStopStillEndsTheRunAsOk)
     const hypha_test::Receiver<Float64> before{hypha_test::testTopic("/before")};
     CountsSteps                         app;
     app.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(app.start(*this->node).has_value());
+    ASSERT_TRUE(app.start().has_value());
 
     std::thread            stopper(StopAfterADelivery{&before});
     const hypha::RunResult result = this->node->run();
