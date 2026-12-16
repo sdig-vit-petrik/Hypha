@@ -60,8 +60,8 @@ a `memcpy` of the payload. x86_64 is not measured.
 
 The fault list is the communication errors of IEC 61784-3. "Refused" means the frame never reaches the
 application and a counter of the subscriber grows. The counters are
-`transport` of `hypha_subscriber_state`; C++ reads them with `Subscriber::state()` and
-`Subscriber::missingSequences()`, Rust with `RawSubscriber::state().read()`.
+`transport` of `hypha_subscriber_state`; C++ reads them with `state()` of an input port, or
+`testing::Subscriber::state()` and `missingSequences()` in a test, Rust with `RawSubscriber::state().read()`.
 
 | Fault | Check | Receiver | Seen as |
 |---|---|---|---|
@@ -129,7 +129,7 @@ Notes:
     the replay as any loss does.
   - For a publisher that existed before the subscriber it stays undetectable: on a topic with another
     publisher, for that publisher's frames; at a participant the sender does not wait for (a node with
-    only plain callbacks, a node not yet heard in the first chunk without `--nodes`, a `WaitSet` that
+    only plain callbacks, as a Rust tool or a test's `testing::Bus` has, a node not yet heard in the first chunk without `--nodes`, a `WaitSet` that
     has not reported yet, the open loop); at any node's plain callback subscriptions, which are not
     drained before its report; for frames sent before the participant's first turn; and on host time.
   - The player opens its publishers at start, before the start barrier: a participant that subscribed
@@ -142,9 +142,9 @@ Notes:
 
 The library detects; the application decides what a detected fault means.
 
-1. Give every input that counts for health a `silence_ms`. A plain `hypha::Node`
-   subscriber has no age limit: its callback stores the newest message, and the node
-   judges its age itself.
+1. Give every input that counts for health a `silence_ms`. A plain subscriber
+   (`testing::Subscriber`, the Rust SDK's) has no age limit: its callback stores the newest
+   message, and the node judges its age itself.
 2. Read the verdict before the value: `usable()` or `*port` of a cycle input. A
    stale input keeps its last value in `lastKnown()`; using it is a decision of the
    step, not a default.

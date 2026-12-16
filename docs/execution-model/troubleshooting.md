@@ -8,10 +8,10 @@ The type you create decides the style.
 
 | Style | Type | How you get data |
 |---|---|---|
-| Callback | `Subscriber<M>` with a callback | The run calls you once per sample. |
+| Callback | `testing::Subscriber<M>` with a callback (tests; Rust: `WaitSet::attach_subscription`) | The run calls you once per sample. |
 | Latest value | `Latest<M>` port of a cycle | The step reads the newest usable value. A callback that wants the newest value stores it. |
 
-A `Subscriber<M>` attaches to the node's `WaitSet` when created. Below the C++ SDK the first
+A `testing::Subscriber<M>` attaches to the bus's `WaitSet` when created. Below the C++ SDK the first
 claim decides: an owning receive (Rust SDK only; the C ABI has none) or a `WaitSet`
 attachment. Every other style then returns `InvalidOperation` and takes no sample, and so
 does a wait by hand on a subscriber a `WaitSet` drives. One `WaitSet` drives a subscriber at a
@@ -27,24 +27,24 @@ destroyed.
 - A publisher or output writes `header.seq` and nothing else. hypha neither writes nor checks
   `header.stamp`; the convention is framework time on simulated time, Unix wall time otherwise
   ([cpp-api.md](../cpp-api.md) §3).
-- A raw callback's bytes are gone when the callback returns.
+- A raw callback's bytes (`testing::RawSubscriber`) are gone when the callback returns.
 - A timer that fell behind does not burst. A cycle on simulated time runs each expired
   deadline (section 11.1); a plain timer does not (section 11.2).
 - A loop of triggered cycles alone fails with `Timeout` on simulated time. Put a rate cycle in
   the loop (section 6.6).
 - A callback that throws does not reach `main`: the run counts `Panic` and goes on
   (logged; a cycle's count is `Cycle::health()`).
-- `run()` returns a result; ignoring it is a compiler diagnostic.
+- `Bus::run()` returns a result; ignoring it is a compiler diagnostic.
 - `subscriberCount()` shows a connected subscriber, not a delivered sample.
 
 ## 14. When a callback never runs
 
 Check in order:
 
-1. Is a `WaitSet` running? Callbacks run only inside `run()` or `runFor()`.
+1. Is a `WaitSet` running? Callbacks run only inside `run()` or `runFor()`, which a test's `Bus` calls and `runNode` calls for a node.
 2. Is the callback attached on the thread that runs the `WaitSet`? A call from another
    thread during a run is refused with `InvalidState`.
-3. Is the subscriber alive? When the `Subscriber` goes out of scope, so does its
+3. Is the subscriber alive? When the `testing::Subscriber` goes out of scope, so does its
    registration.
 4. Do the topic names match? There is no master. A subscriber with no publisher logs one
    warning after 5 s, naming the topic and domain, or, if the topic has publishers of other
@@ -65,7 +65,7 @@ bus; compare `hz` (the publish rate) with how often your callback runs.
 
 | Example | What it shows |
 |---|---|
-| [`scan_cycle`](../../examples/scan_cycle/README.md) | One `CycleNode` with a required and an optional input: the ordinary shape. |
+| [`scan_cycle`](../../examples/scan_cycle/README.md) | One `Node` with a required and an optional input: the ordinary shape. |
 
 A slow callback gets no extra thread: the framework counts it and reports it in the run
 result. Move the work to a thread you own, behind a queue with a bound you chose, and keep the

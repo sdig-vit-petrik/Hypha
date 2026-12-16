@@ -9,7 +9,7 @@ each send. How the topic is read decides whether that wakes anything:
 
 | Reader | Wakes on a sample? |
 |---|---|
-| Callback subscription (`subscribe`, `subscribeRawOfType`, Rust `WaitSet::attach_subscription`) | Yes: the `WaitSet` opens a listener. |
+| Callback subscription (Rust `WaitSet::attach_subscription`; C++ `testing::Bus::subscribe` and `testing::subscribeRawOfType`, in tests) | Yes: the `WaitSet` opens a listener. |
 | A triggered cycle's triggers | Yes: the `WaitSet` listens on each trigger topic. |
 | A rate cycle's inputs | No: drained at the tick, with no listener. |
 | A wildcard pattern | No event service spans a pattern; it is polled (section 8). |
@@ -44,9 +44,13 @@ The C++ SDK has no blocking read. The `WaitSet` is the wait.
 
 ## 10. Callback rules
 
+These rules are for plain callbacks: the Rust SDK, the C ABI and C++ `testing::Bus`. A C++ node has
+a step, not a callback, and no thread of its own calls hypha except the step thread: a driver's
+thread rings a bell ([cpp-api.md](../cpp-api.md) §2.5).
+
 ### 10.1 Which thread runs it
 
-The thread in `run()` or `runFor()`. Callbacks of one `WaitSet` never run at the same time.
+The thread in `run()` or `runFor()` (C++: `Bus::run()`, `Bus::runFor()`; `runNode` for a step). Callbacks of one `WaitSet` never run at the same time.
 Two `WaitSet`s on two threads do, so state they share needs your own locking.
 
 ### 10.2 What a callback may do
@@ -80,9 +84,9 @@ its `release` runs.
 
 | Callback | Receives | May you keep it? |
 |---|---|---|
-| Typed (`Subscriber<T>`) | a decoded message in a shared pointer | Yes: an owned copy. |
-| View (`Subscriber<View<M>>`) | a `ViewPtr<M>` over the received bytes, valid inside the callback | Yes: a copy held at the return owns a copy of the bytes, made once and logged (cpp-api.md §5.0). |
-| Raw (`subscribeRawOfType`) | `RawSample.bytes`, a span over shared memory | No: copy the bytes during the call. |
+| Typed (`testing::Subscriber<T>`) | a decoded message in a shared pointer | Yes: an owned copy. |
+| View (`testing::Subscriber<View<M>>`) | a `ViewPtr<M>` over the received bytes, valid inside the callback | Yes: a copy held at the return owns a copy of the bytes, made once and logged (cpp-api.md §5.0). |
+| Raw (`testing::subscribeRawOfType`) | `RawSample.bytes`, a span over shared memory | No: copy the bytes during the call. |
 
 A raw span lives only for the call, unlike a ROS 1 `ConstPtr`.
 

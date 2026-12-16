@@ -30,11 +30,11 @@ use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
 /// Where the views of an open step come from.
 #[derive(Clone, Copy)]
 pub(crate) enum OpenStep {
-    /// A `HYPHA_WORK_STEP` item of a `WaitSet`: the cycle holds the open step, and each call
+    /// A `WorkKind::Step` item of a `WaitSet`: the cycle holds the open step, and each call
     /// builds the views from it. `set` is the one pointer to a library object that this
     /// registry holds. Only a call on the thread that holds the item dereferences it, after it
     /// claims the `WaitSet`, and only while the step is open: the entry leaves at
-    /// `hypha_waitset_done`, at the end of the run and at `hypha_cycle_destroy`. `id` is the
+    /// `waitset_done`, at the end of the run and at `hypha_cycle_destroy`. `id` is the
     /// identity of that `WaitSet`, checked against the one `set` names.
     WaitSet { set: *const HyphaWaitSet, id: WaitSetId, cycle: CycleId },
     /// A step of a headless harness, which the caller owns. It is dereferenced only by a call
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn hypha_cycle_emission_commit(step: HyphaStep) -> HyphaSt
 }
 
 /// Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
-/// nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
+/// nanoseconds on the clock of the step's `CycleTime` (simulated time, else wall time), or with
 /// `armed` 0 drop the request and ignore `at_nanos`. `armed` is 0 or 1; any other value is
 /// `InvalidArgument`. A request replaces the earlier one;
 /// the step at it clears it, a sample before it leaves it, and an instant not after the

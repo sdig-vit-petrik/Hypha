@@ -1,9 +1,10 @@
 // The supervision limits of every input port come from its table: a port of a composed
 // hypha::Cycle (L2) reads silence_ms and stagnation_ms from [ports.inputs.<name>] as a
-// CycleNode (L3) port does. supervised and the range options mean the same on both.
+// Node (L3) port does. supervised and the range options mean the same on both.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -31,7 +32,9 @@ std::string topicFor(const std::string& name)
 }
 
 /// Runs short slices of simulated time until @p done holds, or fails after a real-time bound.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono::seconds bound)
+bool runUntil(
+    hypha::testing::Bus& node, const std::function<bool()>& done, std::chrono::seconds bound
+)
 {
     const auto deadline = std::chrono::steady_clock::now() + bound;
     while (!done()) {
@@ -49,7 +52,7 @@ bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono:
 
 /// Calls @p publish once per 10 ms slice until @p done holds. The predicate only observes.
 bool publishUntil(
-    hypha::Node&                 node,
+    hypha::testing::Bus&         node,
     const std::function<void()>& publish,
     const std::function<bool()>& done,
     std::chrono::seconds         bound
@@ -94,8 +97,8 @@ class L2SupervisionFixture : public ::testing::Test
         this->node.emplace("cycle_supervision_from_table", this->path.string());
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 struct NoopStep
@@ -109,7 +112,7 @@ struct NoopStep
 /// @p alive is set, the alive value of UInt32::data.
 template <typename... Options>
 std::expected<void, std::string>
-startComposed(hypha::Node& node, const std::string& name, bool alive, Options... options)
+startComposed(const std::string& name, bool alive, Options... options)
 {
     hypha::Cycle          cycle("l2_" + name);
     hypha::Latest<UInt32> input{cycle, name, options...};
@@ -117,21 +120,21 @@ startComposed(hypha::Node& node, const std::string& name, bool alive, Options...
         input.setAlive(&UInt32::data);
     }
     cycle.setRate(hypha::Hz(100.0));
-    return cycle.start(node, NoopStep{});
+    return cycle.start(NoopStep{});
 }
 
 TEST_F(L2SupervisionFixture, ASilenceKeyMakesTheComposedPortStale)
 {
     const std::string topic = topicFor("l2_stale");
     this->initWith("[ports.inputs.l2_stale]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    auto                 publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
 
     hypha::Cycle          cycle("l2_stale_cycle");
     hypha::Latest<UInt32> input{cycle, std::string("l2_stale")};
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(nodeRef, NoopStep{}).has_value());
+    ASSERT_TRUE(cycle.start(NoopStep{}).has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
     ASSERT_TRUE(runUntil(
@@ -158,15 +161,15 @@ TEST_F(L2SupervisionFixture, AStagnationKeyWithSetAliveMakesTheComposedPortStagn
         "[ports.inputs.l2_stagnant]\ntopic='" + topic
         + "'\nsilence_ms = 1000\nstagnation_ms = 100\n"
     );
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    auto                 publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
 
     hypha::Cycle          cycle("l2_stagnant_cycle");
     hypha::Latest<UInt32> input{cycle, std::string("l2_stagnant")};
     input.setAlive(&UInt32::data);
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(nodeRef, NoopStep{}).has_value());
+    ASSERT_TRUE(cycle.start(NoopStep{}).has_value());
 
     ASSERT_TRUE(publishUntil(
         nodeRef,
@@ -186,8 +189,7 @@ TEST_F(L2SupervisionFixture, ASilenceAboveOneHourIsRefusedForAComposedPort)
     this->initWith(
         "[ports.inputs.l2_range]\ntopic='" + topicFor("l2_range") + "'\nsilence_ms = 3600001\n"
     );
-    hypha::Node& nodeRef = *this->node;
-    const auto   started = startComposed(nodeRef, "l2_range", false);
+    const auto started = startComposed("l2_range", false);
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("outside its range"), std::string::npos) << started.error();
 }

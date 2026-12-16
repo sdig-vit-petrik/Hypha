@@ -1,3 +1,4 @@
+#include "hypha/testing/bus.h"
 // Framework time that moves backwards, seen through the C++ SDK.
 //
 // A recording replayed again, or a replay that seeks back, moves `/clock`
@@ -34,7 +35,8 @@ struct JumpDuringCallback
     hypha::Duration jump;
     int*            calls;
 
-    void operator()(const hypha::Subscriber<hypha_test::Reading>::ConstPtr& /*message*/) const
+    void
+    operator()(const hypha::testing::Subscriber<hypha_test::Reading>::ConstPtr& /*message*/) const
     {
         hypha_test::advance(this->jump);
         *this->calls += 1;
@@ -56,13 +58,13 @@ class TimeJumpFixture : public ::testing::Test
         EXPECT_TRUE(hypha::disableSimTime());
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 TEST_F(TimeJumpFixture, ARewindEndsTheRunWithClockRewound)
 {
-    int                fired = 0;
-    const hypha::Timer timer = node->timer(100_ms, CountFire{&fired});
+    int                         fired = 0;
+    const hypha::testing::Timer timer = node->timer(100_ms, CountFire{&fired});
     ASSERT_TRUE(timer.isValid());
 
     hypha_test::advance(150_ms);
@@ -82,9 +84,9 @@ TEST_F(TimeJumpFixture, ARewindEndsTheRunWithClockRewound)
 TEST_F(TimeJumpFixture, ASimulatedTimeJumpDuringACallbackIsNotASlowCallback)
 {
     const std::string topic = hypha_test::testTopic("/jump_in_callback");
-    auto              publisher = hypha::Node().advertise<hypha_test::Reading>(hypha::Topic{topic});
-    int               calls = 0;
-    auto              subscriber = hypha::Node().subscribe<hypha_test::Reading>(
+    auto publisher = hypha::testing::Bus().advertise<hypha_test::Reading>(hypha::Topic{topic});
+    int  calls = 0;
+    auto subscriber = hypha::testing::Bus().subscribe<hypha_test::Reading>(
         hypha::Topic{topic}, JumpDuringCallback{10_s, &calls}
     );
     ASSERT_TRUE(publisher.publish(hypha_test::Reading{1, "jump"}));

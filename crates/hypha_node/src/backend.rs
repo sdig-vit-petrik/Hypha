@@ -2,7 +2,7 @@
 //! The rest of the crate names the backend only here.
 
 pub(crate) use hypha_shm::{
-    GraphWatch, Listener, Loan, MAX_BORROWED_SAMPLES, Publisher, Sample, Steady, Subscriber,
+    Bell, GraphWatch, Listener, Loan, MAX_BORROWED_SAMPLES, Publisher, Sample, Steady, Subscriber,
     Transport, domain, host_resources, list_nodes, qos, waitset,
 };
 

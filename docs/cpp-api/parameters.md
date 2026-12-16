@@ -46,8 +46,8 @@ for (const auto sensor : settings.list("sensors")) {
   read through the entry: `for (const auto sensor : cfg.list("sensors")) { auto w =
   sensor.requiredArray<double>("weights"); for (const auto point : sensor.list("points")) ... }`.
   Errors name them (`sensors[1].weights[2]`), and `unreadKeys()` lists them as `sensors[1].weights`. The
-  C ABI reads them by entry name: `hypha_config_list_len(config, "sensors[1].weights")`, and
-  `hypha_config_value` a scalar of an entry the same way.
+  bridge reads them by entry name: `config_list_len(config, "sensors[1].weights")`, and
+  `config_value` a scalar of an entry the same way.
 - Arrays of scalars: `cfg.requiredArray<T>(key)` returns `std::vector<T>`;
   `cfg.requiredArray<T, N>(key)` returns `std::array<T, N>` and refuses another length.
   `optionalArray<T>` and `optionalArray<T, N>` return a `std::optional`, empty only when the key is
@@ -60,8 +60,8 @@ for (const auto sensor : settings.list("sensors")) {
   table. When `required<T>()`, `requiredArray<T>()` or `list()` finds the key unset, but the file sets
   the same last name in other tables, the message names the nearest ones:
   `hypha: required parameter not set: max_queue_size (found in [height_filter])`, or `(found at the top
-  level)` when a section's key is set at the top level. It reads nothing. C ABI: `hypha_config_key_hint(config,
-  key, ...)` (`abi.revision` 24).
+  level)` when a section's key is set at the top level. It reads nothing. Bridge: `config_key_hint(config,
+  key)`.
 - Environment: any string value (list elements, `[log]` and `include` too) may hold `${NAME}`,
   expanded when its file is read. An unset or empty variable fails node creation: ``could not load TOML
   configuration `<file>` at `<key>`: environment variable `<NAME>` is unset`` (or `is empty`). `$NAME`
@@ -73,7 +73,7 @@ for (const auto sensor : settings.list("sensors")) {
   A cycle input accepts such a key only if the application read it before `start()` (constructor or
   `setup()`; `started()` comes after), else `start()` fails as unknown key (section 5.4). Framework keys
   are never application keys: `silence_mss`, or `stagnation_ms` without `setAlive()`, is refused even
-  when read. An output's table, or a subscriber's of an `ApplicationNode`, has no check at `start()`: a
+  when read. An output's table has no check at `start()`: a
   key never read there is an unread key (below).
 - Reserved names: `node`, `ports` and `log` are the framework's: `node.name` (section 2), the port
   tables, and `[log]` (section 11), whose keys the parameter API does not return. The top-level keys
@@ -93,14 +93,14 @@ for (const auto sensor : settings.list("sensors")) {
     its own. An entry the composed file does not set (a typo) refuses the file at load, so the list
     cannot go stale.
 
-  The check is in the C ABI layer (`hypha_config_ignore`; `hypha_config_unread_keys` leaves ignored
-  keys out), so every SDK has it.
+  The check is below the SDK (`config_ignore`; `config_unread_keys` leaves ignored keys
+  out), so every SDK has it.
 - Another TOML file: `hypha::ConfigFile file(path)` loads a TOML file with the parameter-file loader
   (`include`, `${NAME}`), apart from the node's configuration; `file.view(prefix)` reads it with every
   `ConfigView` reader. `path()` resolves against that file's directory, `unreadKeys()` lists its unread
   keys, and its reads are not node parameters. A missing or non-TOML file throws
-  `ConfigError` (the loader logs the reason and line). Views borrow the file. C ABI:
-  `hypha_config_create` and the configuration readers.
+  `ConfigError` (the loader logs the reason and line). Views borrow the file. Bridge:
+  `config_create` and the configuration readers.
 - Camera calibration in TOML as `sensor_msgs::CameraInfo` (`readCameraInfo`, `writeCameraInfo`)
   is application code over `ConfigFile`: Hypha-playground's `ports/hypha_companions` has it
   (`hypha/camera_info.h`, #550).
@@ -137,10 +137,10 @@ A cycle's step times are `cycle.health()` (steps, last and longest step, overrun
 process only. `hypha topic delay <input> <output>` gives the time from an input to an output
 ([tools.md](../tools.md)).
 
-A program with its own `main()` publishes the state itself. `hypha top` ([tools.md](../tools.md))
+A `testing::Bus` publishes no state: a test publishes it itself. `hypha top` ([tools.md](../tools.md))
 shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg` and
-`RequiredInput.msg`. C ABI: `hypha_node_state` returns `TooLarge` with the needed length.
+`RequiredInput.msg`. The bridge call `node_state` returns the encoded record.
 
-`hypha::listTopics()` (`hypha/raw_api.h`) lists every stream of the domain with its publishers and
-subscribers outside this node; it throws before a Node exists. `hypha node info` and `hypha top`
+`hypha::listTopics()` (`hypha/graph.h`) lists every stream of the domain with its publishers and
+subscribers outside this node; it fails before a session exists. `hypha node info` and `hypha top`
 build the graph of the nodes from the same listing.

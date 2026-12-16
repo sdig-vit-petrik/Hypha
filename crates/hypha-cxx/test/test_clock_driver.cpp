@@ -1,8 +1,9 @@
 // A cycle that drives /clock for a simulator. Every case owns the process clock, so the
 // node runs no other simulated-time work.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -25,7 +26,7 @@ constexpr int64_t kPeriod = 10'000'000;
 constexpr const char* kPeer = "clock_driver_peer";
 
 /// A driver cycle with no ports that records each step's deadline.
-class Simulator final : public hypha::CycleNode
+class Simulator final : public hypha::Node
 {
   public:
     explicit Simulator(std::optional<double> factor = std::nullopt)
@@ -52,7 +53,7 @@ struct ReceiveClock
 {
     std::vector<int64_t>* seen;
 
-    void operator()(const hypha::Subscriber<rosgraph_msgs::Clock>::ConstPtr& message) const
+    void operator()(const hypha::testing::Subscriber<rosgraph_msgs::Clock>::ConstPtr& message) const
     {
         const auto& clock = message->clock;
         this->seen->push_back(static_cast<int64_t>(clock.secs) * 1'000'000'000 + clock.nsecs);
@@ -77,7 +78,7 @@ class ClockDriverFixture : public ::testing::Test
         ::unsetenv("HYPHA_OPEN_LOOP");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 }  // namespace
@@ -88,9 +89,10 @@ TEST_F(ClockDriverFixture, OutsideTheLockstepItStepsWhileItsParticipantReportsNo
     // The driver expects kPeer, which never joins: outside the lockstep nobody reports.
     Simulator            simulator;
     std::vector<int64_t> seen;
-    auto                 clock =
-        hypha::Node().subscribe<rosgraph_msgs::Clock>(hypha::Topic{"/clock"}, ReceiveClock{&seen});
-    const auto started = simulator.start(*this->node);
+    auto                 clock = hypha::testing::Bus().subscribe<rosgraph_msgs::Clock>(
+        hypha::Topic{"/clock"}, ReceiveClock{&seen}
+    );
+    const auto started = simulator.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     // The steps, not their speed: at 100 Hz they come 10 ms apart; at most 2 s.
     for (int run = 0; run < 40 && simulator.deadlines.size() < 3U; ++run) {
@@ -107,7 +109,7 @@ TEST_F(ClockDriverFixture, OutsideTheLockstepItStepsWhileItsParticipantReportsNo
     }
 }
 
-class Alone final : public hypha::CycleNode
+class Alone final : public hypha::Node
 {
   public:
     Alone()
@@ -124,11 +126,11 @@ class Alone final : public hypha::CycleNode
 TEST_F(ClockDriverFixture, WithoutAParticipantIsRefused)
 {
     Alone      simulator;
-    const auto started = simulator.start(*this->node);
+    const auto started = simulator.start();
     ASSERT_FALSE(started.has_value()) << "it would step before any node joins";
 }
 
-class NoRate final : public hypha::CycleNode
+class NoRate final : public hypha::Node
 {
   public:
     NoRate()
@@ -144,13 +146,13 @@ class NoRate final : public hypha::CycleNode
 TEST_F(ClockDriverFixture, WithoutARateIsRefused)
 {
     NoRate     simulator;
-    const auto started = simulator.start(*this->node);
+    const auto started = simulator.start();
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("cycle 'clock_driver_test'"), std::string::npos)
         << started.error();
 }
 
-class TriggeredDriver final : public hypha::CycleNode
+class TriggeredDriver final : public hypha::Node
 {
   public:
     TriggeredDriver()
@@ -169,14 +171,14 @@ class TriggeredDriver final : public hypha::CycleNode
 TEST_F(ClockDriverFixture, WithATriggerIsRefused)
 {
     TriggeredDriver simulator;
-    const auto      started = simulator.start(*this->node);
+    const auto      started = simulator.start();
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("cycle 'clock_driver_test'"), std::string::npos)
         << started.error();
 }
 
 /// A driver whose start value `/clock` cannot carry.
-class LateStart final : public hypha::CycleNode
+class LateStart final : public hypha::Node
 {
   public:
     LateStart()
@@ -198,7 +200,7 @@ class LateStart final : public hypha::CycleNode
 TEST_F(ClockDriverFixture, AStartBeyondTheClockMessageIsRefusedNamingTheRange)
 {
     LateStart  simulator;
-    const auto started = simulator.start(*this->node);
+    const auto started = simulator.start();
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("4294967296 s"), std::string::npos) << started.error();
 }

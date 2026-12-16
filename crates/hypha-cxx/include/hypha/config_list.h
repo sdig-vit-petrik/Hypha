@@ -27,7 +27,7 @@ class ConfigList
         using difference_type = std::ptrdiff_t;
         using iterator_category = std::input_iterator_tag;
 
-        Iterator(std::string list, size_t index, const HyphaConfig* config = nullptr)
+        Iterator(std::string list, size_t index, const bridge::Config* config = nullptr)
             : list_(std::move(list)), index_(index), config_(config)
         {
         }
@@ -54,12 +54,12 @@ class ConfigList
         }
 
       private:
-        std::string        list_;
-        size_t             index_;
-        const HyphaConfig* config_;
+        std::string           list_;
+        size_t                index_;
+        const bridge::Config* config_;
     };
 
-    explicit ConfigList(std::string name, const HyphaConfig* config = nullptr)
+    explicit ConfigList(std::string name, const bridge::Config* config = nullptr)
         : name_(std::move(name)), config_(config)
     {
         const std::expected<size_t, Status> length = detail::paramListLength(this->name_, config);
@@ -101,9 +101,9 @@ class ConfigList
     }
 
   private:
-    std::string        name_;
-    size_t             size_{0};
-    const HyphaConfig* config_{nullptr};
+    std::string           name_;
+    size_t                size_{0};
+    const bridge::Config* config_{nullptr};
 };
 
 inline ConfigList ConfigView::list(const std::string& key) const

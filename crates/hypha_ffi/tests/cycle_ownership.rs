@@ -14,7 +14,7 @@ use crate::common::pull::{attach_timer, next};
 use crate::common::replay::create_waitset;
 use crate::common::{create_node, unique};
 
-use hypha_ffi::waitset::{HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_TIMER};
+use hypha_ffi::waitset::{RunReason, WorkKind};
 use hypha_ffi::*;
 
 #[test]
@@ -32,7 +32,7 @@ fn a_refused_create_writes_no_handle_and_a_live_cycle_keeps_its_name() {
             assert!(cycle.is_null(), "a refused create writes no handle");
         }
         hypha_cycle_destroy(committed);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }
 
@@ -52,7 +52,7 @@ fn an_early_destroy_frees_one_cycle_its_registration_and_its_name() {
         let (status, again) = try_create(waitset, "early", 10_000_000);
         assert_eq!((status, again.is_null()), (HyphaStatus::Ok, false), "the name is free");
         hypha_cycle_destroy(again);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }
 
@@ -68,16 +68,16 @@ fn a_cycle_is_created_and_destroyed_inside_a_run_between_two_items() {
         // Inside the run, between a timer item and its `done`, the create and the destroy are
         // accepted: the cycle takes effect at the next `next`.
         let (status, work) = next(waitset, 60_000_000_000);
-        assert_eq!((status, work.kind), (HyphaStatus::Ok, HYPHA_WORK_TIMER));
+        assert_eq!((status, work.kind), (HyphaStatus::Ok, WorkKind::Timer));
         let (status, cycle) = try_create(waitset, "inside_run", 10_000_000);
         assert_eq!((status, cycle.is_null()), (HyphaStatus::Ok, false));
         commit(cycle);
         hypha_cycle_destroy(kept);
-        assert_eq!(hypha_waitset_done(waitset, work.token, 0), HyphaStatus::Ok);
-        assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::Ok);
+        assert_eq!(crate::common::pull::done(waitset, work.token, 0), HyphaStatus::Ok);
+        assert_eq!(crate::common::pull::request_stop(waitset), HyphaStatus::Ok);
         let (_, end) = next(waitset, 0);
-        assert_eq!((end.kind, end.report.reason), (HYPHA_WORK_END, HYPHA_RUN_REASON_STOPPED));
+        assert_eq!((end.kind, end.report.reason), (WorkKind::End, RunReason::Stopped));
         hypha_cycle_destroy(cycle);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }

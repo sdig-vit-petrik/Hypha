@@ -1,3 +1,4 @@
+#include "hypha/testing/bus.h"
 // A node reports its input verdict in its ~/state record (hypha::nodeState()); a cycle reports
 // its step times in its own health (hypha::Cycle::health()).
 
@@ -29,7 +30,7 @@ class NodeHealthFixture : public ::testing::Test
         this->node.emplace("node_health");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 TEST_F(NodeHealthFixture, ANodeWithoutInputsOrChecksIsUsable)
@@ -73,13 +74,13 @@ class TimedCycle final : public hypha_test::StepCycle
 TEST(CycleHealthSteps, ACycleCountsStepsAndMeasuresASlowStep)
 {
     ASSERT_TRUE(hypha::disableSimTime());
-    hypha::Node node("node_state_cycles");
-    TimedCycle  slow("slow", std::chrono::milliseconds(15));
-    TimedCycle  fast("fast", std::chrono::milliseconds(0));
+    hypha::testing::Bus node("node_state_cycles");
+    TimedCycle          slow("slow", std::chrono::milliseconds(15));
+    TimedCycle          fast("fast", std::chrono::milliseconds(0));
     slow.setRate(hypha::Hz(100.0));
     fast.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(slow.start(node).has_value());
-    ASSERT_TRUE(fast.start(node).has_value());
+    ASSERT_TRUE(slow.start().has_value());
+    ASSERT_TRUE(fast.start().has_value());
 
     // Run until each cycle has counted five steps, however fast the host steps them (#344);
     // the cap only ends a run that never steps.
@@ -100,10 +101,10 @@ TEST(CycleHealthSteps, ACycleCountsStepsAndMeasuresASlowStep)
 TEST(CycleHealthSteps, ASlowStepUnderSimulatedTimeCountsNoOverrun)
 {
     ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(TEST_CLOCK_START_NANOS)));
-    hypha::Node node("node_state_sim_cycles");
-    TimedCycle  slow("slow", std::chrono::milliseconds(15));
+    hypha::testing::Bus node("node_state_sim_cycles");
+    TimedCycle          slow("slow", std::chrono::milliseconds(15));
     slow.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(slow.start(node).has_value());
+    ASSERT_TRUE(slow.start().has_value());
     for (int slice = 0; slice < 5; ++slice) {
         hypha_test::advance(10_ms);
         ASSERT_TRUE(node.runFor(1_ms).ok());

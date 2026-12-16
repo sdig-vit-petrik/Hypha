@@ -1,152 +1,151 @@
-/// Receives what large_source publishes and reports latency and loss.
+/// Receives what large_source sends and reports latency and loss.
 ///
 ///   large_sink --expect 2000
 ///
-/// The loop does not sleep: a poll interval would dominate the number this
-/// program exists to measure.
+/// A triggered hypha::Node: one step for each frame, which it reads in place from the slot
+/// the frame arrived in. The sink stops after --expect frames, or after 60 s. hypha::runNode
+/// takes one argument, the parameter file, so main parses the flag itself and gives runNode a
+/// small parameter file of the port table (bench_util.h).
+///
+/// The latency of a frame is the time from the stamp the source wrote just before the send
+/// to the start of the step that reads it.
 
 #include <hypha/hypha.h>
 
 #include "bench_util.h"
 #include "large_frame_type.h"
 
+#include <sensor_msgs/Image.h>
+
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
-#include <functional>
+#include <exception>
 #include <string>
 #include <vector>
 
 namespace {
 
-/// Counts each frame and records its latency. A named functor: the subscriber
-/// keeps it for its whole life.
-struct FrameStats
+struct Options
 {
-    FrameStats(uint64_t warmupCount, std::vector<int64_t>& latencies)
-        : warmup(warmupCount), latencyNs(latencies)
+    uint64_t warmup{50};
+    uint64_t expectedFrames{2000};
+};
+
+/// What a run counted. The node writes it and main reads it after runNode returns.
+struct Report
+{
+    std::vector<int64_t> latencyNs;
+    uint64_t             received{0};
+    uint64_t             gaps{0};
+    uint64_t             frameBytes{0};
+};
+
+class Sink final : public hypha::Node
+{
+  public:
+    Arrivals<hypha::View<sensor_msgs::Image>> frames{
+        *this, "frames", perStep(hypha_bench::LARGE_FRAME_DEPTH)
+    };
+
+    Sink(const Options& options, Report* report) : options_(options), report_(report)
     {
     }
 
-    void operator()(const hypha::RawSample& sample)
+    void setup() override
+    {
+        this->setTrigger(this->frames);
+    }
+
+    void started() override
+    {
+        this->deadline_ = hypha_bench::wallNowNanos() + 60'000'000'000;
+    }
+
+    void step(const hypha::CycleTime& /*time*/) override
     {
         const int64_t arrivedAt = hypha_bench::wallNowNanos();
-
-        // A frame shorter than the header is not a sample. Count it and skip
-        // it before the header is read.
-        const size_t headerBytes = sizeof(uint32_t) + sizeof(int64_t);
-        const bool   headerFits = sample.bytes.size() >= headerBytes;
-        if (!headerFits) {
-            ++this->shortFrames;
-            HYPHA_LOG_WARN_THROTTLE(
-                1.0, "large_sink: short frame of {} bytes skipped", sample.bytes.size()
-            );
-            return;
+        for (const hypha::ViewPtr<sensor_msgs::Image>& frame : this->frames.samples()) {
+            this->count(*frame, arrivedAt);
         }
-
-        uint32_t sequence = 0;
-        int64_t  sentAt = 0;
-        std::memcpy(&sequence, sample.bytes.data(), sizeof(sequence));
-        std::memcpy(&sentAt, sample.bytes.data() + sizeof(sequence), sizeof(sentAt));
-
-        // Sequence numbers wrap, so the gap is taken modulo 2^32.
-        const bool skipped = this->hasLastSeen && sequence != this->lastSeen + 1;
-        if (skipped) {
-            this->gaps += sequence - this->lastSeen - 1;
+        const bool enoughFrames = this->report_->received >= this->options_.expectedFrames;
+        const bool deadlinePassed = arrivedAt >= this->deadline_;
+        if (enoughFrames || deadlinePassed) {
+            hypha::requestStop();
         }
-        this->lastSeen = sequence;
-        this->hasLastSeen = true;
-        this->frameBytes = sample.bytes.size();
-
-        const bool pastWarmup = this->received >= this->warmup;
-        if (pastWarmup) {
-            this->latencyNs.push_back(arrivedAt - sentAt);
-        }
-        ++this->received;
     }
 
-    uint64_t              warmup;
-    std::vector<int64_t>& latencyNs;
-    uint64_t              received = 0;
-    bool                  hasLastSeen = false;
-    uint32_t              lastSeen = 0;
-    uint64_t              gaps = 0;
-    uint64_t              shortFrames = 0;
-    uint64_t              frameBytes = 0;
+  private:
+    void count(const hypha::View<sensor_msgs::Image>& frame, int64_t arrivedAt)
+    {
+        const uint32_t sequence = frame.header.seq;
+        // The sequence numbers wrap, so the gap is taken modulo 2^32.
+        const bool skipped = this->hasLastSeen_ && sequence != this->lastSeen_ + 1;
+        if (skipped) {
+            this->report_->gaps += sequence - this->lastSeen_ - 1;
+        }
+        this->lastSeen_ = sequence;
+        this->hasLastSeen_ = true;
+        this->report_->frameBytes = frame.data.size();
+
+        const std::optional<hypha::Time> sentAt = hypha::fromRosTime(frame.header.stamp);
+        const bool pastWarmup = this->report_->received >= this->options_.warmup;
+        if (pastWarmup && sentAt.has_value()) {
+            this->report_->latencyNs.push_back(arrivedAt - sentAt->nanos());
+        }
+        ++this->report_->received;
+    }
+
+    Options  options_;
+    Report*  report_;
+    int64_t  deadline_{0};
+    bool     hasLastSeen_{false};
+    uint32_t lastSeen_{0};
 };
 
 }  // namespace
 
-int runSink(hypha::Node& node, uint64_t warmup, uint64_t expectedFrames)
-{
-    std::vector<int64_t> latencyNs;
-    latencyNs.reserve(static_cast<size_t>(expectedFrames));
-
-    FrameStats stats(warmup, latencyNs);
-    auto       subscriber = hypha::require(
-        hypha::subscribeRawOfType(
-            "/large_frames",
-            hypha_bench::LARGE_FRAME_TYPE,
-            std::ref(stats),
-            hypha_bench::LARGE_FRAME_DEPTH
-        ),
-        "large frame subscriber"
-    );
-
-    const int64_t deadline = hypha_bench::wallNowNanos() + 60'000'000'000;
-    for (;;) {
-        const bool enoughFrames = stats.received >= expectedFrames;
-        const bool deadlinePassed = hypha_bench::wallNowNanos() >= deadline;
-        const bool stopNow = !hypha::ok() || enoughFrames || deadlinePassed;
-        if (stopNow) {
-            break;
-        }
-        // A frame ends no run, but it is taken as it arrives; the slice only bounds how
-        // late the loop sees the stop conditions. A short slice would set the wait set up
-        // again and again (cpp-api/nodes.md §2.3).
-        const hypha::RunResult turn = node.runFor(hypha::Duration::fromMillis(100));
-        if (!turn.ok()) {
-            HYPHA_LOG_ERROR(
-                "the executor failed with status {}", static_cast<int>(turn.status().asInt())
-            );
-            return 1;
-        }
-    }
-
-    std::sort(latencyNs.begin(), latencyNs.end());
-    HYPHA_LOG_INFO(
-        "large_sink: received={} gaps={} short_frames={} bytes={} p50={}us p99={}us "
-        "p999={}us",
-        stats.received,
-        stats.gaps,
-        stats.shortFrames,
-        stats.frameBytes,
-        hypha_bench::percentileUs(latencyNs, 0.50),
-        hypha_bench::percentileUs(latencyNs, 0.99),
-        hypha_bench::percentileUs(latencyNs, 0.999)
-    );
-
-    return stats.received > 0 ? 0 : 1;
-}
-
 int main(int argc, char** argv)
 {
-    int            expected = 2000;
-    const uint64_t warmup = 50;
+    int expected = 2000;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (std::string(argv[i]) == "--expect") {
             expected = std::atoi(argv[i + 1]);
         }
     }
-    // A non-positive --expect means no frame is awaited. The run then ends at once.
-    const uint64_t expectedFrames = expected > 0 ? static_cast<uint64_t>(expected) : 0;
+    Options options;
+    // A non-positive --expect means no frame is awaited. The run then ends at its first step.
+    options.expectedFrames = expected > 0 ? static_cast<uint64_t>(expected) : 0;
 
+    Report report;
+    report.latencyNs.reserve(static_cast<size_t>(options.expectedFrames));
+
+    int exitCode = 1;
     try {
-        hypha::Node node("large_sink");
-        return runSink(node, warmup, expectedFrames);
+        hypha_bench::ParameterFile ports("large_sink", hypha_bench::SINK_PORTS);
+        std::array<char*, 2>       arguments = ports.arguments(argv[0]);
+        exitCode = hypha::runNode<Sink>(
+            static_cast<int>(arguments.size()), arguments.data(), "large_sink", options, &report
+        );
     } catch (const std::exception& error) {
         HYPHA_LOG_ERROR("large_sink: {}", error.what());
         return 1;
     }
+    if (exitCode != hypha::kExitClean) {
+        return exitCode;
+    }
+
+    std::sort(report.latencyNs.begin(), report.latencyNs.end());
+    HYPHA_LOG_INFO(
+        "large_sink: received={} gaps={} bytes={} p50={}us p99={}us p999={}us",
+        report.received,
+        report.gaps,
+        report.frameBytes,
+        hypha_bench::percentileUs(report.latencyNs, 0.50),
+        hypha_bench::percentileUs(report.latencyNs, 0.99),
+        hypha_bench::percentileUs(report.latencyNs, 0.999)
+    );
+
+    return report.received > 0 ? 0 : 1;
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hypha/hypha_ffi.h"
+#include "hypha_base/bridge.h"
 
 #include <algorithm>
 #include <concepts>
@@ -20,68 +20,47 @@ namespace constraints {
 
 struct Number
 {
-    ::HyphaNumberConstraint kind;
-    double                  minimum{0.0};
-    double                  maximum{0.0};
-    std::string             description;
+    bridge::NumberKind kind;
+    double             minimum{0.0};
+    double             maximum{0.0};
+    std::string        description;
 
     template <std::floating_point T>
     bool accepts(T value) const
     {
-        return hypha_param_validate_number(value, this->kind, this->minimum, this->maximum)
-            == HYPHA_STATUS_OK;
+        return bridge::param_validate_number(value, this->kind, this->minimum, this->maximum);
     }
 };
 
 inline Number finite()
 {
-    return {::HyphaNumberConstraint::HYPHA_NUMBER_CONSTRAINT_FINITE, 0, 0, "must be finite"};
+    return {bridge::NumberKind::Finite, 0, 0, "must be finite"};
 }
 
 inline Number positive()
 {
-    return {
-        ::HyphaNumberConstraint::HYPHA_NUMBER_CONSTRAINT_POSITIVE,
-        0,
-        0,
-        "must be finite and positive"
-    };
+    return {bridge::NumberKind::Positive, 0, 0, "must be finite and positive"};
 }
 
 inline Number nonNegative()
 {
-    return {
-        ::HyphaNumberConstraint::HYPHA_NUMBER_CONSTRAINT_NON_NEGATIVE,
-        0,
-        0,
-        "must be finite and non-negative"
-    };
+    return {bridge::NumberKind::NonNegative, 0, 0, "must be finite and non-negative"};
 }
 
 inline Number negative()
 {
-    return {
-        ::HyphaNumberConstraint::HYPHA_NUMBER_CONSTRAINT_NEGATIVE,
-        0,
-        0,
-        "must be finite and negative"
-    };
+    return {bridge::NumberKind::Negative, 0, 0, "must be finite and negative"};
 }
 
 inline Number nonPositive()
 {
-    return {
-        ::HyphaNumberConstraint::HYPHA_NUMBER_CONSTRAINT_NON_POSITIVE,
-        0,
-        0,
-        "must be finite and non-positive"
-    };
+    return {bridge::NumberKind::NonPositive, 0, 0, "must be finite and non-positive"};
 }
 
 inline Number range(double minimum, double maximum)
 {
     return {
-        ::HyphaNumberConstraint::HYPHA_NUMBER_CONSTRAINT_RANGE,
+        bridge::NumberKind::Range,
         minimum,
         maximum,
         std::format("must be finite and in [{}, {}]", minimum, maximum)
@@ -136,7 +115,7 @@ struct Nonempty
 
     bool accepts(const std::string& value) const
     {
-        return hypha_param_validate_nonempty(value.data(), value.size()) == HYPHA_STATUS_OK;
+        return bridge::param_validate_nonempty(bridge::bytes(value));
     }
 };
 

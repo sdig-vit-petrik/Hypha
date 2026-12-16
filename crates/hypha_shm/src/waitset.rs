@@ -13,7 +13,7 @@
 //! enters the native wait: each turn ticks every periodic registration once, and a caller
 //! that drives the turns decides what time it is.
 
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use core::time::Duration;
 use std::sync::Arc;
 use std::time::Instant;
@@ -45,6 +45,9 @@ enum Watched {
     Entry(EntryHandle),
     /// The domain graph event: its epoch.
     Graph { session: Arc<Session>, seen: AtomicU64 },
+    /// A cycle's bell: whether it is rung. Looking takes nothing: the cycle takes the ring
+    /// ([`Bell::take`]), so a ring is never lost between the scan and the cycle's turn.
+    Bell(Arc<AtomicU8>),
 }
 
 /// Something a `WaitSet` registration wakes on: a subscriber's stream, or the graph event.
@@ -61,6 +64,10 @@ impl Listener {
     pub(crate) fn graph(session: Arc<Session>) -> Self {
         let seen = AtomicU64::new(session.graph_epoch());
         Self { watched: Watched::Graph { session, seen } }
+    }
+
+    pub(crate) const fn bell(state: Arc<AtomicU8>) -> Self {
+        Self { watched: Watched::Bell(state) }
     }
 
     /// Point the watched entry's wake-ups at `WaitSet` `id`; 0 stops them. An entry that
@@ -92,6 +99,7 @@ impl Listener {
                 let epoch = session.graph_epoch();
                 seen.swap(epoch, Ordering::AcqRel) != epoch
             }
+            Watched::Bell(state) => state.load(Ordering::Acquire) == RUNG,
         }
     }
 
@@ -150,6 +158,17 @@ impl WaitSet {
             last_id: 0,
             changes: 0,
         })
+    }
+
+    /// A new bell of this `WaitSet`: a ring from any thread wakes it. Attach its
+    /// [`Bell::listener`] to watch it.
+    #[must_use]
+    pub fn bell(&self) -> Bell {
+        Bell {
+            state: Arc::new(AtomicU8::new(IDLE)),
+            session: Arc::clone(&self.session),
+            id: self.id,
+        }
     }
 
     /// A handle that stops this `WaitSet` from another thread.
@@ -631,5 +650,55 @@ impl StopHandle {
             crate::wake::Woken::Sent => Ok(()),
             crate::wake::Woken::Gone | crate::wake::Woken::Failed => Err(PortError::Disconnected),
         }
+    }
+}
+
+/// The state of a bell: nothing rung, a ring no one took yet, or closed for good.
+const IDLE: u8 = 0;
+const RUNG: u8 = 1;
+const CLOSED: u8 = 2;
+
+/// A bell that wakes one `WaitSet` from any thread. A ring sets a flag and wakes the
+/// `WaitSet`; rings before the flag is taken are one.
+#[derive(Debug, Clone)]
+pub struct Bell {
+    state: Arc<AtomicU8>,
+    session: Arc<Session>,
+    id: u64,
+}
+
+impl Bell {
+    /// A listener that finds this bell rung, to attach to the `WaitSet` that made it.
+    #[must_use]
+    pub fn listener(&self) -> Listener {
+        Listener::bell(Arc::clone(&self.state))
+    }
+
+    /// Ring the bell: never blocks, and a ring before the last was taken adds nothing.
+    ///
+    /// # Errors
+    /// [`PortError::Disconnected`] when the bell is closed or its `WaitSet` is gone, or the
+    /// wake-up cannot be sent. A ring on a live bell stays set when the wake-up fails, so the
+    /// next wait slice finds it.
+    pub fn ring(&self) -> Result<(), PortError> {
+        let open = |state: u8| (state != CLOSED).then_some(RUNG);
+        self.state
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, open)
+            .map_err(|_| PortError::Disconnected)?;
+        match self.session.waker().wake(self.id) {
+            crate::wake::Woken::Sent => Ok(()),
+            crate::wake::Woken::Gone | crate::wake::Woken::Failed => Err(PortError::Disconnected),
+        }
+    }
+
+    /// Take the ring: true when the bell was rung since the last take.
+    #[must_use]
+    pub fn take(&self) -> bool {
+        self.state.compare_exchange(RUNG, IDLE, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+
+    /// Close the bell: every later ring is refused. Idempotent.
+    pub fn close(&self) {
+        self.state.store(CLOSED, Ordering::Release);
     }
 }

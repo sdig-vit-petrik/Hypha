@@ -19,8 +19,8 @@ wired or has never received a sample is `NeverArrived`; one past its limit is `S
 ### 6.1 Cycle execution
 
 A cycle is a periodic (or triggered) registration on the node's `WaitSet`. State lives in
-the members of the `hypha::CycleNode`; its `Latest`, `Arrivals` and `Output` ports hold the
-typed capture of each call to `void step(const hypha::CycleTime& time)`. A `CycleNode`
+the members of the `hypha::Node`; its `Latest`, `Arrivals` and `Output` ports hold the
+typed capture of each call to `void step(const hypha::CycleTime& time)`. A `Node`
 takes its rate from `rate_hz` in `[cycle]` or from `setRate()` in `setup()`, and its
 triggers from `setTrigger(port)`. The cycle has the node's name; a composed `hypha::Cycle`
 has its own and uses `setRate()`.
@@ -109,7 +109,7 @@ diagnostics; reading them does not move the capture.
 | No free loan (`PoolExhausted`) | `hypha_cycle_emission_reserve` returns `PoolExhausted` with a null output; the message is dropped and the step goes on. The run fails at dispatch. The dropped message takes its sequence number, so subscribers count the loss. |
 | `Disconnected`, `Backend`, or a send's `InvalidArgument` or `InvalidState` | The run fails. |
 
-- A step ends with `hypha_waitset_done`: `OK` sends what the step staged, and any other
+- A step ends with `waitset_done`: `OK` sends what the step staged, and any other
   status returns the loans unsent and fails the run with it. A step that throws is given back
   with `Panic` (`ResourceLimit` for `std::bad_alloc`), so nothing is sent.
 - The `WaitSet` is one failure domain. A terminal failure stops the run and every
@@ -333,6 +333,25 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      (`next_nanos`, like a fallback), so the scheduler raises `/clock` to it (item 5).
    - A rate cycle has no samples to wake: `setDeadline` there throws `std::logic_error`
      (the C call returns `InvalidState`).
+
+9. Bell: a triggered cycle may have one bell (`Cycle::addBell(silence)`, C ABI
+   `hypha_cycle_add_bell` before the commit), which the node's own thread rings (`Bell::ring()`,
+   `hypha_bell_ring`) to run a step. A cycle with a bell needs no trigger input.
+   - A ring sets a flag and wakes the `WaitSet`. It never blocks, and any thread may ring.
+     Rings before the step runs merge into one step.
+   - The turn that takes a ring stamps it with its own clock: the monotonic reading on host
+     time, simulated time under a replay. A bell step runs after every trigger sample stamped at
+     or before that time and before later ones, and never earlier than the last step, so step
+     times do not go back. It has no sample, `CycleTime::atBell` true and no trigger stale
+     because of it. It counts as a step for the next fallback.
+   - The bell has a silence limit, 0 (none) or 1 ms to one hour, like a port's. The shortest
+     limit of the ports and the bell sets the fallback (item 3): after it with no step, a
+     fallback step runs, so a node notices a silent device. A fallback step has `atBell`
+     false.
+   - A ring after the cycle or its node is gone returns `Disconnected` (`hypha_bell_ring`), and
+     before `start()` `InvalidState` (C++). A rate cycle takes no bell.
+   - A bell is not recorded. A playback does not run a node that a bell steps: it replaces the
+     node with its recorded topics.
 
 ### 6.7 The TF input
 

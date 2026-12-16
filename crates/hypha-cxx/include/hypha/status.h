@@ -140,7 +140,7 @@ struct Status
 
 /// @brief A failed framework call, as an exception: what() names the call and the status,
 ///        and adds the reason that the library gave. Thrown by require() and by the
-///        calls that throw (Node::advertise, subscribe, timer).
+///        calls that throw (testing::Bus::advertise, subscribe, timer).
 class StatusError : public std::runtime_error
 {
   public:

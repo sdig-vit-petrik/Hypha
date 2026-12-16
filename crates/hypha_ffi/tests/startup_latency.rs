@@ -27,6 +27,6 @@ fn a_new_node_publishes_its_first_message_on_the_first_call() {
     // SAFETY: both handles are live and destroyed once.
     unsafe {
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }

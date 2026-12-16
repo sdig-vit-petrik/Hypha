@@ -1,22 +1,22 @@
-/// Measures what publishing and receiving a camera image or a lidar cloud costs, by path.
+/// Measures what sending and receiving a camera image or a lidar cloud costs in a cycle node.
 ///
-///   hypha_loan_bench pub <image|cloud> <bytes> <hz> <seconds>
-///   <typed|raw|loan|cycle-typed|cycle-loan> hypha_loan_bench sub <image|cloud> <bytes> <seconds>
-///   <typed|decode|raw|view|cycle-typed|cycle-view> hypha_loan_bench memcpy <bytes>
+///   hypha_loan_bench pub <image|cloud> <bytes> <hz> <seconds> <cycle-typed|cycle-loan>
+///   hypha_loan_bench sub <image|cloud> <bytes> <seconds> <cycle-typed|cycle-view>
+///   hypha_loan_bench memcpy <bytes>
 ///
-/// pub typed: the driver copies its frame into the message, then publish(message).
-/// pub raw:   the message is encoded by hand into a raw loan (measurement only).
-/// pub loan:  Publisher<M>::loan(), the frame written once into the slot.
-/// pub cycle-typed / cycle-loan: a cycle at <hz> that sends the frame with Output<M>::send(msg),
-///            or writes it into Output<M>::loan(); thread CPU per frame is step to step.
-/// sub typed: an ordinary typed subscriber. decode: a raw subscriber that decodes as the typed
-///            one does (make_shared + decode) and times it. raw: a raw subscriber that reads
-///            the bytes in place. view: Subscriber<View<M>>, the message read in place.
-/// sub cycle-typed / cycle-view: a cycle triggered by Arrivals<M> or Arrivals<View<M>>.
-/// Every sub mode reports the receiving thread's CPU per frame, from one frame to the next:
-/// the receive with its CRC check, the decode or the view, and the callback or the step.
+/// pub cycle-typed / cycle-loan: a rate node at <hz> that sends the frame with
+/// Output<M>::send(msg),
+///            or writes it once into Output<M>::loan(); thread CPU per frame is step to step.
+/// sub cycle-typed / cycle-view: a node triggered by Arrivals<M> or Arrivals<View<M>>, which
+///            reads the message copied or in place. Its thread CPU per frame, from one frame to
+///            the next, covers the receive with its CRC check, the decode or the view, and the
+///            step.
+/// memcpy:    what copying a frame of <bytes> costs in the memory of this host.
+///
+/// <bytes> of sub is not used: the publisher decides the size. hypha::runNode takes one
+/// argument, the parameter file, so each run writes the two port tables it needs to a file of
+/// its own (bench_util.h) and passes it on.
 
-#include "hypha/raw_publisher.h"
 #include <hypha/hypha.h>
 
 #include "bench_util.h"
@@ -24,9 +24,9 @@
 #include <sensor_msgs/Image.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <time.h>
-#include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cinttypes>
 #include <cstdint>
@@ -34,10 +34,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
-#include <optional>
-#include <span>
-#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -57,7 +55,7 @@ int64_t nanosSince(Clock::time_point start)
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
 }
 
-/// The queue of a raw sink: as deep as perStep() of a cycle sink.
+/// The queue of the sink: its perStep().
 inline constexpr uint32_t BENCH_DEPTH = 3;
 
 // The vendor's point, as the Hesai SDK hands it over.
@@ -111,57 +109,6 @@ void convertPoints(const VendorPoint* in, size_t count, std::byte* out)
 // DMA or a lidar's packet decoder wrote it).
 constexpr size_t RING = 4;
 
-struct Stats
-{
-    std::vector<int64_t> totalNs;  // build + publish
-    std::vector<int64_t> publishNs;
-    std::vector<int64_t> cpuFrameNs;  // thread CPU of build + publish
-    std::vector<int64_t> cpuLoanNs;  // thread CPU of the loan call
-    std::vector<int64_t> cpuPublishNs;
-    uint64_t             sent{0};
-    uint64_t             failed{0};
-    hypha::Status        lastFailure{hypha::Status::Ok};
-};
-
-void report(
-    const char*                      label,
-    Stats&                           stats,
-    double                           seconds,
-    const hypha_bench::RusageSample& a,
-    const hypha_bench::RusageSample& b
-)
-{
-    for (std::vector<int64_t>* v :
-         {&stats.totalNs,
-          &stats.publishNs,
-          &stats.cpuFrameNs,
-          &stats.cpuLoanNs,
-          &stats.cpuPublishNs}) {
-        std::sort(v->begin(), v->end());
-    }
-    const double cpu = (b.userSeconds - a.userSeconds) + (b.systemSeconds - a.systemSeconds);
-    std::printf(
-        "RESULT %s sent=%" PRIu64 " failed=%" PRIu64
-        " last_failure=%s frame_p50_us=%.0f frame_p99_us=%.0f "
-        "publish_p50_us=%.0f publish_p99_us=%.0f cpu_pct=%.1f cpu_ms_per_msg=%.2f "
-        "thread_cpu_us: frame_p50=%.0f frame_p99=%.0f loan_p50=%.0f publish_p50=%.0f\n",
-        label,
-        stats.sent,
-        stats.failed,
-        stats.lastFailure.name().data(),
-        hypha_bench::percentileNs(stats.totalNs, 0.5) / 1e3,
-        hypha_bench::percentileNs(stats.totalNs, 0.99) / 1e3,
-        hypha_bench::percentileNs(stats.publishNs, 0.5) / 1e3,
-        hypha_bench::percentileNs(stats.publishNs, 0.99) / 1e3,
-        100.0 * cpu / seconds,
-        stats.sent ? 1e3 * cpu / static_cast<double>(stats.sent) : 0.0,
-        hypha_bench::percentileNs(stats.cpuFrameNs, 0.5) / 1e3,
-        hypha_bench::percentileNs(stats.cpuFrameNs, 0.99) / 1e3,
-        hypha_bench::percentileNs(stats.cpuLoanNs, 0.5) / 1e3,
-        hypha_bench::percentileNs(stats.cpuPublishNs, 0.5) / 1e3
-    );
-}
-
 struct PubConfig
 {
     bool        image{true};
@@ -190,19 +137,6 @@ size_t imageBytes(size_t bytes)
     return static_cast<size_t>(head.step) * head.height;
 }
 
-template <typename M>
-hypha::RawType rawTypeOf()
-{
-    return {hypha::codec::dataType<M>(), hypha::codec::md5Sum<M>(), hypha::codec::definition<M>()};
-}
-
-/// The message with an empty payload field, encoded: the prefix, a zero length, the tail.
-template <typename M>
-std::vector<uint8_t> encodedHead(const M& head)
-{
-    return hypha::codec::encode(head);
-}
-
 /// The thread CPU between one frame and the next: what one frame cost the receiving thread.
 struct FrameCpu
 {
@@ -219,326 +153,123 @@ struct FrameCpu
     }
 };
 
-/// A cycle at the bench's rate that sends one frame per step on `out`: with send(msg), as a
-/// cycle that fills a message does, or written into a loan of the output.
+/// The port tables of a bench run, each on `/bench`. The input steps the node; after 100 ms
+/// without a frame a step runs with none, so the sink sees its time end.
+inline constexpr const char* PUB_PORTS = "[ports.outputs.out]\ntopic = '/bench'\n";
+inline constexpr const char* SUB_PORTS = "[ports.inputs.in]\ntopic = '/bench'\nsilence_ms = 100\n";
+
+/// The span of a run, from the start of the node to the step that ends it, with the process CPU
+/// time over it.
+struct Window
+{
+    hypha_bench::RusageSample before;
+    hypha_bench::RusageSample after;
+    Clock::time_point         began;
+    Clock::time_point         ended;
+    bool                      closed{false};
+
+    void open()
+    {
+        this->before = hypha_bench::sampleRusage();
+        this->began = Clock::now();
+    }
+
+    /// Ends the window once; the steps after the first call leave it as it is.
+    void close()
+    {
+        if (this->closed) {
+            return;
+        }
+        this->after = hypha_bench::sampleRusage();
+        this->ended = Clock::now();
+        this->closed = true;
+    }
+
+    double secondsSoFar() const
+    {
+        return static_cast<double>(nanosSince(this->began)) / 1e9;
+    }
+
+    double seconds() const
+    {
+        return std::chrono::duration<double>(this->ended - this->began).count();
+    }
+
+    double cpuSeconds() const
+    {
+        return (this->after.userSeconds - this->before.userSeconds)
+             + (this->after.systemSeconds - this->before.systemSeconds);
+    }
+};
+
+/// What a publisher run measured. The node writes it and the caller reads it after runNode
+/// returns.
+struct PubRun
+{
+    FrameCpu cpu;
+    Window   window;
+};
+
+/// A rate node that sends one frame per step on `out`: with send(msg), as a node that fills a
+/// message does, or written into a loan of the output.
 template <typename M>
-class SourceCycle final : public hypha::CycleNode
+class SourceNode final : public hypha::Node
 {
   public:
-    SourceCycle(size_t bound, std::function<void(Output<M>&)> fill)
-        : out(*this, "out", hypha::maxPayloadDynamic(bound)), fill_(std::move(fill))
+    struct Args
+    {
+        size_t                                 bound;
+        double                                 hz;
+        int                                    limit;
+        std::function<void(hypha::Output<M>&)> fill;
+        PubRun*                                run;
+    };
+
+    explicit SourceNode(const Args& args)
+        : out(*this, "out", maxPayloadDynamic(args.bound)), args_(args)
     {
     }
 
     Output<M> out;
-    FrameCpu  cpu;
-    int       steps{0};
-    int       limit{0};
 
-    void step(const hypha::CycleTime&) override
+    void setup() override
     {
-        this->cpu.mark();
-        if (++this->steps > this->limit) {
+        this->setRate(hypha::Hz(this->args_.hz));
+    }
+
+    void started() override
+    {
+        this->args_.run->window.open();
+    }
+
+    void step(const hypha::CycleTime& /*time*/) override
+    {
+        this->args_.run->cpu.mark();
+        if (++this->steps_ > this->args_.limit) {
+            this->args_.run->window.close();
             hypha::requestStop();
             return;
         }
-        this->fill_(this->out);
+        this->args_.fill(this->out);
     }
 
   private:
-    std::function<void(Output<M>&)> fill_;
+    Args args_;
+    int  steps_{0};
 };
 
-int runCyclePub(const PubConfig& config);
-
-int runPub(const PubConfig& config)
-{
-    if (config.mode.starts_with("cycle")) {
-        return runCyclePub(config);
-    }
-    hypha::Node  node("loan_bench_pub");
-    const size_t payload = config.image ? imageBytes(config.bytes) : config.bytes / 26 * 26;
-    const size_t points = payload / 26;
-    const size_t bound = payload + 4096;
-
-    std::vector<std::vector<uint8_t>>     frames(RING);
-    std::vector<std::vector<VendorPoint>> clouds(RING);
-    for (size_t r = 0; r < RING; ++r) {
-        if (config.image) {
-            frames[r].resize(payload);
-            for (size_t i = 0; i < payload; ++i) {
-                frames[r][i] = static_cast<uint8_t>(i * 7 + r);
-            }
-        } else {
-            clouds[r].resize(points);
-            for (size_t i = 0; i < points; ++i) {
-                const float f = static_cast<float>(i + r);
-                clouds[r][i] = {
-                    f,
-                    f + 1,
-                    f + 2,
-                    f + 3,
-                    static_cast<uint16_t>(i % 64),
-                    static_cast<double>(f) * 1e-6
-                };
-            }
-        }
-    }
-
-    Stats stats;
-    stats.totalNs.reserve(4096);
-    stats.publishNs.reserve(4096);
-    const int count = static_cast<int>(config.seconds * config.hz);
-    int       frame = 0;
-    const int warmup = 5;
-
-    hypha::Publisher<sensor_msgs::Image>              imagePub;
-    hypha::Publisher<sensor_msgs::PointCloud2>        cloudPub;
-    std::expected<hypha::RawPublisher, hypha::Status> raw =
-        std::unexpected(hypha::Status::InvalidState);
-    if (config.mode == "raw") {
-        raw = config.image
-                ? hypha::rawPublisher(
-                      "/bench", rawTypeOf<sensor_msgs::Image>(), hypha::maxPayloadDynamic(bound)
-                  )
-                : hypha::rawPublisher(
-                      "/bench",
-                      rawTypeOf<sensor_msgs::PointCloud2>(),
-                      hypha::maxPayloadDynamic(bound)
-                  );
-        if (!raw) {
-            std::printf("raw publisher refused: %s\n", raw.error().name().data());
-            return 1;
-        }
-    } else if (config.image) {
-        imagePub = node.advertise<sensor_msgs::Image>(
-            hypha::Topic{"/bench"}, hypha::maxPayloadDynamic(bound)
-        );
-    } else {
-        cloudPub = node.advertise<sensor_msgs::PointCloud2>(
-            hypha::Topic{"/bench"}, hypha::maxPayloadDynamic(bound)
-        );
-    }
-
-    // The message a driver keeps across frames (the Arena port reuses its Image).
-    sensor_msgs::Image       imageMsg = imageHead(config.bytes);
-    sensor_msgs::PointCloud2 cloudHead;
-    cloudHead.header.frame_id = "lidar";
-    cloudHead.height = 1;
-    fillFields(cloudHead);
-    cloudHead.point_step = 26;
-    cloudHead.is_dense = false;
-
-    const auto step = [&] {
-        if (frame >= count + warmup) {
-            hypha::requestStop();
-            return;
-        }
-        const size_t            r = static_cast<size_t>(frame) % RING;
-        const Clock::time_point start = Clock::now();
-        const int64_t           cpuStart = threadCpuNanos();
-        int64_t                 publishNs = 0;
-        int64_t                 cpuLoan = 0;
-        int64_t                 cpuPublish = 0;
-        hypha::Status           status = hypha::Status::Ok;
-        if (config.mode == "typed" && config.image) {
-            imageMsg.data.assign(frames[r].begin(), frames[r].end());
-            const Clock::time_point p = Clock::now();
-            const int64_t           cpuP = threadCpuNanos();
-            status = imagePub.publish(imageMsg) ? hypha::Status(hypha::Status::Ok)
-                                                : imagePub.lastPublishStatus();
-            publishNs = nanosSince(p);
-            cpuPublish = threadCpuNanos() - cpuP;
-        } else if (config.mode == "typed") {
-            // As the Hesai port does: a new message per revolution, resized, then filled.
-            sensor_msgs::PointCloud2 cloud = cloudHead;
-            cloud.width = static_cast<uint32_t>(points);
-            cloud.row_step = cloud.width * cloud.point_step;
-            cloud.data.resize(points * 26);
-            convertPoints(
-                clouds[r].data(), points, reinterpret_cast<std::byte*>(cloud.data.data())
-            );
-            const Clock::time_point p = Clock::now();
-            const int64_t           cpuP = threadCpuNanos();
-            status = cloudPub.publish(cloud) ? hypha::Status(hypha::Status::Ok)
-                                             : cloudPub.lastPublishStatus();
-            publishNs = nanosSince(p);
-            cpuPublish = threadCpuNanos() - cpuP;
-        } else if (config.mode == "raw") {
-            // Encoded by hand for the measurement: prefix, length, payload, tail.
-            std::vector<uint8_t> head;
-            if (config.image) {
-                head = encodedHead(imageHead(config.bytes));
-            } else {
-                sensor_msgs::PointCloud2 cloud = cloudHead;
-                cloud.width = static_cast<uint32_t>(points);
-                cloud.row_step = cloud.width * cloud.point_step;
-                head = encodedHead(cloud);
-            }
-            const size_t                                      tail = config.image ? 0 : 1;
-            const size_t                                      prefix = head.size() - 4 - tail;
-            const int64_t                                     cpuL = threadCpuNanos();
-            std::expected<hypha::LoanedBuffer, hypha::Status> loaned =
-                raw->loan(prefix + 4 + payload + tail);
-            cpuLoan = threadCpuNanos() - cpuL;
-            if (!loaned) {
-                status = loaned.error();
-            } else {
-                uint8_t* out = loaned->data();
-                std::memcpy(out, head.data(), prefix);
-                const uint32_t length = static_cast<uint32_t>(payload);
-                std::memcpy(out + prefix, &length, 4);
-                if (config.image) {
-                    std::memcpy(out + prefix + 4, frames[r].data(), payload);
-                } else {
-                    convertPoints(
-                        clouds[r].data(), points, reinterpret_cast<std::byte*>(out + prefix + 4)
-                    );
-                    out[prefix + 4 + payload] = head.back();
-                }
-                const Clock::time_point p = Clock::now();
-                const int64_t           cpuP = threadCpuNanos();
-                status = raw->publishLoan(std::move(*loaned));
-                publishNs = nanosSince(p);
-                cpuPublish = threadCpuNanos() - cpuP;
-            }
-        } else if (config.mode == "loan" && config.image) {
-            const sensor_msgs::Image head = imageHead(config.bytes);
-            const int64_t            cpuL = threadCpuNanos();
-            auto                     loaned = imagePub.loan(head, payload);
-            cpuLoan = threadCpuNanos() - cpuL;
-            if (!loaned) {
-                status = loaned.error();
-            } else {
-                std::memcpy(loaned->data().data(), frames[r].data(), payload);
-                const Clock::time_point p = Clock::now();
-                const int64_t           cpuP = threadCpuNanos();
-                status = imagePub.publish(std::move(*loaned)) ? hypha::Status(hypha::Status::Ok)
-                                                              : imagePub.lastPublishStatus();
-                publishNs = nanosSince(p);
-                cpuPublish = threadCpuNanos() - cpuP;
-            }
-        } else if (config.mode == "loan") {
-            const int64_t cpuL = threadCpuNanos();
-            auto          loaned = cloudPub.loan(cloudHead, payload);
-            cpuLoan = threadCpuNanos() - cpuL;
-            if (!loaned) {
-                status = loaned.error();
-            } else {
-                // put() copies each point with memcpy: data() has no alignment.
-                const VendorPoint* in = clouds[r].data();
-                for (size_t i = 0; i < points; ++i) {
-                    loaned->put(
-                        i,
-                        CloudPoint{
-                            in[i].x, in[i].y, in[i].z, in[i].intensity, in[i].ring, in[i].timestamp
-                        }
-                    );
-                }
-                loaned->message().width = static_cast<uint32_t>(points);
-                loaned->message().row_step = static_cast<uint32_t>(points * 26);
-                const Clock::time_point p = Clock::now();
-                const int64_t           cpuP = threadCpuNanos();
-                status = cloudPub.publish(std::move(*loaned)) ? hypha::Status(hypha::Status::Ok)
-                                                              : cloudPub.lastPublishStatus();
-                publishNs = nanosSince(p);
-                cpuPublish = threadCpuNanos() - cpuP;
-            }
-        }
-        const int64_t total = nanosSince(start);
-        if (status == hypha::Status::Ok) {
-            ++stats.sent;
-        } else {
-            ++stats.failed;
-            stats.lastFailure = status;
-        }
-        if (frame >= warmup && status == hypha::Status::Ok) {
-            stats.totalNs.push_back(total);
-            stats.publishNs.push_back(publishNs);
-            stats.cpuFrameNs.push_back(threadCpuNanos() - cpuStart);
-            stats.cpuLoanNs.push_back(cpuLoan);
-            stats.cpuPublishNs.push_back(cpuPublish);
-        }
-        ++frame;
-    };
-
-    const hypha_bench::RusageSample before = hypha_bench::sampleRusage();
-    const Clock::time_point         began = Clock::now();
-    const auto             timer = node.timer(hypha::Duration::fromSeconds(1.0 / config.hz), step);
-    const hypha::RunResult run = node.run();
-    const double           elapsed = static_cast<double>(nanosSince(began)) / 1e9;
-    const hypha_bench::RusageSample after = hypha_bench::sampleRusage();
-    char                            label[128];
-    std::snprintf(
-        label,
-        sizeof label,
-        "pub %s %zu B %.0f Hz %s",
-        config.image ? "image" : "cloud",
-        payload,
-        config.hz,
-        config.mode.c_str()
-    );
-    report(label, stats, elapsed, before, after);
-    return run.ok() ? 0 : 1;
-}
-
 template <typename M>
-uint8_t lastByte(const M& message)
+int runSource(char* program, const typename SourceNode<M>::Args& args)
 {
-    return message.data.empty() ? 0 : message.data.back();
-}
-
-template <typename M>
-uint8_t lastByte(const hypha::ViewPtr<M>& view)
-{
-    return view->data.empty() ? 0 : view->data.back();
-}
-
-/// A cycle triggered by each frame of `/bench`: Arrivals<M>, or Arrivals<View<M>> in place.
-template <typename Port>
-class SinkCycle final : public hypha::CycleNode
-{
-  public:
-    Arrivals<Port> input{*this, "in", perStep(BENCH_DEPTH)};
-    FrameCpu*      cpu{nullptr};
-    uint64_t*      received{nullptr};
-    uint64_t*      checksum{nullptr};
-
-    SinkCycle()
-    {
-        this->setTrigger(this->input);
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-        for (const auto& sample : this->input.samples()) {
-            ++*this->received;
-            *this->checksum += lastByte(sample);
-            this->cpu->mark();
-        }
-    }
-};
-
-/// A parameter file for the bench's cycles: their ports on `/bench`.
-std::string benchConfig()
-{
-    const std::string path = "/tmp/hypha_loan_bench_" + std::to_string(getpid()) + ".toml";
-    FILE*             file = std::fopen(path.c_str(), "w");
-    if (file == nullptr) {
-        throw std::runtime_error("cannot write " + path);
-    }
-    std::fprintf(
-        file,
-        "[ports.inputs.in]\ntopic='/bench'\nsilence_ms = 100000\n"
-        "[ports.outputs.out]\ntopic='/bench'\n"
+    hypha_bench::ParameterFile ports("loan_bench_pub", PUB_PORTS);
+    std::array<char*, 2>       arguments = ports.arguments(program);
+    return hypha::runNode<SourceNode<M>>(
+        static_cast<int>(arguments.size()), arguments.data(), "loan_bench_pub", args
     );
-    std::fclose(file);
-    return path;
 }
 
-int runCyclePub(const PubConfig& config)
+int runPub(const PubConfig& config, char* program)
 {
-    hypha::Node  node("loan_bench_pub", benchConfig());
     const size_t payload = config.image ? imageBytes(config.bytes) : config.bytes / 26 * 26;
     const size_t points = payload / 26;
     const size_t bound = payload + 4096;
@@ -599,36 +330,19 @@ int runCyclePub(const PubConfig& config)
         convertPoints(in.data(), points, loaned->data().data());
         out.send(std::move(*loaned));
     };
-    std::optional<SourceCycle<sensor_msgs::Image>>       imageCycle;
-    std::optional<SourceCycle<sensor_msgs::PointCloud2>> cloudCycle;
-    FrameCpu*                                            cpu = nullptr;
+    PubRun    run;
     const int limit = static_cast<int>(config.seconds * config.hz) + 5;
-    if (config.image) {
-        imageCycle.emplace(bound, fillImage);
-        imageCycle->limit = limit;
-        imageCycle->setRate(hypha::Hz(config.hz));
-        cpu = &imageCycle->cpu;
-        if (!imageCycle->start(node)) {
-            return 1;
-        }
-    } else {
-        cloudCycle.emplace(bound, fillCloud);
-        cloudCycle->limit = limit;
-        cloudCycle->setRate(hypha::Hz(config.hz));
-        cpu = &cloudCycle->cpu;
-        if (!cloudCycle->start(node)) {
-            return 1;
-        }
+    const int exitCode =
+        config.image
+            ? runSource<sensor_msgs::Image>(program, {bound, config.hz, limit, fillImage, &run})
+            : runSource<sensor_msgs::PointCloud2>(
+                  program, {bound, config.hz, limit, fillCloud, &run}
+              );
+    if (exitCode != hypha::kExitClean) {
+        return exitCode;
     }
-    const hypha_bench::RusageSample before = hypha_bench::sampleRusage();
-    const Clock::time_point         began = Clock::now();
-    const hypha::RunResult          run = node.run();
-    const double                    elapsed = static_cast<double>(nanosSince(began)) / 1e9;
-    const hypha_bench::RusageSample after = hypha_bench::sampleRusage();
-    const double                    cpuSeconds =
-        (after.userSeconds - before.userSeconds) + (after.systemSeconds - before.systemSeconds);
-    // The first steps warm the slots: they are left out as the plain publisher's are.
-    std::vector<int64_t> perFrame = cpu->perFrame;
+    // The first steps warm the slots: they are left out.
+    std::vector<int64_t> perFrame = run.cpu.perFrame;
     if (perFrame.size() > 5) {
         perFrame.erase(perFrame.begin(), perFrame.begin() + 5);
     }
@@ -642,148 +356,121 @@ int runCyclePub(const PubConfig& config)
         config.mode.c_str(),
         frame,
         failed,
-        100.0 * cpuSeconds / elapsed,
+        100.0 * run.window.cpuSeconds() / run.window.seconds(),
         hypha_bench::percentileNs(perFrame, 0.5) / 1e3,
         hypha_bench::percentileNs(perFrame, 0.99) / 1e3
     );
-    return run.ok() ? 0 : 1;
+    return 0;
 }
 
-int runSub(bool image, double seconds, const std::string& mode)
+template <typename M>
+uint8_t lastByte(const M& message)
 {
-    const bool  cycle = mode.starts_with("cycle");
-    hypha::Node node =
-        cycle ? hypha::Node("loan_bench_sub", benchConfig()) : hypha::Node("loan_bench_sub");
-    std::vector<int64_t> decodeNs;
-    decodeNs.reserve(4096);
-    uint64_t received = 0;
-    uint64_t checksum = 0;
-    FrameCpu frameCpu;
-    frameCpu.perFrame.reserve(4096);
-    hypha::Subscriber<hypha::View<sensor_msgs::Image>>              imageViews;
-    hypha::Subscriber<hypha::View<sensor_msgs::PointCloud2>>        cloudViews;
-    std::optional<SinkCycle<sensor_msgs::Image>>                    imageCycle;
-    std::optional<SinkCycle<sensor_msgs::PointCloud2>>              cloudCycle;
-    std::optional<SinkCycle<hypha::View<sensor_msgs::Image>>>       imageViewCycle;
-    std::optional<SinkCycle<hypha::View<sensor_msgs::PointCloud2>>> cloudViewCycle;
-    const auto                                                      start = [&](auto& slot) {
-        auto& sink = slot.emplace();
-        sink.cpu = &frameCpu;
-        sink.received = &received;
-        sink.checksum = &checksum;
-        const auto started = sink.start(node);
-        if (!started) {
-            throw std::runtime_error("the cycle did not start: " + started.error());
-        }
+    return message.data.empty() ? 0 : message.data.back();
+}
+
+template <typename M>
+uint8_t lastByte(const hypha::ViewPtr<M>& view)
+{
+    return view->data.empty() ? 0 : view->data.back();
+}
+
+/// What a subscriber run measured. The node writes it and the caller reads it after runNode
+/// returns.
+struct SubRun
+{
+    FrameCpu cpu;
+    Window   window;
+    uint64_t received{0};
+    uint64_t checksum{0};
+};
+
+/// A node triggered by each frame of `/bench`: Arrivals<M>, or Arrivals<View<M>> in place. It
+/// ends the run when its time is up.
+template <typename Port>
+class SinkNode final : public hypha::Node
+{
+  public:
+    struct Args
+    {
+        double  seconds;
+        SubRun* run;
     };
 
-    hypha::Subscriber<sensor_msgs::Image>              imageSub;
-    hypha::Subscriber<sensor_msgs::PointCloud2>        cloudSub;
-    std::expected<hypha::RawSubscriber, hypha::Status> raw =
-        std::unexpected(hypha::Status::InvalidState);
-    if (mode == "cycle-typed") {
-        image ? start(imageCycle) : start(cloudCycle);
-    } else if (mode == "cycle-view") {
-        image ? start(imageViewCycle) : start(cloudViewCycle);
-    } else if (mode == "view" && image) {
-        imageViews = node.subscribe<hypha::View<sensor_msgs::Image>>(
-            hypha::Topic{"/bench"}, [&](const hypha::ViewPtr<sensor_msgs::Image>& m) {
-                ++received;
-                checksum += lastByte(m);
-                frameCpu.mark();
-            }
-        );
-    } else if (mode == "view") {
-        cloudViews = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>(
-            hypha::Topic{"/bench"}, [&](const hypha::ViewPtr<sensor_msgs::PointCloud2>& m) {
-                ++received;
-                checksum += lastByte(m);
-                frameCpu.mark();
-            }
-        );
-    } else if (mode == "typed" && image) {
-        imageSub = node.subscribe<sensor_msgs::Image>(
-            hypha::Topic{"/bench"}, [&](const sensor_msgs::Image::ConstPtr& m) {
-                ++received;
-                checksum += m->data.back();
-                frameCpu.mark();
-            }
-        );
-    } else if (mode == "typed") {
-        cloudSub = node.subscribe<sensor_msgs::PointCloud2>(
-            hypha::Topic{"/bench"}, [&](const sensor_msgs::PointCloud2::ConstPtr& m) {
-                ++received;
-                checksum += m->data.back();
-                frameCpu.mark();
-            }
-        );
-    } else {
-        const auto callback = [&](const hypha::RawSample& sample) {
-            ++received;
-            if (mode == "decode") {
-                const int64_t decodeStart = threadCpuNanos();
-                if (image) {
-                    std::shared_ptr<sensor_msgs::Image> m = std::make_shared<sensor_msgs::Image>();
-                    checksum += hypha::codec::decode(sample.bytes.data(), sample.bytes.size(), *m)
-                                  ? m->data.back()
-                                  : 0;
-                } else {
-                    std::shared_ptr<sensor_msgs::PointCloud2> m =
-                        std::make_shared<sensor_msgs::PointCloud2>();
-                    checksum += hypha::codec::decode(sample.bytes.data(), sample.bytes.size(), *m)
-                                  ? m->data.back()
-                                  : 0;
-                }
-                decodeNs.push_back(threadCpuNanos() - decodeStart);
-            } else {
-                checksum += sample.bytes.back();
-            }
-            frameCpu.mark();
-        };
-        raw = hypha::subscribeRawOfType(
-            "/bench",
-            image
-                ? hypha::
-                      RawType{.dataType = hypha::codec::dataType<sensor_msgs::Image>(), .md5 = hypha::codec::md5Sum<sensor_msgs::Image>()}
-                : hypha::
-                      RawType{.dataType = hypha::codec::dataType<sensor_msgs::PointCloud2>(), .md5 = hypha::codec::md5Sum<sensor_msgs::PointCloud2>()},
-            callback,
-            BENCH_DEPTH
-        );
-        if (!raw) {
-            std::printf("raw subscriber refused: %s\n", raw.error().name().data());
-            return 1;
-        }
+    explicit SinkNode(const Args& args) : args_(args)
+    {
     }
-    const hypha_bench::RusageSample before = hypha_bench::sampleRusage();
-    const Clock::time_point         began = Clock::now();
-    const auto                      timer = node.timer(hypha::Duration::fromSeconds(0.1), [&] {
-        if (nanosSince(began) > static_cast<int64_t>(seconds * 1e9)) {
+
+    Arrivals<Port> input{*this, "in", perStep(BENCH_DEPTH)};
+
+    void setup() override
+    {
+        this->setTrigger(this->input);
+    }
+
+    void started() override
+    {
+        this->args_.run->window.open();
+    }
+
+    void step(const hypha::CycleTime& /*time*/) override
+    {
+        SubRun& run = *this->args_.run;
+        for (const auto& sample : this->input.samples()) {
+            ++run.received;
+            run.checksum += lastByte(sample);
+            run.cpu.mark();
+        }
+        if (run.window.secondsSoFar() > this->args_.seconds) {
+            run.window.close();
             hypha::requestStop();
         }
-    });
-    const hypha::RunResult          run = node.run();
-    const double                    elapsed = static_cast<double>(nanosSince(began)) / 1e9;
-    const hypha_bench::RusageSample after = hypha_bench::sampleRusage();
-    const double                    cpu =
-        (after.userSeconds - before.userSeconds) + (after.systemSeconds - before.systemSeconds);
-    std::sort(decodeNs.begin(), decodeNs.end());
-    std::sort(frameCpu.perFrame.begin(), frameCpu.perFrame.end());
+    }
+
+  private:
+    Args args_;
+};
+
+template <typename Port>
+int runSink(char* program, double seconds, SubRun& run)
+{
+    hypha_bench::ParameterFile          ports("loan_bench_sub", SUB_PORTS);
+    std::array<char*, 2>                arguments = ports.arguments(program);
+    const typename SinkNode<Port>::Args args{seconds, &run};
+    return hypha::runNode<SinkNode<Port>>(
+        static_cast<int>(arguments.size()), arguments.data(), "loan_bench_sub", args
+    );
+}
+
+int runSub(char* program, bool image, double seconds, const std::string& mode)
+{
+    SubRun run;
+    run.cpu.perFrame.reserve(4096);
+    int exitCode = 0;
+    if (mode == "cycle-typed") {
+        exitCode = image ? runSink<sensor_msgs::Image>(program, seconds, run)
+                         : runSink<sensor_msgs::PointCloud2>(program, seconds, run);
+    } else {
+        exitCode = image ? runSink<hypha::View<sensor_msgs::Image>>(program, seconds, run)
+                         : runSink<hypha::View<sensor_msgs::PointCloud2>>(program, seconds, run);
+    }
+    if (exitCode != hypha::kExitClean) {
+        return exitCode;
+    }
+    std::sort(run.cpu.perFrame.begin(), run.cpu.perFrame.end());
     std::printf(
-        "RESULT sub %s %s received=%" PRIu64 " cpu_pct=%.1f cpu_ms_per_msg=%.2f decode_p50_us=%.0f "
-        "decode_p99_us=%.0f thread_cpu_us: frame_p50=%.0f frame_p99=%.0f (checksum %" PRIu64 ")\n",
+        "RESULT sub %s %s received=%" PRIu64 " cpu_pct=%.1f cpu_ms_per_msg=%.2f "
+        "thread_cpu_us: frame_p50=%.0f frame_p99=%.0f (checksum %" PRIu64 ")\n",
         image ? "image" : "cloud",
         mode.c_str(),
-        received,
-        100.0 * cpu / elapsed,
-        received ? 1e3 * cpu / static_cast<double>(received) : 0.0,
-        hypha_bench::percentileNs(decodeNs, 0.5) / 1e3,
-        hypha_bench::percentileNs(decodeNs, 0.99) / 1e3,
-        hypha_bench::percentileNs(frameCpu.perFrame, 0.5) / 1e3,
-        hypha_bench::percentileNs(frameCpu.perFrame, 0.99) / 1e3,
-        checksum
+        run.received,
+        100.0 * run.window.cpuSeconds() / run.window.seconds(),
+        run.received ? 1e3 * run.window.cpuSeconds() / static_cast<double>(run.received) : 0.0,
+        hypha_bench::percentileNs(run.cpu.perFrame, 0.5) / 1e3,
+        hypha_bench::percentileNs(run.cpu.perFrame, 0.99) / 1e3,
+        run.checksum
     );
-    return run.ok() ? 0 : 1;
+    return 0;
 }
 
 int runMemcpy(size_t bytes)
@@ -844,16 +531,23 @@ int main(int argc, char** argv)
         }
         const bool image = std::string(argv[2]) == "image";
         if (verb == "pub" && argc == 7) {
-            return runPub(
-                {image,
-                 std::strtoull(argv[3], nullptr, 10),
-                 std::atof(argv[4]),
-                 std::atof(argv[5]),
-                 argv[6]}
-            );
+            const std::string mode = argv[6];
+            if (mode == "cycle-typed" || mode == "cycle-loan") {
+                return runPub(
+                    {image,
+                     std::strtoull(argv[3], nullptr, 10),
+                     std::atof(argv[4]),
+                     std::atof(argv[5]),
+                     mode},
+                    argv[0]
+                );
+            }
         }
         if (verb == "sub" && argc == 6) {
-            return runSub(image, std::atof(argv[4]), argv[5]);
+            const std::string mode = argv[5];
+            if (mode == "cycle-typed" || mode == "cycle-view") {
+                return runSub(argv[0], image, std::atof(argv[4]), mode);
+            }
         }
     } catch (const std::exception& error) {
         std::fprintf(stderr, "loan_bench: %s\n", error.what());

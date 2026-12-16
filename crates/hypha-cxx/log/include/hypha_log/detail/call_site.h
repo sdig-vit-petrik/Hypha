@@ -4,6 +4,7 @@
 /// The per-call-site state of the throttled and transition macros.
 
 #include "hypha/hypha_ffi.h"
+#include "hypha_base/bridge.h"
 
 #include <atomic>
 #include <cmath>
@@ -28,7 +29,7 @@ struct TransitionState
 /// Count one rejected line. A line at level OFF is an invalid line level.
 inline void countRejectedLine(HyphaLogModule module)
 {
-    static_cast<void>(hypha_log_write(module, HYPHA_LOG_LEVEL_OFF, nullptr, 0));
+    static_cast<void>(bridge::log_write(module, HYPHA_LOG_LEVEL_OFF, bridge::bytes({})));
 }
 
 inline bool isValidPeriod(double periodSeconds)
@@ -57,7 +58,7 @@ throttlePermits(HyphaLogModule module, std::atomic<int64_t>& lastWrite, double p
         countRejectedLine(module);
         return false;
     }
-    const int64_t now = hypha_clock_steady_now_nanos();
+    const int64_t now = bridge::clock_steady_now_nanos();
     int64_t       last = lastWrite.load(std::memory_order_relaxed);
     const bool    hasWritten = last != NEVER_WRITTEN;
     if (hasWritten) {
@@ -76,7 +77,7 @@ inline bool recordState(TransitionState& state, bool current, bool initial)
     if (seen != STATE_UNSEEN) {
         return seen == 1;
     }
-    state.lastWrite.store(hypha_clock_steady_now_nanos(), std::memory_order_relaxed);
+    state.lastWrite.store(bridge::clock_steady_now_nanos(), std::memory_order_relaxed);
     return initial;
 }
 
@@ -101,7 +102,7 @@ inline bool transitionThrottlePermits(
         return false;
     }
     if (!wasTrue) {
-        state.lastWrite.store(hypha_clock_steady_now_nanos(), std::memory_order_relaxed);
+        state.lastWrite.store(bridge::clock_steady_now_nanos(), std::memory_order_relaxed);
         return true;
     }
     return throttlePermits(module, state.lastWrite, periodSeconds);

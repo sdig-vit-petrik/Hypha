@@ -2,7 +2,7 @@
 
 #include "hypha/backend/handles.h"
 #include "hypha/hypha_ffi.h"
-#include "hypha/raw.h"
+#include "hypha/input_state.h"
 #include "hypha/status.h"
 
 #include <cstdint>
@@ -14,6 +14,9 @@ namespace ffi {
 struct Subscription;
 }
 
+#if defined(HYPHA_FEATURE_TESTING)
+/// A subscriber that a WaitSet callback drives: testing::Bus only, a node reads its inputs
+/// through its ports.
 class SubscriberHandle
 {
   public:
@@ -36,6 +39,9 @@ class SubscriberHandle
 
     std::shared_ptr<ffi::Subscription> subscription;
 };
+
+using RawSubscriberHandle = SubscriberHandle;
+#endif
 
 class LoanedRawSubscriberHandle
 {
@@ -74,7 +80,5 @@ class LoanedRawSubscriberHandle
     UniqueSubscriber subscriber;
     Status           lastStatus{HYPHA_STATUS_OK};
 };
-
-using RawSubscriberHandle = SubscriberHandle;
 
 }  // namespace hypha::backend

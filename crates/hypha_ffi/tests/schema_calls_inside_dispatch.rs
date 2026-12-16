@@ -11,7 +11,6 @@ use crate::common::create_node;
 use crate::common::pull::{attach_timer, run_with};
 use crate::common::unique;
 
-use std::ptr;
 use std::sync::Mutex;
 
 use hypha_ffi::*;
@@ -56,9 +55,7 @@ fn observe(node: *mut HyphaNode, topic: &str) -> Observed {
 
 fn observe_inside_a_run(node: *mut HyphaNode, topic: &str) -> Observed {
     let observed = Mutex::new(None);
-    let mut waitset = ptr::null_mut();
-    let created = unsafe { hypha_node_default_waitset(node, &raw mut waitset) };
-    assert_eq!(created, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(node) };
     assert_eq!(unsafe { attach_timer(waitset, MILLISECOND) }.0, HyphaStatus::Ok);
     unsafe {
         run_with(waitset, 50 * MILLISECOND, |_| {
@@ -84,7 +81,7 @@ fn a_run_reads_a_definition_the_node_already_holds() {
     assert_eq!(observed.held, HyphaStatus::Ok, "a held definition needs no round trip");
     assert_eq!(observed.held_len, DEFINITION.len());
     unsafe { hypha_publisher_destroy(publisher) };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 #[test]
@@ -101,5 +98,5 @@ fn a_run_refuses_a_definition_that_needs_a_round_trip() {
         "an unheld definition would wait for a round trip, so the callback is refused"
     );
     unsafe { hypha_publisher_destroy(publisher) };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }

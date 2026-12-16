@@ -1,7 +1,8 @@
 // A failure must reach the caller as a failure.
 // A publish that did not send must not report success.
 
-#include "hypha/raw_publisher.h"
+#include "hypha/testing/bus.h"
+#include "hypha/testing/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -25,7 +26,7 @@ class PublishReceiveStatusFixture : public ::testing::Test
         this->node.emplace("publish_receive_status");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 // A refused advertise reaches the caller as a StatusError: the status, and the reason the
@@ -47,7 +48,9 @@ TEST(PublishWithoutSession, AnAdvertiseWithoutASessionThrowsAStatusErrorWithItsR
 {
     ASSERT_FALSE(hypha::ok());
     try {
-        static_cast<void>(hypha::Node().advertise<Reading>(hypha::Topic{testTopic("no_session")}));
+        static_cast<void>(
+            hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("no_session")})
+        );
         FAIL() << "an advertise without a session returned a publisher";
     } catch (const hypha::StatusError& error) {
         EXPECT_EQ(error.status(), hypha::Status::InvalidState);
@@ -59,14 +62,14 @@ TEST(PublishWithoutSession, AnAdvertiseWithoutASessionThrowsAStatusErrorWithItsR
 
 TEST_F(PublishReceiveStatusFixture, ARefusedRawPublisherCreationReturnsTheStatus)
 {
-    auto refused = hypha::rawPublisher(
+    auto refused = hypha::testing::rawPublisher(
         testTopic("status_raw_identity"),
         {.dataType = "test/Bytes", .md5 = "not-an-md5", .definition = ""}
     );
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error(), hypha::Status::InvalidTopic);
 
-    auto created = hypha::rawPublisher(
+    auto created = hypha::testing::rawPublisher(
         testTopic("status_raw_identity"),
         {.dataType = "test/Bytes", .md5 = "0123456789abcdef0123456789abcdef", .definition = ""}
     );
@@ -76,7 +79,7 @@ TEST_F(PublishReceiveStatusFixture, ARefusedRawPublisherCreationReturnsTheStatus
 
 TEST_F(PublishReceiveStatusFixture, AMessageOverThePayloadLimitIsRefusedAsTooLarge)
 {
-    auto publisher = hypha::Node().advertise<Reading>(
+    auto publisher = hypha::testing::Bus().advertise<Reading>(
         hypha::Topic{testTopic("status_too_large")}, hypha::maxPayloadDynamic(64)
     );
 
@@ -87,7 +90,7 @@ TEST_F(PublishReceiveStatusFixture, AMessageOverThePayloadLimitIsRefusedAsTooLar
 
 TEST_F(PublishReceiveStatusFixture, ARawLoanOverThePayloadLimitIsRefusedAsTooLarge)
 {
-    auto bounded = hypha::rawPublisher(
+    auto bounded = hypha::testing::rawPublisher(
         testTopic("status_raw_bounded"),
         {.dataType = "test/Bytes", .md5 = "0123456789abcdef0123456789abcdef", .definition = ""},
         hypha::maxPayloadDynamic(128)
@@ -98,7 +101,7 @@ TEST_F(PublishReceiveStatusFixture, ARawLoanOverThePayloadLimitIsRefusedAsTooLar
     ASSERT_FALSE(over.has_value());
     EXPECT_EQ(over.error(), hypha::Status::TooLarge);
 
-    auto growable = hypha::rawPublisher(
+    auto growable = hypha::testing::rawPublisher(
         testTopic("status_raw_growable"),
         {.dataType = "test/Bytes", .md5 = "0123456789abcdef0123456789abcdef", .definition = ""}
     );

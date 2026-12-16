@@ -1,7 +1,8 @@
-// Several threads that construct a hypha::Node at the same moment share one
+// Several threads that construct a hypha::testing::Bus at the same moment share one
 // bus node: the check for an existing session and the creation are one step.
 
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -32,7 +33,11 @@ int aliveNodesOfThisProcess()
 class StartNode
 {
   public:
-    StartNode(std::atomic<bool>& startSignal, std::unique_ptr<hypha::Node>& nodeSlot, int nodeIndex)
+    StartNode(
+        std::atomic<bool>&                    startSignal,
+        std::unique_ptr<hypha::testing::Bus>& nodeSlot,
+        int                                   nodeIndex
+    )
         : go(startSignal), slot(nodeSlot), index(nodeIndex)
     {
     }
@@ -41,13 +46,14 @@ class StartNode
     {
         while (!this->go.load()) {
         }
-        this->slot = std::make_unique<hypha::Node>("race_node_" + std::to_string(this->index));
+        this->slot =
+            std::make_unique<hypha::testing::Bus>("race_node_" + std::to_string(this->index));
     }
 
   private:
-    std::atomic<bool>&            go;
-    std::unique_ptr<hypha::Node>& slot;
-    int                           index;
+    std::atomic<bool>&                    go;
+    std::unique_ptr<hypha::testing::Bus>& slot;
+    int                                   index;
 };
 
 }  // namespace
@@ -59,9 +65,9 @@ TEST(NodeCreationRace, threadsStartingTogetherCreateOneBusNode)
     // Other tests in this binary may hold bus nodes of their own.
     const int nodesBefore = aliveNodesOfThisProcess();
     for (int round = 0; round < rounds; ++round) {
-        std::atomic<bool>                         go{false};
-        std::vector<std::unique_ptr<hypha::Node>> nodes(threadCount);
-        std::vector<std::thread>                  threads;
+        std::atomic<bool>                                 go{false};
+        std::vector<std::unique_ptr<hypha::testing::Bus>> nodes(threadCount);
+        std::vector<std::thread>                          threads;
         for (int index = 0; index < threadCount; ++index) {
             threads.emplace_back(StartNode(go, nodes[index], index));
         }

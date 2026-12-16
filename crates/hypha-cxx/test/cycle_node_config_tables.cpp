@@ -1,8 +1,9 @@
 // Class-based cycle tables ([cycles.<name>] and [ports.inputs.<name>]) read
 // through runNode, and the input role the snapshot shows for two ports on one topic.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -22,7 +23,7 @@ using Float64 = std_msgs::Float64;
 
 namespace {
 
-/// The topics of the required inputs that `~/state` judges, one per line, as a timer saw them.
+/// The topics of the required inputs that `~/state` judges, one per line, as a node saw them.
 std::string observedSnapshot;
 
 struct CaptureAndStop
@@ -37,45 +38,36 @@ struct CaptureAndStop
     }
 };
 
-class TableNode final : public hypha::CycleNode
+class TableNode final : public hypha::Node
 {
   public:
     Arrivals<Float64> speed{*this, "speed", perStep(2)};
 
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
-        this->timer_ = node.timer(hypha::Duration::fromMillis(1), CaptureAndStop{});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
+    }
+
+    void started() override
+    {
+        CaptureAndStop{}();
     }
 
     void step(const hypha::CycleTime&) override
     {
     }
-
-  private:
-    hypha::Timer timer_;
 };
 
 /// Takes its rate from `[cycle] rate_hz`. Its first step checks the clock of a step.
-class RateFromTableNode final : public hypha::CycleNode
+class RateFromTableNode final : public hypha::Node
 {
   public:
     hypha::Arrivals<Float64> speed{*this, "speed"};
 
-    /// Moves simulated time past the first deadline of the cycle, once the run has it.
-    struct PassTheDeadline
+    /// Moves simulated time past the first deadline of the cycle, once the cycle exists.
+    void started() override
     {
-        void operator()() const
-        {
-            hypha_test::advance(hypha::Duration::fromMillis(25));
-        }
-    };
-
-    void setup(hypha::Node& node) override
-    {
-        this->timer_ = node.timer(hypha::Duration::fromMillis(1), PassTheDeadline{});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
+        hypha_test::advance(hypha::Duration::fromMillis(25));
     }
 
     void step(const hypha::CycleTime& time) override
@@ -90,30 +82,27 @@ class RateFromTableNode final : public hypha::CycleNode
 
     static inline bool stepClockHeld{false};
     static inline bool stampIsNow{false};
-
-  private:
-    hypha::Timer timer_;
 };
 
 /// A port whose name the parameter file chooses: the constructor reads configuration.
-class LateBoundPortNode final : public hypha::CycleNode
+class LateBoundPortNode final : public hypha::Node
 {
   public:
     Latest<Float64> signal{*this, hypha::config().required<std::string>("signal_port")};
 
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
-        this->timer_ = node.timer(hypha::Duration::fromMillis(1), CaptureAndStop{});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
+    }
+
+    void started() override
+    {
+        CaptureAndStop{}();
     }
 
     void step(const hypha::CycleTime&) override
     {
     }
-
-  private:
-    hypha::Timer timer_;
 };
 
 class CycleNodeConfigTables : public ::testing::Test
@@ -242,7 +231,7 @@ class ComposedCycleOptions : public ::testing::Test
         this->node.reset();
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 TEST_F(ComposedCycleOptions, AnOptionalTopicPortWithoutATableIsDisabled)
@@ -251,7 +240,7 @@ TEST_F(ComposedCycleOptions, AnOptionalTopicPortWithoutATableIsDisabled)
     hypha::Arrivals<Float64> input{cycle, "cabin", hypha::optionalTopic};
     hypha::Output<Float64>   output{cycle, "cabin", hypha::optionalTopic};
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node, NoStep{}).has_value());
+    ASSERT_TRUE(cycle.start(NoStep{}).has_value());
 
     EXPECT_FALSE(input.enabled());
     EXPECT_FALSE(output.enabled());
@@ -283,7 +272,7 @@ struct RecordState
 TEST_F(ComposedCycleOptions, InputStateInAStepCountsThisStepsWorkLimitDrops)
 {
     const std::string topic = hypha_test::testTopic("/direct_input_health");
-    auto              publisher = hypha::Node().advertise<Float64>(hypha::Topic{topic});
+    auto              publisher = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topic});
     hypha::Cycle      cycle("direct_input_health_cycle");
     // The subscriber queues three samples; newestOnly takes one of them.
     hypha::Arrivals<Float64> arrivals{
@@ -292,7 +281,7 @@ TEST_F(ComposedCycleOptions, InputStateInAStepCountsThisStepsWorkLimitDrops)
     EXPECT_EQ(arrivals.state().error(), hypha::Status::InvalidState);
     std::vector<StateSeen> seen;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node, RecordState{&arrivals, &seen}).has_value());
+    ASSERT_TRUE(cycle.start(RecordState{&arrivals, &seen}).has_value());
 
     for (const double value : {1.0, 2.0, 3.0}) {
         ASSERT_TRUE(publisher.publish(Float64{value}));
@@ -323,7 +312,7 @@ TEST_F(ComposedCycleOptions, ADisabledPortReportsAZeroInputState)
     hypha::Cycle             cycle("disabled_health_cycle");
     hypha::Arrivals<Float64> cabin{cycle, "cabin", hypha::optionalTopic};
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node, NoStep{}).has_value());
+    ASSERT_TRUE(cycle.start(NoStep{}).has_value());
 
     ASSERT_FALSE(cabin.enabled());
     const auto state = cabin.state();
@@ -351,10 +340,10 @@ TEST_F(ComposedCycleOptions, AnOutputReportsItsConnectedSubscribers)
     this->node.emplace("counted_output_node", file.string());
     hypha::Cycle           cycle("counted_output_cycle");
     hypha::Output<Float64> output{cycle, "counted"};
-    auto                   listener = hypha::Node().subscribe<Float64>(hypha::Topic{topic});
+    auto                   listener = hypha::testing::Bus().subscribe<Float64>(hypha::Topic{topic});
     std::optional<size_t>  count;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node, CountSubscribers{&output, &count}).has_value());
+    ASSERT_TRUE(cycle.start(CountSubscribers{&output, &count}).has_value());
 
     ASSERT_TRUE(this->node->runFor(hypha::Duration::fromMillis(50)).ok());
     hypha_test::advance(hypha::Duration::fromMillis(20));
@@ -388,7 +377,7 @@ struct CollectValues
 {
     std::vector<double>* values;
 
-    void operator()(const hypha::Subscriber<Float64>::ConstPtr& message) const
+    void operator()(const hypha::testing::Subscriber<Float64>::ConstPtr& message) const
     {
         this->values->push_back(message->data);
     }
@@ -405,7 +394,7 @@ TEST_F(ComposedCycleOptions, AStepSendsASnapshotOnceTheSubscriberCountRises)
     hypha::Output<Float64> output{cycle, "grid"};
     size_t                 known = 0;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node, SnapshotOnJoin{&output, &known}).has_value());
+    ASSERT_TRUE(cycle.start(SnapshotOnJoin{&output, &known}).has_value());
     for (int step = 0; step < 3; ++step) {
         hypha_test::advance(hypha::Duration::fromMillis(10));
         ASSERT_TRUE(this->node->runFor(hypha::Duration::fromMillis(20)).ok());
@@ -413,7 +402,8 @@ TEST_F(ComposedCycleOptions, AStepSendsASnapshotOnceTheSubscriberCountRises)
     ASSERT_EQ(known, 0U) << "no subscriber yet: every step sent a change";
 
     std::vector<double> values;
-    auto viewer = hypha::Node().subscribe<Float64>(hypha::Topic{topic}, CollectValues{&values});
+    auto                viewer =
+        hypha::testing::Bus().subscribe<Float64>(hypha::Topic{topic}, CollectValues{&values});
     // Count steps, not time (#64): the cap only ends a run whose snapshot never arrives.
     for (int step = 0; step < 200 && std::ranges::find(values, 100.0) == values.end(); ++step) {
         hypha_test::advance(hypha::Duration::fromMillis(10));
@@ -439,7 +429,7 @@ class OneTopicRoles : public ::testing::Test
         this->node.reset();
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 TEST_F(OneTopicRoles, OnlyTheRequiredBindingOfATopicIsJudged)
@@ -451,7 +441,7 @@ TEST_F(OneTopicRoles, OnlyTheRequiredBindingOfATopicIsJudged)
         cycle, "extra", hypha::Topic{topic}, hypha::advisory, hypha::unsupervised
     };
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node, NoStep{}).has_value());
+    ASSERT_TRUE(cycle.start(NoStep{}).has_value());
 
     const hypha_msgs::NodeState state = hypha_test::stateNow();
     ASSERT_EQ(state.inputs.size(), 1U) << "the advisory binding is not judged";

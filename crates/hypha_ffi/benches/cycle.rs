@@ -8,20 +8,22 @@
 use std::ffi::CString;
 use std::ptr;
 
+#[path = "../tests/common/node.rs"]
+mod node;
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use hypha_ffi::{
-    HYPHA_WORK_END, HyphaCycle, HyphaCycleBindingOptions, HyphaCycleInputMode,
-    HyphaCycleSampleView, HyphaNode, HyphaPublisher, HyphaPublisherOptions, HyphaStatus, HyphaStep,
-    HyphaSubscriber, HyphaSubscriberOptions, HyphaWaitSet, HyphaWork, cycle_tick_close,
-    cycle_tick_open, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
-    hypha_cycle_bind_input, hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create,
-    hypha_cycle_destroy, hypha_cycle_emission_commit, hypha_cycle_emission_reserve,
-    hypha_cycle_image_sample, hypha_input_source_create, hypha_input_source_destroy,
-    hypha_loan_send, hypha_node_create, hypha_node_default_waitset, hypha_node_destroy,
-    hypha_publish, hypha_publisher_destroy, hypha_publisher_loan_frame, hypha_subscribe_typed,
-    hypha_subscriber_destroy, hypha_waitset_next,
+    HyphaCycle, HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleSampleView, HyphaNode,
+    HyphaPublisher, HyphaPublisherOptions, HyphaStatus, HyphaStep, HyphaSubscriber,
+    HyphaSubscriberOptions, cycle_tick_close, cycle_tick_open, hypha_cycle_bind_input,
+    hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy,
+    hypha_cycle_emission_commit, hypha_cycle_emission_reserve, hypha_cycle_image_sample,
+    hypha_input_source_create, hypha_input_source_destroy, hypha_loan_send, hypha_publish,
+    hypha_publisher_destroy, hypha_publisher_loan_frame, hypha_subscribe_typed,
+    hypha_subscriber_destroy,
+    waitset::{WaitSet, WorkKind, waitset_next},
 };
-use hypha_node::safe::subscriber_receive;
+use hypha_node::safe::{clock_disable_sim_time, clock_enable_sim_time, subscriber_receive};
 use hypha_testkit::unique_name;
 
 const DATA_TYPE: &str = "std_msgs/Counter";
@@ -123,24 +125,9 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        let name = c_text(&unique_name("bench_cycle"));
-        let mut node = ptr::null_mut();
-        // SAFETY: the name comes with its length; null parameters and environment are accepted.
-        let created = unsafe {
-            hypha_node_create(
-                name.as_ptr(),
-                name.as_bytes().len(),
-                ptr::null(),
-                0,
-                ptr::null(),
-                &raw mut node,
-            )
-        };
-        assert_eq!(created, HyphaStatus::Ok, "node");
-        let mut waitset: *mut HyphaWaitSet = ptr::null_mut();
-        // SAFETY: `node` is live and `waitset` is a local.
-        let lent = unsafe { hypha_node_default_waitset(node, &raw mut waitset) };
-        assert_eq!(lent, HyphaStatus::Ok, "waitset");
+        let node = node::create_node_with_file(&unique_name("bench_cycle"), None);
+        // SAFETY: `node` is live.
+        let waitset = unsafe { node::default_waitset(node) };
         let (input, input_subscriber) = pubsub(node, "bench_cycle_in");
         let (output_publisher, output) = pubsub(node, "bench_cycle_out");
 
@@ -224,7 +211,7 @@ impl Drop for Harness {
         // SAFETY: as above.
         unsafe { hypha_publisher_destroy(self.input) };
         // SAFETY: as above, after every endpoint of the node.
-        unsafe { hypha_node_destroy(self.node) };
+        unsafe { node::destroy_node(self.node) };
     }
 }
 
@@ -248,25 +235,10 @@ const IDLE_INPUTS: usize = 32;
 /// its setup, so the cost of the drain is the difference to a run with
 /// `BENCH_IDLE_INPUTS=0`, per input.
 fn sim_turn_idle_inputs(c: &mut Criterion) {
-    assert_eq!(hypha_clock_enable_sim_time(1_000), HyphaStatus::Ok, "simulated time");
-    let name = c_text(&unique_name("bench_sim_turn"));
-    let mut node = ptr::null_mut();
-    // SAFETY: the name comes with its length; null parameters and environment are accepted.
-    let created = unsafe {
-        hypha_node_create(
-            name.as_ptr(),
-            name.as_bytes().len(),
-            ptr::null(),
-            0,
-            ptr::null(),
-            &raw mut node,
-        )
-    };
-    assert_eq!(created, HyphaStatus::Ok, "node");
-    let mut waitset: *mut HyphaWaitSet = ptr::null_mut();
-    // SAFETY: `node` is live and `waitset` is a local.
-    let lent = unsafe { hypha_node_default_waitset(node, &raw mut waitset) };
-    assert_eq!(lent, HyphaStatus::Ok, "waitset");
+    clock_enable_sim_time(1_000).expect("simulated time");
+    let node = node::create_node_with_file(&unique_name("bench_sim_turn"), None);
+    // SAFETY: `node` is live.
+    let waitset = unsafe { node::default_waitset(node) };
     let cycle_name = c_text("bench_idle");
     let mut cycle = ptr::null_mut();
     let mut cycle_id = 0_u64;
@@ -309,13 +281,14 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
     }
     // SAFETY: `cycle` is live.
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok, "commit");
-    let mut work = HyphaWork::none();
+    // SAFETY: `waitset` is live as long as `node`.
+    let set = WaitSet::of(unsafe { &*waitset });
     c.bench_function("cycle/sim_turn_idle_inputs", |b| {
         b.iter(|| {
-            // SAFETY: `waitset` is live and `work` is a local; a 1 ns run is one turn, which
-            // ends in its first call: the steps of its cycles run inside it.
-            let ran = unsafe { hypha_waitset_next(waitset, 1, &raw mut work) };
-            assert_eq!((ran, work.kind, work.report.status), (HyphaStatus::Ok, HYPHA_WORK_END, 0));
+            // A 1 ns run is one turn, which ends in its first call: the steps of its cycles run
+            // inside it.
+            let work = waitset_next(set, 1);
+            assert_eq!((work.status, work.kind, work.report.status), (0, WorkKind::End, 0));
         });
     });
     // SAFETY: each handle is live and destroyed once, the cycle before its sources.
@@ -327,8 +300,8 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
         unsafe { hypha_publisher_destroy(publisher) };
     }
     // SAFETY: as above, after every endpoint of the node.
-    unsafe { hypha_node_destroy(node) };
-    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok, "host time");
+    unsafe { node::destroy_node(node) };
+    clock_disable_sim_time();
 }
 
 criterion_group!(benches, tick_one_input_one_output, sim_turn_idle_inputs);

@@ -1,5 +1,5 @@
-# hypha_sensor_source: a synthetic IMU, LiDAR and odometry source. One timer at tick_hz
-# publishes every output; the other rates are whole numbers of ticks.
+# hypha_sensor_source: a synthetic IMU, LiDAR and odometry source. One cycle at tick_hz
+# sends every output; the other rates are whole numbers of ticks.
 tick_hz = 400.0          # the IMU rate
 tf_every_ticks = 4       # odom -> base_link on /tf at 100 Hz
 cloud_every_ticks = 40   # one point cloud at 10 Hz; a multiple of tf_every_ticks
@@ -23,6 +23,9 @@ topic = "/imu"
 
 [ports.outputs.cloud]
 topic = "/lidar/points"
+
+[ports.outputs.tf]
+topic = "/tf"
 
 [log]
 level = "info"

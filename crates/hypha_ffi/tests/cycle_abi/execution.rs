@@ -96,8 +96,8 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         commit(cycle);
         send_payload(rig.publisher, &[10, 20, 30, 40]);
         let stepped = || context.seen.lock().is_ok_and(|seen| seen.binding.is_some());
-        let serve = |work: &HyphaWork| {
-            if work.kind == HYPHA_WORK_STEP {
+        let serve = |work: &hypha_ffi::waitset::Work| {
+            if work.kind == WorkKind::Step {
                 read_and_emit(&context, work.token);
             }
             HyphaStatus::Ok

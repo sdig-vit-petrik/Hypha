@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file
-/// The C++ logging macros, a thin shim over the `hypha_log_*` C functions.
+/// The C++ logging macros, a thin shim over the `hypha::bridge::log_*` functions.
 ///
 /// @code
 /// #include <hypha_log/hypha_log.h>
@@ -29,6 +29,7 @@
 /// host monotonic time, never framework time.
 
 #include "hypha/hypha_ffi.h"
+#include "hypha_base/bridge.h"
 #include "hypha_log/detail/call_site.h"
 
 #include <atomic>
@@ -86,10 +87,10 @@ consteval std::string_view checkedModuleName(std::string_view name)
 /// writes under "default", module 0.
 inline HyphaLogModule registerModule(std::string_view name)
 {
-    HyphaLogModule      module = 0;
-    const ::HyphaStatus status = hypha_log_module_register(name.data(), name.size(), &module);
+    const bridge::LogModule registered = bridge::log_module_register(bridge::bytes(name));
+    const int               status = registered.status.code;
     if (status == HYPHA_STATUS_OK) {
-        return module;
+        return registered.id;
     }
     if (status == HYPHA_STATUS_RESOURCE_LIMIT) {
         return 0;
@@ -99,15 +100,14 @@ inline HyphaLogModule registerModule(std::string_view name)
         "hypha_log: cannot register module \"%.*s\": status %d\n",
         static_cast<int>(name.size()),
         name.data(),
-        static_cast<int>(status)
+        status
     );
     std::abort();
 }
 
 inline bool enabled(HyphaLogModule module, HyphaLogLevel level)
 {
-    uint8_t reached = 0;
-    return hypha_log_enabled(module, level, &reached) == HYPHA_STATUS_OK && reached == 1;
+    return bridge::log_enabled(module, level);
 }
 
 /// @brief Format and write one entry. A formatter that throws drops the entry.
@@ -119,7 +119,7 @@ void write(
     try {
         const std::string text = std::format(format, std::forward<Args>(args)...);
         // A refusal is counted as a rejected line by the library; there is no caller to tell.
-        static_cast<void>(hypha_log_write(module, level, text.data(), text.size()));
+        static_cast<void>(bridge::log_write(module, level, bridge::bytes(text)));
     } catch (const std::exception&) {
         countRejectedLine(module);
     }

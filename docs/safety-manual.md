@@ -96,39 +96,47 @@ when a function has no mark or two, or when a marked function no longer exists.
 | Area | Mark | Functions |
 |---|---|---|
 | ABI revision and status text | subset | `hypha_abi_revision` `hypha_last_error` |
-| Time | subset | `hypha_clock_now_nanos` `hypha_clock_steady_now_nanos` `hypha_clock_is_sim_time` |
-| Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` `hypha_topic_validate_public_name` |
+| Time (bridge functions, #939) | subset | `clock_now_nanos` `clock_steady_now_nanos` `clock_is_sim_time` |
+| Node (bridge functions, #939) | subset | `node_create` `node_create_from` `node_name` `node_ok` `node_shutdown` `node_state` `node_report_open` `node_report_publish` |
+| Topic names (bridge function, #939) | subset | `topic_validate_public_name` |
 | Publisher and loans | subset | `hypha_publish` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
 | Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_state` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
-| WaitSet | subset | `hypha_node_default_waitset` `hypha_waitset_attach_subscription` `hypha_waitset_attach_timer` `hypha_waitset_detach` `hypha_waitset_next` `hypha_waitset_done` `hypha_waitset_request_stop` `hypha_waitset_request_failure` |
-| Cycle registration | subset | `hypha_cycle_create` `hypha_cycle_bind_input` `hypha_cycle_bind_input_supervision` `hypha_cycle_bind_output` `hypha_cycle_set_trigger` `hypha_cycle_commit` `hypha_cycle_destroy` `hypha_input_source_create` `hypha_input_source_destroy` |
+| WaitSet | subset | `hypha_waitset_attach_subscription` |
+| WaitSet (bridge functions, #939) | subset | `node_default_waitset` `waitset_attach_timer` `waitset_detach` `waitset_next` `waitset_done` `waitset_request_stop` `waitset_request_failure` |
+| Cycle registration | subset | `hypha_cycle_create` `hypha_cycle_bind_input` `hypha_cycle_bind_input_supervision` `hypha_cycle_bind_output` `hypha_cycle_set_trigger` `hypha_cycle_add_bell` `hypha_bell_ring` `hypha_bell_destroy` `hypha_cycle_commit` `hypha_cycle_destroy` `hypha_input_source_create` `hypha_input_source_destroy` |
 | Cycle step: inputs | subset | `hypha_cycle_image_sample` `hypha_cycle_image_held` `hypha_cycle_image_alive` `hypha_cycle_image_binding` `hypha_cycle_image_reject_sample` |
 | Cycle step: outputs | subset | `hypha_cycle_emission_reserve` `hypha_cycle_emission_commit` `hypha_cycle_emission_set_deadline` `hypha_cycle_emission_lend` `hypha_cycle_emission_send` `hypha_cycle_emission_return` |
 | Cycle state | subset | `hypha_cycle_state` |
-| Simulated clock and replay | not needed | `hypha_clock_enable_sim_time` `hypha_clock_disable_sim_time` `hypha_clock_set_sim_time` `hypha_clock_advance_sim_time` `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
-| Parameter file | not needed | `hypha_config_create` `hypha_config_destroy` `hypha_node_config` `hypha_config_unread_keys` `hypha_config_check_unread` `hypha_config_key_hint` `hypha_config_ignore` `hypha_config_resolve_key` `hypha_config_value` `hypha_config_list_len` `hypha_config_list_value` `hypha_param_topic` `hypha_param_validate_number` `hypha_param_validate_nonempty` `hypha_cycle_set_class_based` |
-| Discovery and reported checks | not needed | `hypha_graph_snapshot` `hypha_graph_snapshot_nodes` `hypha_graph_node` `hypha_graph_topic` `hypha_graph_destroy` `hypha_node_set_checks` |
-| Exit classes | not needed | `hypha_lifecycle_end` |
-| Log engine | not needed | `hypha_log_module_register` `hypha_log_enabled` `hypha_log_write` |
+| Simulated clock and replay | not needed | `clock_enable_sim_time` `clock_disable_sim_time` `clock_set_sim_time` `clock_advance_sim_time` (bridge functions, #939) `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
+| Parameter file | not needed | `hypha_cycle_set_class_based` |
+| Parameter file (bridge functions, #939) | not needed | `node_config` `param_topic` `config_create` `config_unread_keys` `config_check_unread` `config_key_hint` `config_ignore` `config_resolve_key` `config_value` `config_list_len` `config_list_value` `param_validate_number` `param_validate_nonempty` |
+| Discovery and reported checks | not needed | `hypha_graph_snapshot` `hypha_graph_snapshot_nodes` `hypha_graph_node` `hypha_graph_topic` `hypha_graph_destroy` |
+| Reported checks (bridge function, #939) | not needed | `node_set_checks` |
+| Exit classes (bridge function, #939) | not needed | `lifecycle_end` |
+| Log engine (bridge functions, #939) | not needed | `log_module_register` `log_enabled` `log_write` |
 | Headless step cycle (test harness) | not needed | `hypha_step_cycle_create` `hypha_step_cycle_destroy` `hypha_step_cycle_bind_input` `hypha_step_cycle_bind_output` `hypha_step_cycle_begin` `hypha_step_cycle_end` `hypha_step_cycle_sent_count` `hypha_step_cycle_sent_message` `hypha_step_cycle_deadline` `hypha_step_cycle_input_silence` `hypha_step_cycle_deliver_input` `hypha_step_cycle_set_input` |
 
 Notes on the marks:
 
-- `hypha_clock_is_sim_time` is in the subset so that an application can check AoU-17 at
+- `hypha_publisher_reserve_frame`, `hypha_loan_shrink`, `hypha_subscriber_state`,
+  `hypha_subscriber_topic` and `hypha_waitset_attach_subscription` are declared only under
+  `HYPHA_FEATURE_TESTING` (`abi.revision` 50). The vehicle build has none of them, so a safety function
+  built for it reads a cycle input's state with `hypha_cycle_state` and sends through a cycle.
+
+- `clock_is_sim_time` is in the subset so that an application can check AoU-17 at
   start.
-- `hypha_node_state` is in the subset because AoU-04 needs the state of the node.
-- A safety function calls `hypha_node_create` with a null `config` and no parameter file.
+- `node_state` is in the subset because AoU-04 needs the state of the node.
+- A safety function calls `node_create`, not `node_create_from`, and names no parameter file.
   It sets the limits of a supervised input in code, with
   `hypha_cycle_bind_input_supervision`.
 
 What the subset does not show:
 
 - It limits what the application calls, not what the library runs. A subset call still
-  runs code of the areas marked `not needed`: `hypha_node_create` installs the log
+  runs code of the areas marked `not needed`: `node_create` installs the log
   engine and reads the simulated-time setting. That code stays in scope (§2).
 - It is a list of C functions. The C++ SDK is not inside it: `libhypha.a` calls
-  `hypha_config_create` at start, and its logging headers call the `hypha_log_*`
-  functions.
+  `config_create` at start, and its logging headers call the `log_*` bridge functions.
 - `not needed` says a safety function can do without a function, not that applications
   do not use it ([usage-evidence.md](usage-evidence.md)).
 
@@ -179,7 +187,7 @@ failure modes that each one covers are in the Covered by column of
 |---|---|
 | AoU-01 | The system has a watchdog outside the hypha processes and a safe state that is reached without any message from hypha. It covers a process that hangs, dies, or is late. hypha gives no deadline guarantee. |
 | AoU-02 | Every input of a safety function is a supervised cycle input with a `silence_ms`. The step reads the verdict before the value and treats `Stale` and `NeverArrived` as defined cases. |
-| AoU-03 | A plain `hypha::Node` subscriber is not used for an input of a safety function, or the application judges age and loss itself from the sample's send time and `missingSequences()`. |
+| AoU-03 | A plain subscriber (`testing::Subscriber` or the Rust SDK's) is not used for an input of a safety function, or the application judges age and loss itself from the sample's send time and `missingSequences()`. |
 | AoU-04 | The system reads the counters and `~/state` of every safety-related node in operation and treats a growing fault counter as a finding. |
 | AoU-05 | A refused publish is a defined case of the application. |
 | AoU-06 | Every topic of the domain has a payload limit, and the shared-memory volume holds the sum of all segments at their limits. |

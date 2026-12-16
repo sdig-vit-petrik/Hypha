@@ -138,10 +138,6 @@ TEST(TextReaders, ANullHandleIsRefusedWithTheStatusOfTheCAbi)
     const auto topic = hypha::backend::readSubscriberTopic(nullptr);
     ASSERT_FALSE(topic.has_value());
     EXPECT_EQ(topic.error().code, hypha::Status::InvalidArgument);
-
-    const auto name = hypha::backend::readNodeName(nullptr);
-    ASSERT_FALSE(name.has_value());
-    EXPECT_EQ(name.error().code, hypha::Status::InvalidArgument);
 }
 
 }  // namespace

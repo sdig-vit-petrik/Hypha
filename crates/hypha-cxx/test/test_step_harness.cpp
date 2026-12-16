@@ -2,9 +2,10 @@
 // step cycle (HyphaStepCycle).
 
 #include "hypha/config.h"
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -28,7 +29,7 @@ using Float64 = std_msgs::Float64;
 
 namespace {
 
-class Relay final : public hypha::CycleNode
+class Relay final : public hypha::Node
 {
   public:
     Latest<Float64>   speed{*this, "speed"};
@@ -137,7 +138,7 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
 namespace {
 
 /// A filter: one output message for each sample of its trigger (#409).
-class Filter final : public hypha::CycleNode
+class Filter final : public hypha::Node
 {
   public:
     Arrivals<Float64> cloud{*this, "cloud", perStep(4)};
@@ -252,7 +253,7 @@ TEST(StepHarness, ACycleWithAHarnessDoesNotStartAndASecondHarnessIsRefused)
 }
 
 /// Catches the perStep refusal of its second send and returns normally.
-class CatchesTheRefusal final : public hypha::CycleNode
+class CatchesTheRefusal final : public hypha::Node
 {
   public:
     Output<Float64> command{*this, "command"};
@@ -288,7 +289,7 @@ constexpr int64_t kStartNanos = 5'000'000'000;
 
 /// A cycle with one port for each way the table can set a limit, and a step that records
 /// what the ports showed.
-class Judged final : public hypha::CycleNode
+class Judged final : public hypha::Node
 {
   public:
     Latest<Float64> limited{*this, "limited"};
@@ -540,7 +541,7 @@ TEST_F(DeliverFixture, SetNeverArrivedStartsTheCountersOver)
 namespace {
 
 /// One Arrivals port with the 100 ms limit of the fixture; the step records what it showed.
-class Queued final : public hypha::CycleNode
+class Queued final : public hypha::Node
 {
   public:
     Arrivals<Float64> queue{*this, "queue"};
@@ -647,7 +648,7 @@ TEST_F(DeliverFixture, SetArrivalsAreCountedBySample)
 namespace {
 
 /// A step that reads the framework clock instead of its CycleTime, as ported code may.
-class ReadsTheClock final : public hypha::CycleNode
+class ReadsTheClock final : public hypha::Node
 {
   public:
     void step(const hypha::CycleTime&) override
@@ -686,7 +687,7 @@ namespace {
 ///   mag    wired, 100 ms limit        debug  wired
 ///   aux    `topic = ""`               tf     no table
 ///   absent no table
-class Optionals final : public hypha::CycleNode
+class Optionals final : public hypha::Node
 {
   public:
     Arrivals<Float64> mag{*this, "mag", optionalTopic};
@@ -994,9 +995,9 @@ TEST(StepHarnessOptionalPorts, ANodeStartedAfterAHarnessEnablesWhatItsOwnFileSay
               "[ports.outputs.tf]\ntopic = '"
             + topic + "/tf'\n"
     );
-    hypha::Node node2("harness_after", file.path());
+    hypha::testing::Bus node2("harness_after", file.path());
     node.setRate(hypha::Hz(100.0));
-    const std::expected<void, std::string> started = node.start(node2);
+    const std::expected<void, std::string> started = node.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_EQ(node.enabledPorts(), (std::vector<bool>{false, true, false, false, false, true}));
 }

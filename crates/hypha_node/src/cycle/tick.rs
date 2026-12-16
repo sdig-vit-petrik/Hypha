@@ -765,6 +765,7 @@ fn abi_time(time: CycleTime) -> HyphaCycleTime {
         missed_periods: time.missed_periods,
         has_elapsed: time.elapsed_nanos.is_some(),
         at_deadline: time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_deadline),
+        at_bell: time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_bell),
         message_stamp_nanos: time.message_stamp_nanos.unwrap_or(0),
         message_stamp_valid: time.message_stamp_valid,
     }

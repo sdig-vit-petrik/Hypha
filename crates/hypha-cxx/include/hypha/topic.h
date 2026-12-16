@@ -6,7 +6,6 @@
 
 #include "hypha/backend/config_readers.h"
 #include "hypha/backend/session.h"
-#include "hypha/raw.h"
 #include "hypha/status.h"
 #include "hypha_base/clock.h"
 
@@ -70,7 +69,8 @@ struct TopicSource
     void requireSession() const;
 
     /// @return The topic; empty for a disabled port. InvalidArgument for an empty literal.
-    std::expected<std::string, Status> resolve() const;
+    ///         A refusal also writes its reason to @p reason when that is not null.
+    std::expected<std::string, Status> resolve(std::string* reason = nullptr) const;
 
     /// @return The topic; empty for a disabled port.
     /// @throws ConfigError when a port table is missing or refused: a restart cannot fix it.

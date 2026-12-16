@@ -1,3 +1,4 @@
+#include "hypha/testing/bus.h"
 // The typed loan's contract (#255): wire identity for every loanable type, refusals that
 // send nothing and take no sequence, lifetime, integrity, alignment. Written as an
 // adversarial review of the first version; each test names the behaviour it holds.
@@ -42,14 +43,15 @@ class TypedLoanContract : public ::testing::Test
     }
 
     template <typename M>
-    hypha::RawSubscriber collect(const std::string& topic, std::vector<std::vector<uint8_t>>& into)
+    hypha::testing::RawSubscriber
+    collect(const std::string& topic, std::vector<std::vector<uint8_t>>& into)
     {
-        return hypha::subscribeRawOfType(
+        return hypha::testing::subscribeRawOfType(
                    topic,
-                   hypha::RawType{
+                   hypha::testing::RawType{
                        .dataType = hypha::codec::dataType<M>(), .md5 = hypha::codec::md5Sum<M>()
                    },
-                   [&into](const hypha::RawSample& sample) {
+                   [&into](const hypha::testing::RawSample& sample) {
                        into.emplace_back(sample.bytes.begin(), sample.bytes.end());
                    }
         ).value();
@@ -60,7 +62,7 @@ class TypedLoanContract : public ::testing::Test
         (void)this->node->runFor(hypha::Duration::fromMillis(5));
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 /// Multi-byte UTF-8 (2, 3 and 4 bytes per character): the length prefix counts bytes.
@@ -145,7 +147,7 @@ void wireIdentity(TypedLoanContract& fixture, const std::string& topic)
     using Element = typename hypha::Loan<M>::Element;
     std::vector<std::vector<uint8_t>> seen;
     auto                              sub = fixture.template collect<M>(topic, seen);
-    auto                              pub = hypha::Node().advertise<M>(hypha::Topic{topic});
+    auto                              pub = hypha::testing::Bus().advertise<M>(hypha::Topic{topic});
     uint32_t                          seq = 0;
     size_t                            frames = 0;
     for (const size_t capacity : {size_t{0}, size_t{1}, size_t{3}, size_t{1001}}) {
@@ -209,12 +211,13 @@ TEST_F(TypedLoanContract, AByteChangedThroughAStaleSpanAfterThePublishIsRejected
 {
     const std::string topic = testTopic("/cloud");
     size_t            received = 0;
-    auto              sub = hypha::Node().subscribe<sensor_msgs::PointCloud2>(
-        hypha::Topic{topic}, [&received](const hypha::MessagePtr<sensor_msgs::PointCloud2>&) {
+    auto              sub = hypha::testing::Bus().subscribe<sensor_msgs::PointCloud2>(
+        hypha::Topic{topic},
+        [&received](const hypha::testing::MessagePtr<sensor_msgs::PointCloud2>&) {
             ++received;
         }
     );
-    auto pub = hypha::Node().advertise<sensor_msgs::PointCloud2>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<sensor_msgs::PointCloud2>(hypha::Topic{topic});
 
     auto good = pub.loan(headOf<sensor_msgs::PointCloud2>(), 10 * 5);
     ASSERT_TRUE(good.has_value());
@@ -238,12 +241,12 @@ TEST_F(TypedLoanContract, AThirdLoanRefusedWhileTwoAreHeldIsLoanLimitAndNotALost
 {
     const std::string topic = testTopic("/image");
     size_t            received = 0;
-    auto              sub = hypha::Node().subscribe<sensor_msgs::Image>(
-        hypha::Topic{topic}, [&received](const hypha::MessagePtr<sensor_msgs::Image>&) {
+    auto              sub = hypha::testing::Bus().subscribe<sensor_msgs::Image>(
+        hypha::Topic{topic}, [&received](const hypha::testing::MessagePtr<sensor_msgs::Image>&) {
             ++received;
         }
     );
-    auto               pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{topic});
     sensor_msgs::Image before = headOf<sensor_msgs::Image>();
     before.data.assign(18, 1);
     ASSERT_TRUE(pub.publish(before));  // the subscriber knows the sequence from here
@@ -264,7 +267,8 @@ TEST_F(TypedLoanContract, AThirdLoanRefusedWhileTwoAreHeldIsLoanLimitAndNotALost
 // A moved-from loan (publish takes the loan by move) is empty: no capacity, no bytes.
 TEST_F(TypedLoanContract, AMovedFromLoanHasNoBytes)
 {
-    auto pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
+    auto pub =
+        hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
     auto loan = pub.loan(headOf<sensor_msgs::Image>(), 18);
     ASSERT_TRUE(loan.has_value());
     ASSERT_TRUE(pub.publish(std::move(*loan)));
@@ -284,7 +288,7 @@ TEST_F(TypedLoanContract, PublishingAMovedFromLoanTakesNoSequence)
     const std::string                 topic = testTopic("/image");
     std::vector<std::vector<uint8_t>> seen;
     auto                              sub = this->collect<sensor_msgs::Image>(topic, seen);
-    auto               pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{topic});
     sensor_msgs::Image plain{};  // empty strings: a moved-from head has the same shape
     plain.width = 2;
     auto loan = pub.loan(plain, 4);
@@ -310,8 +314,8 @@ TEST_F(TypedLoanContract, ALoanOfAnotherPublisherIsRefused)
     std::vector<std::vector<uint8_t>> seenB;
     auto                              subA = this->collect<sensor_msgs::Image>(topicA, seenA);
     auto                              subB = this->collect<sensor_msgs::Image>(topicB, seenB);
-    auto pubA = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topicA});
-    auto pubB = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topicB});
+    auto pubA = hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{topicA});
+    auto pubB = hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{topicB});
     auto loan = pubA.loan(headOf<sensor_msgs::Image>(), 18);
     ASSERT_TRUE(loan.has_value());
     std::memset(loan->data().data(), 1, 18);
@@ -332,7 +336,9 @@ TEST_F(TypedLoanContract, ALoanOfAnotherPublisherIsRefused)
 // Sizes that are not whole elements.
 TEST_F(TypedLoanContract, PartialElementsAreRefused)
 {
-    auto pub = hypha::Node().advertise<std_msgs::UInt16MultiArray>(hypha::Topic{testTopic("/u16")});
+    auto pub = hypha::testing::Bus().advertise<std_msgs::UInt16MultiArray>(
+        hypha::Topic{testTopic("/u16")}
+    );
     const auto odd = pub.loan(headOf<std_msgs::UInt16MultiArray>(), 3);
     ASSERT_FALSE(odd.has_value());
     EXPECT_EQ(odd.error(), hypha::Status::InvalidArgument);
@@ -351,7 +357,7 @@ TEST_F(TypedLoanContract, HeadChangesOfTheSameLengthsAreSentAndOthersRefused)
     const std::string                 topic = testTopic("/cloud");
     std::vector<std::vector<uint8_t>> seen;
     auto                              sub = this->collect<PointCloud2>(topic, seen);
-    auto pub = hypha::Node().advertise<PointCloud2>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<PointCloud2>(hypha::Topic{topic});
 
     // Same length, other content: sent, and the bytes are those of the changed message.
     auto same = pub.loan(headOf<PointCloud2>(), 5);
@@ -396,7 +402,7 @@ TEST_F(TypedLoanContract, AnUnwrittenLoanSendsZerosNotAnEarlierFrame)
     const std::string                 topic = testTopic("/image");
     std::vector<std::vector<uint8_t>> seen;
     auto                              sub = this->collect<sensor_msgs::Image>(topic, seen);
-    auto             pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
+    auto             pub = hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{topic});
     constexpr size_t SIZE = 4096;
     for (int round = 0; round < 8; ++round) {
         sensor_msgs::Image full = headOf<sensor_msgs::Image>();
@@ -422,7 +428,8 @@ TEST_F(TypedLoanContract, AnUnwrittenLoanSendsZerosNotAnEarlierFrame)
 // A loan returns its slot when an exception unwinds past it and when another thread drops it.
 TEST_F(TypedLoanContract, LoansReturnOnExceptionsAndOtherThreads)
 {
-    auto pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
+    auto pub =
+        hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
     try {
         auto a = pub.loan(headOf<sensor_msgs::Image>(), 18);
         auto b = pub.loan(headOf<sensor_msgs::Image>(), 18);
@@ -450,7 +457,8 @@ TEST_F(TypedLoanContract, ALoanOutlivesItsPublisher)
 {
     std::optional<hypha::Loan<sensor_msgs::Image>> kept;
     {
-        auto pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
+        auto pub =
+            hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
         auto loan = pub.loan(headOf<sensor_msgs::Image>(), 4096);
         ASSERT_TRUE(loan.has_value());
         kept.emplace(std::move(*loan));
@@ -462,7 +470,8 @@ TEST_F(TypedLoanContract, ALoanOutlivesItsPublisher)
 // A loan whose node is gone is refused with InvalidState at the publish.
 TEST_F(TypedLoanContract, ALoanOutlivesItsNode)
 {
-    auto pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
+    auto pub =
+        hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{testTopic("/image")});
     auto loan = pub.loan(headOf<sensor_msgs::Image>(), 4096);
     ASSERT_TRUE(loan.has_value());
     this->node.reset();
@@ -478,7 +487,7 @@ TEST_F(TypedLoanContract, PutWritesNumbersAtAnUnalignedDataStart)
     const std::string                 topic = testTopic("/f");
     std::vector<std::vector<uint8_t>> seen;
     auto                              sub = this->collect<std_msgs::Float64MultiArray>(topic, seen);
-    auto pub = hypha::Node().advertise<std_msgs::Float64MultiArray>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<std_msgs::Float64MultiArray>(hypha::Topic{topic});
     auto loan = pub.loan(headOf<std_msgs::Float64MultiArray>(), 8 * sizeof(double));
     ASSERT_TRUE(loan.has_value());
     const auto address = reinterpret_cast<std::uintptr_t>(loan->data().data());
@@ -500,11 +509,11 @@ TEST_F(TypedLoanContract, PutWritesNumbersAtAnUnalignedDataStart)
 TEST_F(TypedLoanContract, APublishRefusedWhileTwoLoansAreHeldIsLoanLimitAndALostFrame)
 {
     const std::string topic = testTopic("/image");
-    auto              sub = hypha::Node().subscribe<sensor_msgs::Image>(
-        hypha::Topic{topic}, [](const hypha::MessagePtr<sensor_msgs::Image>&) {
+    auto              sub = hypha::testing::Bus().subscribe<sensor_msgs::Image>(
+        hypha::Topic{topic}, [](const hypha::testing::MessagePtr<sensor_msgs::Image>&) {
         }
     );
-    auto               pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
+    auto pub = hypha::testing::Bus().advertise<sensor_msgs::Image>(hypha::Topic{topic});
     sensor_msgs::Image whole = headOf<sensor_msgs::Image>();
     whole.data.assign(18, 1);
     ASSERT_TRUE(pub.publish(whole));

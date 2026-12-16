@@ -1,5 +1,6 @@
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
@@ -44,7 +45,6 @@ class JoinOnDestroy
 
 struct StopAfter
 {
-    hypha::Node*         node;
     std::chrono::seconds delay;
 
     void operator()() const
@@ -55,27 +55,27 @@ struct StopAfter
 };
 
 /// Stops the node from a thread after a delay. The thread is joined before the
-/// node it refers to is destroyed.
+/// node that owns it is destroyed.
 class Stopper
 {
   public:
-    void arm(hypha::Node& node, std::chrono::seconds delay = std::chrono::seconds(1))
+    void arm(std::chrono::seconds delay = std::chrono::seconds(1))
     {
-        this->thread_.start(std::thread(StopAfter{&node, delay}));
+        this->thread_.start(std::thread(StopAfter{delay}));
     }
 
   private:
     JoinOnDestroy thread_;
 };
 
-/// The runner commits the cycle after setup(). The application has no start().
-class CycleApp final : public hypha::CycleNode
+/// The runner commits the cycle after setup(). The node has no start() of its own to call.
+class CycleApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
-        this->stopper_.arm(node);
+        this->stopper_.arm();
     }
 
     void step(const hypha::CycleTime&) override
@@ -89,47 +89,33 @@ class CycleApp final : public hypha::CycleNode
     Stopper stopper_;
 };
 
-/// A plain application node with no cycle runs until it is stopped.
-class TimerApp final : public hypha::ApplicationNode
+class SetupFailsApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
-    {
-        this->timer_ =
-            node.timer(hypha::Duration::fromMillis(10), hypha::bind<&TimerApp::tick>(*this));
-        this->stopper_.arm(node);
-    }
-
-    void tick()
-    {
-        ++ticks;
-    }
-
-    static inline int ticks = 0;
-
-  private:
-    Stopper      stopper_;
-    hypha::Timer timer_;
-};
-
-class SetupFailsApp final : public hypha::ApplicationNode
-{
-  public:
-    void setup(hypha::Node&) override
+    void setup() override
     {
         throw std::runtime_error("setup refused");
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 };
 
 /// Reports a failure from a worker thread that the application owns. The worker
 /// reports at once. The stop is a hang guard that the run should never reach.
-class ThreadFailApp final : public hypha::ApplicationNode
+class ThreadFailApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
+        this->setRate(hypha::Hz(100.0));
         this->worker_.start(std::thread(FailNow{this}));
-        this->stopper_.arm(node, std::chrono::seconds(5));
+        this->stopper_.arm(std::chrono::seconds(5));
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 
   private:
@@ -149,7 +135,7 @@ class ThreadFailApp final : public hypha::ApplicationNode
 
 /// Reports a failure from a worker thread while the application is destroyed.
 /// The run ends cleanly first, so only the late failure can make runNode fail.
-class LateFailApp final : public hypha::ApplicationNode
+class LateFailApp final : public hypha::Node
 {
   public:
     ~LateFailApp() override
@@ -158,10 +144,15 @@ class LateFailApp final : public hypha::ApplicationNode
         this->worker_.join();
     }
 
-    void setup(hypha::Node& node) override
+    void setup() override
     {
+        this->setRate(hypha::Hz(100.0));
         this->worker_.start(std::thread(FailWhenDestroying{this}));
-        this->stopper_.arm(node);
+        this->stopper_.arm();
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 
   private:
@@ -183,36 +174,39 @@ class LateFailApp final : public hypha::ApplicationNode
     JoinOnDestroy     worker_;
 };
 
-/// Reports a failure from a timer callback on the run thread.
-class TimerFailApp final : public hypha::ApplicationNode
+/// Reports a failure from a step on the run thread.
+class StepFailApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
-        this->timer_ =
-            node.timer(hypha::Duration::fromMillis(10), hypha::bind<&TimerFailApp::tick>(*this));
-        this->stopper_.arm(node);
+        this->setRate(hypha::Hz(100.0));
+        this->stopper_.arm();
     }
 
-    void tick()
+    void step(const hypha::CycleTime&) override
     {
-        this->failRun("timer check failed");
+        this->failRun("step check failed");
     }
 
   private:
-    Stopper      stopper_;
-    hypha::Timer timer_;
+    Stopper stopper_;
 };
 
 /// Reports a configuration fault found after start from a worker thread that the application
 /// owns. The stop is a hang guard that the run should never reach.
-class ThreadConfigFailApp final : public hypha::ApplicationNode
+class ThreadConfigFailApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
+        this->setRate(hypha::Hz(100.0));
         this->worker_.start(std::thread(FailNow{this}));
-        this->stopper_.arm(node, std::chrono::seconds(5));
+        this->stopper_.arm(std::chrono::seconds(5));
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 
   private:
@@ -230,48 +224,49 @@ class ThreadConfigFailApp final : public hypha::ApplicationNode
     JoinOnDestroy worker_;
 };
 
-/// Reports a configuration fault found after start from a timer callback on the run thread.
-class TimerConfigFailApp final : public hypha::ApplicationNode
+/// Reports a configuration fault found after start from a step on the run thread.
+class StepConfigFailApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
-        this->timer_ = node.timer(
-            hypha::Duration::fromMillis(10), hypha::bind<&TimerConfigFailApp::tick>(*this)
-        );
-        this->stopper_.arm(node);
+        this->setRate(hypha::Hz(100.0));
+        this->stopper_.arm();
     }
 
-    void tick()
+    void step(const hypha::CycleTime&) override
     {
         this->failRun(hypha::ConfigError("the pixel format is not offered"));
     }
 
   private:
-    Stopper      stopper_;
-    hypha::Timer timer_;
+    Stopper stopper_;
 };
 
 /// Reports a runtime failure, then a configuration fault: the first one decides the exit code.
-class RuntimeThenConfigFailApp final : public hypha::ApplicationNode
+class RuntimeThenConfigFailApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->failRun("the device is gone");
         this->failRun(hypha::ConfigError("the pixel format is not offered"));
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 };
 
 /// Refuses start-up from setup() of a cycle node. The commit must not run, so
 /// step() is never called. The stop is a hang guard that the run should never reach.
-class SetupRefusesCycleApp final : public hypha::CycleNode
+class SetupRefusesCycleApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
-        this->stopper_.arm(node);
+        this->stopper_.arm();
         this->failRun("setup refused the cycle");
     }
 
@@ -287,57 +282,72 @@ class SetupRefusesCycleApp final : public hypha::CycleNode
 };
 
 /// Reports two failures in a row. Only the first reason may be logged.
-class RepeatedFailureApp final : public hypha::ApplicationNode
+class RepeatedFailureApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->failRun("first reason");
         this->failRun("second reason");
     }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
 };
 
 /// Reads a key that no parameter file sets, in setup().
-class RequiredKeyInSetupApp final : public hypha::ApplicationNode
+class RequiredKeyInSetupApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node&) override
+    void setup() override
     {
         static_cast<void>(hypha::config().required<int>("k8.absent"));
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 };
 
 /// Reads a key that no parameter file sets, in its constructor.
-class RequiredKeyInConstructorApp final : public hypha::ApplicationNode
+class RequiredKeyInConstructorApp final : public hypha::Node
 {
   public:
     RequiredKeyInConstructorApp()
     {
         static_cast<void>(hypha::config().required<int>("k8.absent"));
     }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
 };
 
-/// Subscribes to a port that has no table in the parameter file.
-class MissingPortTableApp final : public hypha::ApplicationNode
+/// Has an input whose port has no table in the parameter file.
+class MissingPortTableApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    Latest<std_msgs::Float64> input{*this, "k8_unwired"};
+
+    void setup() override
     {
-        this->input_ = node.subscribe<std_msgs::Float64>("k8_unwired");
+        this->setRate(hypha::Hz(100.0));
     }
 
-  private:
-    hypha::Subscriber<std_msgs::Float64> input_;
+    void step(const hypha::CycleTime&) override
+    {
+    }
 };
 
 /// Its step throws, which fails the run. The stop is a hang guard.
-class StepThrowsApp final : public hypha::CycleNode
+class StepThrowsApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
-        this->stopper_.arm(node, std::chrono::seconds(2));
+        this->stopper_.arm(std::chrono::seconds(2));
     }
 
     void step(const hypha::CycleTime&) override
@@ -350,12 +360,12 @@ class StepThrowsApp final : public hypha::CycleNode
 };
 
 /// A required input whose table sets no silence_ms.
-class MissingSilenceApp final : public hypha::CycleNode
+class MissingSilenceApp final : public hypha::Node
 {
   public:
     Latest<std_msgs::Float64> speed{*this, "speed"};
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
     }
@@ -366,12 +376,12 @@ class MissingSilenceApp final : public hypha::CycleNode
 };
 
 /// A queued input whose perStep, fixed in code, is above the deepest queue (256).
-class ConstantPerStepApp final : public hypha::CycleNode
+class ConstantPerStepApp final : public hypha::Node
 {
   public:
     Arrivals<std_msgs::Float64> samples{*this, hypha::Topic{"/k8_per_step"}, perStep(257)};
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
     }
@@ -383,14 +393,14 @@ class ConstantPerStepApp final : public hypha::CycleNode
 
 /// A queued input whose perStep is the `queue_size` of its port table, passed on as read:
 /// the framework cannot tell that the number came from the file.
-class FilePerStepApp final : public hypha::CycleNode
+class FilePerStepApp final : public hypha::Node
 {
   public:
     Arrivals<std_msgs::Float64> imu{
         *this, "imu", perStep(hypha::config("ports.inputs.imu").required<uint32_t>("queue_size"))
     };
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
     }
@@ -401,7 +411,7 @@ class FilePerStepApp final : public hypha::CycleNode
 };
 
 /// The same, with the port's own range check: the way to refuse a file value with 78.
-class CheckedFilePerStepApp final : public hypha::CycleNode
+class CheckedFilePerStepApp final : public hypha::Node
 {
   public:
     Arrivals<std_msgs::Float64> imu{
@@ -413,7 +423,7 @@ class CheckedFilePerStepApp final : public hypha::CycleNode
         )
     };
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
     }
@@ -424,12 +434,12 @@ class CheckedFilePerStepApp final : public hypha::CycleNode
 };
 
 /// Sends from setup(): no step runs there, so the send throws.
-class SendsInSetupApp final : public hypha::CycleNode
+class SendsInSetupApp final : public hypha::Node
 {
   public:
     Output<std_msgs::Float64> status{*this, "status"};
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         this->setRate(hypha::Hz(100.0));
         this->status.send(std_msgs::Float64{1.0});
@@ -441,7 +451,7 @@ class SendsInSetupApp final : public hypha::CycleNode
 };
 
 /// Never constructed: runNode refuses the arguments first.
-class UnreachableApp final : public hypha::ApplicationNode
+class UnreachableApp final : public hypha::Node
 {
   public:
     UnreachableApp()
@@ -450,6 +460,10 @@ class UnreachableApp final : public hypha::ApplicationNode
     }
 
     static inline bool constructed{false};
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
 };
 
 int countOccurrences(const std::string& output, const std::string& text)
@@ -505,7 +519,7 @@ TEST(RunNodeLifecycle, AMissingParameterFileReturnsTheConfigurationCode)
         std::filesystem::temp_directory_path() / "hypha_k8_no_such_file.toml";
     std::filesystem::remove(path);
     ::testing::internal::CaptureStderr();
-    const int         exitCode = runWithFile(&hypha::runNode<TimerApp>, path);
+    const int         exitCode = runWithFile(&hypha::runNode<CycleApp>, path);
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
     EXPECT_NE(output.find("node failed in configuration loading"), std::string::npos) << output;
@@ -517,7 +531,7 @@ TEST(RunNodeLifecycle, AnInvalidEnvironmentReferenceReturnsTheConfigurationCode)
     const std::filesystem::path path =
         parameterFile("hypha_k8_unset_reference.toml", "frame = \"${HYPHA_K8_UNSET_REFERENCE}\"\n");
     ::testing::internal::CaptureStderr();
-    const int         exitCode = runWithFile(&hypha::runNode<TimerApp>, path);
+    const int         exitCode = runWithFile(&hypha::runNode<CycleApp>, path);
     const std::string output = ::testing::internal::GetCapturedStderr();
     std::filesystem::remove(path);
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
@@ -529,7 +543,7 @@ TEST(RunNodeLifecycle, AnInvalidLogLevelReturnsTheConfigurationCode)
     const std::filesystem::path path =
         parameterFile("hypha_k8_log_level.toml", "[log]\nlevel = \"loud\"\n");
     ::testing::internal::CaptureStderr();
-    const int         exitCode = runWithFile(&hypha::runNode<TimerApp>, path);
+    const int         exitCode = runWithFile(&hypha::runNode<CycleApp>, path);
     const std::string output = ::testing::internal::GetCapturedStderr();
     std::filesystem::remove(path);
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
@@ -541,7 +555,7 @@ TEST(RunNodeLifecycle, AnInvalidNodeNameInTheParameterFileReturnsTheConfiguratio
     const std::filesystem::path path =
         parameterFile("hypha_k8_node_name.toml", "[node]\nname = \"Bad Name\"\n");
     ::testing::internal::CaptureStderr();
-    const int         exitCode = runWithFile(&hypha::runNode<TimerApp>, path);
+    const int         exitCode = runWithFile(&hypha::runNode<CycleApp>, path);
     const std::string output = ::testing::internal::GetCapturedStderr();
     std::filesystem::remove(path);
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
@@ -554,7 +568,7 @@ TEST(RunNodeLifecycle, AnInvalidNodeNameInTheCodeReturnsTheRuntimeCode)
     char  program[] = "prog";
     char* argv[] = {program, nullptr};
     ::testing::internal::CaptureStderr();
-    const int         exitCode = hypha::runNode<TimerApp>(1, argv, "Bad Name");
+    const int         exitCode = hypha::runNode<CycleApp>(1, argv, "Bad Name");
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitRuntime);
     EXPECT_NE(output.find("'Bad Name' is not a node name"), std::string::npos) << output;
@@ -585,7 +599,7 @@ TEST(RunNodeLifecycle, AMissingPortTableReturnsTheConfigurationCode)
     const int         exitCode = runWithoutArguments(&hypha::runNode<MissingPortTableApp>);
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
-    EXPECT_NE(output.find("ports.inputs.k8_unwired"), std::string::npos) << output;
+    EXPECT_NE(output.find("input 'k8_unwired'"), std::string::npos) << output;
 }
 
 TEST(RunNodeLifecycle, AFailureInAStepReturnsTheRuntimeCode)
@@ -619,13 +633,6 @@ TEST(RunNodeLifecycle, RunnerCommitsTheCycleAfterSetup)
     EXPECT_GT(CycleApp::steps, 0);
 }
 
-TEST(RunNodeLifecycle, ApplicationNodeRunsWithoutACycle)
-{
-    TimerApp::ticks = 0;
-    EXPECT_EQ(runWithoutArguments(&hypha::runNode<TimerApp>), 0);
-    EXPECT_GT(TimerApp::ticks, 0);
-}
-
 TEST(RunNodeLifecycle, FailRunFromAnotherThreadReturnsTheRuntimeCode)
 {
     ::testing::internal::CaptureStderr();
@@ -635,9 +642,9 @@ TEST(RunNodeLifecycle, FailRunFromAnotherThreadReturnsTheRuntimeCode)
     EXPECT_EQ(countOccurrences(output, "application failed: control group stopped"), 1);
 }
 
-TEST(RunNodeLifecycle, FailRunFromATimerReturnsTheRuntimeCode)
+TEST(RunNodeLifecycle, FailRunFromAStepReturnsTheRuntimeCode)
 {
-    EXPECT_EQ(runWithoutArguments(&hypha::runNode<TimerFailApp>), hypha::kExitRuntime);
+    EXPECT_EQ(runWithoutArguments(&hypha::runNode<StepFailApp>), hypha::kExitRuntime);
 }
 
 TEST(RunNodeLifecycle, FailRunWithAConfigErrorFromAWorkerReturnsTheConfigurationCode)
@@ -651,9 +658,9 @@ TEST(RunNodeLifecycle, FailRunWithAConfigErrorFromAWorkerReturnsTheConfiguration
     );
 }
 
-TEST(RunNodeLifecycle, FailRunWithAConfigErrorFromATimerReturnsTheConfigurationCode)
+TEST(RunNodeLifecycle, FailRunWithAConfigErrorFromAStepReturnsTheConfigurationCode)
 {
-    EXPECT_EQ(runWithoutArguments(&hypha::runNode<TimerConfigFailApp>), hypha::kExitConfiguration);
+    EXPECT_EQ(runWithoutArguments(&hypha::runNode<StepConfigFailApp>), hypha::kExitConfiguration);
 }
 
 TEST(RunNodeLifecycle, TheFirstFailureDecidesWhetherItIsAConfigurationFault)

@@ -1,3 +1,4 @@
+#include "hypha/testing/bus.h"
 // An uncaught exception at a C++ callback boundary fails the owning run with
 // Panic. Later queued work must not execute, and callback contexts are released
 // when their registration is detached.
@@ -26,7 +27,7 @@ class CallbackFailureFixture : public ::testing::Test
         this->node.emplace("callback_failure");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 /// Counts each call, then throws.
@@ -35,7 +36,7 @@ struct ThrowingReader
     int*                 calls;
     std::shared_ptr<int> lifetime;
 
-    void operator()(const hypha::MessagePtr<Reading>&) const
+    void operator()(const hypha::testing::MessagePtr<Reading>&) const
     {
         *this->calls += 1;
         throw std::runtime_error("reader failure under test");
@@ -60,11 +61,12 @@ TEST_F(CallbackFailureFixture, AThrowingSubscriptionFailsTheRunBeforeLaterSample
 {
     const std::string  topic = testTopic("/throwing_reader");
     int                calls = 0;
-    auto               publisher = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    auto               publisher = hypha::testing::Bus().advertise<Reading>(hypha::Topic{topic});
     auto               lifetime = std::make_shared<int>(1);
     std::weak_ptr<int> weakLifetime = lifetime;
-    auto               subscriber =
-        hypha::Node().subscribe<Reading>(hypha::Topic{topic}, ThrowingReader{&calls, lifetime});
+    auto               subscriber = hypha::testing::Bus().subscribe<Reading>(
+        hypha::Topic{topic}, ThrowingReader{&calls, lifetime}
+    );
     ASSERT_TRUE(publisher.enabled());
     ASSERT_TRUE(subscriber.enabled());
     lifetime.reset();
@@ -91,10 +93,10 @@ TEST_F(CallbackFailureFixture, AThrowingSubscriptionFailsTheRunBeforeLaterSample
 
 TEST_F(CallbackFailureFixture, AThrowingTimerFailsTheRunAtItsFirstFire)
 {
-    int                calls = 0;
-    auto               lifetime = std::make_shared<int>(1);
-    std::weak_ptr<int> weakLifetime = lifetime;
-    hypha::Timer       timer = node->timer(100_ms, ThrowingTick{&calls, lifetime});
+    int                   calls = 0;
+    auto                  lifetime = std::make_shared<int>(1);
+    std::weak_ptr<int>    weakLifetime = lifetime;
+    hypha::testing::Timer timer = node->timer(100_ms, ThrowingTick{&calls, lifetime});
     ASSERT_TRUE(timer.isValid());
     lifetime.reset();
 

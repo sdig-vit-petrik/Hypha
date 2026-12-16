@@ -2,6 +2,7 @@
 // that breaks the identifier rule is refused.
 
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 
 #include <gtest/gtest.h>
 
@@ -27,7 +28,7 @@ TEST(NodeIdentity, TheNodeNameParameterOverridesTheCodeName)
 {
     const std::filesystem::path path = writeParameters("[node]\nname = \"ctrl_front_cxx\"\n");
     {
-        hypha::Node node("speed_controller", path.string());
+        hypha::testing::Bus node("speed_controller", path.string());
         EXPECT_EQ(hypha::nodeName(), "ctrl_front_cxx");
     }
     std::filesystem::remove(path);
@@ -36,7 +37,7 @@ TEST(NodeIdentity, TheNodeNameParameterOverridesTheCodeName)
 TEST(NodeIdentity, AnInvalidNodeNameIsRefused)
 {
     try {
-        hypha::Node node("Speed-Controller");
+        hypha::testing::Bus node("Speed-Controller");
         FAIL() << "an invalid node name created a node";
     } catch (const std::runtime_error& error) {
         EXPECT_NE(std::string(error.what()).find("InvalidArgument"), std::string::npos)

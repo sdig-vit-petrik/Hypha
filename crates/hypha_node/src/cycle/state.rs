@@ -94,6 +94,19 @@ impl Drop for Listed {
     }
 }
 
+/// A cycle's bell and its silence limit in nanoseconds (zero: none). The bell closes with
+/// the cycle, so a ring after that is refused.
+pub(crate) struct CycleBell {
+    pub(crate) bell: crate::backend::Bell,
+    pub(crate) silence_nanos: i64,
+}
+
+impl Drop for CycleBell {
+    fn drop(&mut self) {
+        self.bell.close();
+    }
+}
+
 /// The state one step reads and writes.
 #[derive(Default)]
 pub(crate) struct CycleStep {
@@ -116,6 +129,8 @@ pub(crate) struct CycleStep {
     pub(crate) class_based: bool,
     /// The `/clock` driver settings of a simulator cycle. `None` for any other cycle.
     pub(crate) driver: Option<super::DriverSetup>,
+    /// The bell of a triggered cycle, rung by the application's own thread.
+    pub(crate) bell: Option<CycleBell>,
     /// What the last step asked of its wake-up instant. The dispatcher takes it after the step.
     pub(crate) deadline_request: super::types::DeadlineRequest,
     /// The step that has begun and not ended: `Some` only inside a tick.

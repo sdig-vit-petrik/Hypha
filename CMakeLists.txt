@@ -97,8 +97,12 @@ enable_testing()
 # build passes --no-default-features to hypha_ffi alone.
 set(HYPHA_CARGO_PACKAGE_FLAGS -p hypha_ffi)
 set(HYPHA_FFI_CARGO_FEATURE_FLAGS "")
+# The name crates/hypha_ffi/build.rs gives the feature set of the library: the features that
+# are on, in order. It names the directory of the bridge glue (crates/hypha_ffi).
+set(HYPHA_FFI_FEATURE_SET "graph-replay-testing")
 if(HYPHA_VEHICLE)
   set(HYPHA_FFI_CARGO_FEATURE_FLAGS --no-default-features)
+  set(HYPHA_FFI_FEATURE_SET "none")
 elseif(NOT HYPHA_RUST_TARGET)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_msggen)
 endif()

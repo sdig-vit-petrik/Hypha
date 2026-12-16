@@ -3,7 +3,7 @@
 
 use std::ptr;
 
-use hypha_ffi::waitset::HyphaWaitSetRunReport;
+use hypha_ffi::waitset::RunReport;
 use hypha_ffi::*;
 
 use super::c_text;
@@ -57,7 +57,7 @@ pub(crate) unsafe fn create(
 /// `cycle` is a live handle, and no run of its `WaitSet` is open.
 pub(crate) unsafe fn tick(
     cycle: *mut HyphaCycle,
-    work: impl FnOnce(HyphaStep, &HyphaCycleTime) -> HyphaStatus,
+    work: impl FnOnce(HyphaStep, &hypha_ffi::waitset::CycleTime) -> HyphaStatus,
 ) -> HyphaStatus {
     // SAFETY: as the caller promises.
     let (step, start) = match unsafe { cycle_tick_open(cycle, 0) } {
@@ -206,7 +206,7 @@ pub(crate) unsafe fn image_binding(
 ///
 /// # Safety
 /// `waitset` is live.
-pub(crate) unsafe fn run(waitset: *mut HyphaWaitSet, nanos: u64) -> HyphaWaitSetRunReport {
+pub(crate) unsafe fn run(waitset: *mut HyphaWaitSet, nanos: u64) -> RunReport {
     // SAFETY: the handles are live, as the caller promises.
     unsafe { super::pull::run_idle(waitset, nanos) }
 }
@@ -245,7 +245,7 @@ pub(crate) unsafe fn spare_registrations(waitset: *mut HyphaWaitSet) -> usize {
     }
     for id in &accepted {
         // SAFETY: as above; `id` was just attached.
-        let detached = unsafe { hypha_ffi::waitset::hypha_waitset_detach(waitset, *id) };
+        let detached = unsafe { crate::common::pull::detach(waitset, *id) };
         assert_eq!(detached, HyphaStatus::Ok);
     }
     accepted.len()

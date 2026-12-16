@@ -7,14 +7,17 @@
 #   1. hypha_replay is not in the build's crate graph, so nothing in it can reach the replay,
 #      and hypha_node is built without its `testing` feature, so the step harness is not in
 #      the library;
-#   2. the library exports exactly the vehicle symbol set in
-#      crates/hypha_ffi/vehicle-symbols.txt — no replay, step-harness or graph stubs;
+#   2. the library exports exactly the C functions of the vehicle symbol set in
+#      crates/hypha_ffi/vehicle-symbols.txt — no replay, step-harness or graph stubs — and no
+#      other symbol but the shims of the cxx bridge (`cxxbridge1$`), which hold none of the
+#      four simulated-time setters (the bridge is generated without them, #939);
 #   3. under -DHYPHA_VEHICLE the C header hides replay, step-harness and graph declarations;
-#   4. a C program linked to it reports host time and gets NotAvailable when a node starts
-#      with HYPHA_USE_SIM_TIME=1, with the reason in hypha_last_error;
+#   4. a node created with HYPHA_USE_SIM_TIME=1 is refused with NotAvailable and the reason
+#      "simulated time" (a unit test of the vehicle build, run in a child process);
 #   5. the CMake build with -DHYPHA_VEHICLE=ON builds and installs the C++ SDK: the installed
 #      library and the SDK archive hold no gated function, the install holds no testing
-#      header, and test/package_consumer and examples/scan_cycle build against it (#906).
+#      header, and test/package_consumer (on host time) and examples/scan_cycle build against
+#      it (#906).
 # The build has its own target directory, so the default library stays as it is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,12 +50,33 @@ case "$(uname -s)" in
     ln -sf libhypha_ffi.so "$TARGET_DIR/debug/libhypha_ffi.so.$revision" ;;
 esac
 
+# The simulated-time setters of the bridge, which only the default build declares.
+readonly SIM_TIME_SETTERS='clock_(enable|disable|set|advance)_sim_time'
+# True when `nm` lists a setter in file $1 (not `grep -q`: it would end the pipe early).
+names_a_setter() {
+  [[ -n "$(nm "$1" 2>/dev/null | grep -E "$SIM_TIME_SETTERS" || true)" ]]
+}
+if [[ -n "$(grep -E "$SIM_TIME_SETTERS" "$TARGET_DIR/debug/hypha_bridge/none/include/hypha/bridge.rs.h" || true)" ]]; then
+  echo "FAIL: the generated header of the vehicle bridge declares a simulated-time setter" >&2
+  exit 1
+fi
+if names_a_setter "$library"; then
+  echo "FAIL: the vehicle library holds a simulated-time setter of the bridge" >&2
+  exit 1
+fi
+
 if [[ "$(uname -s)" == Linux ]]; then
   actual_symbols="$(mktemp)"
   trap 'rm -f "$actual_symbols"' EXIT
   nm -D --defined-only "$library" | awk '{ print $2, $3 }' | LC_ALL=C sort > "$actual_symbols"
-  if ! diff -u "$VEHICLE_SYMBOLS" "$actual_symbols"; then
+  if ! diff -u "$VEHICLE_SYMBOLS" <(awk '$2 ~ /^hypha_/' "$actual_symbols"); then
     echo "FAIL: the vehicle library does not match ${VEHICLE_SYMBOLS}" >&2
+    exit 1
+  fi
+  foreign="$(awk '$2 !~ /^hypha_/ && $2 !~ /cxxbridge1[$]/' "$actual_symbols")"
+  if [[ -n "$foreign" ]]; then
+    echo "FAIL: the vehicle library exports a symbol that is neither a hypha_ function nor a bridge shim:" >&2
+    echo "$foreign" >&2
     exit 1
   fi
 fi
@@ -66,7 +90,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work" "${actual_symbols:-}"' EXIT
 
 # Under -DHYPHA_VEHICLE, replay, step-harness and graph functions must not even declare.
-for forbidden in hypha_clock_enable_sim_time hypha_step_cycle_create hypha_graph_snapshot; do
+for forbidden in hypha_step_cycle_create hypha_graph_snapshot; do
   cat > "$work/forbid_${forbidden}.c" <<EOF
 #define HYPHA_VEHICLE 1
 #include "hypha/hypha_ffi.h"
@@ -79,47 +103,18 @@ EOF
   fi
 done
 
-cat > "$work/probe.c" <<'EOF'
-#define _POSIX_C_SOURCE 200809L
-#define HYPHA_VEHICLE 1
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "hypha/hypha_ffi.h"
-
-static int failures = 0;
-
-static void expect_refused(const char *what, HyphaStatus status, const char *because) {
-  char reason[256] = {0};
-  size_t length = 0;
-  hypha_last_error(reason, sizeof reason - 1, &length);
-  if (status != HYPHA_STATUS_NOT_AVAILABLE || strstr(reason, because) == NULL) {
-    fprintf(stderr, "FAIL: %s gave status %d and reason '%s'\n", what, (int)status, reason);
-    failures++;
-  }
+# A filter that matches no test passes with nothing run, so the count is checked too.
+probe="$(cargo test "${CARGO_ARGS[@]}" --target-dir "$TARGET_DIR" -- --exact \
+  node::tests::a_vehicle_node_asked_for_simulated_time_is_not_available 2>&1)" || {
+  echo "$probe" >&2
+  echo "FAIL: the vehicle build did not refuse a node asked for simulated time" >&2
+  exit 1
 }
-
-int main(void) {
-  if (hypha_abi_revision() != HYPHA_ABI_REVISION) {
-    fprintf(stderr, "FAIL: ABI revision mismatch\n");
-    failures++;
-  }
-  if (hypha_clock_is_sim_time() != 0) {
-    fprintf(stderr, "FAIL: the vehicle library is on simulated time\n");
-    failures++;
-  }
-  setenv("HYPHA_USE_SIM_TIME", "1", 1);
-  struct HyphaNode *node = NULL;
-  const char name[] = "vehicle_probe";
-  expect_refused("hypha_node_create with HYPHA_USE_SIM_TIME=1",
-                 hypha_node_create(name, sizeof name - 1, NULL, 0, NULL, &node),
-                 "simulated time");
-  return failures == 0 ? 0 : 1;
-}
-EOF
-cc -std=c11 -Wall -Werror -I crates/hypha_ffi/include "$work/probe.c" \
-  -L "$TARGET_DIR/debug" -lhypha_ffi -Wl,-rpath,"$PWD/$TARGET_DIR/debug" -o "$work/probe"
-"$work/probe"
+if ! grep -q 'test result: ok. 1 passed' <<<"$probe"; then
+  echo "$probe" >&2
+  echo "FAIL: the simulated-time test of the vehicle build did not run" >&2
+  exit 1
+fi
 
 # The C functions of the default build that the vehicle build leaves out.
 gated="$(comm -23 \
@@ -162,6 +157,12 @@ if [[ -z "$installed_library" || -z "$archive" ]]; then
 fi
 refuse_gated "the installed vehicle library" "$installed_library"
 refuse_gated "the C++ SDK of the vehicle build" "$archive"
+for file in "$installed_library" "$archive"; do
+  if names_a_setter "$file"; then
+    echo "FAIL: $file names a simulated-time setter of the bridge" >&2
+    exit 1
+  fi
+done
 if [[ -e "$prefix/include/hypha/testing.h" || -e "$prefix/include/hypha/testing" ]]; then
   echo "FAIL: the vehicle install holds a testing header" >&2
   exit 1
@@ -179,5 +180,9 @@ for consumer in test/package_consumer examples/scan_cycle; do
 done
 "$work/package_consumer/hypha_package_consumer"
 refuse_gated "hypha_scan_cycle of the vehicle build" "$work/scan_cycle/hypha_scan_cycle"
+if names_a_setter "$work/scan_cycle/hypha_scan_cycle"; then
+  echo "FAIL: hypha_scan_cycle of the vehicle build names a simulated-time setter of the bridge" >&2
+  exit 1
+fi
 
-echo "OK: the vehicle build exports $(wc -l < "$VEHICLE_SYMBOLS" | tr -d ' ') kernel symbols with no replay, step-harness or graph exports, and its C++ SDK builds and installs."
+echo "OK: the vehicle build exports $(wc -l < "$VEHICLE_SYMBOLS" | tr -d ' ') kernel functions with no replay, step-harness or graph exports, and its C++ SDK builds and installs."

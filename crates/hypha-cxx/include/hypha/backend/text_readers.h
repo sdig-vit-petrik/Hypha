@@ -6,6 +6,7 @@
 
 #include "hypha/hypha_ffi.h"
 #include "hypha/status.h"
+#include "hypha_base/bridge.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -74,22 +75,38 @@ readGrownText(Call call, size_t capacity, Leading... leading)
     return textOfLength(buffer, length);
 }
 
+/// The text of a bridged call that returns `Text`, or its status.
+inline std::expected<std::string, hypha::Status> textOf(const bridge::Text& result)
+{
+    if (result.status.code != HYPHA_STATUS_OK) {
+        return std::unexpected(hypha::Status(bridge::code(result.status)));
+    }
+    return static_cast<std::string>(result.text);
+}
+
 /// The reason of the last refusal on this thread, or an empty string.
 std::string lastError();
 
-std::expected<std::string, hypha::Status> readNodeName(const HyphaNode* node);
-
 /// The newline-separated unread keys under @p prefix of @p config.
 std::expected<std::string, hypha::Status>
-readUnreadKeys(const HyphaConfig* config, std::string_view prefix);
+readUnreadKeys(const bridge::Config& config, std::string_view prefix);
 
 /// Where @p key, which @p config does not set, is set instead; empty for nowhere.
 std::expected<std::string, hypha::Status>
-readKeyHint(const HyphaConfig* config, std::string_view key);
+readKeyHint(const bridge::Config& config, std::string_view key);
 
-std::expected<std::string, hypha::Status>
-readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule);
+/// The topic of the port @p name of @p node. A refusal also writes its reason to @p reason when
+/// that is not null.
+std::expected<std::string, hypha::Status> readParamTopic(
+    const bridge::Node&   node,
+    bridge::PortDirection direction,
+    std::string_view      name,
+    bridge::TopicRule     rule,
+    std::string*          reason = nullptr
+);
 
+#if defined(HYPHA_FEATURE_TESTING)
 std::expected<std::string, hypha::Status> readSubscriberTopic(const HyphaSubscriber* subscriber);
+#endif
 
 }  // namespace hypha::backend

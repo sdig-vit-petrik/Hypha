@@ -21,9 +21,9 @@
 #include "hypha/config.h"
 #include "hypha/cycle_arrivals.h"
 #include "hypha/cycle_latest.h"
-#include "hypha/cycle_node.h"
 #include "hypha/cycle_output.h"
 #include "hypha/cycle_runtime.h"
+#include "hypha/node.h"
 
 #if !defined(HYPHA_FEATURE_TESTING)
 #    error "hypha/testing.h: a vehicle build (HYPHA_VEHICLE) has no step harness"
@@ -57,7 +57,7 @@ class StepHarness final
     /// @throws ConfigError when an optional port's table is a plain string, or its `topic`
     ///         is a name a start would refuse.
     /// @throws ParameterError when that `topic` is not text.
-    /// @param nodeName The name of a CycleNode that has none yet, while the harness holds it
+    /// @param nodeName The name of a Node that has none yet, while the harness holds it
     ///        (a start would give it the node's): what a status reporter prefixes (#349).
     explicit StepHarness(Cycle& cycle, std::string nodeName = "step_harness");
 
@@ -116,14 +116,14 @@ class StepHarness final
     void setStagnant(Input<M>& port, bool stagnant);
 
     /// @brief Run the step of @p node once.
-    void step(CycleNode& node, CycleTime time = {})
+    void step(Node& node, CycleTime time = {})
     {
         this->step(NodeStep{&node}, time);
     }
 
     /// @brief Run @p step once, as the cycle would: void operator()(const CycleTime&).
     template <typename Step>
-        requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
+        requires(!std::is_base_of_v<Node, std::remove_cvref_t<Step>>)
     void step(Step&& step, CycleTime time = {});
 
     /// @brief What the last step sent on @p port, in send order.
@@ -165,7 +165,7 @@ class StepHarness final
 
     struct NodeStep
     {
-        CycleNode* node;
+        Node* node;
 
         void operator()(const CycleTime& time) const
         {
@@ -391,7 +391,7 @@ void StepHarness::setStagnant(Input<M>& port, bool stagnant)
 }
 
 template <typename Step>
-    requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
+    requires(!std::is_base_of_v<Node, std::remove_cvref_t<Step>>)
 void StepHarness::step(Step&& step, CycleTime time)
 {
     this->clearDecodedCache();

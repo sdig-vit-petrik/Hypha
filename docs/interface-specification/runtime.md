@@ -8,8 +8,8 @@ Two clocks drive the framework, and the split is deliberate:
 
 | Framework time (`/clock` under simulated time) | Host monotonic time |
 |---|---|
-| `hypha_waitset_attach_timer` under simulated time | `hypha_waitset_attach_timer` on host time |
-| | `hypha_waitset_next` limits |
+| `waitset_attach_timer` under simulated time | `waitset_attach_timer` on host time |
+| | `waitset_next` limits |
 | | schema-lookup timeouts |
 | | transport age and slow-callback measurement |
 
@@ -33,7 +33,7 @@ minus the framework send time. Any other cycle ages inputs by the transport send
 An input binding's silence limit decides, below the ABI, whether a retained value is
 still usable; it reaches the binding only through `hypha_cycle_bind_input_supervision`.
 Subscribers do not reject frames by age. A cycle judges its bindings at one instant on
-the host monotonic clock that `hypha_clock_steady_now_nanos` reads: `NeverArrived`
+the host monotonic clock that the bridge function `clock_steady_now_nanos` reads: `NeverArrived`
 before the first frame, `Usable` inside the limit, and `Stale` after it or when the
 frame was sent after that instant. A binding without a limit never expires. Node
 health judges the same bindings with the same rule, so no SDK keeps an age rule of
@@ -42,12 +42,12 @@ its own.
 ## Counters
 
 A C or C++ program reads a cycle's counters with `hypha_cycle_state` (`Cycle::health()`),
-its input and log counters in its `~/state` record (`hypha_node_state`,
-`hypha::nodeState()`) and a subscriber's with `hypha_subscriber_state`. The Rust SDK
+its input and log counters in its `~/state` record (`node_state`,
+`hypha::nodeState()`) and a test subscriber's with `hypha_subscriber_state`. The Rust SDK
 reads a subscriber's with `RawSubscriber::state().read()`. The node's callback counts
 reach a program only as log lines (#510).
 
-`hypha_subscriber_state` writes the state of a subscriber as one `HyphaInputState` struct,
+`hypha_subscriber_state` (declared only under `HYPHA_FEATURE_TESTING`) writes the state of a subscriber as one `HyphaInputState` struct,
 owned by the caller, so the C, C++ and Rust numbers cannot differ. The caller sets its
 first field, `size`, to `sizeof(HyphaInputState)`; the library checks it exactly and
 refuses any other value with `InvalidArgument`. Any thread may read it, also during a run
@@ -146,7 +146,7 @@ own subscriber queues and publisher slots, and wakes only its own subscribers.
 | Endpoint | Stream |
 |---|---|
 | Publisher | the stream of its MD5 |
-| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. On a literal topic it creates the stream when no publisher has |
+| Subscriber that names an MD5 (every typed C++ endpoint, `testing::subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. On a literal topic it creates the stream when no publisher has |
 | Subscriber that names no MD5 (`subscribe_raw` of `hypha_sdk`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
 | Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none, and those created later; read every 1 ms |
 
@@ -298,8 +298,8 @@ no user-space buffer; each line is written on the thread that logs.
   budget of every callback of that node (0: no warning line), and two nodes of one process
   may differ in it though the rest of the table must be equal. execution-model.md §5.
 - Modules: `default` is registered at start as identifier 0. The engine keeps at
-  most 256 modules; past that `hypha_log_module_register` refuses a new name with
-  `HYPHA_STATUS_RESOURCE_LIMIT` and records the reason (`hypha_last_error`), and the C++
+  most 256 modules; past that the bridge function `log_module_register` refuses a new name with
+  `ResourceLimit` and returns the reason in its `Status`, and the C++
   SDK, the Rust `log` facade and a framework report write that name under `default`. A module's level is
   `log.module.<name>.level`, else `log.level`; `enabled = false` is `off`.
 - Lines: the prefix is `[<UTC wall time>]`, then under simulated time
@@ -348,44 +348,46 @@ sealing (`crc32c_combine`) and ring insertion happen together under the publishe
 delivery lock so subscribers always receive frames in strict sequence order. For deterministic
 real-time scheduling on a single publishing thread, hand data across threads through an
 application queue (`docs/features.md`, "Hand-over to the publishing thread"). The node
-observation calls (`hypha_node_ok`, `hypha_node_shutdown`) are safe to use while another
-thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_set_checks` may be called from any thread, as the
-application's checks are read under a lock held for the copy only. Call `hypha_node_state`
+observation calls (`node_ok`, `node_shutdown`) are safe to use while another
+thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `node_set_checks` may be called from any thread, as the
+application's checks are read under a lock held for the copy only. Call `node_state`
 on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
 
-The caller pulls the work of a run. `hypha_waitset_next` returns one item as plain data in a
-`HyphaWork`: a sample (`HYPHA_WORK_SAMPLE`), one due period of a timer (`HYPHA_WORK_TIMER`),
-or the end of the run with its report (`HYPHA_WORK_END`). The first call of a run opens it and
-reads its `limit_nanos`. The cycle steps of the run run inside the call. A sample's payload and
-topic stay valid until the caller gives the item back with `hypha_waitset_done` and its token,
-on the same thread and before the next `hypha_waitset_next`. `HYPHA_STATUS_OK` goes on with the
-run; any other status ends it as failed with that status, against the item's registration. A
-`next` with an item still open ends the run with `InvalidState`.
+The caller pulls the work of a run. The bridge call `waitset_next` returns one item as plain
+data in a `bridge::Work`: a sample (`WorkKind::Sample`), one due period of a timer
+(`WorkKind::Timer`), a cycle step (`WorkKind::Step`), or the end of the run with its report
+(`WorkKind::End`). A refused call has the code of its refusal in `status` and nothing else.
+The first call of a run opens it and reads its `limit_nanos`. The cycle steps of the run run
+inside the call. A sample, which `Work::sample` points to, stays valid until the caller gives
+the item back with `waitset_done` and its token, on the same thread and before the next
+`waitset_next`. A result of 0 goes on with the run; any other status ends it as failed with
+that status, against the item's registration. A `next` with an item still open ends the run
+with `InvalidState`.
 
-One thread runs one `WaitSet`. `hypha_waitset_request_stop` and
-`hypha_waitset_request_failure` are the calls another thread may make on a
+One thread runs one `WaitSet`. `waitset_request_stop` and
+`waitset_request_failure` are the calls another thread may make on a
 running `WaitSet`, and a stop that arrives before
 the run starts is recorded, so the next run returns at once.
 
 Every other call that names a `WaitSet`, one of its cycles or input sources, and every
 run, claims the `WaitSet` for the calling thread first, with one compare-and-swap of
 its owner, and releases it when it returns; a run holds the claim from its first
-`hypha_waitset_next` to its end, and a call between a work item and its
-`hypha_waitset_done` is inside that claim (#83). A run or a call that
+`waitset_next` to its end, and a call between a work item and its
+`waitset_done` is inside that claim (#83). A run or a call that
 another thread starts while one holds the claim returns `InvalidState` and changes
 nothing, so two threads never use one `WaitSet` at once undetected: a run started while
 another thread is inside a call is a refused run, not undefined behaviour. Any thread may also call
 `hypha_subscriber_state` while a run goes on.
 
 During a run, the thread that runs it may attach and detach registrations, and create,
-configure and destroy cycles and input sources, between two calls of `hypha_waitset_next`
-or while it holds an item. Each change takes effect at the next `hypha_waitset_next`: a new
+configure and destroy cycles and input sources, between two calls of `waitset_next`
+or while it holds an item. Each change takes effect at the next `waitset_next`: a new
 registration is served from then on, and a detached one is never handed out again. An item
-already handed out stays valid until its `hypha_waitset_done`. A cycle whose step is open
+already handed out stays valid until its `waitset_done`. A cycle whose step is open
 can be destroyed: its handle is freed, the step stays valid, and the cycle leaves at the end
-of `hypha_waitset_done`. Any other such call from another thread during a run is refused with
+of `waitset_done`. Any other such call from another thread during a run is refused with
 `InvalidState`, except the destroy of a cycle or of the last handle of an input source: it
-frees the handle, and the cycle or the source leaves at the next `hypha_waitset_next`, at the
-end of the next `hypha_waitset_done`, or at the end of the run, whichever the run thread
+frees the handle, and the cycle or the source leaves at the next `waitset_next`, at the
+end of the next `waitset_done`, or at the end of the run, whichever the run thread
 reaches first. A `WaitSet` that does not run keeps them until its next call of those, or the
 node's destruction.

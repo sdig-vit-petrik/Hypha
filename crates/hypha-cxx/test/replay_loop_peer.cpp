@@ -8,8 +8,8 @@
 // them, each reading the other's output, form a loop of triggered cycles with no rate cycle
 // as its delay element: the lockstep holds it for ever (replay-flow-control.md §6.4).
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 
 #include <std_msgs/UInt32.h>
 
@@ -17,7 +17,7 @@
 
 namespace {
 
-class LoopPeer final : public hypha::CycleNode
+class LoopPeer final : public hypha::Node
 {
   public:
     LoopPeer()

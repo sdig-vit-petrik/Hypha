@@ -16,7 +16,8 @@ crate-type = ["cdylib", "rlib"]
 default = ["replay", "testing", "graph"]
 # Simulated time on /clock, the replay lockstep and the /clock driver.
 replay = ["dep:hypha_replay"]
-# The headless step harness (`hypha::testing::StepHarness`).
+# The headless step harness (`hypha::testing::StepHarness`) and the plain endpoints of
+# `hypha::testing::Bus`.
 testing = ["hypha_node/testing"]
 # Bus discovery snapshots (`hypha_graph_*`, `hypha::listNodes()`, `hypha::listTopics()`).
 graph = []
@@ -27,6 +28,10 @@ hypha_replay = { path = "../hypha_replay", optional = true }
 hypha_core = { path = "../hypha_core" }
 hypha_log = { path = "../hypha_log" }
 log = { workspace = true }
+cxx = "1.0"
+
+[build-dependencies]
+cxx-build = "1.0"
 
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }

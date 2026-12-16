@@ -1,9 +1,10 @@
 // A cycle that runs on the samples of its Arrivals trigger ports instead of a rate, with
 // a fallback step when the triggers fall silent. Host time.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -71,9 +72,9 @@ class TriggeredFixture : public ::testing::Test
         this->node.emplace("triggered_cycle_test", this->path.string());
     }
 
-    hypha::Publisher<Float64> publisherOf(const std::string& port)
+    hypha::testing::Publisher<Float64> publisherOf(const std::string& port)
     {
-        return hypha::Node().advertise<Float64>(hypha::Topic{topicFor(port)});
+        return hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicFor(port)});
     }
 
     void TearDown() override
@@ -82,11 +83,11 @@ class TriggeredFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
-class OnSample final : public hypha::CycleNode
+class OnSample final : public hypha::Node
 {
   public:
     explicit OnSample(bool supervised) : trigger(*this, "trig", unsupervised(!supervised))
@@ -105,7 +106,7 @@ class OnSample final : public hypha::CycleNode
 
 /// Runs the node in 1 ms slices until @p done holds, or a real-time bound passes.
 template <typename Done>
-bool runUntil(hypha::Node& node, Done done)
+bool runUntil(hypha::testing::Bus& node, Done done)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (!done()) {
@@ -125,9 +126,9 @@ TEST_F(TriggeredFixture, RunsOneStepPerSample)
 {
     this->init("trig", 10000);
     OnSample   cycle(true);
-    const auto started = cycle.start(*this->node);
+    const auto started = cycle.start();
     ASSERT_TRUE(started.has_value()) << started.error();
-    auto publisher = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("trig")});
+    auto publisher = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicFor("trig")});
     for (int value = 1; value <= 3; ++value) {
         ASSERT_TRUE(publisher.publish(Float64{static_cast<double>(value)}));
     }
@@ -145,7 +146,7 @@ TEST_F(TriggeredFixture, FallsBackBeforeTheFirstTrigger)
 {
     this->init("trig", 50);
     OnSample cycle(true);
-    ASSERT_TRUE(cycle.start(*this->node));
+    ASSERT_TRUE(cycle.start());
     ASSERT_TRUE(this->node->runFor(130_ms).ok());
     ASSERT_FALSE(cycle.seen.empty());
     EXPECT_EQ(cycle.seen.front().samples, 0U);
@@ -164,7 +165,7 @@ TEST_F(TriggeredFixture, NeitherARateNorATriggerIsRefused)
     this->init("trig", 50);
     hypha::Cycle cycle("no_schedule");
     // The library refuses it at commit; the error carries its reason.
-    const auto started = cycle.start(*this->node, NoStep{});
+    const auto started = cycle.start(NoStep{});
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("cycle 'no_schedule'"), std::string::npos) << started.error();
     EXPECT_NE(started.error().find("it has neither a rate nor a trigger"), std::string::npos)
@@ -176,7 +177,7 @@ TEST_F(TriggeredFixture, ARateAndATriggerAreRefusedWithTheReason)
     this->init("trig", 50);
     OnSample cycle(true);
     cycle.setRate(hypha::Hz(10.0));
-    const auto started = cycle.start(*this->node);
+    const auto started = cycle.start();
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("cycle 'triggered_cycle_test'"), std::string::npos)
         << started.error();
@@ -184,7 +185,7 @@ TEST_F(TriggeredFixture, ARateAndATriggerAreRefusedWithTheReason)
         << started.error();
 }
 
-class LatestTrigger final : public hypha::CycleNode
+class LatestTrigger final : public hypha::Node
 {
   public:
     LatestTrigger()
@@ -203,7 +204,7 @@ TEST_F(TriggeredFixture, ALatestPortCannotBeTheTrigger)
 {
     this->init("trig", 100);
     LatestTrigger cycle;
-    const auto    started = cycle.start(*this->node);
+    const auto    started = cycle.start();
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("Arrivals"), std::string::npos) << started.error();
 }
@@ -220,9 +221,9 @@ hypha_msgs::NodeState stateNow()
 
 /// An untimed trigger runs no fallback: no step before its first sample, one per sample.
 /// While it never arrived the node waits for it.
-void expectNoFallbackAndOneStepPerSample(hypha::Node& node, OnSample& cycle)
+void expectNoFallbackAndOneStepPerSample(hypha::testing::Bus& node, OnSample& cycle)
 {
-    const auto started = cycle.start(node);
+    const auto started = cycle.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_TRUE(cycle.trigger.untimed());
     ASSERT_TRUE(node.runFor(300_ms).ok());
@@ -231,7 +232,7 @@ void expectNoFallbackAndOneStepPerSample(hypha::Node& node, OnSample& cycle)
     EXPECT_EQ(waiting.state, hypha_msgs::NodeState::WAITING) << "it waits for its trigger";
     ASSERT_EQ(waiting.inputs.size(), 1U);
     EXPECT_EQ(waiting.inputs[0].verdict, hypha_msgs::RequiredInput::NEVER_ARRIVED);
-    auto publisher = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("trig")});
+    auto publisher = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicFor("trig")});
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
     ASSERT_TRUE(runUntil(node, [&] {
         return !cycle.seen.empty();
@@ -263,7 +264,7 @@ TEST_F(TriggeredFixture, SetTriggerAfterStartThrows)
 {
     this->init("trig", 50);
     OnSample cycle(true);
-    ASSERT_TRUE(cycle.start(*this->node));
+    ASSERT_TRUE(cycle.start());
     EXPECT_THROW(cycle.setTrigger(cycle.trigger), std::logic_error);
 }
 
@@ -279,7 +280,7 @@ struct SeenTwo
 };
 
 /// A cycle that steps on either of two Arrivals ports; `a` is constructed first.
-class OnEither final : public hypha::CycleNode
+class OnEither final : public hypha::Node
 {
   public:
     OnEither()
@@ -309,7 +310,7 @@ TEST_F(TriggeredFixture, TwoTriggersRunOneStepPerSampleEach)
 {
     this->init({PortTable{"a", 10000}, PortTable{"b", 5000}});
     OnEither   cycle;
-    const auto started = cycle.start(*this->node);
+    const auto started = cycle.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     auto a = this->publisherOf("a");
     auto b = this->publisherOf("b");
@@ -332,7 +333,7 @@ TEST_F(TriggeredFixture, OnlyTheFiringPortHoldsItsSample)
 {
     this->init({PortTable{"a", 10000}, PortTable{"b", 5000}});
     OnEither cycle;
-    ASSERT_TRUE(cycle.start(*this->node));
+    ASSERT_TRUE(cycle.start());
     auto a = this->publisherOf("a");
     auto b = this->publisherOf("b");
     for (int round = 0; round < 3; ++round) {
@@ -351,7 +352,7 @@ TEST_F(TriggeredFixture, ASilentTriggerReadsStaleWhileTheOtherFires)
 {
     this->init({PortTable{"a", 50}, PortTable{"b", 10000}});
     OnEither cycle;
-    ASSERT_TRUE(cycle.start(*this->node));
+    ASSERT_TRUE(cycle.start());
     ASSERT_TRUE(this->node->runFor(80_ms).ok());
     auto b = this->publisherOf("b");
     ASSERT_TRUE(b.publish(Float64{1.0}));
@@ -372,7 +373,7 @@ TEST_F(TriggeredFixture, FallsBackAtTheShortestSilence)
 {
     this->init({PortTable{"a", 10000}, PortTable{"b", 50}});
     OnEither cycle;
-    ASSERT_TRUE(cycle.start(*this->node));
+    ASSERT_TRUE(cycle.start());
     ASSERT_TRUE(this->node->runFor(130_ms).ok());
     ASSERT_FALSE(cycle.seen.empty()) << "a fallback runs after b's 50 ms";
     for (const SeenTwo& step : cycle.seen) {
@@ -384,7 +385,7 @@ TEST_F(TriggeredFixture, FallsBackAtTheShortestSilence)
 
 namespace {
 
-class SameTriggerTwice final : public hypha::CycleNode
+class SameTriggerTwice final : public hypha::Node
 {
   public:
     SameTriggerTwice()
@@ -408,7 +409,7 @@ TEST_F(TriggeredFixture, SetTriggerTwiceIsOneTrigger)
 {
     this->init("trig", 10000);
     SameTriggerTwice cycle;
-    ASSERT_TRUE(cycle.start(*this->node));
+    ASSERT_TRUE(cycle.start());
     auto publisher = this->publisherOf("trig");
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
     ASSERT_TRUE(publisher.publish(Float64{2.0}));
@@ -422,7 +423,7 @@ TEST_F(TriggeredFixture, SetTriggerTwiceIsOneTrigger)
 namespace {
 
 /// A cycle whose first trigger port is destroyed before start().
-class RemovedTrigger final : public hypha::CycleNode
+class RemovedTrigger final : public hypha::Node
 {
   public:
     RemovedTrigger() : removed(std::make_unique<hypha::Arrivals<Float64>>(*this, "a"))
@@ -448,7 +449,7 @@ TEST_F(TriggeredFixture, ARemovedTriggerPortIsDropped)
     this->init({PortTable{"a", 10000}, PortTable{"b", 10000}});
     RemovedTrigger cycle;
     cycle.removed.reset();
-    const auto started = cycle.start(*this->node);
+    const auto started = cycle.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     auto b = this->publisherOf("b");
     ASSERT_TRUE(b.publish(Float64{1.0}));
@@ -459,7 +460,7 @@ TEST_F(TriggeredFixture, ARemovedTriggerPortIsDropped)
 
 namespace {
 
-class UsableArrivals final : public hypha::CycleNode
+class UsableArrivals final : public hypha::Node
 {
   public:
     hypha::Arrivals<Float64>                          port{*this, "trig"};

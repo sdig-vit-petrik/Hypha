@@ -1,3 +1,4 @@
+#include "hypha/testing/bus.h"
 // A node stops on SIGINT and SIGTERM. The handlers node creation installs must
 // still be in place after a run: the executor must not replace them with its own.
 
@@ -24,7 +25,7 @@ SignalHandler installedHandler(int signal)
 
 TEST(StopSignal, ARunKeepsTheStopHandlersOfTheNode)
 {
-    hypha::Node         node("stop_signal");
+    hypha::testing::Bus node("stop_signal");
     const SignalHandler termination = installedHandler(SIGTERM);
     const SignalHandler interruption = installedHandler(SIGINT);
 

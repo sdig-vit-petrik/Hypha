@@ -1,6 +1,7 @@
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -24,43 +25,26 @@ int runNodeStepParameter = -1;
 /// The name in the node's own `~/state` while runNode runs.
 std::string runNodeSnapshot;
 
-/// Each firing advances the test clock, so the periodic timer stays due. Only a
-/// firing after 200 ms of host time requests the stop. The stop then lands in
-/// run(), after runNode's one-millisecond executor turn.
-struct StopRun
-{
-    std::chrono::steady_clock::time_point started;
-
-    void operator()() const
-    {
-        runNodeSnapshot = hypha_test::stateNow().node;
-        const auto elapsed = std::chrono::steady_clock::now() - this->started;
-        if (elapsed >= std::chrono::milliseconds(200)) {
-            hypha::requestStop();
-            return;
-        }
-        hypha_test::advance(hypha::Duration::fromMillis(2));
-    }
-};
-
-class RunNodeApp final : public hypha::CycleNode
+class RunNodeApp final : public hypha::Node
 {
   public:
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         runNodeStepParameter = hypha::config().optional<int>("count", -1);
         this->setRate(hypha::Hz(100.0));
-        this->stop_ =
-            node.timer(hypha::Duration::fromMillis(1), StopRun{std::chrono::steady_clock::now()});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
+    }
+
+    /// The first deadline of the cycle passes, so the run has a step at once.
+    void started() override
+    {
+        hypha_test::advance(hypha::Duration::fromMillis(20));
     }
 
     void step(const hypha::CycleTime&) override
     {
+        runNodeSnapshot = hypha_test::stateNow().node;
+        hypha::requestStop();
     }
-
-  private:
-    hypha::Timer stop_;
 };
 
 }  // namespace
@@ -98,11 +82,23 @@ TEST_F(RunNodeTest, RunNodeReportsTheNodeStateWhileItRuns)
     EXPECT_EQ(runNodeSnapshot, "run_node_snapshot");
 }
 
-/// A timer callback takes about 2 ms and asks for a stop. Its timer is due before
-/// runNode's 1 ms executor turn, so the callback runs inside the turn.
-struct BusyStop
+/// A step takes about 2 ms and asks for a stop. Its cycle is due when the run starts, so the
+/// step runs inside the first turn of the run.
+class StopInExecutorTurn final : public hypha::Node
 {
-    void operator()() const
+  public:
+    void setup() override
+    {
+        std::ignore = hypha::config().optional<int>("count", -1);
+        this->setRate(hypha::Hz(100.0));
+    }
+
+    void started() override
+    {
+        hypha_test::advance(hypha::Duration::fromMillis(20));
+    }
+
+    void step(const hypha::CycleTime&) override
     {
         const auto begin = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() - begin < std::chrono::milliseconds(2)) {
@@ -110,25 +106,6 @@ struct BusyStop
         }
         hypha::requestStop();
     }
-};
-
-class StopInExecutorTurn final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node& node) override
-    {
-        std::ignore = hypha::config().optional<int>("count", -1);
-        this->setRate(hypha::Hz(100.0));
-        this->stop_ = node.timer(hypha::Duration::fromMillis(1), BusyStop{});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-
-  private:
-    hypha::Timer stop_;
 };
 
 /// Bounds a runNode call that runs on the test's own thread. Node creation needs
@@ -202,10 +179,10 @@ TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopEndsTheExecutorTurn)
     EXPECT_EQ(exitCode, 0);
 }
 
-class StopInSetup final : public hypha::CycleNode
+class StopInSetup final : public hypha::Node
 {
   public:
-    void setup(hypha::Node&) override
+    void setup() override
     {
         std::ignore = hypha::config().optional<int>("count", -1);
         this->setRate(hypha::Hz(100.0));
@@ -218,10 +195,10 @@ class StopInSetup final : public hypha::CycleNode
     }
 };
 
-class ThrowsNonStandard final : public hypha::CycleNode
+class ThrowsNonStandard final : public hypha::Node
 {
   public:
-    void setup(hypha::Node&) override
+    void setup() override
     {
         throw 42;
     }
@@ -231,7 +208,7 @@ class ThrowsNonStandard final : public hypha::CycleNode
     }
 };
 
-class ConstructorThrows final : public hypha::CycleNode
+class ConstructorThrows final : public hypha::Node
 {
   public:
     ConstructorThrows()

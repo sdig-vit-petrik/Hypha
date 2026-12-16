@@ -7,7 +7,7 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | ROS 1 | hypha |
 |---|---|
 | `ros::init`, `ros::NodeHandle` | `hypha::runNode<App>(argc, argv, name)`, with the TOML file as `argv[1]` |
-| `ros::spin()` | `hypha::runNode` runs `node.run()` |
+| `ros::spin()` | `hypha::runNode` serves the node's `WaitSet` until a stop |
 | `pnh.param("x", v, d)`, rosparam YAML | Top-level TOML key, `hypha::config().required<T>("x")` |
 | `pnh.getParam("list", std::vector<T>&)`, a YAML list | TOML array, `hypha::config().requiredArray<T>("list")`; a parameter that is one value or a list is written as an array ([section 10.8](application-node.md#108-a-list-of-scalars-in-the-parameter-file)) |
 | `XmlRpc::XmlRpcValue` of a struct or array, `getParam("sensors", xmlrpc_value)` | `hypha::config().list("sensors")`, one table for each entry, and in an entry arrays and lists of its own (`entry.requiredArray<double>("weights")`, `entry.list("points")`) |
@@ -23,10 +23,10 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | `nh.subscribe(topic, 1, callback)`: only the newest message | An `Arrivals<T>` port with `newestOnly`, a trigger when the callback did the work (cpp-api.md §5.4); the older pending messages are counted, not delivered. A `Latest<T>` port when the callback only stored the value |
 | `message_filters` synchroniser | `Arrivals` ports; match `header.stamp` in the step. Trigger on the input that is published last: its step holds the partner samples sent before it, or with it by one step of one node, live and in a lockstep replay ([execution-model.md](../execution-model.md) §6.6). A partner sent after the trigger sample is not in that step |
 | `nh.advertise` + `publish` | `hypha::Output<T>` port: call `send(message)`. A step sends one message per Output. A step that sends two declares the Output with `hypha::perStep(2)`: `hypha::Output<T> name{*this, "name", hypha::perStep(2)};` |
-| `nh.createTimer` | The cycle rate, `rate_hz` under `[cycle]`; a second timer, a `hypha::companions::CycleTimer` (Hypha-playground) polled first in the step (Step 2) |
+| `nh.createTimer` | The node's rate, `rate_hz` under `[cycle]`, or `setRate()` in `setup()`; a second timer, a `hypha::companions::CycleTimer` (Hypha-playground) polled first in the step (Step 2) |
 | `ros::TimerEvent` | `const hypha::CycleTime&`: `dt` (no value in the first step), `missed` |
-| `ros::ok()` in the loop of a worker thread | `stop.stop_requested()`, `stop` being `this->stopToken()`, the `std::stop_token` that `runNode` stops when the run ends ([section 10.6](application-node.md#106-threads)). The loop ends there, or at the `false` of a sleep or a rate below. Every other blocking read in the loop takes a timeout that returns to this check, or a `std::stop_callback` that wakes it: a read with no way back never sees the stop, and the join then waits forever |
-| `ros::Rate rate(hz)` and `rate.sleep()` in a worker thread | A steady-clock deadline that advances by one period and `hypha::sleepUntil(stop, next)` from `<hypha/worker.h>` (Hypha-playground's `ports/hypha_companions`): `do { work(); next += period; } while (hypha::sleepUntil(stop, next));`. It returns `false` when the node stopped, not, as in ROS, when the pass overran: [cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop). Host time, also under simulated time |
+| `ros::ok()` in the loop of a worker thread | In the thread that rings the node's bell: `stop.stop_requested()`, `stop` being `this->stopToken()`, the `std::stop_token` that `runNode` stops when the run ends ([section 10.6](application-node.md#106-threads)). The loop ends there, or at the `false` of a sleep or a rate below. Every other blocking read in the loop takes a timeout that returns to this check, or a `std::stop_callback` that wakes it: a read with no way back never sees the stop, and the join then waits forever |
+| `ros::Rate rate(hz)` and `rate.sleep()` in a worker thread | A steady-clock deadline that advances by one period and `hypha::sleepUntil(stop, next)` from `<hypha/worker.h>` (Hypha-playground's `ports/hypha_companions`): `do { work(); next += period; } while (hypha::sleepUntil(stop, next));`. It returns `false` when the node stopped, not, as in ROS, when the pass overran: [cpp-api.md](../cpp-api/nodes.md#25-a-drivers-thread-runs-the-node-through-a-bell). Host time, also under simulated time |
 | `ros::Duration(s).sleep()`, `ros::WallDuration::sleep()`, `ros::Duration::sleep()` in a worker thread | `if (!hypha::sleepFor(stop, hypha::Duration::fromSeconds(s))) { return; }` (or a `std::chrono` span), which returns `false` at the stop. `sleepUntil(stop, steadyDeadline)` waits for a time point. A call whose result is dropped is a compile warning: a stopped sleep returns at once, so such a loop would spin |
 | `tf_prefix` (added to every frame id) | None. Read it with `hypha::config().required<std::string>("tf_prefix")` and write each frame id in full, prefix included |
 | Hand-written message age check (decides whether an input may be used) | The port's `silence_ms`, verdict `Stale`. A use of the source time as data stays logic |
@@ -90,22 +90,21 @@ limit to tune: every topic has one shape (cpp-api.md §7).
   (trigger or not) keeps the queue of its `perStep()`, examines the newest pending sample and counts the
   older ones in `state()->loss.workLimit` and, for a required input, the `dropped` of its
   `~/state` row. Publishers do not change, and a replay steps the same on every run
-  (execution-model.md §6.6). A plain `subscribe` callback has no such option: port a `queue_size` 1
-  callback as a triggered cycle.
-- A plain `subscribe` takes `queue_size` as `hypha::queueSize(n)`: 1 to 256 samples, 32 without it.
-  A `Latest<T>` cycle input queues 32.
+  (execution-model.md §6.6). A ROS callback with `queue_size` 1 is a triggered node with this tag.
+- A `Latest<T>` input queues 32 samples; only a test's `testing::Bus::subscribe` takes
+  `hypha::queueSize(n)` (1 to 256 samples, 32 without it).
 - On an `Arrivals<T>` input, `perStep(n)` sets both the step's share and the queue: it is the ROS queue
   size of a node that processed every message. A `perStep` above 256 fails `start()` with
   `InvalidArgument`.
 - Publishers set no queue size. A variable-size message is growable unless the publisher names its
-  largest message with `maxPayloadDynamic(bytes)` (on `advertise` or an `Output`), which bounds the
+  largest message with `maxPayloadDynamic(bytes)` (on an `Output`), which bounds the
   publisher's shared memory. A fixed-size message is bounded
   to its own size whatever is named.
 
 An image or a point cloud is megabytes, and its publisher's pool holds a queue of it for every
 subscriber. A ROS node that used one with `queue_size` 1 therefore needs two things: the publisher's
 bound, `hypha::maxPayloadDynamic(hypha::serializedSize(head, maxPoints * pointStep))`, and a short
-queue at each reader (`hypha::queueSize(n)` or `perStep(n)`). A cloud of varying size names the count
+queue at each reader (`perStep(n)`). A cloud of varying size names the count
 it accepts, and a larger one is `TooLarge`. The pool formula, worked numbers and `hypha topic pool`:
 cpp-api.md §7.1.
 
@@ -133,18 +132,18 @@ ROS's own; it cannot include both. Make only these edits:
 | `ros::Duration::toSec()`, `ros::Duration::toNSec()`, `ros::Time::toSec()`, and `ros::Time` / `ros::Duration` arithmetic | `hypha::Duration::seconds()` (`double`), `hypha::Duration::nanos()` (`int64_t`), `hypha::Time::seconds()`. The operators keep their meaning: `Time + Duration`, `Time - Duration`, and `Time - Time`, which is a `Duration` | Rename the call. `ros::Duration(s)` is `hypha::Duration::fromSeconds(s)`, which throws `std::invalid_argument` for NaN or infinite `s`. |
 | `ros::Time::now()` in logic | `hypha::now()` for framework time, `hypha::steadyNow()` for an interval. For a stamp, `hypha::toRosTime(hypha::now())` (`hypha/message_stamp.h`) | Keep the meaning of the original call. |
 | `ros::Time::isSystemTime()` | `!hypha::isSimTime()` (`hypha_base/clock.h`, included by `hypha/hypha.h`) | Edit the call only. |
-| `ros::Time::isValid()` of `ros::Time::now()`, and `ros::Time::waitForValid()` | No call. There is no wait: the run reads `/clock`, so a loop in a constructor or `setup()` would wait for ever | In a cycle step delete the call: a step does not run before the first sample (execution-model.md section 11.1), so `time.now` is valid. In a callback of an `ApplicationNode` on simulated time, `hypha::now()` is a time once the first `/clock` sample arrived; the callbacks of the run come after it. A constructor or `setup()` has no clock yet: take the time at the first callback or step. |
-| `hypha::now()` before the first `/clock` sample, on a node with `HYPHA_USE_SIM_TIME=1` (`hypha_base/clock.h`) | The placeholder zero: `Time` 0 ns, not a clock value. `hypha::isSimTime()` is already true | Inside a step, use `time.now`. Elsewhere, take a stamp only in a callback of the run (execution-model.md section 11.1: "The zero that a node starts with is a placeholder, not a value"). |
+| `ros::Time::isValid()` of `ros::Time::now()`, and `ros::Time::waitForValid()` | No call. There is no wait: the run reads `/clock`, so a loop in a constructor or `setup()` would wait for ever | In a step delete the call: a step does not run before the first sample (execution-model.md section 11.1), so `time.now` is valid. A constructor or `setup()` has no clock yet: take the time at the first step. |
+| `hypha::now()` before the first `/clock` sample, on a node with `HYPHA_USE_SIM_TIME=1` (`hypha_base/clock.h`) | The placeholder zero: `Time` 0 ns, not a clock value. `hypha::isSimTime()` is already true | Inside a step, use `time.now`. Elsewhere, take a stamp only in a step (execution-model.md section 11.1: "The zero that a node starts with is a placeholder, not a value"). |
 | `void cb(const Msg::ConstPtr& msg)` whose logic keeps the pointer | `samples()` gives a `const Msg&` for one step, and it is valid only until the step returns (section 6). | Copy the value into a member of the node (`Msg last;`, then `last = sample;`). If the callback only stores the latest value, use a `Latest` port instead (Step 2). |
-| `void cb(const sensor_msgs::PointCloud2ConstPtr& msg)` (or `Image`) on a large message, a filter that reads it | `node.subscribe<hypha::View<sensor_msgs::PointCloud2>>(port, cb)` with `void cb(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg)`; in a cycle, `Arrivals<hypha::View<PointCloud2>>` (`samples()` gives a `ViewPtr` each) or `Latest<hypha::View<PointCloud2>>` (cpp-api.md section 5.0) | Rename the pointer type, one line (`using PointCloud2ConstPtr = hypha::ViewPtr<sensor_msgs::PointCloud2>;`, marked `// hypha port:` in a vendored core). The body reads unchanged: `msg->data.size()`, `msg->data[i]`, `PointCloud2ConstIterator(*msg, "x")`. An upstream test that passes a `shared_ptr<const PointCloud2>` compiles unchanged. Code that takes `const PointCloud2&` gets `hypha::toMessage(*msg)` (a copy). |
-| A driver that copies its SDK's frame into `msg.data` and publishes (`memcpy(&image.data[0], pixels, n); pub.publish(image);`) | `auto loan = pub.loan(head, n); memcpy(loan->data().data(), pixels, n); pub.publish(std::move(*loan));` (cpp-api.md section 4) | Write the frame into the loan instead of `msg.data`; the head is the message without its data. A refused loan (`PoolExhausted`, `LoanLimit`) is no lost frame: fall back to `publish(msg)` or skip the frame. A cloud whose point count is known at the end: `publish(std::move(*loan), count * point_step)`. In a cycle, `Output<M>::loan()` and `send(std::move(*loan), used)`. |
+| `void cb(const sensor_msgs::PointCloud2ConstPtr& msg)` (or `Image`) on a large message, a filter that reads it | `Arrivals<hypha::View<sensor_msgs::PointCloud2>>` (`samples()` gives a `const hypha::ViewPtr<sensor_msgs::PointCloud2>&` each) or `Latest<hypha::View<PointCloud2>>` (cpp-api.md section 5.0) | Rename the pointer type, one line (`using PointCloud2ConstPtr = hypha::ViewPtr<sensor_msgs::PointCloud2>;`, marked `// hypha port:` in a vendored core). The body reads unchanged: `msg->data.size()`, `msg->data[i]`, `PointCloud2ConstIterator(*msg, "x")`. An upstream test that passes a `shared_ptr<const PointCloud2>` compiles unchanged. Code that takes `const PointCloud2&` gets `hypha::toMessage(*msg)` (a copy). |
+| A driver that copies its SDK's frame into `msg.data` and publishes (`memcpy(&image.data[0], pixels, n); pub.publish(image);`) | `auto loan = output.loan(head, n); memcpy(loan->data().data(), pixels, n); output.send(std::move(*loan));` in the step (cpp-api.md section 4) | Write the frame into the loan instead of `msg.data`; the head is the message without its data. A refused loan (`PoolExhausted`, `LoanLimit`) is no lost frame: fall back to `send(msg)` or skip the frame. A cloud whose point count is known at the end: `send(std::move(*loan), count * point_step)`. A driver's thread hands the frame to the step through its bell (section 10.6). |
 | `boost::shared_ptr<Msg>`, `boost::make_shared<Msg>(...)` | `std::shared_ptr<Msg>`, `std::make_shared<Msg>(...)`. The generated `Msg::Ptr` is `std::shared_ptr` (for example `std_msgs/Float64.h`). | Glue only (the paragraph below the table): change the namespace and the include (`<memory>`). Nothing else. |
 | `#include <sensor_msgs/point_cloud2_iterator.h>` (`PointCloud2Modifier`, `PointCloud2Iterator`, `PointCloud2ConstIterator`) | Works unchanged: Hypha-playground's `ports/hypha_companions` has ROS's own headers (cpp-api.md §1.1). `*iter` reads and writes with `memcpy`, so it is safe on a received view too | None for `*it = v`, `v = *it`, `it[i]`, `++it`, `it != it.end()`. A `float&` or `float*` of an element (`float& r = *it`, `&*it`), `std::max(*it, 1.0F)` on a mutable iterator and `printf("%f", *it)` do not compile or read wrong: copy into a `float` first. Do not write a field table or byte copies by hand. |
 | `#include <sensor_msgs/image_encodings.h>`, `<sensor_msgs/distortion_models.h>` (`image_encodings::BGR8`, `bitDepth`, `numChannels`, `isColor`, `isMono`, `isBayer`, `distortion_models::PLUMB_BOB`) | Works unchanged: Hypha-playground's `ports/hypha_companions` has ROS's own headers (cpp-api.md §1.1) | None. Do not copy the file into the node. |
 | `camera_info_manager::CameraInfoManager` (`loadCameraInfo(url)`, `getCameraInfo()`, `setCameraInfo()`, `isCalibrated()`), `camera_calibration_parsers::readCalibration(file, name, info)` / `writeCalibration`, the `camera_info_url` parameter and the calibration YAML | `#include <hypha/camera_info.h>` (Hypha-playground's `ports/hypha_companions`); `std::optional<sensor_msgs::CameraInfo> info = hypha::readCameraInfoIfPresent(hypha::config().path("camera_info_url"), &cameraName);` in the constructor or `setup()` (no value: uncalibrated, as `isCalibrated()` false), `hypha::readCameraInfo(path)` where the file is required, and `hypha::writeCameraInfo(path, info, cameraName)` in the `set_camera_info` handler. The calibration is TOML with the same keys; a calibration in the node's own file is a `[camera_info]` table, `hypha::readCameraInfo(hypha::config("camera_info"))` | Convert the YAML once by hand, key by key: `image_width: 640` becomes `image_width = 640`, likewise `image_height`, `binning_x`, `binning_y`; `camera_name: left` becomes `camera_name = "left"` and `distortion_model: plumb_bob` becomes `distortion_model = "plumb_bob"` (TOML text is quoted); each matrix block (`camera_matrix`, `distortion_coefficients`, `rectification_matrix`, `projection_matrix`) with `rows`, `cols` and `data: [...]` becomes the key with its `data` as a flat array, `camera_matrix = [fx, 0, cx, 0, fy, cy, 0, 0, 1]` (9 numbers for `camera_matrix` and `rectification_matrix`, 12 for `projection_matrix`, the length of `data` for `distortion_coefficients`); drop `rows` and `cols`, the reader checks the length; a `roi:` block becomes a `[roi]` table at the end of the file, `do_rectify = true` or `false`. Name the file `.toml`, beside the parameter file, and write its path in `camera_info_url`, not a `file://` or `package://` URL. `header` is empty: set `frame_id` and the stamp when sending. A bad file throws `ConfigError` naming the file and the key, and the node exits 78; a leftover `rows`/`cols`/`data` block is refused with the flat form to write. A missing file is no error with `readCameraInfoIfPresent`: log that the camera is uncalibrated, as `camera_info_manager` warns |
 | A header-only library that ROS installs but that is not ROS API, such as `tf2/LinearMath` (`tf2::Quaternion`, `tf2::Matrix3x3`) | The same headers, copied into the node as third-party files with their licence. The SDK ships no math types. | Keep every use in the logic. In the copied headers edit only their ROS lines (`#include <ros/macros.h>` goes, `ROS_DEPRECATED` becomes `[[deprecated]]`), and list the copy and those edits in the change description. |
-| `std::mutex` that only guards callbacks | No mutex. | Delete the mutex and its lock calls. Callbacks of one `WaitSet` never run at the same time (execution-model.md section 10.1), and a cycle step runs on that `WaitSet` (execution-model.md section 6.1). Keep a mutex only where a worker thread shares the data. |
-| `nh.subscribe("a", 1, &C::cb, this)` for several inputs of one class, where the callback must know which one (`boost::bind(&C::cb, this, _1, i)`) | `hypha::bind<&C::onInput>(*this, i)`: the arguments after the object are bound and come first in the call, as `std::bind_front` does: `void onInput(size_t i, const hypha::MessagePtr<M>& message)` | No named functor per input. A bound pointer must outlive the subscription. |
+| `std::mutex` that only guards callbacks | No mutex. | Delete the mutex and its lock calls. Steps of one `WaitSet` never run at the same time (execution-model.md section 10.1, 6.1). Keep a mutex only where a worker thread shares the data with the step. |
+| `nh.subscribe("a", 1, &C::cb, this)` for several inputs of one class, where the callback must know which one (`boost::bind(&C::cb, this, _1, i)`) | One `Arrivals<M>` member per input; the step passes the member's index to the method | No bound callback: the step calls the method once per sample of the port that fired. |
 
 The `tf2/LinearMath` row does not cover `tf2/convert.h` (`tf2::convert`): it uses `ros::Time`, so do not
 copy that header. Convert the fields by hand, one assignment per field, and list them in the change
@@ -176,16 +175,15 @@ only 0 or 1.
 
 - A relative topic is refused. `odom_speed` is not a valid hypha topic: write `/odom_speed` or
   `~/odom_speed`.
-- A topic fallback in code hides a missing TOML entry. A port has none; give a plain subscriber or
-  publisher no fallback for a required topic either.
+- A topic fallback in code hides a missing TOML entry. A port has none; give a test's `Bus` endpoint
+  no fallback for a required topic either.
 - A text value is not a number. `gain = "0.5"` stops the node when read as `double`, by design.
 - A `Latest` port repeats its value. Use `Arrivals` when the logic has an effect per message.
 - The step must not block. No sleep, no file or device read, no wait for a reply. A blocking hardware
   driver runs on a thread the application owns and hands its data over through a bounded queue.
 - Do not keep a pointer to a sample of `Arrivals::samples()`. Samples live until the step returns;
   copy what must outlive it into a member. A `Latest` port keeps its value between steps (`*port`).
-- No `Node::timer` beside the cycle for the step's work. Its callback runs between steps, in an order
-  the step cannot see. A second rate over the step's state is a grid the step polls first
+- No timer beside the cycle for the step's work: a node has none. A second rate over the step's state is a grid the step polls first
   (`hypha::companions::CycleTimer` of Hypha-playground).
 - `INPUTS_USABLE` is not readiness. It only means the inputs are fresh. Publish an application
   readiness topic if the system needs one.
@@ -218,7 +216,7 @@ only 0 or 1.
 hypha has no equivalent for these. Stop and ask the user before you continue:
 
 - A transform lookup that waits: `waitForTransform`, `lookupTransform` with a timeout, or `canTransform`
-  in a loop. `hypha::TransformBuffer` lookups never wait ([section 10.7](application-node.md#107-tf-in-an-application)):
+  in a loop. `hypha::Transforms` lookups never wait ([section 10.7](application-node.md#107-tf-in-an-application)):
   the node holds its message until a later callback finds the transform, or drops it.
 - `dynamic_reconfigure`, or a parameter changed at run time. Parameters are read once at start.
 - `actionlib`.
@@ -287,7 +285,7 @@ Report each item in the change description, with the evidence.
       exception in the constructor or `setup()`).
 - [ ] Every input port has a `silence_ms` chosen from the input rate, and no other age limit.
 - [ ] The response to each missing or stale input is explicit and approved.
-- [ ] `main` only calls `hypha::runNode`, for a `CycleNode` and an `ApplicationNode` alike: one TOML file
+- [ ] `main` only calls `hypha::runNode`: one TOML file
       at most; a second argument stops the node with status 2.
 - [ ] Every `diagnostic_updater` task is a `DiagnosticUpdater` task, or is replaced by `silence_ms` or
       `~/state` with the reason reported (section 4).

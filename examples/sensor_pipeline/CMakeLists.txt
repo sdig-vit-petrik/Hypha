@@ -1,6 +1,6 @@
-# Sensor pipeline: a synthetic IMU and LiDAR source, an event-driven processing node with
-# one worker thread (both hypha::ApplicationNode, started by hypha::runNode), and a replay
-# check that compares two runs of the node by message stamp.
+# Sensor pipeline: a synthetic IMU and LiDAR source (a rate hypha::Node), an event-driven
+# processing node whose worker thread rings a bell (a hypha::Node), and a replay check that
+# compares two runs of the processor by message stamp.
 #
 #   cmake -S . -B build && cmake --build build
 

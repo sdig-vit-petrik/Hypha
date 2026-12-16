@@ -1,6 +1,6 @@
-/// hypha_cloud_processor: an event-driven sensor node, an ApplicationNode started by
-/// runNode, in the shape of a ported ROS 1 LiDAR node, with one worker thread that does the
-/// heavy work.
+/// hypha_cloud_processor: an event-driven sensor node, a hypha::Node started by runNode, in the
+/// shape of a ported ROS 1 LiDAR node. Its step runs on each cloud and on each ring of a bell.
+/// One worker thread does the heavy work and rings the bell when a result is ready.
 ///   hypha_cloud_processor examples/sensor_pipeline/config/processor.toml
 
 #include <hypha/hypha.h>
@@ -19,6 +19,7 @@
 #include <cstring>
 #include <deque>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <stop_token>
@@ -31,10 +32,19 @@ HYPHA_LOG_MODULE_INIT("cloud_processor")
 
 namespace {
 
-using ImuPtr = hypha::MessagePtr<sensor_msgs::Imu>;
-using CloudPtr = hypha::MessagePtr<sensor_msgs::PointCloud2>;
-using CentroidPublisher = hypha::Publisher<geometry_msgs::PointStamped>;
+using CloudPtr = std::shared_ptr<const sensor_msgs::PointCloud2>;
 using Milliseconds = std::chrono::milliseconds;
+
+/// The most results one step sends: the capacity of the result queue and the perStep() bound of
+/// the output.
+constexpr uint32_t kMaxResultsPerStep = 16;
+
+/// The IMU samples the node queues between two steps, the `queue_size` of the ROS node: 0.5 s at
+/// 400 Hz.
+constexpr uint32_t kImuQueue = 200;
+
+/// The longest silence limit of a bell, one hour in milliseconds.
+constexpr int64_t kMaxBellSilenceMs = 3'600'000;
 
 struct ProcessorSettings
 {
@@ -62,6 +72,9 @@ ProcessorSettings readSettings()
     if (settings.reportPeriodMs == 0) {
         throw hypha::ConfigError("hypha: parameter 'report_period_ms': must be at least 1");
     }
+    if (settings.reportPeriodMs > kMaxBellSilenceMs) {
+        throw hypha::ConfigError("hypha: parameter 'report_period_ms': must be at most 3600000");
+    }
     settings.handoverDepth = root.required<uint32_t>("handover_depth");
     if (settings.handoverDepth == 0U) {
         throw hypha::ConfigError("hypha: parameter 'handover_depth': must be at least 1");
@@ -73,16 +86,15 @@ ProcessorSettings readSettings()
     return settings;
 }
 
-/// What the worker counts. The worker writes, the Reporter reads on the run() thread.
+/// What the worker counts. The worker writes, the step thread and the destructor read.
 struct WorkerCounters
 {
     std::atomic<uint64_t> processed{0};
-    std::atomic<uint64_t> published{0};
-    std::atomic<uint64_t> publishFailed{0};
     std::atomic<uint64_t> badCloud{0};
+    std::atomic<uint64_t> resultDropped{0};
 };
 
-/// The bounded queue from the run() thread to the worker. A full queue drops its oldest
+/// The bounded queue from the step thread to the worker. A full queue drops its oldest
 /// cloud and counts it. pop() waits for a cloud or the node's stop; after the stop it returns
 /// what is queued, then none, so the worker drains and ends.
 class CloudQueue
@@ -132,6 +144,44 @@ class CloudQueue
     std::condition_variable_any ready_;
     std::deque<CloudPtr>        clouds_;
     std::atomic<uint64_t>       dropped_{0};
+};
+
+/// The bounded queue from the worker to the step thread. Neither side waits on it. A full queue
+/// drops its oldest result and counts it.
+class ResultQueue
+{
+  public:
+    explicit ResultQueue(WorkerCounters& counters) : counters_(counters)
+    {
+    }
+
+    void push(geometry_msgs::PointStamped result)
+    {
+        const std::lock_guard<std::mutex> lock(this->mutex_);
+        if (this->results_.size() >= kMaxResultsPerStep) {
+            this->results_.pop_front();
+            this->counters_.resultDropped.fetch_add(1U, std::memory_order_relaxed);
+        }
+        this->results_.push_back(std::move(result));
+    }
+
+    /// Takes every queued result, oldest first.
+    std::deque<geometry_msgs::PointStamped> take()
+    {
+        const std::lock_guard<std::mutex> lock(this->mutex_);
+        return std::exchange(this->results_, {});
+    }
+
+    size_t size() const
+    {
+        const std::lock_guard<std::mutex> lock(this->mutex_);
+        return this->results_.size();
+    }
+
+  private:
+    WorkerCounters&                         counters_;
+    mutable std::mutex                      mutex_;
+    std::deque<geometry_msgs::PointStamped> results_;
 };
 
 /// Sleeps for @p span, or until @p stop is requested; false at the stop.
@@ -213,13 +263,15 @@ std::optional<Vector3> centroidOf(const sensor_msgs::PointCloud2& cloud)
 }
 
 /// The worker thread's body. A named functor: std::thread keeps it for the thread's life.
-/// It owns the result publisher; nothing else touches it.
+/// It never calls hypha, except Bell::ring(): the step thread sends what it leaves in the
+/// result queue.
 struct CloudWorker
 {
     CloudQueue*                 queue;
+    ResultQueue*                results;
     std::stop_token             stop;
     WorkerCounters*             counters;
-    CentroidPublisher           centroids;
+    hypha::Bell                 bell;
     std::optional<Milliseconds> slowDelay;
 
     void operator()()
@@ -254,179 +306,39 @@ struct CloudWorker
         result.point.x = centroid->x;
         result.point.y = centroid->y;
         result.point.z = centroid->z;
-        const bool sent = this->centroids.publish(result);
-        if (!sent) {
-            this->counters->publishFailed.fetch_add(1U, std::memory_order_relaxed);
-            HYPHA_LOG_WARN_THROTTLE(
-                1.0, "centroid not sent: {}", this->centroids.lastPublishStatus().name()
-            );
-            return;
-        }
-        this->counters->published.fetch_add(1U, std::memory_order_relaxed);
+        this->results->push(std::move(result));
+        // An error means the node is gone: the result stays queued and the final report
+        // counts it as pending.
+        (void)this->bell.ring();
     }
-};
-
-/// IMU subscription callback, on the run() thread.
-class ImuCounter
-{
-  public:
-    void onImu(const ImuPtr& /*imu*/)
-    {
-        ++this->received_;
-    }
-
-    uint64_t received() const
-    {
-        return this->received_;
-    }
-
-  private:
-    uint64_t received_{0};
-};
-
-/// Cloud subscription callback, on the run() thread: hands the cloud to the worker. The
-/// MessagePtr is a shared pointer to an owning copy, so the worker may keep it.
-class CloudForwarder
-{
-  public:
-    explicit CloudForwarder(CloudQueue& queue) : queue_(queue)
-    {
-    }
-
-    void onCloud(const CloudPtr& cloud)
-    {
-        ++this->received_;
-        this->queue_.push(cloud);
-    }
-
-    uint64_t received() const
-    {
-        return this->received_;
-    }
-
-  private:
-    CloudQueue& queue_;
-    uint64_t    received_{0};
-};
-
-/// The timer callback, on the run() thread: prints the diagnostics every report_period_ms,
-/// and the application prints them once more at exit. In slow mode it then blocks the
-/// run() thread.
-class Reporter
-{
-  public:
-    Reporter(
-        const ProcessorSettings&                           settings,
-        const ImuCounter&                                  imuCounter,
-        const CloudForwarder&                              cloudForwarder,
-        const hypha::Subscriber<sensor_msgs::Imu>&         imu,
-        const hypha::Subscriber<sensor_msgs::PointCloud2>& clouds,
-        const CloudQueue&                                  queue,
-        const WorkerCounters&                              counters
-    )
-        : settings_(settings)
-        , imuCounter_(imuCounter)
-        , cloudForwarder_(cloudForwarder)
-        , imu_(imu)
-        , clouds_(clouds)
-        , queue_(queue)
-        , counters_(counters)
-    {
-    }
-
-    /// Called from setup() once the timer exists.
-    void watch(const hypha::Timer& timer)
-    {
-        this->timer_ = &timer;
-    }
-
-    void onTick()
-    {
-        this->print("report");
-        if (this->settings_.slowEnabled) {
-            std::this_thread::sleep_for(Milliseconds(this->settings_.slowStallMs));
-        }
-    }
-
-    void print(const char* kind) const
-    {
-        const double seconds = static_cast<double>(hypha::now().nanos()) / 1e9;
-        printSubscriber(kind, seconds, "imu", this->imuCounter_.received(), this->imu_.state());
-        printSubscriber(
-            kind, seconds, "cloud", this->cloudForwarder_.received(), this->clouds_.state()
-        );
-        const uint64_t timerMissed = this->timer_ != nullptr ? this->timer_->missedCount() : 0U;
-        std::printf(
-            "%s t=%.3f node timer_missed=%llu handover_dropped=%llu processed=%llu published=%llu "
-            "publish_failed=%llu bad_cloud=%llu\n",
-            kind,
-            seconds,
-            static_cast<unsigned long long>(timerMissed),
-            static_cast<unsigned long long>(this->queue_.dropped()),
-            load(this->counters_.processed),
-            load(this->counters_.published),
-            load(this->counters_.publishFailed),
-            load(this->counters_.badCloud)
-        );
-        std::fflush(stdout);
-    }
-
-  private:
-    static unsigned long long load(const std::atomic<uint64_t>& counter)
-    {
-        return static_cast<unsigned long long>(counter.load(std::memory_order_relaxed));
-    }
-
-    static void printSubscriber(
-        const char*              kind,
-        double                   seconds,
-        const char*              name,
-        uint64_t                 received,
-        const hypha::InputState& state
-    )
-    {
-        const hypha::InputTransport& transport = state.transport;
-        std::printf(
-            "%s t=%.3f %s received=%llu missing=%llu not_newer=%llu invalid_frame=%llu "
-            "corrupt_payload=%llu schema_mismatch=%llu loan_budget=%llu "
-            "loan_held=%llu loan_refused=%llu\n",
-            kind,
-            seconds,
-            name,
-            static_cast<unsigned long long>(received),
-            static_cast<unsigned long long>(state.loss.sequence),
-            static_cast<unsigned long long>(transport.notNewer),
-            static_cast<unsigned long long>(transport.invalidFrame),
-            static_cast<unsigned long long>(transport.corruptPayload),
-            static_cast<unsigned long long>(transport.schemaMismatch),
-            static_cast<unsigned long long>(transport.loanBudget),
-            static_cast<unsigned long long>(transport.loanHeld),
-            static_cast<unsigned long long>(transport.loanRefused)
-        );
-    }
-
-    const ProcessorSettings&                           settings_;
-    const ImuCounter&                                  imuCounter_;
-    const CloudForwarder&                              cloudForwarder_;
-    const hypha::Subscriber<sensor_msgs::Imu>&         imu_;
-    const hypha::Subscriber<sensor_msgs::PointCloud2>& clouds_;
-    const CloudQueue&                                  queue_;
-    const WorkerCounters&                              counters_;
-    const hypha::Timer*                                timer_{nullptr};
 };
 
 /// The node. The constructor reads the parameters, so a bad file ends the run with exit 78
-/// before the bus is joined. setup() creates the endpoints; started() starts the worker once
+/// before the bus is joined. setup() gives the node its bell; started() starts the worker once
 /// runNode has checked that no parameter is unread. The worker is joined in the destructor,
-/// before any endpoint it uses is destroyed.
-class CloudProcessorNode final : public hypha::ApplicationNode
+/// before any port it rings through is destroyed.
+///
+/// step() is the only place that calls hypha. A step has one of three causes: a cloud (its
+/// trigger), a ring of the bell (a result is ready), or the bell's silence limit, which is
+/// `report_period_ms`: the fallback step lets the report run without any input.
+class CloudProcessorNode final : public hypha::Node
 {
   public:
+    // The IMU only counts. Its port queues kImuQueue samples, so a stalled step shows as an
+    // overflow. Untimed: the node does not judge its age.
+    Arrivals<sensor_msgs::Imu> imu{*this, "imu", unsupervised, perStep(kImuQueue)};
+    // The trigger: one step for each cloud. The node does not judge the cloud's age either.
+    Arrivals<sensor_msgs::PointCloud2> clouds{*this, "cloud", unsupervised};
+    // 40 bytes and the frame name, so 256 bytes bound it. Each step sends at most the
+    // results of its queue.
+    Output<geometry_msgs::PointStamped> centroid{
+        *this, "centroid", perStep(kMaxResultsPerStep), maxPayloadDynamic(256)
+    };
+
     CloudProcessorNode()
         : settings_(readSettings())
         , queue_(settings_.handoverDepth, this->stopToken())
-        , cloudForwarder_(queue_)
-        , reporter_(settings_, imuCounter_, cloudForwarder_, imu_, clouds_, queue_, counters_)
+        , results_(counters_)
     {
     }
 
@@ -441,44 +353,31 @@ class CloudProcessorNode final : public hypha::ApplicationNode
         }
         this->worker_.join();
         try {
-            this->reporter_.print("final");
+            this->print("final");
         } catch (const std::exception& error) {
             this->failRun(error.what());
         }
     }
 
-    void setup(hypha::Node& node) override
+    void setup() override
     {
-        // 200 samples, the `queue_size` of the ROS node: 0.5 s at 400 Hz.
-        this->imu_ = node.subscribe<sensor_msgs::Imu>(
-            "imu", hypha::bind<&ImuCounter::onImu>(this->imuCounter_), hypha::queueSize(200)
-        );
-        this->clouds_ = node.subscribe<sensor_msgs::PointCloud2>(
-            "cloud", hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_)
-        );
-        // 40 bytes and the frame name, so 256 bytes bound it.
-        this->centroids_ =
-            node.advertise<geometry_msgs::PointStamped>("centroid", hypha::maxPayloadDynamic(256));
-        this->timer_ = node.timer(
-            hypha::Duration::fromMillis(this->settings_.reportPeriodMs),
-            hypha::bind<&Reporter::onTick>(this->reporter_)
-        );
-        this->reporter_.watch(this->timer_);
+        this->setTrigger(this->clouds);
+        this->bell_ = this->addBell(hypha::Duration::fromMillis(this->settings_.reportPeriodMs));
     }
 
-    void started(hypha::Node& /*node*/) override
+    void started() override
     {
         std::optional<Milliseconds> slowDelay;
         if (this->settings_.slowEnabled) {
             slowDelay = Milliseconds(this->settings_.slowWorkerDelayMs);
         }
-        // The publisher moves into the worker: from here on the worker owns it alone.
         this->worker_ = std::thread(
             CloudWorker{
                 &this->queue_,
+                &this->results_,
                 this->stopToken(),
                 &this->counters_,
-                std::move(this->centroids_),
+                this->bell_,
                 slowDelay,
             }
         );
@@ -488,18 +387,115 @@ class CloudProcessorNode final : public hypha::ApplicationNode
         std::fflush(stdout);
     }
 
+    void step(const hypha::CycleTime& time) override
+    {
+        ++this->steps_;
+        for (const sensor_msgs::PointCloud2& cloud : this->clouds.samples()) {
+            ++this->cloudsReceived_;
+            // The sample is the step's: the worker gets a copy it may keep.
+            this->queue_.push(std::make_shared<const sensor_msgs::PointCloud2>(cloud));
+        }
+        for (const geometry_msgs::PointStamped& result : this->results_.take()) {
+            this->centroid.send(result);
+            ++this->published_;
+        }
+        this->imuState_ = this->imu.state().value_or(hypha::InputState{});
+        this->cloudState_ = this->clouds.state().value_or(hypha::InputState{});
+        this->reportWhenDue(time);
+    }
+
   private:
-    const ProcessorSettings                     settings_;
-    CloudQueue                                  queue_;
-    WorkerCounters                              counters_;
-    ImuCounter                                  imuCounter_;
-    CloudForwarder                              cloudForwarder_;
-    hypha::Subscriber<sensor_msgs::Imu>         imu_;
-    hypha::Subscriber<sensor_msgs::PointCloud2> clouds_;
-    CentroidPublisher                           centroids_;
-    hypha::Timer                                timer_;
-    Reporter                                    reporter_;
-    std::thread                                 worker_;
+    /// Prints the report every report_period_ms of step time; in slow mode it then blocks the
+    /// step thread.
+    void reportWhenDue(const hypha::CycleTime& time)
+    {
+        const int64_t nowNanos = time.now.nanos();
+        if (!this->reportedAtNanos_.has_value()) {
+            this->reportedAtNanos_ = nowNanos;
+            return;
+        }
+        const bool due =
+            nowNanos - *this->reportedAtNanos_ >= this->settings_.reportPeriodMs * 1'000'000;
+        if (!due) {
+            return;
+        }
+        this->reportedAtNanos_ = nowNanos;
+        this->print("report");
+        if (this->settings_.slowEnabled) {
+            (void)sleepFor(this->stopToken(), Milliseconds(this->settings_.slowStallMs));
+        }
+    }
+
+    /// The input lines come from the state of the last step: a port's state is not readable
+    /// after the run.
+    void print(const char* kind) const
+    {
+        const double seconds = static_cast<double>(hypha::now().nanos()) / 1e9;
+        printInput(kind, seconds, "imu", this->imu.received(), this->imuState_);
+        printInput(kind, seconds, "cloud", this->cloudsReceived_, this->cloudState_);
+        std::printf(
+            "%s t=%.3f node steps=%llu handover_dropped=%llu result_dropped=%llu processed=%llu "
+            "published=%llu pending=%llu bad_cloud=%llu\n",
+            kind,
+            seconds,
+            static_cast<unsigned long long>(this->steps_),
+            static_cast<unsigned long long>(this->queue_.dropped()),
+            load(this->counters_.resultDropped),
+            load(this->counters_.processed),
+            static_cast<unsigned long long>(this->published_),
+            static_cast<unsigned long long>(this->results_.size()),
+            load(this->counters_.badCloud)
+        );
+        std::fflush(stdout);
+    }
+
+    static unsigned long long load(const std::atomic<uint64_t>& counter)
+    {
+        return static_cast<unsigned long long>(counter.load(std::memory_order_relaxed));
+    }
+
+    static void printInput(
+        const char*              kind,
+        double                   seconds,
+        const char*              name,
+        uint64_t                 received,
+        const hypha::InputState& state
+    )
+    {
+        const hypha::InputTransport& transport = state.transport;
+        std::printf(
+            "%s t=%.3f %s received=%llu missing=%llu overflow=%llu not_newer=%llu "
+            "invalid_frame=%llu corrupt_payload=%llu schema_mismatch=%llu loan_budget=%llu "
+            "loan_held=%llu loan_refused=%llu\n",
+            kind,
+            seconds,
+            name,
+            static_cast<unsigned long long>(received),
+            static_cast<unsigned long long>(state.loss.sequence),
+            static_cast<unsigned long long>(state.loss.overflow),
+            static_cast<unsigned long long>(transport.notNewer),
+            static_cast<unsigned long long>(transport.invalidFrame),
+            static_cast<unsigned long long>(transport.corruptPayload),
+            static_cast<unsigned long long>(transport.schemaMismatch),
+            static_cast<unsigned long long>(transport.loanBudget),
+            static_cast<unsigned long long>(transport.loanHeld),
+            static_cast<unsigned long long>(transport.loanRefused)
+        );
+    }
+
+    const ProcessorSettings settings_;
+    WorkerCounters          counters_;
+    CloudQueue              queue_;
+    ResultQueue             results_;
+    hypha::Bell             bell_;
+    // The step thread's own state: the worker never touches it.
+    uint64_t               steps_{0};
+    uint64_t               cloudsReceived_{0};
+    uint64_t               published_{0};
+    hypha::InputState      imuState_;
+    hypha::InputState      cloudState_;
+    std::optional<int64_t> reportedAtNanos_;
+    std::thread            worker_;
 };
 
 }  // namespace

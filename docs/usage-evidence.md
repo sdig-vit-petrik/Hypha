@@ -15,7 +15,7 @@ It is a separate repository, so no hypha test or example counts as a user.
 |---|---|
 | Port directories | 47 |
 | Systems | 3 (`nav2d`, `arm6dof`, `autoware`) |
-| Units that define a node | 39: 34 `CycleNode`, 5 `ApplicationNode` (all drivers) |
+| Units that define a node | 39: 34 `CycleNode`, 5 `ApplicationNode` (all drivers); both are `hypha::Node` since #930 |
 | Tests | 412 |
 
 Among the ports are the ROS navigation stack, Autoware perception and localization nodes, robot_localization, MRS UAV controllers and trackers, and sensor drivers.

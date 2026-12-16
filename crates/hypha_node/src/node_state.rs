@@ -10,11 +10,15 @@
 //! has no side effect, and needs neither the `WaitSet` slot (it may be lent to a Rust owner)
 //! nor a step: the node lists the snapshots of its cycles.
 
+use hypha_core::message::{EncodeInto, MessageIdentity};
+use hypha_core::port::PayloadCapacity;
 use hypha_cycle::InputVerdict;
 use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
 use crate::cycle::{CycleState, InputState, cycle_state};
 use crate::node::HyphaNode;
+use crate::publisher::{PublisherSettings, publish, publisher_subscriber_count, send_frame_with};
+use crate::status::Error;
 
 // The `RequiredInput` verdict codes are the codes of `InputVerdict`.
 const _: () = {
@@ -133,6 +137,59 @@ pub fn node_state(node: &HyphaNode) -> NodeState {
     state.log_lines_dropped = record.log_lines_dropped;
     state.log_write_failures = record.log_write_failures;
     state
+}
+
+/// The topic of the node's own report.
+const STATE_TOPIC: &str = "~/state";
+
+/// The largest `~/state` report, in serialized bytes: the 64 checks at their longest take
+/// 25 KB, and the rest holds about 200 inputs with 60-byte topic names. A larger report is
+/// `TooLarge`, never grown.
+const STATE_PAYLOAD_BOUND: usize = 65_536;
+
+/// Open the node's own report on `~/state` (`hypha_msgs/NodeState`), as the application's
+/// publisher: its sends count in the node's replay progress. A second call keeps the report
+/// that is open. The report lives as long as the node.
+///
+/// # Errors
+/// What opening the publisher gives: `InvalidTopic` for a node that has no `~/state` (a CLI
+/// tool node), the transport's error, and `InvalidSchema` for a definition that does not parse.
+pub fn node_report_open(node: &HyphaNode) -> Result<(), Error> {
+    let mut report = crate::locked(&node.state_report);
+    if report.is_some() {
+        return Ok(());
+    }
+    let definition = node_state_definition()?;
+    let settings = PublisherSettings::bounded_by(PayloadCapacity::Bounded(STATE_PAYLOAD_BOUND));
+    let publisher = publish(
+        node,
+        STATE_TOPIC,
+        <NodeState as MessageIdentity>::TYPE_NAME,
+        <NodeState as MessageIdentity>::SCHEMA_HASH,
+        &definition,
+        settings,
+    )?;
+    *report = Some(publisher);
+    Ok(())
+}
+
+/// Publish the state of `node` now (see [`node_state`]) on its open report. Nothing is built or
+/// sent while the transport says that nobody reads the report: `Ok`. A count it cannot tell
+/// publishes.
+///
+/// # Errors
+/// `InvalidState` before [`node_report_open`]; `TooLarge` for a state above its bound of 64 KiB;
+/// the transport's error.
+pub fn node_report_publish(node: &HyphaNode) -> Result<(), Error> {
+    let report = crate::locked(&node.state_report);
+    let publisher = report.as_ref().ok_or(Error::InvalidState)?;
+    if publisher_subscriber_count(publisher) == Some(0) {
+        return Ok(());
+    }
+    let state = node_state(node);
+    send_frame_with(publisher, state.encoded_len(), |payload| {
+        state.encode_into(payload).map(drop).map_err(|_| Error::Backend)
+    })
 }
 
 /// The `.msg` sources of `hypha_msgs/NodeState` and the two types it nests: package,

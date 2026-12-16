@@ -1,6 +1,7 @@
 // The session is shared by every Node that joined it and left by the last of them (#97).
 
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -26,9 +27,9 @@ std::string parameterFile(const std::string& tag, int value)
 
 TEST(NodeSessionOwnership, aSecondNodeLeavesTheFirstNodesSessionAlive)
 {
-    hypha::Node first("session_owner");
+    hypha::testing::Bus first("session_owner");
     {
-        hypha::Node second("session_owner");
+        hypha::testing::Bus second("session_owner");
         EXPECT_EQ(hypha::nodeName(), "session_owner");
     }
     EXPECT_EQ(hypha::nodeName(), "session_owner");
@@ -38,7 +39,7 @@ TEST(NodeSessionOwnership, aSecondNodeLeavesTheFirstNodesSessionAlive)
 TEST(NodeSessionOwnership, theCreatingNodeReleasesTheSession)
 {
     {
-        hypha::Node only("session_release");
+        hypha::testing::Bus only("session_release");
         EXPECT_EQ(hypha::nodeName(), "session_release");
     }
     EXPECT_EQ(hypha::backend::nodeHandle(), nullptr);
@@ -46,9 +47,9 @@ TEST(NodeSessionOwnership, theCreatingNodeReleasesTheSession)
 
 TEST(NodeSessionOwnership, aDefaultConstructedNodeLeavesTheSessionAlive)
 {
-    hypha::Node creator("session_default");
+    hypha::testing::Bus creator("session_default");
     {
-        hypha::Node handle;
+        hypha::testing::Bus handle;
     }
     EXPECT_EQ(hypha::nodeName(), "session_default");
     EXPECT_NE(hypha::backend::nodeHandle(), nullptr);
@@ -56,10 +57,10 @@ TEST(NodeSessionOwnership, aDefaultConstructedNodeLeavesTheSessionAlive)
 
 TEST(NodeSessionOwnership, theFirstNodeDestroyedFirstLeavesTheSecondOnTheBus)
 {
-    auto first = std::make_unique<hypha::Node>("session_order");
+    auto first = std::make_unique<hypha::testing::Bus>("session_order");
     {
-        hypha::Node second("session_order");
-        auto        publisher = second.advertise<std_msgs::UInt32>(hypha::Topic{"/session_order"});
+        hypha::testing::Bus second("session_order");
+        auto publisher = second.advertise<std_msgs::UInt32>(hypha::Topic{"/session_order"});
         first.reset();
         EXPECT_TRUE(hypha::ok()) << "the session outlives the Node that created it";
         EXPECT_NE(hypha::backend::nodeHandle(), nullptr);
@@ -72,10 +73,10 @@ TEST(NodeSessionOwnership, theFirstNodeDestroyedFirstLeavesTheSecondOnTheBus)
 
 TEST(NodeSessionOwnership, theLastNodeDestroyedLastLeavesInEitherOrder)
 {
-    std::optional<hypha::Node> first;
+    std::optional<hypha::testing::Bus> first;
     first.emplace("session_either");
     {
-        hypha::Node second("session_either");
+        hypha::testing::Bus second("session_either");
     }
     EXPECT_NE(hypha::backend::nodeHandle(), nullptr) << "the first Node still holds it";
     first.reset();
@@ -84,9 +85,9 @@ TEST(NodeSessionOwnership, theLastNodeDestroyedLastLeavesInEitherOrder)
 
 TEST(NodeSessionOwnership, aPublisherOfALeftSessionIsRefusedWithInvalidState)
 {
-    std::optional<hypha::Publisher<std_msgs::UInt32>> publisher;
+    std::optional<hypha::testing::Publisher<std_msgs::UInt32>> publisher;
     {
-        hypha::Node node("session_left");
+        hypha::testing::Bus node("session_left");
         publisher.emplace(node.advertise<std_msgs::UInt32>(hypha::Topic{"/session_left"}));
         std_msgs::UInt32 value{};
         ASSERT_TRUE(publisher->publish(value));
@@ -102,9 +103,9 @@ TEST(NodeSessionOwnership, aPublisherOfALeftSessionIsRefusedWithInvalidState)
 
 TEST(NodeParameterFile, aSecondNodeWithoutAFileSharesTheFirstNodesFile)
 {
-    const std::string file = parameterFile("share", 1);
-    hypha::Node       first("file_share_alpha", file);
-    hypha::Node       second("file_share_beta");
+    const std::string   file = parameterFile("share", 1);
+    hypha::testing::Bus first("file_share_alpha", file);
+    hypha::testing::Bus second("file_share_beta");
     EXPECT_EQ(hypha::nodeName(), "file_share_alpha");
     EXPECT_EQ(hypha::config().required<int>("x"), 1);
     std::filesystem::remove(file);
@@ -112,9 +113,9 @@ TEST(NodeParameterFile, aSecondNodeWithoutAFileSharesTheFirstNodesFile)
 
 TEST(NodeParameterFile, theSameFileTwiceJoins)
 {
-    const std::string file = parameterFile("same", 2);
-    hypha::Node       first("file_same_alpha", file);
-    hypha::Node       second("file_same_beta", file);
+    const std::string   file = parameterFile("same", 2);
+    hypha::testing::Bus first("file_same_alpha", file);
+    hypha::testing::Bus second("file_same_beta", file);
     EXPECT_EQ(hypha::config().required<int>("x"), 2);
     std::filesystem::remove(file);
 }
@@ -124,9 +125,9 @@ TEST(NodeParameterFile, aDifferentFileIsRefusedAndTheMessageNamesBothFiles)
     const std::string held = parameterFile("held", 3);
     const std::string other = parameterFile("other", 4);
     {
-        hypha::Node       first("file_other_alpha", held);
-        const std::string refusal = hypha_test::refusalOf([&other] {
-            hypha::Node second("file_other_beta", other);
+        hypha::testing::Bus first("file_other_alpha", held);
+        const std::string   refusal = hypha_test::refusalOf([&other] {
+            hypha::testing::Bus second("file_other_beta", other);
         });
         EXPECT_NE(refusal.find(held), std::string::npos) << refusal;
         EXPECT_NE(refusal.find(other), std::string::npos) << refusal;
@@ -139,10 +140,10 @@ TEST(NodeParameterFile, aDifferentFileIsRefusedAndTheMessageNamesBothFiles)
 
 TEST(NodeParameterFile, aFileAfterANodeWithoutOneIsRefusedAndTheMessageNamesIt)
 {
-    const std::string file = parameterFile("late", 5);
-    hypha::Node       first("file_late_alpha");
-    const std::string refusal = hypha_test::refusalOf([&file] {
-        hypha::Node second("file_late_beta", file);
+    const std::string   file = parameterFile("late", 5);
+    hypha::testing::Bus first("file_late_alpha");
+    const std::string   refusal = hypha_test::refusalOf([&file] {
+        hypha::testing::Bus second("file_late_beta", file);
     });
     EXPECT_NE(refusal.find(file), std::string::npos) << refusal;
     std::filesystem::remove(file);
@@ -153,14 +154,14 @@ TEST(NodeParameterFile, aConfigContextIsSharedByTwoNodesWithoutAFile)
     const std::string    file = parameterFile("context", 6);
     hypha::ConfigContext context(file);
     {
-        hypha::Node first("file_context_alpha");
-        hypha::Node second("file_context_beta");
+        hypha::testing::Bus first("file_context_alpha");
+        hypha::testing::Bus second("file_context_beta");
         EXPECT_EQ(hypha::nodeName(), "file_context_alpha");
         EXPECT_EQ(hypha::config().required<int>("x"), 6);
     }
     EXPECT_EQ(hypha::config().required<int>("x"), 6) << "the context outlives its Nodes";
     {
-        hypha::Node again("file_context_gamma", file);
+        hypha::testing::Bus again("file_context_gamma", file);
         EXPECT_EQ(hypha::config().required<int>("x"), 6);
     }
     std::filesystem::remove(file);
@@ -173,7 +174,7 @@ TEST(NodeParameterFile, aConfigContextRefusesANodeWithAnotherFileAndNamesBoth)
     {
         hypha::ConfigContext context(held);
         const std::string    refusal = hypha_test::refusalOf([&other] {
-            hypha::Node node("file_context_other", other);
+            hypha::testing::Bus node("file_context_other", other);
         });
         EXPECT_NE(refusal.find(held), std::string::npos) << refusal;
         EXPECT_NE(refusal.find(other), std::string::npos) << refusal;

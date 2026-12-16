@@ -108,6 +108,8 @@ fi
 # 3. File-size caps.
 #    - Production Rust (rust_prod <= 800, ffi_src <= 500): hard cap + shrink-only ratchet
 #      for grandfathered files.
+#    - The bridge declarations (ffi_bridge <= 1000): `cxx` takes one bridge module, and
+#      `cxx-build` reads its file as text, so `bridge.rs` cannot be split (owner, #939).
 #    - Tests (<= 600), docs (<= 600), design notes (<= 300): hard cap on all normal and
 #      new files; grandfathered monoliths warn on growth so legitimate test rows or docs
 #      are not blocked while encouraging topic splits (<suite>/<topic>.rs, docs/<doc>/<topic>.md).
@@ -116,6 +118,7 @@ import subprocess, sys
 
 CAPS = {
     "ffi_src": 500,
+    "ffi_bridge": 1000,
     "rust_prod": 800,
     "tests": 600,
     "docs": 600,
@@ -141,7 +144,6 @@ SOFT_RATCHET = {
     "apps/hypha_tools/tests/play_flow_control.rs": 759,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
     "crates/hypha_msggen/tests/emit_cpp.rs": 714,
-    "crates/hypha_ffi/tests/argument_preamble.rs": 718,
     "crates/hypha_msgdef/tests/resolve.rs": 682,
     "crates/hypha_cycle/tests/trigger_capture.rs": 668,
     "crates/hypha_cycle/src/trigger_schedule/tests.rs": 634,
@@ -157,6 +159,8 @@ def category(path):
         or (path.startswith("crates/hypha-cxx/") and "/test/" in path and path.endswith(".cpp"))
     ):
         return "tests"
+    if path == "crates/hypha_ffi/src/bridge.rs":
+        return "ffi_bridge"
     if path.startswith("crates/hypha_ffi/src/") and path.endswith(".rs"):
         return "ffi_src"
     if (path.startswith("crates/") or path.startswith("apps/")) and "/src/" in path and path.endswith(".rs"):
@@ -272,7 +276,7 @@ for path in files:
         if path not in SLEEP_ALLOWLIST:
             text = open(path, "r", encoding="utf-8", errors="ignore").read()
             test_sleeps += len(sleep_re.findall(text))
-    elif cat in ("rust_prod", "ffi_src"):
+    elif cat in ("rust_prod", "ffi_src", "ffi_bridge"):
         text = open(path, "r", encoding="utf-8", errors="ignore").read()
         prod_allows += len(allow_re.findall(text))
         if path.startswith("crates/") and not path.startswith(TIER_B_CRATES):

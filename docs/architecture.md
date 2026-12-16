@@ -126,7 +126,7 @@ The [ROS 1 bridge](../apps/hypha_ros_bridge/README.md) in `apps/` owns ROS graph
 - One deliverable: `libhypha_ffi` is the shared library every C and C++ consumer links. It is not a certified artifact.
 - No framework logic above the boundary. The C++ headers (`hypha-cxx`) and the Rust SDK (`hypha_sdk`) are thin. Neither repeats the executor, the integrity checks, the transport age, the timers or the parameter parsing.
 - Linking: C and C++ nodes link `libhypha_ffi` dynamically, so every node runs the same library. Rust tools link the runtime statically through `hypha_sdk`, so one process holds one runtime; never load both SDKs in one process.
-- Exact revision check: the root file `abi.revision` sets one ABI revision for the library and the SDKs, and the library file name carries it (`libhypha_ffi.so.<revision>`, `libhypha_ffi.<revision>.dylib`). The C++ SDK refuses a library of another revision at start; the Rust SDK is linked with its runtime and cannot mismatch ([cpp-api.md](cpp-api.md) §2.1).
+- Exact revision check: the root file `abi.revision` sets one ABI revision for the library and the SDKs, and the library file name carries it (`libhypha_ffi.so.<revision>`, `libhypha_ffi.<revision>.dylib`). The C++ SDK refuses a library of another revision, or of another build of the bridge (`build_id()` against `HYPHA_BRIDGE_ID`), at start; the Rust SDK is linked with its runtime and cannot mismatch ([cpp-api.md](cpp-api.md) §2.1).
 
 The generated C header is the declaration surface. `scripts/gen-ffi-header.sh` reads the
 handwritten root file `abi.revision` and writes the `HYPHA_ABI_REVISION` macro.
@@ -156,7 +156,7 @@ down.
 | `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, and the node state. Its `timeline` module is the seam to the replay: the traits `Timeline`, `CycleClock`, `TimelineSource` and `HostClock`, the source that `node_create` takes and the node keeps, `HyphaNode::host_clock()` (the only read of the monotonic and wall clocks in `hypha_node` and `hypha_replay`; the source may supply its own, and a clock whose `sleeps()` is false puts the node's `WaitSet`s at the manual pace: no native wait, one tick per turn), and the framework endpoints a source uses. A node created with `HostOnly` runs on host time and refuses simulated time with `NotAvailable`; one process should give all its nodes one source. The C types of the ABI, which its functions take; a cycle step is a work item of the run, and its views are built again for each image or emission call. It names the backend once, implements `SchemaTransport` for it and owns the run of a `WaitSet`, which the caller pulls with `waitset_next` and `waitset_done`. Its `testing` feature holds the headless step cycle (`cycle::step_cycle`, `HyphaStepCycle`); without it, as in the vehicle build, the harness is not compiled. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_shm`, `hypha_sys` |
 | `hypha_replay` | Simulated time and the replay, behind `hypha_node::timeline`: `Replay`, the `TimelineSource` that `hypha_replay::source()` returns, the simulated timeline that follows `/clock`, the replay progress topic, the lockstep grid clock, the clock driver and the in-process restart after a seek. `executor` (feature `testing`, off by default) is the in-process deterministic executor of tests: a virtual host clock over the simulated time, a source of nodes on it, and the pass loop that serves their `WaitSet`s at the manual pace (`docs/execution-model/timers.md` §11.4). `rules` holds the pure rules `clock_barrier`, `replay_progress`, `replay_steps` and `process_restart`. `#![forbid(unsafe_code)]`. | `hypha_node`, `hypha_cycle`, `hypha_core`, `hypha_msgs`, `hypha_time`, `hypha_wire`, `log` |
 | `hypha_sdk` | The Rust SDK of the tools, over `hypha_node::safe`: `BusNode`, raw publishers and subscribers, the `WaitSet` of a tool with its timers (`attach_timer`, `run_timers`), the health checks and the `~/state` report of a node (`set_checks`, `StateReport`), a node's `~/diagnostics` publisher (`DiagnosticsReport`, sent while `wanted`), a publisher's `subscriber_count`, the log engine (`log::report`), `StreamFollower`, the schema identity cache, `clean`, and the re-exports a tool needs (`msgs`, `codec`, `sys`, `clock_barrier`). `BusNode::new` creates its node with the replay source. `#![forbid(unsafe_code)]`. | `hypha_node`, `hypha_replay` |
-| `hypha_ffi` | The C ABI: one thin `extern "C"` wrapper over a `hypha_node` function for each exported function, the raw-pointer helpers (`boundary.rs`), the owners of the C callbacks (`callbacks.rs`), the cycle handle (`cycle/mod.rs`), the thread check of a `WaitSet` call (`waitset.rs`) and the `#define` constants of the header (`abi.rs`). Three default-on features: `replay` creates its nodes with the `hypha_replay` source (`replay.rs`), `testing` turns on the `testing` feature of `hypha_node`, which holds the step harness (`HyphaStepCycle`, with the direct input controls of `hypha_cycle`), and `graph` holds the bus listing (`hypha_graph_*`). The vehicle build (`--no-default-features`, CMake option `HYPHA_VEHICLE`) has none: it compiles and exports none of their C functions, and the header declares none under `-DHYPHA_VEHICLE` (#905). `vehicle-symbols.txt` lists what it exports; `scripts/check-vehicle.sh` checks it. Panic policy: a Rust panic aborts the process. The shared library `libhypha_ffi`. | `hypha_node`, `hypha_core`, `hypha_log`; `hypha_replay` with `replay` |
+| `hypha_ffi` | The C ABI and the `cxx` bridge: one thin `extern "C"` wrapper over a `hypha_node` function for each exported C function, the declarations of the bridge (`bridge.rs`, the one `#[cxx::bridge]` module) with their adapters in the topic modules, and `build.rs`, which generates the C++ half and the build id of the bridge (the clock and log functions have moved so far, #939); the raw-pointer helpers (`boundary.rs`), the owners of the C callbacks (`callbacks.rs`), the cycle handle (`cycle/mod.rs`), the thread check of a `WaitSet` call (`waitset.rs`) and the `#define` constants of the header (`abi.rs`). Three default-on features: `replay` creates its nodes with the `hypha_replay` source (`replay.rs`), `testing` turns on the `testing` feature of `hypha_node`, which holds the step harness (`HyphaStepCycle`, with the direct input controls of `hypha_cycle`), and `graph` holds the bus listing (`hypha_graph_*`). The vehicle build (`--no-default-features`, CMake option `HYPHA_VEHICLE`) has none: it compiles and exports none of their C functions, and the header declares none under `-DHYPHA_VEHICLE` (#905). `vehicle-symbols.txt` lists what it exports; `scripts/check-vehicle.sh` checks it. Panic policy: a Rust panic aborts the process. The shared library `libhypha_ffi`. | `hypha_node`, `hypha_core`, `hypha_log`; `hypha_replay` with `replay` |
 | `hypha_testing_mcap` | Test only, not below the C ABI: the MCAP reader of the C++ testing component's golden-sample replay (`hypha::testing::McapReplay`). A safe `Reader` (whole file in memory, at most 1 GiB, every CRC checked; channels with type name, encodings and the recorder's `md5sum` metadata; selected topics in log-time order, ties in file order) and a thin C API `hypha_mcap_*` in `src/ffi.rs`, header `include/hypha/testing/mcap_reader.h` (cbindgen, `scripts/gen-mcap-reader-header.sh`). A static library; not in `libhypha_ffi`, and no workspace crate depends on it. | `mcap` (the version and features `hypha_tools` locks), no workspace crate |
 
 - `hypha_cycle` never names a backend and never depends back
@@ -174,7 +174,7 @@ down.
   nothing on `hypha_ffi`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a
   package under `apps/` uses `hypha_sdk` and `hypha_testkit` alone. `check.sh` runs it, and once more on a forbidden edge it must refuse.
 - A `WaitSet` co-owns its node (`Arc<HyphaNode>`), so the node outlives every
-  `WaitSet` on it. `hypha_node_destroy` drops the node's default `WaitSet` first,
+  `WaitSet` on it. Dropping the node (`Drop for Node` of `hypha_ffi`, which calls `node_destroy`) drops the node's default `WaitSet` first,
   because that `WaitSet` holds a share of the node that would otherwise keep it alive.
 
 #### Ownership at the C boundary
@@ -198,7 +198,7 @@ refused call leaves the handle to the caller.
 bound to a thread, and it holds no raw pointer), which makes `HyphaNode` `Send` and
 `Sync`. The part another thread may touch during a run (whether it runs, the thread
 that runs it, the native stop, the requested failure) is `WaitSetShared`, an `Arc` the
-`WaitSet` holds: `hypha_waitset_request_stop` and `_request_failure` reach it through
+`WaitSet` holds: `waitset_request_stop` and `_request_failure` reach it through
 the raw handle and form no reference to the `!Sync` `WaitSet`, every other call that
 names a `WaitSet` or a cycle asks it first and is refused with `InvalidState` there
 while the `WaitSet` runs on another thread, and an input source names its `WaitSet` by
@@ -210,15 +210,15 @@ graph is safe Rust, and each relationship exists once:
 
 | Owner | Owns | Through |
 |---|---|---|
-| The caller (C) | `HyphaWaitSet`, `HyphaPublisher`, `HyphaInputSource`, `HyphaLoan` | `Box` handed out by `Box::into_raw`, taken back by the destroy call |
-| The caller (C), shared with every `WaitSet` on the node | `HyphaNode` | `Arc` handed out by `Arc::into_raw`; `hypha_node_default_waitset` takes a share (`node::share_node`), so a `WaitSet` reaches its node without a back-pointer |
+| The caller (C) | `HyphaPublisher`, `HyphaInputSource`, `HyphaLoan` | `Box` handed out by `Box::into_raw`, taken back by the destroy call |
+| The caller (C++), shared with every `WaitSet` on the node | `HyphaNode` | `Arc` in a `bridge::Node`, which C++ holds in a `rust::Box`; its drop leaves the bus. The default `WaitSet` holds a share of its own, so it reaches its node without a back-pointer. The C functions that have not moved take the data pointer of the `Arc` (`node_c_handle`) |
 | The caller (C), shared with a subscription registration or an input source | `HyphaSubscriber` | `Arc` handed out by `Arc::into_raw`; `hypha_waitset_attach_subscription` takes a second owner for the registration, `hypha_input_source_create` takes over the caller's owner |
 | `HyphaNode` | its default `WaitSet`, the framework subscribers of simulated time | `Mutex<WaitSetSlot>` (the `WaitSet`, lent to one Rust `WaitSetLease` at a time, which gives it back), `Mutex<Option<Box<_>>>` |
 | `HyphaWaitSet` | its registrations, then its cycles (declared in that order, so a registration never outlives the cycle it names) | `RefCell<Vec<Registration>>`, `RefCell<Vec<Cycle>>`: every call holds `&HyphaWaitSet`, each call of a run borrows them for its length only, and a call from another thread during a run touches only its `Arc<WaitSetShared>` |
 | A subscription registration | a share of the subscriber it drains | `Arc<HyphaSubscriber>`, released at the detach or the `WaitSet`'s destruction |
 | A registration | the cycle it steps, by id only | `CycleId` (a `u64` from a per-`WaitSet` counter, never zero, never reused): the dispatcher resolves it against the `WaitSet`'s cycle list it holds for the run |
 | The caller (C), for a cycle | `HyphaCycle`, the handle of one cycle | `Box` handed out by `Box::into_raw` at `hypha_cycle_create`, freed by `hypha_cycle_destroy`; it holds a `Weak` of the `WaitSet`, so a destroy after the node's own only frees it |
-| The work item a run has open | the sample of a subscription, or the step of a cycle, until `hypha_waitset_done` | the `Work` that `hypha_waitset_next` returned, kept in a slot of the calling thread, keyed by `WaitSet`; `HyphaWork` is plain data that points into it; a step is named by its token, which a thread-local registry of `hypha_ffi` resolves to the cycle |
+| The work item a run has open | the sample of a subscription, or the step of a cycle, until `waitset_done` | the `Work` that `waitset_next` returned, kept in a slot of the calling thread, keyed by `WaitSet`; `bridge::Work` is plain data, and the sample of a `Sample` item points to a boxed `HyphaDelivery` kept beside it until `waitset_done`; a step is named by its token, which a thread-local registry of `hypha_ffi` resolves to the cycle |
 | A cycle (`Cycle`) | its step state, a share of its snapshots | `step: RefCell<CycleStep>`, borrowed for one image or emission call, one phase of a step or one configuration call; `Arc<CycleSnapshots>` (name, period, `committed`, the health snapshots behind `Mutex`), shared once with the C handle, is what another thread may read meanwhile |
 | `CycleStep` | the bound sources, the bound publishers, the staged emissions | `Vec<Arc<CycleInputSource>>`, `Vec<CycleOutput>` with `Box<HyphaPublisher>` |
 | `CycleInputSource` | its receiver and its history | `Option<Arc<HyphaSubscriber>>` (the caller's owner, taken over at creation), `Option<Arc<Mutex<CycleHistory>>>` (the history is shared with every binding that reads the source) |
@@ -240,7 +240,7 @@ A call that needs the step state while a step holds it, such as a configuration
 call from inside the step, returns `InvalidState` from `RefCell::try_borrow`; nothing
 panics and nothing aliases. `RefCell` rather than `Mutex`: every path to the step runs
 on the thread that configures the cycle or runs its `WaitSet`, and the calls another
-thread may make on a running `WaitSet` (`hypha_waitset_request_stop`,
+thread may make on a running `WaitSet` (`waitset_request_stop`,
 `hypha_cycle_state`) touch only the header, which the step
 refreshes after each iteration, or the stop handle.
 
@@ -260,13 +260,13 @@ The node state is read from the cycles. Each binding has one freshness judgement
 at its cycle's last capture: the verdict (usable, also when an Arrivals port had no
 new sample; stale; or never arrived), the stale fault and the age come from it, and
 the `ok` bit adds the rest (an unwired or advisory input is ok, else ok means usable
-and not stagnant). `hypha_node_state` reads the verdict and the `ok` bit of each input
+and not stagnant). `node_state` reads the verdict and the `ok` bit of each input
 that counts for health. The node lists the snapshots of its cycles, so the read needs no
 step and no `WaitSet` slot.
 Bindings of one topic give one input with the worst verdict. The node is `WAITING`
 while a binding that never arrived is not ok, else `DEGRADED` while any is not ok:
 a stagnant input degrades the node. A check that the
-application reports (`hypha_node_set_checks`, `reportChecks` in C++) at `ERROR` or
+application reports (`node_set_checks`, `reportChecks` in C++) at `ERROR` or
 `STALE` degrades the node too; one at `WARN` does not (`node_state.rs` holds the rule).
 `runNode` publishes the state on `~/state` every second. Each cycle logs every change of a
 judgement once, after the step that captured it; reading the state logs nothing.
@@ -276,9 +276,9 @@ judgement once, after the step that captured it; reading the state logs nothing.
 Each layer uses only the layer below it.
 
 ```text
-L3  CycleNode + runNode<App>      a class: ports are members, step() is a method
+L3  Node + runNode<App>           a class: ports are members, step() is a method
 L2  Cycle + ports + step functor   manual composition: any port count, no inheritance
-L1  Subscriber, Publisher, Timer, WaitSet, run()    no cycle at all
+L1  testing::Bus, WaitSet, run()    no cycle: plain endpoints, tests only
 ------------------------------------------------------------------ C ABI
     hypha_node cycle module: create, bind, commit, image, emit, health
     hypha_cycle: history, capture, held value, verdict, counts, supervision
@@ -290,14 +290,14 @@ L1  Subscriber, Publisher, Timer, WaitSet, run()    no cycle at all
 | Ports built from a parameter list at run time | L2 |
 | Two cycles at different rates that share one state object | L2 |
 | Ports in a struct the application already owns, no virtual step | L2 |
-| A callback per message, a custom loop, raw or loaned samples | L1 |
+| A test that feeds a node with plain publishers, subscribers and timers, or raw bytes | L1 (`testing::Bus`, not in the vehicle build) |
 
-L3 adds `setup(Node&)` and `step()`. The shared application
+L3 adds `setup()`, `started()` and `step()`. The shared application
 runner owns startup and cycle commit: `runNode` loads the parameter file, constructs the
 application, joins the bus, runs `setup()`, starts the cycle, checks that every parameter key
-was read, reports the node state on `~/state` and runs. Timer-driven applications use
-`ApplicationNode` with the same `runNode` entry point. Everything L3
-does is also possible with L2. That rule keeps L3 thin. L1 does not change when a
+was read, reports the node state on `~/state` and runs. A node has one execution model, the
+cycle: it steps at a rate, on trigger samples or on the rings of a bell, which a driver's thread
+rings. Everything L3 does is also possible with L2. That rule keeps L3 thin. L1 does not change when a
 node uses a cycle.
 
 | Concern | Owner |
@@ -490,7 +490,7 @@ callback (`RawSubscriber::try_receive`), through the safe functions of `hypha_no
 | `SubscriberHandle`, `TimerHandle` | handwritten | They are not C handles. They detach the executor registration before they free the shared state. |
 
 Other readers stay handwritten when their input or output is a byte buffer
-(`hypha_node_state`) or has more than one output buffer
+(`node_state`) or has more than one output buffer
 (`hypha_cycle_bind_input_supervision`). A new handle type that owns an attachment
 detaches it before it gives up its state, as `SubscriberHandle` does.
 
@@ -547,7 +547,7 @@ only to meet a line limit.
 | The cycle runs due timers before it dispatches ingress. | Continuous ingress cannot postpone timer work. The price is a phase delay and no deadline guarantee. |
 | The held sample lives below the C ABI. | The C++ SDK then keeps no retention rule. A `Latest` port has no value before the first sample, and `has()` says so. |
 | An output fails the run on a refused send. | The framework never invents a safe command and never drops a send silently (#516). |
-| `CycleNode` is the one model for a cyclic node. | One model replaces the old builder. The builder, its records, `Node::cycle`, `hypha_cycle_describe`, `hypha_node_describe_text` and the untyped subscriber constructor no longer exist. |
+| `Node` is the one model for a C++ node. | One model replaces the old builder and the plain endpoints. The builder, its records, `hypha_cycle_describe`, `hypha_node_describe_text` and the untyped subscriber constructor no longer exist. The plain `Publisher`, `Subscriber` and `Timer`, the raw API and the old session handle left production with #930: tests use `hypha::testing::Bus`, and five C functions only they use are declared under `HYPHA_FEATURE_TESTING` (abi.revision 50). |
 
 ## 7. Onion-layer testing
 

@@ -13,7 +13,7 @@
 
 mod common;
 use common::cycle::spare_registrations;
-use common::pull::{UNFILLED, attach_timer, run_idle};
+use common::pull::{attach_timer, next, run_idle};
 use common::replay::{create_pubsub, create_waitset};
 use common::{create_node, last_error, unique};
 
@@ -91,10 +91,6 @@ fn hold_claim(waitset: *mut HyphaWaitSet) -> (std::thread::JoinHandle<()>, mpsc:
 /// Every handle must be live.
 unsafe fn calls_during_the_claim(handles: &Handles) {
     let Handles { node, waitset, publisher, subscriber, timer_id, cycle, unwired } = *handles;
-    // Not cleared: a refused `next` clears it before the claim, so it never holds garbage.
-    let mut work = HyphaWork::none();
-    work.kind = 77;
-    work.report = UNFILLED;
     let (mut late, mut index, mut detail_len) = (9, 9, 9);
     let (mut created, mut source) =
         (ptr::dangling_mut::<HyphaCycle>(), ptr::dangling_mut::<HyphaInputSource>());
@@ -119,12 +115,13 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     };
     let mut result = HyphaInputSupervisionResult::default();
     // SAFETY: every handle is live; the thread that holds the claim is the only other user.
+    let refused_next = unsafe { next(waitset, 0) };
     let refused = unsafe {
         [
-            ("next", hypha_waitset_next(waitset, 0, &raw mut work)),
-            ("done", hypha_waitset_done(waitset, 1, 0)),
-            ("detach", hypha_waitset_detach(waitset, timer_id)),
-            ("attach a timer", hypha_waitset_attach_timer(waitset, 1_000_000, &raw mut late)),
+            ("next", refused_next.0),
+            ("done", crate::common::pull::done(waitset, 1, 0)),
+            ("detach", crate::common::pull::detach(waitset, timer_id)),
+            ("attach a timer", attach_timer(waitset, 1_000_000).0),
             (
                 "attach a subscription",
                 hypha_waitset_attach_subscription(waitset, subscriber, &raw mut late),
@@ -166,7 +163,11 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     }
     let reason = last_error();
     assert!(reason.contains("in use on another thread"), "the refusal names itself: '{reason}'");
-    assert_eq!((work.kind, work.report.reason), (0, 0), "a refused next hands out nothing");
+    assert_eq!(
+        (refused_next.1.kind, refused_next.1.token),
+        (WorkKind::None, 0),
+        "a refused next hands out nothing"
+    );
     assert_eq!((late, index, detail_len), (0, 0, 0), "no id, index or detail length");
     assert!(created.is_null() && source.is_null(), "no handle");
 
@@ -191,25 +192,25 @@ fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_
     // recorded: the next run ends at once with it.
     // SAFETY: as above.
     let (stopped, report) = unsafe {
-        assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::InvalidState);
+        assert_eq!(crate::common::pull::request_stop(waitset), HyphaStatus::InvalidState);
         let stopped = run_idle(waitset, 0);
-        assert_eq!(hypha_waitset_request_failure(waitset), HyphaStatus::InvalidState);
+        assert_eq!(crate::common::pull::request_failure(waitset), HyphaStatus::InvalidState);
         (stopped, run_idle(waitset, 0))
     };
-    assert_eq!(stopped.reason, HYPHA_RUN_REASON_STOPPED);
-    assert_eq!(report.reason, HYPHA_RUN_REASON_RUNTIME_FAILED);
+    assert_eq!(stopped.reason, RunReason::Stopped);
+    assert_eq!(report.reason, RunReason::RuntimeFailed);
     assert_eq!(report.status, HyphaStatus::ApplicationFailed as i32);
     assert_eq!(report.attachment, 0, "the failure belongs to no registration");
 
     // Nothing changed: the same calls succeed once the claim is gone.
     // SAFETY: every handle is live and destroyed once.
     unsafe {
-        assert_eq!(hypha_waitset_detach(waitset, timer_id), HyphaStatus::Ok);
+        assert_eq!(crate::common::pull::detach(waitset, timer_id), HyphaStatus::Ok);
         hypha_cycle_destroy(cycle);
         hypha_input_source_destroy(unwired);
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }
 
@@ -242,13 +243,13 @@ fn a_destroy_while_another_thread_holds_the_waitset_frees_the_handle_and_leaves_
 
         // The next call of a run is the safe point: it drains what the destroys left.
         let report = run_idle(waitset, 1_000_000);
-        assert_eq!(report.reason, HYPHA_RUN_REASON_DEADLINE);
+        assert_eq!(report.reason, RunReason::Deadline);
         assert_eq!(hypha_publisher_subscriber_count(publisher, &raw mut count), HyphaStatus::Ok);
         assert_eq!(count, 0, "the receiver is freed");
         assert_eq!(spare_registrations(waitset), spare, "the cycle's timer is gone");
         let again = common::cycle::create(waitset, "doomed", 1_000_000);
         hypha_cycle_destroy(again);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }

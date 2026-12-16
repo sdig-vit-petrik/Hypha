@@ -39,8 +39,7 @@ include = ["hypha_node"]
 [export]
 include = [
   "HyphaCycleInputMode",
-  "HyphaLifecycleFailure",
-  "HyphaLifecyclePhase",
+  "HyphaDelivery",
   "HyphaLogLevel",
-  "HyphaNumberConstraint",
+  "HyphaLogModule",
 ]

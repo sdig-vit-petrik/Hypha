@@ -16,8 +16,7 @@ use hypha_ffi::*;
 #[test]
 fn a_commit_refused_for_its_schedule_records_the_reason_and_the_next_create_clears_it() {
     let node = create_node(&unique("last_error"));
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(node) };
     let cycle = unsafe { common::cycle::create(waitset, "no_schedule", 0) };
     assert_eq!(last_error(), "");
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::InvalidArgument);
@@ -40,22 +39,21 @@ fn a_commit_refused_for_its_schedule_records_the_reason_and_the_next_create_clea
     let next = unsafe { common::cycle::create(waitset, "next", 1_000_000) };
     assert_eq!(last_error(), "");
     assert!(!next.is_null());
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 #[test]
 fn a_cycle_on_a_cli_tool_node_is_refused_with_the_reason() {
     let node_name = format!("_hyphacli_{}", unique("last_error_tool"));
     let node = create_node(&node_name);
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(node) };
     let cycle = unsafe { common::cycle::create(waitset, "tool_cycle", 1_000_000) };
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::InvalidState);
     assert_eq!(
         last_error(),
         format!("cycle 'tool_cycle' is refused: the CLI tool node '{node_name}' runs no cycle")
     );
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 const INVALID: HyphaStatus = HyphaStatus::InvalidArgument;
@@ -65,12 +63,7 @@ type Refusal = (&'static str, fn() -> HyphaStatus);
 
 fn refusals() -> Vec<Refusal> {
     vec![
-        ("config", || unsafe {
-            hypha_config_unread_keys(null(), null(), 0, null_mut(), 0, &mut 0)
-        }),
-        ("node", || unsafe { hypha_node_name(null(), null_mut(), 0, &mut 0) }),
         ("graph", || unsafe { hypha_graph_snapshot(null(), &mut null_mut(), &mut 0, &mut 0) }),
-        ("topic", || unsafe { hypha_topic_validate_public_name(null(), 3) }),
         ("publisher", || unsafe {
             let mut out = null_mut();
             hypha_publish(
@@ -89,11 +82,6 @@ fn refusals() -> Vec<Refusal> {
         }),
         ("subscriber", || unsafe { hypha_subscriber_topic(null(), null_mut(), 0, &mut 0) }),
         ("loan", || unsafe { hypha_loan_send(null_mut(), -1) }),
-        ("waitset next", || unsafe { hypha_waitset_next(null_mut(), 0, &mut HyphaWork::none()) }),
-        ("waitset timer", || unsafe { hypha_waitset_attach_timer(null_mut(), 1, &mut 0) }),
-        ("waitset detach", || unsafe { hypha_waitset_detach(null_mut(), 0) }),
-        ("waitset done", || unsafe { hypha_waitset_done(null_mut(), 1, 0) }),
-        ("waitset stop", || unsafe { hypha_waitset_request_stop(null_mut()) }),
         ("cycle create", || unsafe {
             hypha_cycle_create(null_mut(), null(), 0, 0, &mut null_mut(), &mut 0)
         }),
@@ -108,10 +96,6 @@ fn refusals() -> Vec<Refusal> {
             hypha_step_cycle_bind_input(null_mut(), &raw const spec, &mut 0, &mut 0)
         }),
         ("step begin", || unsafe { hypha_step_cycle_begin(null_mut(), 0, &mut 0, &mut 0) }),
-        ("log", || unsafe { hypha_log_module_register(null(), 3, &mut 0) }),
-        ("param", || unsafe { hypha_param_validate_nonempty(null(), 3) }),
-        ("number", || hypha_param_validate_number(1.0, 99, 0.0, 0.0)),
-        ("clock", || hypha_clock_set_sim_time(-1)),
     ]
 }
 
@@ -125,17 +109,18 @@ fn a_refused_call_records_a_reason_and_the_next_successful_call_clears_it() {
         let reason = last_error();
         assert!(!reason.is_empty() && reason != stale, "{family}: reason {reason:?}");
 
-        assert_eq!(unsafe { hypha_param_validate_nonempty(c"x".as_ptr(), 1) }, HyphaStatus::Ok);
+        let cycle = step_cycle(0);
+        destroy_step_cycle(cycle);
         assert_eq!(last_error(), "", "{family}: a successful call clears the reason");
     }
 }
 
 #[test]
 fn a_refusal_with_no_reason_of_its_own_names_the_call_and_the_status() {
-    assert_eq!(unsafe { hypha_waitset_request_stop(null_mut()) }, INVALID);
-    assert_eq!(last_error(), "hypha_waitset_request_stop refused the call with InvalidArgument");
+    assert_eq!(unsafe { hypha_loan_send(null_mut(), -1) }, INVALID);
+    assert_eq!(last_error(), "hypha_loan_send refused the call with InvalidArgument");
     // A reason read twice stays: `hypha_last_error` neither clears nor records.
-    assert_eq!(last_error(), "hypha_waitset_request_stop refused the call with InvalidArgument");
+    assert_eq!(last_error(), "hypha_loan_send refused the call with InvalidArgument");
 }
 
 /// What a flag site needs: a node and a cycle of its `WaitSet`.
@@ -205,8 +190,7 @@ fn step_bind_output(spec: &HyphaStepOutputSpec) -> Seen {
 }
 
 fn bind_input(env: &Env, options: HyphaCycleBindingOptions) -> Seen {
-    let mut waitset = null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(env.node, &raw mut waitset) }, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(env.node) };
     let mut source = null_mut();
     let created = unsafe { hypha_input_source_create(waitset, null_mut(), &raw mut source) };
     assert_eq!(created, HyphaStatus::Ok);
@@ -341,8 +325,7 @@ const FLAG_SITES: &[FlagSite] = &[
 #[test]
 fn each_flag_site_refuses_two_and_accepts_zero_and_one() {
     let node = create_node(&unique("last_error_flags"));
-    let mut waitset = null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(node) };
     let cycle = unsafe { common::cycle::create(waitset, "flags", 1_000_000) };
     let env = Env { node, cycle };
     for site in FLAG_SITES {
@@ -356,5 +339,4 @@ fn each_flag_site_refuses_two_and_accepts_zero_and_one() {
         let message = format!("{}: a flag of 1 was refused as a flag ({status:?})", site.name);
         assert!(!reason.contains("a flag is 0 or 1"), "{message}");
     }
-    unsafe { hypha_node_destroy(node) };
 }

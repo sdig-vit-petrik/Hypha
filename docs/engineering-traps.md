@@ -199,13 +199,13 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `arc_with_non_send_sync`; use a scoped `#[allow]` with a reason instead.
 - Terminal tools in `apps/` must restore the terminal. Node creation
   installs hypha's SIGINT and SIGTERM handler
-  (`crates/hypha_sys/src/signal.rs`): a signal turns `hypha_node_ok` false,
+  (`crates/hypha_sys/src/signal.rs`): a signal turns `node_ok` false,
   and a handler installed *before* the node still runs after it. A handler
   installed *after* the node replaces it, and `ok()` then never sees the
   signal. Register yours before the node, or check your own flag, so the app
   reaches its own cleanup instead of dying in raw mode. See
   `hypha topic`.
-- A data frame carries a schema hash, not a type identity. `RawSample`'s
+- A data frame carries a schema hash, not a type identity. `testing::RawSample`'s
   `data_type` and `md5` are empty on receive paths; the wire header holds only
   `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash` or
   `hypha::SchemaIdentityCache`. Never key deduplication,
@@ -262,16 +262,16 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - **The attachment registry lives in `crates/hypha_node/src/waitset.rs`, not in
   `crates/hypha-cxx/include/hypha/backend/`.** A subscriber handle is one owner of
   an `Arc<HyphaSubscriber>`: `hypha_waitset_attach_subscription` takes a second owner for
-  the registration, so the subscriber lives until `hypha_waitset_detach` or the destruction
+  the registration, so the subscriber lives until `waitset_detach` or the destruction
   of the `WaitSet`, whatever the caller does with its handle. A registration holds no
-  callback: the C++ session keeps each handler in its own map by attachment id, and an item
+  callback: the C++ library keeps each handler of a `testing::Bus` in its own map by attachment id, and an item
   of an id it no longer holds is given back as done. A timer is owned by its attachment:
-  `hypha_waitset_attach_timer` takes a period, not a timer. `SubscriberHandle`/`TimerHandle` in
+  `waitset_attach_timer` takes a period, not a timer. `SubscriberHandle`/`TimerHandle` in
   `backend/subscriber_handle.h` and `backend/timer.h` detach before they give up
   their state; keep new handle types doing the same.
 - **While a `WaitSet` runs, only its run thread forms `&HyphaWaitSet`; only `Drop`
   forms `&mut`.**
-  `hypha_waitset_request_stop` runs on another thread while a run (`hypha_waitset_next`)
+  `waitset_request_stop` runs on another thread while a run (`waitset_next`)
   holds the same handle: the stop touches only the `WaitSetShared` (`running`, the
   native stop, the failure flag), which the C entry reaches through the raw handle
   without a reference to the `!Sync` `WaitSet`, and the run borrows the `RefCell` fields

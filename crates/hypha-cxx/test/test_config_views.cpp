@@ -1,5 +1,6 @@
 #include "hypha/callback.h"
 #include "hypha/config.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -54,8 +55,8 @@ class ConfigViewFixture : public ::testing::Test
         std::filesystem::remove(this->path);
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 /// The text of the ParameterError that @p read throws, or an empty string.

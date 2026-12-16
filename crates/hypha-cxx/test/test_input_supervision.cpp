@@ -1,5 +1,6 @@
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -30,7 +31,9 @@ std::string topicFor(const std::string& name)
 /// Runs short slices of simulated time until @p done holds, or fails after a
 /// generous real-time bound. Ages are real monotonic time, so a fixed sleep
 /// would race the host; polling the observable event does not.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono::seconds bound)
+bool runUntil(
+    hypha::testing::Bus& node, const std::function<bool()>& done, std::chrono::seconds bound
+)
 {
     const auto deadline = std::chrono::steady_clock::now() + bound;
     while (!done()) {
@@ -47,7 +50,7 @@ bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono:
 }
 
 /// Runs @p milliseconds of simulated time in 10 ms slices. No event is awaited.
-bool advanceSimulated(hypha::Node& node, int milliseconds)
+bool advanceSimulated(hypha::testing::Bus& node, int milliseconds)
 {
     for (int elapsed = 0; elapsed < milliseconds; elapsed += 10) {
         hypha_test::advance(10_ms);
@@ -60,7 +63,7 @@ bool advanceSimulated(hypha::Node& node, int milliseconds)
 
 /// Calls @p publish once per 10 ms slice until @p done holds. The predicate only observes.
 bool publishUntil(
-    hypha::Node&                 node,
+    hypha::testing::Bus&         node,
     const std::function<void()>& publish,
     const std::function<bool()>& done,
     std::chrono::seconds         bound
@@ -105,12 +108,12 @@ class SupervisionFixture : public ::testing::Test
         this->node.emplace("input_supervision_test", this->path.string());
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 /// One Latest port named by the test. It requires its silence limit.
-class LatestPort final : public hypha::CycleNode
+class LatestPort final : public hypha::Node
 {
   public:
     LatestPort(const std::string& portName, bool alive) : input(*this, portName)
@@ -149,7 +152,7 @@ int countOf(const std::string& output, const std::string& text)
 }
 
 /// Two Latest ports on one topic, each with its own subscriber and silence limit.
-class OneTopicPorts final : public hypha::CycleNode
+class OneTopicPorts final : public hypha::Node
 {
   public:
     explicit OneTopicPorts(const hypha::Topic& topic)
@@ -165,7 +168,7 @@ class OneTopicPorts final : public hypha::CycleNode
     }
 };
 
-class ArrivalsPort final : public hypha::CycleNode
+class ArrivalsPort final : public hypha::Node
 {
   public:
     explicit ArrivalsPort(bool alive = false) : input(*this, "arbiter")
@@ -185,10 +188,9 @@ class ArrivalsPort final : public hypha::CycleNode
 TEST_F(SupervisionFixture, AMissingSilenceLimitFailsStartAndNamesTheCyclePortAndKey)
 {
     this->initWith("[ports.inputs.arbiter]\ntopic='" + topicFor("arbiter") + "'\n");
-    hypha::Node& nodeRef = *this->node;
-    LatestPort   port("arbiter", false);
+    LatestPort port("arbiter", false);
     port.setRate(hypha::Hz(100.0));
-    const auto started = port.start(nodeRef);
+    const auto started = port.start();
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("cycle 'input_supervision_test'"), std::string::npos)
         << started.error();
@@ -201,12 +203,12 @@ TEST_F(SupervisionFixture, ASilentPublisherMakesThePortSilentAndANewSampleClears
 {
     const std::string topic = topicFor("arbiter");
     this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    auto                 publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
     LatestPort port("arbiter", false);
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
+    ASSERT_TRUE(port.start().has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
     ASSERT_TRUE(runUntil(
@@ -242,12 +244,12 @@ TEST_F(SupervisionFixture, ARepeatedPayloadIsStagnantAndAChangedCounterClearsIt)
     this->initWith(
         "[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 1000\nstagnation_ms = 100\n"
     );
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    auto                 publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
     LatestPort port("arbiter", true);
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
+    ASSERT_TRUE(port.start().has_value());
 
     ASSERT_TRUE(publishUntil(
         nodeRef,
@@ -285,12 +287,12 @@ TEST_F(SupervisionFixture, TwoPortsOfOneCycleOnOneTopicKeepTheirOwnLimits)
         "[ports.inputs.fast]\nsilence_ms = 100\n[ports.inputs.slow]\nsilence_ms = "
         "5000\n"
     );
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    hypha::testing::Bus& nodeRef = *this->node;
+    auto                 publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
     OneTopicPorts ports(hypha::Topic{topic});
     ports.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(ports.start(nodeRef).has_value());
+    ASSERT_TRUE(ports.start().has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
     ASSERT_TRUE(runUntil(
@@ -321,10 +323,9 @@ TEST_F(SupervisionFixture, SupervisionSettersAfterStartThrow)
     this->initWith(
         "[ports.inputs.arbiter]\ntopic='" + topicFor("arbiter") + "'\nsilence_ms = 100\n"
     );
-    hypha::Node& nodeRef = *this->node;
-    LatestPort   port("arbiter", false);
+    LatestPort port("arbiter", false);
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
+    ASSERT_TRUE(port.start().has_value());
     EXPECT_THROW(port.input.setAlive(&UInt32::data), std::logic_error);
 }
 
@@ -334,11 +335,11 @@ TEST_F(SupervisionFixture, NodeStateIsDegradedByAStagnantInput)
     this->initWith(
         "[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 1000\nstagnation_ms = 100\n"
     );
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    LatestPort   port("arbiter", true);
+    hypha::testing::Bus& nodeRef = *this->node;
+    auto                 publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
+    LatestPort           port("arbiter", true);
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
+    ASSERT_TRUE(port.start().has_value());
 
     ASSERT_TRUE(publishUntil(
         nodeRef,
@@ -365,11 +366,11 @@ TEST_F(SupervisionFixture, NodeStateAndInputStateReportAStaleInput)
 {
     const std::string topic = topicFor("arbiter");
     this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    LatestPort   port("arbiter", false);
+    hypha::testing::Bus& nodeRef = *this->node;
+    auto                 publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
+    LatestPort           port("arbiter", false);
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
+    ASSERT_TRUE(port.start().has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
     ASSERT_TRUE(runUntil(
@@ -399,7 +400,7 @@ TEST_F(SupervisionFixture, NodeStateAndInputStateReportAStaleInput)
 
 /// A Latest port named by the test with the tags the test gives.
 template <typename... Tags>
-class TaggedPort final : public hypha::CycleNode
+class TaggedPort final : public hypha::Node
 {
   public:
     explicit TaggedPort(Tags... tags) : input(*this, "arbiter", tags...)
@@ -417,10 +418,10 @@ TEST_F(SupervisionFixture, AnUnsupervisedInputStartsWithoutSilenceMsAndHasNoLimi
 {
     const std::string topic = topicFor("arbiter");
     this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\n");
-    auto       publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    auto       publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     TaggedPort port(hypha::unsupervised);
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(*this->node).has_value());
+    ASSERT_TRUE(port.start().has_value());
     ASSERT_TRUE(publisher.publish(UInt32{1}));
     ASSERT_TRUE(runUntil(
         *this->node,
@@ -451,10 +452,10 @@ TEST_F(SupervisionFixture, ReadingAStaleLatestThrowsInputNotUsableNamingPortTopi
 {
     const std::string topic = topicFor("arbiter");
     this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    auto       publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    auto       publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     TaggedPort port;
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(*this->node).has_value());
+    ASSERT_TRUE(port.start().has_value());
 
     using Failure = std::pair<std::string, hypha::InputVerdict>;
     const Failure     neverFailure = readFailure(port.input);
@@ -503,10 +504,10 @@ TEST_F(SupervisionFixture, AStagnantUsableInputIsReadable)
     this->initWith(
         "[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 1000\nstagnation_ms = 100\n"
     );
-    auto       publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
+    auto       publisher = hypha::testing::Bus().advertise<UInt32>(hypha::Topic{topic});
     LatestPort port("arbiter", true);
     port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(*this->node).has_value());
+    ASSERT_TRUE(port.start().has_value());
     ASSERT_TRUE(publishUntil(
         *this->node,
         [&publisher]() {

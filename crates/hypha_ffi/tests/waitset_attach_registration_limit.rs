@@ -36,7 +36,7 @@ fn a_timer_is_refused_once_the_table_is_full() {
     assert_eq!(refused.0, HyphaStatus::ResourceLimit, "a full table must refuse another timer");
     assert_eq!(refused.1, 0, "a refused attachment reports no identifier");
     assert!(accepted > MAX_REGISTRATIONS - 8, "only the housekeeping is ahead of the caller");
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 #[test]
@@ -62,12 +62,12 @@ fn a_subscription_refused_at_the_registration_limit_is_accepted_when_there_is_ro
     assert_eq!(id, 0, "a refused attach fills no id");
 
     // The refusal changed nothing: with room again, the same attach is accepted.
-    assert_eq!(unsafe { hypha_waitset_detach(waitset, fillers.remove(0)) }, HyphaStatus::Ok);
+    assert_eq!(unsafe { crate::common::pull::detach(waitset, fillers.remove(0)) }, HyphaStatus::Ok);
     assert_eq!(unsafe { attach_subscription(waitset, subscriber) }.0, HyphaStatus::Ok);
     // SAFETY: every handle is live and destroyed once, the node last.
     unsafe {
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }

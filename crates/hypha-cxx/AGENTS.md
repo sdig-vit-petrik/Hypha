@@ -1,6 +1,6 @@
 # hypha-cxx agent rules
 
-The C++23 SDK: a thin facade over the C ABI. The root `AGENTS.md` applies as well.
+The C++23 SDK: a thin facade over the C ABI and over the calls of the `cxx` bridge (`hypha::bridge`, generated from `crates/hypha_ffi/src/bridge.rs`; #939). The root `AGENTS.md` applies as well. A bridged call is made from the public header that holds its arguments or from a backend header, and the same rules apply to it: no runtime logic, no OS threads. A bridged call never throws; its `Status` holds the refusal and its reason, so the C++ code does not read `hypha_last_error` for it.
 
 - A backend header under `include/hypha/backend/` exists where it adds ownership or conversion. A public header may call a C function whose arguments it already holds. `scripts/check-size-and-boundaries.sh` refuses a backend function that only renames a C call. Runtime logic and OS threads stay out of this crate.
 - A public header stays at 500 code lines or fewer (blank and comment-only lines do not count): split a header by topic, never to fit the cap. `./check.sh` refuses default lambda captures (`[&]`, `[=]`) and `decltype(auto)` in the SDK headers.

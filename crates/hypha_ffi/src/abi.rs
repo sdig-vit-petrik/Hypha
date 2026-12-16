@@ -40,63 +40,7 @@ same_as_node!(HYPHA_CYCLE_VERDICT_STALE, cycle::types);
 pub const HYPHA_DEFAULT_ARRIVALS_PER_STEP: usize = 8;
 same_as_node!(HYPHA_DEFAULT_ARRIVALS_PER_STEP, cycle::types);
 
-/// The port is a subscribing endpoint: its topic is in the `[ports.inputs.<name>]` table.
-pub const HYPHA_PORT_INPUT: u32 = 0;
-same_as_node!(HYPHA_PORT_INPUT, param_topic);
-
-/// The port is a publishing endpoint: its topic is in the `[ports.outputs.<name>]` table.
-pub const HYPHA_PORT_OUTPUT: u32 = 1;
-same_as_node!(HYPHA_PORT_OUTPUT, param_topic);
-
-/// The topic must be set and non-empty: the endpoint cannot be switched off.
-pub const HYPHA_PORT_TOPIC_REQUIRED: u32 = 0;
-same_as_node!(HYPHA_PORT_TOPIC_REQUIRED, param_topic);
-
-/// An unset topic or `topic = ""` gives a disabled endpoint.
-pub const HYPHA_PORT_TOPIC_OPTIONAL: u32 = 1;
-same_as_node!(HYPHA_PORT_TOPIC_OPTIONAL, param_topic);
-
-/// `HyphaConfigValue::kind` of a boolean.
-pub const HYPHA_CONFIG_VALUE_BOOL: u32 = 0;
-
-/// `HyphaConfigValue::kind` of a whole number.
-pub const HYPHA_CONFIG_VALUE_INT: u32 = 1;
-
-/// `HyphaConfigValue::kind` of a number with a fraction.
-pub const HYPHA_CONFIG_VALUE_FLOAT: u32 = 2;
-
-/// `HyphaConfigValue::kind` of text.
-pub const HYPHA_CONFIG_VALUE_TEXT: u32 = 3;
-
 /// The SDK default of `HyphaSubscriberOptions::no_publisher_warning_after_nanos`; the
 /// ABI value zero disables the warning.
 pub const HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS: u64 = 5_000_000_000;
 same_as_node!(HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, subscriber);
-
-/// Why a run returned.
-pub const HYPHA_RUN_REASON_STOPPED: u32 = 0;
-same_as_node!(HYPHA_RUN_REASON_STOPPED, waitset);
-
-/// Building the native attachments failed. No callback ran.
-pub const HYPHA_RUN_REASON_SETUP_FAILED: u32 = 1;
-same_as_node!(HYPHA_RUN_REASON_SETUP_FAILED, waitset);
-
-/// The run failed after it started.
-pub const HYPHA_RUN_REASON_RUNTIME_FAILED: u32 = 2;
-same_as_node!(HYPHA_RUN_REASON_RUNTIME_FAILED, waitset);
-
-/// A bounded run reached its time limit. The application asked for no stop.
-pub const HYPHA_RUN_REASON_DEADLINE: u32 = 3;
-same_as_node!(HYPHA_RUN_REASON_DEADLINE, waitset);
-
-/// A work item of a run: one sample of a subscription.
-pub const HYPHA_WORK_SAMPLE: u32 = 1;
-
-/// A work item of a run: one due period of a timer.
-pub const HYPHA_WORK_TIMER: u32 = 2;
-
-/// The run is over: `HyphaWork::report` tells how.
-pub const HYPHA_WORK_END: u32 = 3;
-
-/// A work item of a run: one step of a cycle.
-pub const HYPHA_WORK_STEP: u32 = 4;

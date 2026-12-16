@@ -2,8 +2,9 @@
 // publisher's send sequence of the frame, read from the frame header. One started cycle
 // on the bus, in host time.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -31,7 +32,7 @@ struct Stamp
     uint64_t publisher{0};
 };
 
-class Watcher final : public hypha::CycleNode
+class Watcher final : public hypha::Node
 {
   public:
     Latest<Float64>    level{*this, "level"};
@@ -74,9 +75,9 @@ TEST(CycleSampleStamps, AStepReadsTheSendTimeThePublisherAndItsSequenceOfTheValu
         output << kParameters;
     }
     {
-        hypha::Node               node("cycle_sample_stamps", path.string());
-        hypha::Publisher<Float64> levels =
-            hypha::Node().advertise<Float64>(hypha::Topic{"/stamp_level"});
+        hypha::testing::Bus                node("cycle_sample_stamps", path.string());
+        hypha::testing::Publisher<Float64> levels =
+            hypha::testing::Bus().advertise<Float64>(hypha::Topic{"/stamp_level"});
         // Five frames nobody reads: the publisher's sequence runs ahead of the count of
         // samples the input has taken, so the two cannot be mistaken for each other.
         for (int unread = 0; unread < 5; ++unread) {
@@ -84,7 +85,7 @@ TEST(CycleSampleStamps, AStepReadsTheSendTimeThePublisherAndItsSequenceOfTheValu
         }
         Watcher watcher;
         watcher.setRate(hypha::Hz{100.0});
-        ASSERT_TRUE(watcher.start(node).has_value());
+        ASSERT_TRUE(watcher.start().has_value());
 
         // One level at a time, so each becomes the held value of some step.
         for (double value = 1.0; value <= 3.0; value += 1.0) {

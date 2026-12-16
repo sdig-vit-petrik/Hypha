@@ -66,8 +66,8 @@ fn a_typed_subscriber_alone_makes_its_schema_resolvable() {
     );
     assert_eq!(definition.as_deref(), Ok(DEFINITION));
     unsafe { hypha_subscriber_destroy(subscriber) };
-    unsafe { hypha_node_destroy(reader_node) };
-    unsafe { hypha_node_destroy(subscriber_node) };
+    unsafe { crate::common::destroy_node(reader_node) };
+    unsafe { crate::common::destroy_node(subscriber_node) };
 }
 
 #[test]
@@ -77,5 +77,5 @@ fn a_definition_without_an_md5_is_refused() {
     let (status, subscriber) = subscribe(node, &topic, "", DEFINITION);
     assert_eq!(status, HyphaStatus::InvalidSchema);
     assert!(subscriber.is_null());
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }

@@ -79,6 +79,7 @@ mod tests {
     /// What a schedule ran at: the label and the time.
     fn label(event: TriggerEvent) -> (&'static str, i64) {
         match event {
+            TriggerEvent::Bell { time } => ("bell", time),
             TriggerEvent::Deadline { time } => ("deadline", time),
             TriggerEvent::Fallback { time, .. } => ("fallback", time),
             TriggerEvent::Trigger { time, .. } => ("trigger", time),

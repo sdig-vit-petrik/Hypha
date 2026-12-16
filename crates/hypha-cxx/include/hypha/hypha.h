@@ -5,7 +5,7 @@
 ///
 ///     #include <hypha/hypha.h>
 ///
-///     class Follower : public hypha::CycleNode {
+///     class Follower : public hypha::Node {
 ///         hypha::Latest<Pose> pose{*this, "pose"};
 ///         hypha::Output<Twist> command{*this, "command"};
 ///         void step(const hypha::CycleTime&) override {
@@ -17,17 +17,16 @@
 ///         return hypha::runNode<Follower>(argc, argv, "follower");
 ///     }
 
-#include "hypha/application_node.h"
 #include "hypha/callback.h"
 #include "hypha/config.h"
-#include "hypha/cycle_node.h"
+#include "hypha/graph.h"
+#include "hypha/input_state.h"
 #include "hypha/introspection.h"
 #include "hypha/message_size.h"
 #include "hypha/message_stamp.h"
 #include "hypha/node.h"
-#include "hypha/publisher.h"
+#include "hypha/run_result.h"
 #include "hypha/status.h"
-#include "hypha/subscriber.h"
 #include "hypha/view.h"
 #include "hypha_base/clock.h"
 #include "hypha_base/time.h"

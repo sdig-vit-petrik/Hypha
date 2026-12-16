@@ -1,3 +1,5 @@
+#include "hypha/testing/bus.h"
+
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -15,7 +17,7 @@ namespace {
 
 /// Run in short steps until the callback received a message. One short run
 /// can end before a loaded machine delivers the sample.
-void runUntilReceived(hypha::Node& node, const hypha_test::Received<Reading>& received)
+void runUntilReceived(hypha::testing::Bus& node, const hypha_test::Received<Reading>& received)
 {
     constexpr int MAX_STEPS = 500;
     for (int step = 0; step < MAX_STEPS; ++step) {
@@ -35,7 +37,7 @@ class SubscriberFixture : public ::testing::Test
         this->node.emplace("subscriber_test");
     }
 
-    std::optional<hypha::Node> node;
+    std::optional<hypha::testing::Bus> node;
 };
 
 }  // namespace
@@ -43,14 +45,14 @@ class SubscriberFixture : public ::testing::Test
 TEST_F(SubscriberFixture, EmptyTopicIsRefused)
 {
     const std::string refusal = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().subscribe<Reading>(hypha::Topic{""}));
+        static_cast<void>(hypha::testing::Bus().subscribe<Reading>(hypha::Topic{""}));
     });
     EXPECT_NE(refusal.find("InvalidArgument"), std::string::npos) << refusal;
 }
 
 TEST_F(SubscriberFixture, DefaultSubscriberIsDisabled)
 {
-    const hypha::Subscriber<Reading> sub;
+    const hypha::testing::Subscriber<Reading> sub;
 
     EXPECT_FALSE(sub.enabled());
 }
@@ -58,7 +60,7 @@ TEST_F(SubscriberFixture, DefaultSubscriberIsDisabled)
 TEST_F(SubscriberFixture, TypedWildcardSubscriberReceivesFromAMatchingTopic)
 {
     const std::string topic = testTopic("/wild_typed/x");
-    auto              pub = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    auto              pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{topic});
     ASSERT_TRUE(pub.enabled());
 
     // A wildcard follows the topics that exist when it is created, so the
@@ -82,7 +84,7 @@ TEST_F(SubscriberFixture, TypedWildcardWithAStarInsideASegmentIsRefused)
     ::testing::internal::CaptureStderr();
     const std::string refusal = hypha_test::refusalOf([] {
         static_cast<void>(
-            hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/wild_typed/b*")})
+            hypha::testing::Bus().subscribe<Reading>(hypha::Topic{testTopic("/wild_typed/b*")})
         );
     });
     (void)::testing::internal::GetCapturedStderr();
@@ -91,7 +93,7 @@ TEST_F(SubscriberFixture, TypedWildcardWithAStarInsideASegmentIsRefused)
 
 TEST_F(SubscriberFixture, AnArrivalReachesTheCallbackOnce)
 {
-    auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/readings")});
+    auto pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{testTopic("/readings")});
     const hypha_test::Receiver<Reading> received{testTopic("/readings")};
 
     ASSERT_TRUE(pub.publish(Reading{5, "five"}));
@@ -106,7 +108,7 @@ TEST_F(SubscriberFixture, AnArrivalReachesTheCallbackOnce)
 TEST_F(SubscriberFixture, NodeSubscribeAndAdvertise)
 {
     const std::string topic = testTopic("/node_pub_sub");
-    auto              pub = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    auto              pub = hypha::testing::Bus().advertise<Reading>(hypha::Topic{topic});
 
     const hypha_test::Receiver<Reading> received{topic};
     ASSERT_TRUE(received.enabled());

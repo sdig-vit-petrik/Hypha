@@ -37,16 +37,17 @@ pub use image::{
 #[cfg(feature = "testing")]
 pub use image::{hypha_step_cycle_begin, hypha_step_cycle_end};
 pub use registration::{
-    hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
-    hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_set_class_based,
-    hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
+    hypha_bell_destroy, hypha_bell_ring, hypha_cycle_add_bell, hypha_cycle_bind_input,
+    hypha_cycle_bind_input_supervision, hypha_cycle_bind_output, hypha_cycle_commit,
+    hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_set_class_based, hypha_cycle_set_trigger,
+    hypha_input_source_create, hypha_input_source_destroy,
 };
 pub(crate) use types::CYCLE_STATE_SIZE;
 #[cfg(feature = "replay")]
 pub use types::HyphaClockDriverOptions;
 pub use types::{
     HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode, HyphaCycleSampleView,
-    HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
+    HyphaCycleState, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
     HyphaSupervisionLimits,
 };
 #[cfg(feature = "testing")]

@@ -4,9 +4,11 @@ Part of [Execution model](../execution-model.md).
 
 ## 11. Timers
 
-`Node::timer(period, callback)` returns a `hypha::Timer` on the node's `WaitSet` and throws
-`std::runtime_error` if refused (Rust: `attach_timer` on a `WaitSet` you created). It is the
-one periodic registration; there is no timer thread.
+A plain timer is `testing::Bus::timer(period, callback)` in C++, which returns a
+`hypha::testing::Timer` on the bus's `WaitSet` and throws `std::runtime_error` if refused, and
+`attach_timer` on a `WaitSet` you created in Rust. A C++ node paces its work with a rate
+(`setRate()`), not a timer, and `runNode` runs its own `~/state` timer inside the library. It is
+the one periodic registration; there is no timer thread.
 
 - Clock: on host time a timer is due on the monotonic clock, so a system-clock step
   neither delays nor advances it. The wait of the `WaitSet` ends at the earliest
@@ -132,7 +134,7 @@ host keeps up.
 ### 11.2 Plain callbacks in a replay
 
 The lockstep runs cycles only: rate cycles (section 11.1) and triggered cycles (section 6.6).
-A plain subscription or `Node::timer` takes no part (#153):
+A plain subscription or `Bus::timer` takes no part (#153):
 
 - When it runs: as its sample arrives, with the clock as framework time. A plain timer is
   due against `/clock`, fires once per turn and counts missed periods (section 11). It holds

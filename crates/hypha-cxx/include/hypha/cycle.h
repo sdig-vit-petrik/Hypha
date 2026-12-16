@@ -7,10 +7,9 @@
 #include "hypha/backend/cycle.h"
 #include "hypha/backend/session.h"
 #include "hypha/backend/typed.h"
+#include "hypha/input_state.h"
 #include "hypha/message_stamp.h"
-#include "hypha/node.h"
 #include "hypha/status.h"
-#include "hypha/subscriber.h"
 #include "hypha/view.h"
 #include "hypha_base/time.h"
 
@@ -84,6 +83,9 @@ struct CycleTime
     /// True in the step of a triggered cycle that runs at the instant setDeadline() asked for:
     /// no trigger holds a sample, and none is stale because of it.
     bool atDeadline{false};
+    /// True in the step of a triggered cycle that its Bell rang: no trigger holds a sample,
+    /// and none is stale because of it.
+    bool atBell{false};
 };
 
 namespace detail {
@@ -248,16 +250,17 @@ inline std::expected<InputVerdict, ::HyphaStatus> verdictFromRaw(uint32_t verdic
 
 /// @brief The step's time values, from the runtime's raw record. A stamp the runtime
 ///        marks invalid is refused with INVALID_STATE.
-inline std::expected<CycleTime, ::HyphaStatus> cycleTimeFrom(const HyphaCycleTime& raw)
+inline std::expected<CycleTime, ::HyphaStatus> cycleTimeFrom(const bridge::CycleTime& raw)
 {
     CycleTime time;
     time.now = Time::fromNanos(raw.callback_start_nanos);
-    if (raw.has_elapsed != 0) {
+    if (raw.has_elapsed) {
         time.dt = Duration::fromNanos(raw.elapsed_nanos);
     }
     time.missed = raw.missed_periods;
-    time.atDeadline = raw.at_deadline != 0;
-    const bool stampInvalid = raw.message_stamp_valid == 0;
+    time.atDeadline = raw.at_deadline;
+    time.atBell = raw.at_bell;
+    const bool stampInvalid = !raw.message_stamp_valid;
     if (stampInvalid) {
         return std::unexpected(HYPHA_STATUS_INVALID_STATE);
     }

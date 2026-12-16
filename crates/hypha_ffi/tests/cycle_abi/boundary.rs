@@ -204,7 +204,7 @@ fn a_source_is_destroyed_before_or_after_its_waitset() {
         hypha_input_source_destroy(before);
         // The node's destruction destroys its `WaitSet`; the caller's source handle stays,
         // and a destroyed `WaitSet` runs nothing, so the destroy is not refused.
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
         hypha_input_source_destroy(after);
     }
 }
@@ -244,7 +244,7 @@ fn a_cycle_handle_outlives_its_node_and_its_destroy_only_frees_it() {
     unsafe {
         let waitset = create_waitset(node);
         let cycle = super::common::cycle::create(waitset, "outlived", 10_000_000);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
         assert_eq!(hypha_cycle_commit(cycle), HyphaStatus::InvalidState, "the WaitSet is gone");
         assert!(crate::common::last_error().contains("gone"), "{}", crate::common::last_error());
         let mut head = HyphaCycleState { size: head_size(), ..Default::default() };
@@ -295,6 +295,6 @@ fn a_source_over_a_pattern_subscriber_is_refused_and_the_subscriber_stays_the_ca
         assert!(crate::common::last_error().contains(&pattern), "{}", crate::common::last_error());
         // The caller still owns the subscriber: its destroy is the only release.
         hypha_subscriber_destroy(subscriber);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }

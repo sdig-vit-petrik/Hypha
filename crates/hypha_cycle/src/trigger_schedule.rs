@@ -8,6 +8,10 @@
 //! passes the older ones ([`TriggerSchedule::newest_only`]). The node passes the clocks and
 //! the pending stamps of each port here as plain values. A port is named by its position in
 //! the cycle's trigger list, which is in binding order.
+//!
+//! A cycle's bell is one more trigger. A ring runs one step with no sample, at the clock's
+//! reading when the turn took it, after every sample stamped at or before it; rings that come
+//! before a step merge into one. The bell has a silence limit like a port's, and zero is none.
 
 use crate::TriggerPorts;
 use hypha_time::Time;
@@ -37,6 +41,13 @@ pub enum TriggerEvent {
     Deadline {
         /// The time of the step: the deadline, or the time of the event before it when
         /// that is later.
+        time: i64,
+    },
+    /// A step without a trigger sample that the cycle's bell asked for ([`TriggerSchedule::ring`]).
+    /// No port is due: a ring is a wake-up, not a silence.
+    Bell {
+        /// The time of the step: the reading of the turn that took the ring, or the time of
+        /// the event before it when that is later.
         time: i64,
     },
     /// The oldest pending sample of newest-only `port` runs no step: a newer sample of the
@@ -162,12 +173,23 @@ impl Port {
     }
 }
 
+/// The step without a sample that is due first, as [`TriggerSchedule::requested`] names it.
+#[derive(Debug, Clone, Copy)]
+enum Request {
+    /// A ring of the bell.
+    Ring,
+    /// The deadline a step asked for.
+    Deadline,
+}
+
 /// The ports, fallback anchor and stall state of one triggered cycle.
 #[derive(Debug)]
 pub struct TriggerSchedule {
     ports: Vec<Port>,
-    /// The shortest silence limit of the ports: the fallback interval. `None` when no port
-    /// has a limit: no fallback runs.
+    /// Whether the cycle has a bell; its silence limit is part of `shortest`.
+    bell: bool,
+    /// The shortest silence limit of the ports and the bell: the fallback interval. `None`
+    /// when none has a limit: no fallback runs.
     shortest: Option<i64>,
     /// The clock of the first evaluation.
     first: Option<i64>,
@@ -177,6 +199,8 @@ pub struct TriggerSchedule {
     capped: bool,
     /// The instant a step asked to run at, on the schedule's clock; consumed by its step.
     deadline: Option<i64>,
+    /// The reading of the first ring no step has taken yet.
+    rung: Option<i64>,
 }
 
 /// The most events one simulated-time admission writes; a long clock jump runs over
@@ -189,22 +213,39 @@ impl TriggerSchedule {
     /// [`TriggerPorts::CAPACITY`] limits, none negative.
     #[must_use]
     pub fn new(silences: &[i64]) -> Option<Self> {
-        let counted = (1..=TriggerPorts::CAPACITY).contains(&silences.len());
-        let negative = silences.iter().any(|silence| *silence < 0);
+        if silences.is_empty() {
+            return None;
+        }
+        Self::build(silences, None)
+    }
+
+    /// A schedule with a bell of silence limit `bell` (zero: none) and one port per limit of
+    /// `silences`, which may be none. `None` unless there are at most
+    /// [`TriggerPorts::CAPACITY`] limits, none negative.
+    #[must_use]
+    pub fn with_bell(silences: &[i64], bell: i64) -> Option<Self> {
+        Self::build(silences, Some(bell))
+    }
+
+    fn build(silences: &[i64], bell: Option<i64>) -> Option<Self> {
+        let counted = silences.len() <= TriggerPorts::CAPACITY;
+        let negative = silences.iter().chain(&bell).any(|silence| *silence < 0);
         if !counted || negative {
             return None;
         }
-        let shortest = silences.iter().copied().filter(|silence| *silence > 0).min();
+        let shortest = silences.iter().chain(&bell).copied().filter(|silence| *silence > 0).min();
         Some(Self {
             ports: silences
                 .iter()
                 .map(|&silence| Port { silence, last_step: None, newest: false })
                 .collect(),
+            bell: bell.is_some(),
             shortest,
             first: None,
             ran: None,
             capped: false,
             deadline: None,
+            rung: None,
         })
     }
 
@@ -235,8 +276,22 @@ impl TriggerSchedule {
         self.deadline = at;
     }
 
-    /// The shortest silence limit of the ports, in nanoseconds: the fallback interval.
-    /// `None` when no port has a limit.
+    /// Take a ring of the bell at the reading of `clock`, the clock of the turn that found
+    /// it. A ring that no step has taken yet absorbs this one: they run one step, at the
+    /// earlier reading.
+    ///
+    /// # Errors
+    /// [`ScheduleError::Ports`] for a schedule with no bell.
+    pub fn ring(&mut self, clock: TriggerClock) -> Result<(), ScheduleError> {
+        if !self.bell {
+            return Err(ScheduleError::Ports);
+        }
+        self.rung.get_or_insert(clock.now());
+        Ok(())
+    }
+
+    /// The shortest silence limit of the ports and the bell, in nanoseconds: the fallback
+    /// interval. `None` when none has a limit.
     #[must_use]
     pub fn shortest(&self) -> Option<i64> {
         self.shortest
@@ -293,14 +348,14 @@ impl TriggerSchedule {
                 .peek()
                 .map(|(stamp, port)| trigger_time(stamp, clock).map(|time| (time, stamp, port)))
                 .transpose()?;
-            if let Some(time) = self.deadline_time() {
+            if let Some((time, request)) = self.requested() {
                 let before_head = head.is_none_or(|(head, _, _)| head > time);
                 let before_fallback = fallback.is_none_or(|fallback| time <= fallback);
                 if before_head && before_fallback {
                     if !clock.reached(time) {
                         break;
                     }
-                    out.push(self.run_deadline(time));
+                    out.push(self.run_requested(time, request));
                     continue;
                 }
             }
@@ -411,17 +466,31 @@ impl TriggerSchedule {
         Ok(TriggerEvent::Trigger { time, port })
     }
 
-    /// Record the step at the deadline, at `time`; the request is spent.
-    fn run_deadline(&mut self, time: i64) -> TriggerEvent {
+    /// Record the step of `request` at `time`; the request is spent.
+    fn run_requested(&mut self, time: i64, request: Request) -> TriggerEvent {
         self.ran = Some(time);
-        self.deadline = None;
-        TriggerEvent::Deadline { time }
+        match request {
+            Request::Ring => {
+                self.rung = None;
+                TriggerEvent::Bell { time }
+            }
+            Request::Deadline => {
+                self.deadline = None;
+                TriggerEvent::Deadline { time }
+            }
+        }
     }
 
-    /// The time the requested deadline runs at: the instant, or the last event's time when
-    /// that is later, so step times never go back.
-    fn deadline_time(&self) -> Option<i64> {
-        self.deadline.map(|at| self.ran.map_or(at, |ran| ran.max(at)))
+    /// The step without a sample that runs first, with its time: the instant asked for, or
+    /// the last event's time when that is later, so step times never go back. A ring wins a
+    /// tie.
+    fn requested(&self) -> Option<(i64, Request)> {
+        let raised = |at: i64| self.ran.map_or(at, |ran| ran.max(at));
+        match (self.rung.map(raised), self.deadline.map(raised)) {
+            (Some(ring), Some(deadline)) if deadline < ring => Some((deadline, Request::Deadline)),
+            (Some(ring), _) => Some((ring, Request::Ring)),
+            (None, deadline) => deadline.map(|time| (time, Request::Deadline)),
+        }
     }
 
     /// Record the fallback step at `time`; its due ports are those silent for their limit.
@@ -478,11 +547,12 @@ impl TriggerSchedule {
         self.anchor(first).checked_add(self.shortest?)
     }
 
-    /// The next instant a step may run without a sample: the next fallback or the
+    /// The next instant a step may run without a sample: the next fallback, a ring or the
     /// requested deadline, whichever is first.
     #[must_use]
     pub fn next_wake(&self) -> Option<i64> {
-        [self.next_fallback(), self.deadline_time()].into_iter().flatten().min()
+        let asked = self.requested().map(|(time, _)| time);
+        [self.next_fallback(), asked].into_iter().flatten().min()
     }
 
     /// The earliest event this cycle knows of and has not run: the lowest of its first

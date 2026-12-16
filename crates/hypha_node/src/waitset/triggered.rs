@@ -1,5 +1,5 @@
-//! Triggered cycles: one step per sample of any trigger port, and a fallback step when the
-//! triggers fall silent. The schedule rules are in `hypha_cycle::trigger_schedule`.
+//! Triggered cycles: one step per sample of any trigger port and per ring of the bell, and a
+//! fallback step when the triggers fall silent. The schedule rules are in `hypha_cycle::trigger_schedule`.
 
 use hypha_cycle::TriggerStep;
 use hypha_cycle::timer_schedule::Wake;
@@ -34,11 +34,17 @@ pub(super) struct TriggeredCycle {
     pub(super) last_now: Option<i64>,
     /// The index in `events` of the event the turn runs next.
     pub(super) event_index: usize,
+    /// The cycle's bell, whose ring the turn takes.
+    bell: Option<crate::backend::Bell>,
 }
 
 impl TriggeredCycle {
     /// The state of `cycle`, whose trigger ports fall silent after `schedule`'s limits.
-    pub(super) fn new(cycle: CycleId, schedule: TriggerSchedule) -> Box<Self> {
+    pub(super) fn new(
+        cycle: CycleId,
+        schedule: TriggerSchedule,
+        bell: Option<crate::backend::Bell>,
+    ) -> Box<Self> {
         Box::new(Self {
             cycle,
             schedule,
@@ -46,6 +52,7 @@ impl TriggeredCycle {
             events: Vec::new(),
             last_now: None,
             event_index: 0,
+            bell,
         })
     }
 
@@ -76,6 +83,10 @@ impl TriggeredCycle {
 
     /// Admit the events of this turn on `clock` into `events`.
     fn admit(&mut self, cycle: &Cycle, clock: TriggerClock) -> Result<(), Error> {
+        // The turn takes a ring at the reading of its own clock.
+        if self.bell.as_ref().is_some_and(crate::backend::Bell::take) {
+            self.schedule.ring(clock)?;
+        }
         match self.schedule.admit(&self.pending, clock, &mut self.events)? {
             TriggerAdmit::Run => Ok(()),
             TriggerAdmit::OutOfOrder { stamp, before } => {
@@ -172,6 +183,7 @@ impl<'a> CallbackDispatcher<'a> {
                 TriggerEvent::Trigger { time, port } => (time, TriggerStep::Sample { port }),
                 TriggerEvent::Fallback { time, due } => (time, TriggerStep::Fallback { due }),
                 TriggerEvent::Deadline { time } => (time, TriggerStep::Deadline),
+                TriggerEvent::Bell { time } => (time, TriggerStep::Bell),
                 TriggerEvent::Superseded { port, .. } => {
                     // A newer sample of a newest-only port is due with it: consumed and
                     // counted as a work-limit drop of that port, with no step.

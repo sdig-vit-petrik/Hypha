@@ -1,9 +1,9 @@
 // The node owns every cycle of the session, below the C ABI. A cycle keeps running
-// while the session lives, even after the Node handle it was started through is
-// destroyed, and session shutdown destroys it once.
+// while the session lives, and session shutdown destroys it once.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -31,23 +31,21 @@ struct CountingStep
 
 }  // namespace
 
-TEST(CycleRegistryLifetime, aCycleStartedThroughADefaultNodeKeepsRunningAfterThatHandleIsDestroyed)
+TEST(CycleRegistryLifetime, aCycleKeepsRunningWhileTheSessionLives)
 {
-    hypha::Node  owner("registry_lifetime_owner");
-    auto         calls = std::make_shared<std::atomic<int>>(0);
-    hypha::Cycle cycle("registry_lifetime_cycle");
+    hypha::testing::Bus owner("registry_lifetime_owner");
+    auto                calls = std::make_shared<std::atomic<int>>(0);
+    hypha::Cycle        cycle("registry_lifetime_cycle");
     cycle.setRate(hypha::Hz(200.0));
     // Another test in this binary can leave a simulated clock installed for the
     // process. Its framework time does not move, so no cycle fires. Restore the
     // monotonic clock first, as the runner tests do.
     ASSERT_TRUE(hypha::disableSimTime());
-    auto handle = std::make_unique<hypha::Node>();
-    ASSERT_TRUE(cycle.start(*handle, CountingStep{calls}).has_value());
+    ASSERT_TRUE(cycle.start(CountingStep{calls}).has_value());
 
     ASSERT_TRUE(owner.runFor(hypha::Duration::fromNanos(100000000)).ok());
     ASSERT_GT(calls->load(), 0);
 
-    handle.reset();
     const int beforeRun = calls->load();
     ASSERT_TRUE(owner.runFor(hypha::Duration::fromNanos(100000000)).ok());
     EXPECT_GT(calls->load(), beforeRun);
@@ -78,19 +76,17 @@ struct ReleaseCounter
 
 }  // namespace
 
-TEST(CycleRegistryLifetime, aCycleOrphanedByADefaultNodeIsDestroyedOnceAtSessionShutdown)
+TEST(CycleRegistryLifetime, aCycleIsDestroyedOnceAtSessionShutdown)
 {
-    auto                 owner = std::make_unique<hypha::Node>("registry_orphan_owner");
+    auto                 owner = std::make_unique<hypha::testing::Bus>("registry_orphan_owner");
     int                  releases = 0;
     std::shared_ptr<int> lifetime(new int(0), ReleaseCounter{&releases});
     hypha::Cycle         cycle("registry_orphan_cycle");
     cycle.setRate(hypha::Hz(200.0));
     ASSERT_TRUE(hypha::disableSimTime());
-    auto handle = std::make_unique<hypha::Node>();
-    ASSERT_TRUE(cycle.start(*handle, OrphanStep{lifetime}).has_value());
+    ASSERT_TRUE(cycle.start(OrphanStep{lifetime}).has_value());
     lifetime.reset();
 
-    handle.reset();
     ASSERT_TRUE(owner->runFor(hypha::Duration::fromNanos(100000000)).ok());
     EXPECT_EQ(releases, 0);
 
@@ -103,8 +99,8 @@ namespace {
 /// The step is the only owner of a Node that the test drops before shutdown.
 struct NodeHoldingStep
 {
-    std::shared_ptr<int>         lifetime;
-    std::shared_ptr<hypha::Node> held;
+    std::shared_ptr<int>                 lifetime;
+    std::shared_ptr<hypha::testing::Bus> held;
 
     void operator()(const hypha::CycleTime&) const
     {
@@ -115,19 +111,19 @@ struct NodeHoldingStep
 
 TEST(CycleRegistryLifetime, aNodeDestroyedDuringShutdownHandsItsCyclesToAnotherReleasePass)
 {
-    auto         owner = std::make_unique<hypha::Node>("registry_reentrant_owner");
+    auto         owner = std::make_unique<hypha::testing::Bus>("registry_reentrant_owner");
     int          releases = 0;
-    auto         detached = std::make_shared<hypha::Node>();
+    auto         detached = std::make_shared<hypha::testing::Bus>();
     hypha::Cycle inner("registry_reentrant_inner");
     inner.setRate(hypha::Hz(200.0));
     std::shared_ptr<int> innerLifetime(new int(0), ReleaseCounter{&releases});
-    ASSERT_TRUE(inner.start(*detached, OrphanStep{innerLifetime}).has_value());
+    ASSERT_TRUE(inner.start(OrphanStep{innerLifetime}).has_value());
     innerLifetime.reset();
 
     hypha::Cycle outer("registry_reentrant_outer");
     outer.setRate(hypha::Hz(200.0));
     std::shared_ptr<int> outerLifetime(new int(0), ReleaseCounter{&releases});
-    ASSERT_TRUE(outer.start(*owner, NodeHoldingStep{outerLifetime, detached}).has_value());
+    ASSERT_TRUE(outer.start(NodeHoldingStep{outerLifetime, detached}).has_value());
     outerLifetime.reset();
     detached.reset();
 
@@ -144,9 +140,9 @@ TEST(CycleRegistryLifetime, aCycleObjectThatOutlivesTheSessionReleasesNothingTwi
     cycle.setRate(hypha::Hz(200.0));
     ASSERT_TRUE(hypha::disableSimTime());
     {
-        hypha::Node          owner("registry_outlives_owner");
+        hypha::testing::Bus  owner("registry_outlives_owner");
         std::shared_ptr<int> lifetime(new int(0), ReleaseCounter{&releases});
-        ASSERT_TRUE(cycle.start(owner, OrphanStep{lifetime}).has_value());
+        ASSERT_TRUE(cycle.start(OrphanStep{lifetime}).has_value());
         lifetime.reset();
         ASSERT_TRUE(cycle.health().has_value());
     }
@@ -211,10 +207,10 @@ struct RecordingStep
 // Run under AddressSanitizer, the old code reported a use after free here.
 TEST_F(PortLifetimeFixture, aPortDestroyedAfterItsCycleTouchesNothing)
 {
-    hypha::Node node("port_after_cycle");
+    hypha::testing::Bus node("port_after_cycle");
     {
         PortsBeforeCycle ports(hypha_test::testTopic("/port_after_cycle"));
-        ASSERT_TRUE(ports.cycle->start(node, IdleStep{}).has_value());
+        ASSERT_TRUE(ports.cycle->start(IdleStep{}).has_value());
         ASSERT_TRUE(node.runFor(hypha::Duration::fromMillis(1)).ok());
         ports.cycle.reset();
         EXPECT_TRUE(ports.input->cycleName().empty());
@@ -242,7 +238,7 @@ TEST_F(PortLifetimeFixture, destroyingOnePortLeavesTheOtherReceiving)
     const std::string topicKept = hypha_test::testTopic("/port_kept");
     const std::string topicDropped = hypha_test::testTopic("/port_dropped");
 
-    hypha::Node            node("port_removal");
+    hypha::testing::Bus    node("port_removal");
     hypha::Cycle           cycle("port_removal");
     hypha::Latest<Float64> kept(cycle, hypha::Topic{topicKept}, hypha::unsupervised);
     auto                   dropped = std::make_unique<hypha::Latest<Float64>>(
@@ -250,11 +246,11 @@ TEST_F(PortLifetimeFixture, destroyingOnePortLeavesTheOtherReceiving)
     );
     cycle.setRate(hypha::Hz(100.0));
     std::vector<double> seen;
-    ASSERT_TRUE(cycle.start(node, RecordingStep{&kept, &seen}).has_value());
+    ASSERT_TRUE(cycle.start(RecordingStep{&kept, &seen}).has_value());
 
     dropped.reset();
 
-    auto publisher = hypha::Node().advertise<Float64>(hypha::Topic{topicKept});
+    auto publisher = hypha::testing::Bus().advertise<Float64>(hypha::Topic{topicKept});
     ASSERT_TRUE(publisher.enabled());
     ASSERT_TRUE(publisher.publish(Float64{7.0}));
     ASSERT_TRUE(hypha_test::runUntil(node, [&] {

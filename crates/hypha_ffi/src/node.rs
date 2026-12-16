@@ -1,210 +1,178 @@
-//! The C ABI wrappers of `hypha_node::node`, checks, discovery and state.
+//! The node of the bridge: its creation, lifecycle, checks and state, and the C wrappers of the
+//! bus listings (`hypha_graph_*`).
 
-use std::os::raw::c_char;
+use std::ptr;
 use std::sync::Arc;
 
+use crate::bridge::{DefaultWaitSet, NodeCheck, NodeCreated, NodeStateBytes, Status, Text};
+use crate::config::Config;
+use crate::waitset::WaitSet;
+use hypha_core::message::EncodeInto;
+use hypha_node::config::HyphaConfig;
+use hypha_node::safe::{self, Error, HyphaNode};
+use hypha_node::waitset::configuration::with_default_waitset;
+
+#[cfg(feature = "graph")]
 use crate::HyphaStatus;
 #[cfg(feature = "graph")]
-use crate::boundary::take_box;
-use crate::boundary::{
-    borrow_bytes_mut, borrow_slice, borrow_str, handle_ref, try_guard, write_out, write_text,
-};
-use crate::value_types::HyphaNodeCheck;
-use hypha_core::message::EncodeInto;
-use hypha_node::safe::{
-    HyphaNode, check_row, node_create, node_destroy, node_name, node_ok, node_set_checks,
-    node_shutdown, node_state,
-};
+use crate::boundary::{handle_ref, take_box, try_guard, write_out};
 #[cfg(feature = "graph")]
 use hypha_node::safe::{ListedNode, ListedServicePort, list_nodes, list_service_ports};
+#[cfg(feature = "graph")]
+use std::os::raw::c_char;
 
-/// Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
-/// `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no
-/// byte is written.
+/// A node of the process on the bus. C++ owns it in a `rust::Box`: dropping the box leaves the
+/// bus, as the node's destroy did. The node is shared with the `WaitSet` it owns and with every
+/// endpoint made from it, so it outlives the box while one of them lives.
 ///
-/// # Safety
-/// `node` is live. `out` is null or `capacity` writable bytes. `out_len` points to a
-/// writable `size_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_name(
-    node: *const HyphaNode,
-    out: *mut c_char,
-    capacity: usize,
-    out_len: *mut usize,
-) -> HyphaStatus {
-    try_guard("hypha_node_name", || {
-        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        let session = unsafe { handle_ref(node) }?;
-        // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` is null or a writable
-        // `usize` (`# Safety` of this function).
-        unsafe { write_text(node_name(session), out, capacity, out_len) }
-    })
+/// The C functions that have not moved take the node as `*const HyphaNode`: the data pointer of
+/// the `Arc` (see [`node_c_handle`]).
+pub(crate) struct Node(Arc<HyphaNode>);
+
+impl Node {
+    /// The node of `hypha_node`.
+    pub(crate) fn node(&self) -> &HyphaNode {
+        &self.0
+    }
 }
 
-/// Create a node called `name`: `[a-z][a-z0-9_]`, at most 64 bytes, that no live node of
-/// another process in the domain holds (`InvalidState`), or a CLI tool name `_hyphacli_`
-/// plus a node name (64 bytes in all), which any number of processes may hold. A
-/// non-null `config` (still owned by the caller) supplies the parameters; a zero
-/// `parameter_file_len` shares them, a nonzero one must name the file the configuration
-/// was loaded from (`InvalidArgument` otherwise, and the log names both files): a process
-/// reads one parameter file. A null `config` loads `parameter_file`, or none when the
-/// length is 0. `Backend`: the dead run of its own name cannot be reclaimed.
-/// # Safety
-/// `name` points to `name_len` bytes, `parameter_file` to `parameter_file_len` bytes when
-/// nonzero; `config` is null or live; `out` points to one writable pointer. The caller
-/// releases the node with `hypha_node_destroy`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_create(
-    name: *const c_char,
-    name_len: usize,
-    parameter_file: *const c_char,
-    parameter_file_len: usize,
-    config: *const hypha_node::config::HyphaConfig,
-    out: *mut *mut HyphaNode,
-) -> HyphaStatus {
+impl Drop for Node {
+    fn drop(&mut self) {
+        safe::node_destroy(&self.0);
+    }
+}
+
+/// Join the bus as the node `name`, loading `parameter_file` (empty: none). `name` is
+/// `[a-z][a-z0-9_]`, at most 64 bytes, that no live node of another process in the domain
+/// holds (`InvalidState`), or a CLI tool name `_hyphacli_` plus a node name (64 bytes in all),
+/// which any number of processes may hold. `Backend`: the dead run of its own name cannot be
+/// reclaimed.
+pub(crate) fn node_create(name: &[u8], parameter_file: &[u8]) -> NodeCreated {
+    create(name, parameter_file, None)
+}
+
+/// As [`node_create`], sharing `config`, which the caller keeps. A nonempty `parameter_file`
+/// must name the file the configuration was loaded from (`InvalidArgument` otherwise, and the
+/// log names both files): a process reads one parameter file.
+pub(crate) fn node_create_from(name: &[u8], config: &Config, parameter_file: &[u8]) -> NodeCreated {
+    create(name, parameter_file, Some(&config.0))
+}
+
+fn create(name: &[u8], parameter_file: &[u8], config: Option<&HyphaConfig>) -> NodeCreated {
     // Installed before the arguments are read, so a refusal of one reaches the log.
     hypha_log::install();
-    try_guard("hypha_node_create", || {
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, std::ptr::null_mut()) }?;
-        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
-        // function).
-        let code_name = unsafe { borrow_str(name, name_len) }.map_err(refuse_text)?;
-        let parameter_file = if parameter_file_len == 0 {
-            None
-        } else {
-            // SAFETY: `parameter_file` is null or points to `parameter_file_len` readable bytes (`#
-            // Safety` of this function).
-            Some(unsafe { borrow_str(parameter_file, parameter_file_len) }.map_err(refuse_text)?)
+    hypha_node::last_error::clear();
+    let refused = |status| NodeCreated { status, node: ptr::null_mut() };
+    let (Ok(code_name), Ok(file)) =
+        (std::str::from_utf8(name), std::str::from_utf8(parameter_file))
+    else {
+        let reason = "the node name or parameter file is not valid text";
+        ::log::error!(target: "hypha", "hypha: node creation refused: {reason}");
+        return refused(Status::refused(Error::InvalidArgument, reason));
+    };
+    let file = (!file.is_empty()).then_some(file);
+    match safe::node_create(crate::replay::source(), code_name, file, config) {
+        Ok(node) => NodeCreated { status: Status::ok(), node: Box::into_raw(Box::new(Node(node))) },
+        Err(error) => refused(Status::recorded(error, "node creation is refused")),
+    }
+}
+
+/// The name of `node`: `node.name` when the parameter file sets it.
+pub(crate) fn node_name(node: &Node) -> Text {
+    Text::found(safe::node_name(&node.0).to_owned())
+}
+
+/// Whether `node` has not been asked to stop, by `node_shutdown` or by SIGINT or SIGTERM, which
+/// stop every node of the process for good.
+pub(crate) fn node_ok(node: &Node) -> bool {
+    safe::node_ok(&node.0)
+}
+
+/// Ask `node` to stop: `node_ok` then reads false.
+pub(crate) fn node_shutdown(node: &Node) {
+    safe::node_shutdown(&node.0);
+}
+
+/// Report the checks of `owner` to `node`: named facts of the application, each with a level
+/// and a message, which `~/state` carries in `hypha_msgs/NodeState.checks`. The call replaces
+/// the whole set that `owner` reported before; no check removes it. At most 64 checks in all,
+/// each name 1 to 128 bytes and each message at most 256 bytes, a longer one cut and ended in
+/// `...`. `InvalidArgument`: text that is not UTF-8, an empty or too long name or a level above
+/// 3. `TooLarge`: more than 64 checks in all. A refused call changes nothing.
+pub(crate) fn node_set_checks(node: &Node, owner: u64, checks: &[NodeCheck]) -> Status {
+    hypha_node::last_error::clear();
+    let mut rows = Vec::with_capacity(checks.len());
+    for check in checks {
+        let (Ok(name), Ok(message)) =
+            (std::str::from_utf8(&check.name), std::str::from_utf8(&check.message))
+        else {
+            let reason = "node_set_checks: the text of a check is not UTF-8";
+            return Status::refused(Error::InvalidArgument, reason);
         };
-        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        let prepared = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
-        let node = node_create(crate::replay::source(), code_name, parameter_file, prepared)?;
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, Arc::into_raw(node).cast_mut()) }
-    })
-}
-
-/// Release a node. Passing null is allowed and does nothing.
-///
-/// # Safety
-/// `node` must come from `hypha_node_create` and must not be used afterwards.
-/// Every endpoint made from it must be released first.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_destroy(node: *mut HyphaNode) {
-    if node.is_null() {
-        return;
-    }
-    // SAFETY: the handle is the owner `hypha_node_create` handed out, used no more.
-    let owned = unsafe { Arc::from_raw(node.cast_const()) };
-    node_destroy(&owned);
-    drop(owned);
-}
-
-/// Write 1 to `out` while the node has not been asked to stop, by `hypha_node_shutdown` or by
-/// SIGINT or SIGTERM, which stop every node of the process for good, else 0.
-/// `InvalidArgument`: a null `node` or `out`, and `out` is left unchanged.
-///
-/// # Safety
-/// `node` must come from `hypha_node_create`, or be null. `out` is null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_ok(node: *const HyphaNode, out: *mut u8) -> HyphaStatus {
-    try_guard("hypha_node_ok", || {
-        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        let session = unsafe { handle_ref(node) }?;
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, u8::from(node_ok(session))) }
-    })
-}
-
-/// Ask the node to stop: `hypha_node_ok` then writes 0 for it. Null does nothing.
-///
-/// # Safety
-/// `node` must come from `hypha_node_create`, or be null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_shutdown(node: *mut HyphaNode) {
-    // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
-    // this function).
-    if let Ok(session) = unsafe { handle_ref(node) } {
-        node_shutdown(session);
-    }
-}
-
-/// Report the checks of `owner` to `node`: named facts of the application (the device is
-/// connected, the fix is held), each with a level and a message, which `~/state` carries
-/// in `hypha_msgs/NodeState.checks`. A check at `ERROR` or `STALE` makes the state of the
-/// node `DEGRADED`, as a required input that is not ok does; `WARN` and `OK` show and
-/// change nothing else.
-///
-/// The call replaces the whole set that `owner` reported before; `count` 0 removes it. An
-/// owner is any number its caller picks and keeps (`hypha::DiagnosticUpdater` uses its
-/// own address); owners do not see each other's checks, and a name may repeat. At most 64
-/// checks in all, each name 1 to 128 bytes and each message at most 256 bytes, a longer one
-/// cut and ended in `...`. `InvalidArgument`: a null `node`, a null `checks` with a count,
-/// a null text with a length, text that is not UTF-8, an empty or too long name or a level
-/// above 3. `TooLarge`: more than 64 checks in all. A refused call changes nothing and
-/// records its reason for `hypha_last_error`. The texts are copied; the caller keeps them.
-///
-/// # Safety
-/// `node` is live. `checks` is null or `count` readable `HyphaNodeCheck`, each with its
-/// `name` and `message` pointing to as many readable bytes as their lengths say.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_set_checks(
-    node: *const HyphaNode,
-    owner: u64,
-    checks: *const HyphaNodeCheck,
-    count: usize,
-) -> HyphaStatus {
-    try_guard("hypha_node_set_checks", || {
-        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        let session = unsafe { handle_ref(node) }?;
-        // SAFETY: `checks` is null or `count` readable checks (`# Safety` of this function).
-        let given = unsafe { borrow_slice(checks, count) }?;
-        let mut rows = Vec::with_capacity(given.len());
-        for check in given {
-            // SAFETY: each check's `name` points to `name_len` readable bytes (`# Safety` of
-            // this function).
-            let name = unsafe { optional_text(check.name, check.name_len) }?;
-            // SAFETY: each check's `message` points to `message_len` readable bytes (`# Safety`
-            // of this function).
-            let message = unsafe { optional_text(check.message, check.message_len) }?;
-            rows.push(check_row(name, check.level, message)?);
+        match safe::check_row(name, check.level, message) {
+            Ok(row) => rows.push(row),
+            Err(error) => return Status::recorded(error, "node_set_checks: a check is refused"),
         }
-        node_set_checks(session, owner, rows)?;
-        Ok(())
-    })
+    }
+    safe::node_set_checks(&node.0, owner, rows).map_or_else(
+        |error| Status::recorded(error, "node_set_checks: the checks are refused"),
+        |()| Status::ok(),
+    )
 }
 
-/// Judge the required inputs of `node` now and copy its state into `out` as a ROS 1
-/// serialized `hypha_msgs/NodeState`. It logs and changes nothing.
-///
-/// `out_len` receives the length. When `capacity` is smaller, nothing is copied and
-/// `TooLarge` is returned. `out` may be null only when `capacity` is 0. The caller owns
-/// `out`.
-///
-/// # Safety
-/// `node` is live. `out` is null or `capacity` writable bytes. `out_len` points to a
-/// writable `size_t`. Call it on the thread that runs the node, or while none does.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_state(
-    node: *const HyphaNode,
-    out: *mut u8,
-    capacity: usize,
-    out_len: *mut usize,
-) -> HyphaStatus {
-    try_guard("hypha_node_state", || {
-        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        let session = unsafe { handle_ref(node) }?;
-        let state = node_state(session);
-        // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` points to a
-        // writable `size_t` (`# Safety` of this function).
-        unsafe { write_encoded(&state, out, capacity, out_len) }
-    })
+/// Judge the required inputs of `node` now and return its state as a ROS 1 serialized
+/// `hypha_msgs/NodeState`. It logs and changes nothing. Call it on the thread that runs the
+/// node, or while none does.
+pub(crate) fn node_state(node: &Node) -> NodeStateBytes {
+    let state = safe::node_state(&node.0);
+    let mut bytes = vec![0; state.encoded_len()];
+    match state.encode_into(&mut bytes) {
+        Ok(_) => NodeStateBytes { status: Status::ok(), bytes },
+        Err(_) => NodeStateBytes {
+            status: Status::refused(Error::Backend, "node_state: the state does not encode"),
+            bytes: Vec::new(),
+        },
+    }
+}
+
+/// Open the node's own report on `~/state`; see `hypha_node::safe::node_report_open`. A CLI tool
+/// node has none: `InvalidTopic`.
+pub(crate) fn node_report_open(node: &Node) -> Status {
+    hypha_node::last_error::clear();
+    safe::node_report_open(&node.0).map_or_else(
+        |error| Status::recorded(error, "the node state report is refused"),
+        |()| Status::ok(),
+    )
+}
+
+/// Publish the state of `node` on its report now; see `hypha_node::safe::node_report_publish`.
+/// `Ok` while nobody reads it, and nothing is built or sent then.
+pub(crate) fn node_report_publish(node: &Node) -> Status {
+    hypha_node::last_error::clear();
+    safe::node_report_publish(&node.0).map_or_else(
+        |error| Status::recorded(error, "the node state is not sent"),
+        |()| Status::ok(),
+    )
+}
+
+/// The node's `WaitSet`, created on first use. The node owns it and it stays valid as long as
+/// the node: the caller borrows it and never adopts it. `waitset` is null unless `status` is
+/// `Ok`.
+pub(crate) fn node_default_waitset(node: &Node) -> DefaultWaitSet {
+    hypha_node::last_error::clear();
+    match with_default_waitset(&node.0, |set| ptr::from_ref(set).cast_mut().cast::<WaitSet>()) {
+        Ok(waitset) => DefaultWaitSet { status: Status::ok(), waitset },
+        Err(error) => DefaultWaitSet {
+            status: Status::recorded(error, "the default WaitSet is refused"),
+            waitset: ptr::null_mut(),
+        },
+    }
+}
+
+/// The address of the `HyphaNode` of `node`, which the C functions that have not moved take as
+/// their node handle. Step 7 of #939 removes it with the last of them.
+pub(crate) fn node_c_handle(node: &Node) -> *mut u8 {
+    Arc::as_ptr(&node.0).cast_mut().cast()
 }
 
 #[cfg(feature = "graph")]
@@ -421,65 +389,5 @@ pub unsafe extern "C" fn hypha_graph_destroy(graph: *mut HyphaGraph) {
     drop(unsafe { take_box(graph) });
 }
 
-/// Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
-/// transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.
-///
-/// # Safety
-/// `topic` must point to `topic_len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_topic_validate_public_name(
-    topic: *const c_char,
-    topic_len: usize,
-) -> HyphaStatus {
-    try_guard("hypha_topic_validate_public_name", || {
-        // SAFETY: `topic` is null or points to `topic_len` readable bytes (`# Safety` of this
-        // function).
-        let topic_str = unsafe { borrow_str(topic, topic_len) }?;
-        if !hypha_core::port::is_valid_topic_name(topic_str) {
-            return Err(HyphaStatus::InvalidTopic);
-        }
-        Ok(())
-    })
-}
-
-/// `len` bytes of text; null is the empty text for a length of zero.
-///
-/// # Safety
-/// `bytes` is null or points to `len` readable bytes.
-unsafe fn optional_text<'a>(bytes: *const c_char, len: usize) -> Result<&'a str, HyphaStatus> {
-    if len == 0 {
-        return Ok("");
-    }
-    // SAFETY: `bytes` is null or points to `len` readable bytes (`# Safety` of this function).
-    unsafe { borrow_str(bytes, len) }
-}
-
-/// Encode `message` into `out[..capacity]` and report its byte length in `out_len`.
-///
-/// # Safety
-/// `out` is null or `capacity` writable bytes; `out_len` is null or writable.
-unsafe fn write_encoded<T: EncodeInto>(
-    message: &T,
-    out: *mut u8,
-    capacity: usize,
-    out_len: *mut usize,
-) -> Result<(), HyphaStatus> {
-    if out_len.is_null() || (out.is_null() && capacity > 0) {
-        return Err(HyphaStatus::InvalidArgument);
-    }
-    let length = message.encoded_len();
-    // SAFETY: `out_len` is null or writable storage for one value (`# Safety` of this function).
-    unsafe { write_out(out_len, length) }?;
-    if length > capacity {
-        return Err(HyphaStatus::TooLarge);
-    }
-    // SAFETY: `out` is null or points to `length` writable bytes that nothing else touches (`#
-    // Safety` of this function).
-    let buffer = unsafe { borrow_bytes_mut(out, length) }?;
-    message.encode_into(buffer).map(drop).map_err(|_| HyphaStatus::Backend)
-}
-
-fn refuse_text(status: HyphaStatus) -> HyphaStatus {
-    ::log::error!(target: "hypha", "hypha: node creation refused: the node name or parameter file is not valid text");
-    status
-}
+#[cfg(test)]
+mod tests;

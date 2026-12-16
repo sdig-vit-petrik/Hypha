@@ -1,8 +1,8 @@
 // A node run by hypha::runNode whose exit code a CTest case checks
 // (run_node_exit_code.cmake). The parameter file chooses the end of its run:
 //
-//   [k8] ending = "stop"   the first timer tick requests a stop: exit 0
-//   [k8] ending = "throw"  the first timer tick throws, which fails the run: exit 70
+//   [k8] ending = "stop"   the first step requests a stop: exit 0
+//   [k8] ending = "throw"  the first step throws, which fails the run: exit 70
 //
 // A missing file or a key nobody reads is refused before the run: exit 78.
 
@@ -13,30 +13,28 @@
 
 namespace {
 
-class ExitCodeNode final : public hypha::ApplicationNode
+class ExitCodeNode final : public hypha::Node
 {
   public:
     ExitCodeNode() : throws_(hypha::config().required<std::string>("k8.ending") == "throw")
     {
     }
 
-    void setup(hypha::Node& node) override
+    void setup() override
     {
-        this->timer_ =
-            node.timer(hypha::Duration::fromMillis(10), hypha::bind<&ExitCodeNode::tick>(*this));
+        this->setRate(hypha::Hz(100.0));
     }
 
-  private:
-    void tick()
+    void step(const hypha::CycleTime&) override
     {
         if (this->throws_) {
-            throw std::runtime_error("the tick refused");
+            throw std::runtime_error("the step refused");
         }
         hypha::requestStop();
     }
 
-    bool         throws_;
-    hypha::Timer timer_;
+  private:
+    bool throws_;
 };
 
 }  // namespace

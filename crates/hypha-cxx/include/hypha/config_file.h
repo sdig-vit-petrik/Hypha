@@ -49,7 +49,7 @@ class ConfigFile
     ConfigView view(const std::string& prefix = {}) const;
 
   private:
-    HyphaConfig* config_{nullptr};
+    rust::Box<bridge::Config> config_;
 };
 
 }  // namespace hypha

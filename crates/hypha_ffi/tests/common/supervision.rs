@@ -133,8 +133,7 @@ pub(crate) unsafe fn cycle_with_input_mode(
     name: &str,
     mode: HyphaCycleInputMode,
 ) -> *mut HyphaCycle {
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(node) };
 
     let mut source = ptr::null_mut();
     if enabled {

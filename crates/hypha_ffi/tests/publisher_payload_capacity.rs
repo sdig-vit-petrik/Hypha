@@ -44,7 +44,7 @@ fn a_bound_limits_the_loan() {
     assert_eq!(loan_status(publisher, limit), HyphaStatus::Ok);
     assert_eq!(loan_status(publisher, limit + 1), HyphaStatus::TooLarge);
     unsafe { hypha_publisher_destroy(publisher) };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn a_growable_publisher_has_no_limit() {
     // Far above the first port's slot size: the port grows to hold it.
     assert_eq!(loan_status(publisher, 2 * ONE_MIB), HyphaStatus::Ok);
     unsafe { hypha_publisher_destroy(publisher) };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 const INVALID: HyphaStatus = HyphaStatus::InvalidArgument;
@@ -126,7 +126,7 @@ fn an_options_struct_of_another_size_or_an_unknown_value_opens_no_endpoint() {
         }
         unsafe { hypha_subscriber_destroy(out) };
     }
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 /// Loans above 64 are a resource limit; a payload bound above what a frame carries, or a
@@ -195,7 +195,7 @@ fn a_publisher_s_loans_and_payload_limits_are_checked_with_their_reason() {
     // The largest bound itself is accepted below the C ABI
     // (hypha_node publisher::tests::the_payload_bound_is_accepted_up_to_what_a_frame_carries):
     // a publisher of it would reserve gigabytes of /dev/shm.
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 /// The node the rows of the options test open their endpoints on.

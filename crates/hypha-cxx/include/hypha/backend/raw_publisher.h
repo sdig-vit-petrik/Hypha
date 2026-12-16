@@ -42,9 +42,11 @@ class LoanedBuffer
     /// @brief Stamp the frame with framework time @p sent instead of the framework clock.
     [[nodiscard]] Status setFrameworkSent(hypha::Time sent);
 
+#if defined(HYPHA_FEATURE_TESTING)
     /// @brief Send only the first @p size bytes, for a message that came out shorter than
     ///        the buffer.
     [[nodiscard]] Status shrink(size_t size);
+#endif
 
   private:
     friend class RawPublisherHandle;
@@ -106,9 +108,11 @@ class RawPublisherHandle
 
     [[nodiscard]] Status publish(const std::vector<uint8_t>& bytes) const;
     [[nodiscard]] std::expected<LoanedBuffer, Status> loan(size_t size) const;
+#if defined(HYPHA_FEATURE_TESTING)
     [[nodiscard]] std::expected<LoanedBuffer, Status> reserve(size_t size) const;
-    [[nodiscard]] Status                              publishLoan(LoanedBuffer&& loaned) const;
-    std::optional<size_t>                             subscriberCount() const;
+#endif
+    [[nodiscard]] Status  publishLoan(LoanedBuffer&& loaned) const;
+    std::optional<size_t> subscriberCount() const;
 
     bool isValid() const
     {

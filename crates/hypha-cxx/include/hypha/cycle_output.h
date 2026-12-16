@@ -67,7 +67,7 @@ class Output final : public Port
     }
 
     /// @brief Reserve, in this step, a slot for @p head whose loaned field the step writes in
-    ///        place (data(), @p capacityBytes), as Publisher<M>::loan() does. send(Loan&&)
+    ///        place (data(), @p capacityBytes), in the slot of the step's emission. send(Loan&&)
     ///        registers it, shrunk, in the order of the step's sends, sent after a successful
     ///        step. It counts against perStep() until sent or dropped; dropped, or kept past
     ///        the step, it returns its slot. Several loans may be held beside send(const M&).

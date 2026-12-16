@@ -53,8 +53,7 @@ fn fixture_on(label: &str, topic: &str, warn_after_nanos: u64) -> Fixture {
     std::fs::write(&parameters, table).expect("write parameter fixture");
     let node = create_node_with_file(&unique(label), Some(&parameters));
 
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(node) };
 
     let topic_c = c_text(topic);
     let data_type = c_text(DATA_TYPE);
@@ -126,7 +125,7 @@ fn the_waitset_warns_once_naming_the_topic_and_the_domain() {
     run_for(fixture.waitset, 400_000_000);
     assert_eq!(warning_lines(&fixture).len(), 1, "a later turn repeats the warning");
     unsafe {
-        hypha_node_destroy(fixture.node);
+        crate::common::destroy_node(fixture.node);
     }
 }
 
@@ -137,7 +136,7 @@ fn a_wildcard_subscription_never_warns_about_a_missing_publisher() {
     run_for(fixture.waitset, 600_000_000);
     assert!(warning_lines(&fixture).is_empty(), "{:?}", warning_lines(&fixture));
     unsafe {
-        hypha_node_destroy(fixture.node);
+        crate::common::destroy_node(fixture.node);
     }
 }
 
@@ -152,6 +151,6 @@ fn a_subscriber_whose_version_nobody_publishes_warns_beside_another_version() {
     assert!(lines.first().is_some_and(|line| line.contains("[WARN]")), "{lines:?}");
     unsafe {
         hypha_publisher_destroy(version_2);
-        hypha_node_destroy(fixture.node);
+        crate::common::destroy_node(fixture.node);
     }
 }

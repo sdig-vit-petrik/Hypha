@@ -2,9 +2,10 @@
 // its large outputs in place (Output<M>::loan): the bytes on the wire equal those of
 // send(const M&), a view kept past its step owns a copy of its bytes, and a loan lives no
 // longer than its step. Host time, a triggered cycle.
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
 #include "hypha/testing.h"
+#include "hypha/testing/bus.h"
 
 #include "test_types.h"
 
@@ -65,7 +66,7 @@ PointCloud2 headOf(const hypha::View<PointCloud2>& view)
 }
 
 /// Echoes each input cloud through a loan, with an Float64 sent while the loan is held.
-class Echo final : public hypha::CycleNode
+class Echo final : public hypha::Node
 {
   public:
     Arrivals<hypha::View<PointCloud2>> input{*this, "cloud", perStep(3)};
@@ -130,8 +131,9 @@ class CycleViewFixture : public ::testing::Test
         Echo echo;
         echo.keep = true;
         echo.byDesign = byDesign;
-        EXPECT_TRUE(echo.start(*this->node).has_value());
-        auto publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
+        EXPECT_TRUE(echo.start().has_value());
+        auto publisher =
+            hypha::testing::Bus().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
         const auto first = cloud(30000, 3);
         ::testing::internal::CaptureStderr();
         EXPECT_TRUE(publisher.publish(first));
@@ -165,8 +167,8 @@ class CycleViewFixture : public ::testing::Test
         return true;
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
 };
 
 }  // namespace
@@ -174,26 +176,27 @@ class CycleViewFixture : public ::testing::Test
 TEST_F(CycleViewFixture, AViewInAndALoanOutSendTheBytesOfTheTypedPath)
 {
     Echo       echo;
-    const auto started = echo.start(*this->node);
+    const auto started = echo.start();
     ASSERT_TRUE(started.has_value()) << started.error();
     std::vector<std::vector<uint8_t>> wire;
-    auto                              raw = hypha::subscribeRawOfType(
+    auto                              raw = hypha::testing::subscribeRawOfType(
                                                 topicFor("out"),
-                                                hypha::RawType{
+                                                hypha::testing::RawType{
                                                     .dataType = hypha::codec::dataType<PointCloud2>(),
                                                     .md5 = hypha::codec::md5Sum<PointCloud2>()
                                                 },
-                                                [&wire](const hypha::RawSample& sample) {
+                                                [&wire](const hypha::testing::RawSample& sample) {
                        wire.emplace_back(sample.bytes.begin(), sample.bytes.end());
                                                 }
     ).value();
     std::vector<double>               counts;
-    auto                              countSub = hypha::Node().subscribe<Float64>(
-        hypha::Topic{topicFor("count")}, [&counts](const hypha::MessagePtr<Float64>& message) {
+    auto                              countSub = hypha::testing::Bus().subscribe<Float64>(
+        hypha::Topic{topicFor("count")},
+        [&counts](const hypha::testing::MessagePtr<Float64>& message) {
             counts.push_back(message->data);
         }
     );
-    auto publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
+    auto publisher = hypha::testing::Bus().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
     // From an empty cloud to one read in place (above 64 KiB).
     const std::vector<uint32_t> sizes{0, 1, 100, 20000, 30000};
     std::vector<PointCloud2>    sent;
@@ -250,7 +253,7 @@ TEST_F(CycleViewFixture, AHarnessFeedsMessagesToAViewPortAndKeepsTheLoanedSend)
 namespace {
 
 /// Holds a loan past its step, and drops one unsent.
-class Hoarder final : public hypha::CycleNode
+class Hoarder final : public hypha::Node
 {
   public:
     Output<PointCloud2>                     output{*this, "out"};
@@ -288,10 +291,10 @@ TEST_F(CycleViewFixture, ALoanLivesNoLongerThanItsStep)
 {
     Hoarder hoarder;
     hoarder.setRate(hypha::Hz(200.0));
-    ASSERT_TRUE(hoarder.start(*this->node).has_value());
+    ASSERT_TRUE(hoarder.start().has_value());
     std::vector<int> received;
-    auto             subscriber = hypha::Node().subscribe<PointCloud2>(
-        hypha::Topic{topicFor("out")}, [&received](const hypha::MessagePtr<PointCloud2>&) {
+    auto             subscriber = hypha::testing::Bus().subscribe<PointCloud2>(
+        hypha::Topic{topicFor("out")}, [&received](const hypha::testing::MessagePtr<PointCloud2>&) {
             received.push_back(1);
         }
     );
@@ -308,7 +311,7 @@ constexpr uint32_t IN_PLACE_POINTS = 10;
 
 /// Writes x, y and z of a cloud into the loan's data, with one sendInPlace() call:
 /// a slot of the step when it is free, memory of its own when it is not.
-class InPlace final : public hypha::CycleNode
+class InPlace final : public hypha::Node
 {
   public:
     // A capacity past 1000 bytes is TooLarge, a refusal that does not depend on the load.
@@ -387,15 +390,15 @@ TEST_F(CycleViewFixture, SendInPlaceWritesTheSameBytesInASlotAndInMemoryOfItsOwn
     cycle.setRate(hypha::Hz(200.0));
     // The first step loans a slot, the second asks past the payload limit (TooLarge).
     cycle.capacities = {600, 4000};
-    ASSERT_TRUE(cycle.start(*this->node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
     std::vector<std::vector<uint8_t>> wire;
-    auto                              raw = hypha::subscribeRawOfType(
+    auto                              raw = hypha::testing::subscribeRawOfType(
                                                 topicFor("out"),
-                                                hypha::RawType{
+                                                hypha::testing::RawType{
                                                     .dataType = hypha::codec::dataType<PointCloud2>(),
                                                     .md5 = hypha::codec::md5Sum<PointCloud2>()
                                                 },
-                                                [&wire](const hypha::RawSample& sample) {
+                                                [&wire](const hypha::testing::RawSample& sample) {
                        wire.emplace_back(sample.bytes.begin(), sample.bytes.end());
                                                 }
     ).value();

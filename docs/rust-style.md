@@ -149,7 +149,7 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | No `union` in the code | gui_0cuTYG8RVYjg Ensure reads of union fields produce valid values for the field's type | enforced by absence; no lint guards it |
 | Recursion allowed with a depth limit | gui_ot2Zt3dd6of1 Recursive function are not allowed | not adopted: the message-definition resolver recurses over nested types and is bounded by its depth and size limits |
 | `#[unsafe(no_mangle)]`, `unsafe extern` (edition 2024) | gui_ZDLZzjeOwLSU Assure visibility of `unsafe` keyword in unsafe code | enforced |
-| No macro expands to an `unsafe` block | gui_FRLaMIMb4t3S Do not hide unsafe blocks within macro expansions | enforced by review; no lint guards it |
+| No macro expands to an `unsafe` block, except `cxx::bridge` in `crates/hypha_ffi/src/bridge.rs` | gui_FRLaMIMb4t3S Do not hide unsafe blocks within macro expansions | enforced by review; no lint guards it; the one exception is below |
 | Small `macro_rules!` only where a function cannot do it | gui_2jjWUoF1teOY A macro should not be used in place of a function | partial: by review |
 | Macros are used (std formatting, derives, `clap`) | gui_a1mHfjgKk4Xr Shall not invoke macros; gui_WJlWqgIxmE8P Shall not use Function-like Macros; gui_h0uG1C9ZjryA Shall not use Declarative Macros; gui_66FSqzD55VRZ Procedural macros should not be used; gui_13XWp3mb0g2P Attribute macros shall not be used; gui_uuDOArzyO3Qw Shall not write code that expands macros | not adopted: `format!`, `write!`, derives and `clap` are idiomatic and checked by the compiler |
 | The few `macro_rules!` use `$crate`/std paths and local names only | gui_SJMrWDYZ0dN4 Names in a macro definition shall use a fully qualified path; gui_8hs33nyp0ipX Shall ensure complete hygiene of macros | partial: by review |
@@ -179,7 +179,11 @@ Review checks these, and nothing else does:
 - A lint suppression states the fact that makes the code correct. Clippy checks only
   that `expect` is used where the lint fires.
 - No `union`, no macro that expands to an `unsafe` block, and the hygiene of the few
-  `macro_rules!`.
+  `macro_rules!`. The one exception is the `cxx::bridge` macro in `crates/hypha_ffi/src/bridge.rs`.
+  One reviewed generator and its runtime replace about 120 hand-written `unsafe fn` of the C
+  functions, and the code it expands from is declarations only. The numbers of the trial are
+  on #936. The file carries the `#![expect]` lines that the expansion needs, each with its
+  reason, and no lint is weakened. Every other macro that expands to `unsafe` stays refused.
 - Strong types for distinct values beyond the public types.
 
 `check.sh` enforces the lock rule (step `lock-helpers`) and formatting. `test.sh` runs

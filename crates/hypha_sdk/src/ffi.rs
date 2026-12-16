@@ -11,7 +11,7 @@ pub(crate) use hypha_node::safe::{
     SubscriberIdentity, SubscriberSettings, WaitSetLease, WorkKind, check_row, clock_now_nanos,
     clock_steady_now_nanos, diagnostics_definition, domain, graph_watch, list_nodes,
     list_service_ports, loan_send, node_create, node_default_waitset, node_destroy, node_name,
-    node_ok, node_set_checks, node_shutdown, node_state, node_state_definition, publish,
+    node_ok, node_report_open, node_report_publish, node_set_checks, node_shutdown, publish,
     publisher_loan_frame, publisher_min_subscriber_buffer, publisher_subscriber_count,
     sample_identity, sample_payload, schema_lookup, schema_resolve_hash, schema_resolve_hash_now,
     subscribe_stream, subscribe_typed, subscriber_publisher_count, subscriber_receive,

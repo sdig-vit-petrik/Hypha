@@ -1,4 +1,5 @@
 #include "hypha/hypha.h"
+#include "hypha/testing/bus.h"
 #include <hypha_msgs/NodeState.h>
 
 #include <gtest/gtest.h>
@@ -28,7 +29,7 @@ std::filesystem::path configFile(const std::string& body)
 }
 
 /// An application that refuses its configuration in the constructor.
-class ConstructorFailureApp final : public hypha::ApplicationNode
+class ConstructorFailureApp final : public hypha::Node
 {
   public:
     ConstructorFailureApp()
@@ -37,9 +38,13 @@ class ConstructorFailureApp final : public hypha::ApplicationNode
         throw std::runtime_error("constructor rejected");
     }
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         setupCalled = true;
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 
     static inline int  readValue{0};
@@ -48,7 +53,7 @@ class ConstructorFailureApp final : public hypha::ApplicationNode
 
 /// Reads one key in the constructor and one in setup(), and takes its constructor
 /// arguments from runNode().
-class SharedConfigApp final : public hypha::ApplicationNode
+class SharedConfigApp final : public hypha::Node
 {
   public:
     SharedConfigApp(int offset, std::string label)
@@ -59,10 +64,15 @@ class SharedConfigApp final : public hypha::ApplicationNode
         seenValue = this->constructorValue;
     }
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         setupValue = hypha::config().required<int>("app.setup");
+        this->setRate(hypha::Hz(100.0));
         hypha::requestStop();
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 
     int                       constructorValue;
@@ -73,7 +83,7 @@ class SharedConfigApp final : public hypha::ApplicationNode
 };
 
 /// Ignores a subtree its build has no code for, in the constructor as a ported node does.
-class IgnoringApp final : public hypha::ApplicationNode
+class IgnoringApp final : public hypha::Node
 {
   public:
     IgnoringApp()
@@ -81,10 +91,15 @@ class IgnoringApp final : public hypha::ApplicationNode
         hypha::config().ignore("model_params", "no TensorRT in this build");
     }
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         hypha::config("diagnostic_updater").ignore("period", "the period is the one code gives");
+        this->setRate(hypha::Hz(100.0));
         hypha::requestStop();
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
     }
 };
 
@@ -214,34 +229,33 @@ TEST(ApplicationConstruction, AKeyNobodyReadsReturnsTheConfigurationCode)
     EXPECT_EQ(errors.find("app.early"), std::string::npos) << errors;
 }
 
-/// Reads its own `~/state`, and stops once it arrived.
-class ReportReaderApp final : public hypha::ApplicationNode
+/// Reads its own `~/state`, and stops once it arrived. Its output only gives the bus a stream of
+/// this node to list.
+class ReportReaderApp final : public hypha::Node
 {
   public:
-    struct OnState
+    void setup() override
     {
-        void operator()(const hypha::MessagePtr<hypha_msgs::NodeState>& message) const
-        {
-            state = *message;
-            hypha::requestStop();
-        }
-    };
-
-    void setup(hypha::Node& node) override
-    {
-        this->output = node.advertise<hypha_msgs::NodeState>(hypha::Topic{"/report_reader/out"});
-        this->stateReader =
-            node.subscribe<hypha_msgs::NodeState>(hypha::Topic{"~/state"}, OnState{});
+        this->setTrigger(this->reader);
     }
 
     /// The bus lists the streams of this node, though it counts none of its own ports.
-    void started(hypha::Node&) override
+    void started() override
     {
         listed = hypha::listTopics();
     }
 
-    hypha::Publisher<hypha_msgs::NodeState>  output;
-    hypha::Subscriber<hypha_msgs::NodeState> stateReader;
+    void step(const hypha::CycleTime&) override
+    {
+        if (this->reader.samples().empty()) {
+            return;
+        }
+        state = this->reader.samples().back();
+        hypha::requestStop();
+    }
+
+    Arrivals<hypha_msgs::NodeState> reader{*this, "state", advisory};
+    Output<hypha_msgs::NodeState>   output{*this, "out"};
 
     static inline std::optional<hypha_msgs::NodeState>                        state;
     static inline std::expected<std::vector<hypha::TopicInfo>, hypha::Status> listed;
@@ -249,7 +263,10 @@ class ReportReaderApp final : public hypha::ApplicationNode
 
 TEST(ApplicationReport, RunNodePublishesTheStateOfTheNode)
 {
-    const std::filesystem::path file = configFile("");
+    const std::filesystem::path file = configFile(
+        "[ports.inputs.state]\ntopic = '~/state'\nsilence_ms = 3600000\n"
+        "[ports.outputs.out]\ntopic = '/report_reader/out'\n"
+    );
     ReportReaderApp::state.reset();
     ReportReaderApp::listed = std::vector<hypha::TopicInfo>{};
     EXPECT_THROW((void)hypha::listTopics(), std::runtime_error) << "no node exists yet";
@@ -303,7 +320,7 @@ struct PortKeyRead
 PortKeyRead portKeyRead;
 
 /// A cycle node with one input, `speed`, that reads a key of its table.
-class CycleWithPortKey final : public hypha::CycleNode
+class CycleWithPortKey final : public hypha::Node
 {
   public:
     CycleWithPortKey()
@@ -311,14 +328,14 @@ class CycleWithPortKey final : public hypha::CycleNode
         portKeyRead.whenAt(ReadAt::Constructor);
     }
 
-    void setup(hypha::Node&) override
+    void setup() override
     {
         portKeyRead.whenAt(ReadAt::Setup);
         this->setRate(hypha::Hz(10.0));
         hypha::requestStop();
     }
 
-    void started(hypha::Node&) override
+    void started() override
     {
         portKeyRead.whenAt(ReadAt::Started);
     }
@@ -331,44 +348,28 @@ class CycleWithPortKey final : public hypha::CycleNode
     Latest<std_msgs::Float64> speed{*this, "speed"};
 };
 
-/// An application node whose plain subscriber `speed` has a table with a key of its own.
-class SubscriberWithPortKey final : public hypha::ApplicationNode
+/// A node whose output `speed` has a table with a key of its own.
+class OutputWithPortKey final : public hypha::Node
 {
   public:
-    SubscriberWithPortKey()
+    OutputWithPortKey()
     {
         portKeyRead.whenAt(ReadAt::Constructor);
     }
 
-    void setup(hypha::Node& node) override
+    void setup() override
     {
         portKeyRead.whenAt(ReadAt::Setup);
-        this->input_ = node.subscribe<std_msgs::Float64>("speed");
+        this->setRate(hypha::Hz(10.0));
         hypha::requestStop();
     }
 
-  private:
-    hypha::Subscriber<std_msgs::Float64> input_;
-};
-
-/// An application node whose publisher `speed` has a table with a key of its own.
-class PublisherWithPortKey final : public hypha::ApplicationNode
-{
-  public:
-    PublisherWithPortKey()
+    void step(const hypha::CycleTime&) override
     {
-        portKeyRead.whenAt(ReadAt::Constructor);
-    }
-
-    void setup(hypha::Node& node) override
-    {
-        portKeyRead.whenAt(ReadAt::Setup);
-        this->output_ = node.advertise<std_msgs::Float64>("speed");
-        hypha::requestStop();
     }
 
   private:
-    hypha::Publisher<std_msgs::Float64> output_;
+    Output<std_msgs::Float64> speed{*this, "speed"};
 };
 
 /// The result of one run, and what it logged.
@@ -450,31 +451,15 @@ TEST(PortTableKeys, AFrameworkKeyThePortDoesNotDeclareIsRefusedWhoeverReadsIt)
     EXPECT_NE(run.errors.find("unknown key 'stagnation_ms'"), std::string::npos) << run.errors;
 }
 
-TEST(PortTableKeys, ASubscriberTableTakesTheKeyItsApplicationReadsAndRefusesAnUnreadOne)
-{
-    const PortKeyRun read = runWithPortTable<SubscriberWithPortKey>(
-        "inputs", "priority = 100\n", ReadAt::Setup, "priority"
-    );
-    EXPECT_EQ(read.exitCode, 0) << read.errors;
-    EXPECT_EQ(portKeyRead.value, 100);
-
-    const PortKeyRun unread = runWithPortTable<SubscriberWithPortKey>(
-        "inputs", "priority = 100\n", ReadAt::Never, "priority"
-    );
-    EXPECT_EQ(unread.exitCode, hypha::kExitConfiguration);
-    EXPECT_NE(unread.errors.find("ports.inputs.speed.priority"), std::string::npos)
-        << unread.errors;
-}
-
 TEST(PortTableKeys, AnOutputTableTakesTheKeyItsApplicationReadsAndRefusesAnUnreadOne)
 {
-    const PortKeyRun read = runWithPortTable<PublisherWithPortKey>(
+    const PortKeyRun read = runWithPortTable<OutputWithPortKey>(
         "outputs", "priority = 100\n", ReadAt::Setup, "priority"
     );
     EXPECT_EQ(read.exitCode, 0) << read.errors;
     EXPECT_EQ(portKeyRead.value, 100);
 
-    const PortKeyRun unread = runWithPortTable<PublisherWithPortKey>(
+    const PortKeyRun unread = runWithPortTable<OutputWithPortKey>(
         "outputs", "priority = 100\n", ReadAt::Never, "priority"
     );
     EXPECT_EQ(unread.exitCode, hypha::kExitConfiguration);

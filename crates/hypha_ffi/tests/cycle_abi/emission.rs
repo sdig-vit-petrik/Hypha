@@ -32,8 +32,8 @@ fn a_null_out_pointer_is_refused_without_latching() {
         bind_output(cycle, rig.publisher, 1);
         commit(cycle);
         let seen = || state.statuses.lock().is_ok_and(|seen| seen.is_some());
-        let serve = |work: &HyphaWork| {
-            if work.kind == HYPHA_WORK_STEP {
+        let serve = |work: &hypha_ffi::waitset::Work| {
+            if work.kind == WorkKind::Step {
                 null_out_step(&state, work.token);
             }
             HyphaStatus::Ok

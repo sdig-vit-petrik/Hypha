@@ -71,6 +71,23 @@ if(HYPHA_BUILD_APPS)
   list(APPEND HYPHA_CARGO_BYPRODUCTS "${HYPHA_GATEWAY_LIB}")
 endif()
 
+# The C++ half of the cxx bridge (src/bridge.rs): build.rs writes the generated header and
+# source, the id of the build and the source of the `rust::` runtime to a directory of this
+# build's profile and feature set. crates/hypha-cxx compiles the sources into the SDK library
+# and installs the headers.
+set(HYPHA_BRIDGE_GLUE_DIR
+    "${HYPHA_CARGO_ARTIFACT_DIR}/${HYPHA_FFI_PROFILE_DIR}/hypha_bridge/${HYPHA_FFI_FEATURE_SET}")
+set(HYPHA_BRIDGE_INCLUDE_DIR "${HYPHA_BRIDGE_GLUE_DIR}/include" CACHE INTERNAL "")
+set(HYPHA_BRIDGE_SOURCES
+    "${HYPHA_BRIDGE_GLUE_DIR}/src/bridge.rs.cc"
+    "${HYPHA_BRIDGE_GLUE_DIR}/src/cxx_runtime.cc"
+    CACHE INTERNAL "")
+set(HYPHA_BRIDGE_HEADERS
+    "${HYPHA_BRIDGE_INCLUDE_DIR}/hypha/bridge.rs.h"
+    "${HYPHA_BRIDGE_INCLUDE_DIR}/hypha/bridge_id.h"
+    CACHE INTERNAL "")
+list(APPEND HYPHA_CARGO_BYPRODUCTS ${HYPHA_BRIDGE_SOURCES} ${HYPHA_BRIDGE_HEADERS})
+
 add_custom_target(
   hypha_ffi_cargo ALL
   COMMAND ${CARGO_EXECUTABLE} build ${HYPHA_CARGO_PACKAGE_FLAGS} ${HYPHA_FFI_CARGO_FEATURE_FLAGS}

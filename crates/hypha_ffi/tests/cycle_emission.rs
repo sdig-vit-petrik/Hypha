@@ -105,8 +105,7 @@ const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
 impl Harness {
     fn new(label: &str) -> Self {
         let node = common::create_node(&unique(label));
-        let mut waitset: *mut HyphaWaitSet = ptr::null_mut();
-        assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
+        let waitset = unsafe { crate::common::default_waitset(node) };
         Self { node, waitset }
     }
 
@@ -168,7 +167,7 @@ impl Harness {
             unsafe { hypha_subscriber_destroy(*subscriber) };
         }
         unsafe {
-            hypha_node_destroy(self.node);
+            crate::common::destroy_node(self.node);
         }
     }
 }
@@ -375,7 +374,7 @@ fn a_send_adds_at_most_the_loan_handle_and_the_transport_allocation() {
     unsafe {
         hypha_publisher_destroy(publisher);
         hypha_subscriber_destroy(subscriber);
-        hypha_node_destroy(harness.node);
+        crate::common::destroy_node(harness.node);
     }
 }
 

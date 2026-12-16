@@ -124,6 +124,16 @@ struct HandleRelease<HyphaInputSource>
     }
 };
 
+/// A destroy never fails. The bell of a cycle stays rung-able, and refuses once the cycle is gone.
+template <>
+struct HandleRelease<HyphaBell>
+{
+    static void release(HyphaBell* handle) noexcept
+    {
+        hypha_bell_destroy(handle);
+    }
+};
+
 #if defined(HYPHA_FEATURE_TESTING)
 /// A headless cycle of a testing::StepHarness.
 template <>
@@ -136,6 +146,7 @@ struct HandleRelease<HyphaStepCycle>
 };
 #endif
 
+using UniqueBell = UniqueHandle<HyphaBell>;
 using UniqueInputSource = UniqueHandle<HyphaInputSource>;
 using UniqueLoan = UniqueHandle<HyphaLoan>;
 using UniquePublisher = UniqueHandle<HyphaPublisher>;

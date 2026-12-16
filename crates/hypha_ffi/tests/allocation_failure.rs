@@ -59,7 +59,7 @@ fn an_allocation_that_fails_inside_the_library_aborts_the_process() {
         FAILING.with(|on| on.set(true));
         // A refused call leaves a reason that names the call, which allocates.
         // SAFETY: a null pointer is a refusal this function documents.
-        let status = unsafe { hypha_ffi::hypha_param_validate_nonempty(std::ptr::null(), 0) };
+        let status = unsafe { hypha_ffi::hypha_loan_send(std::ptr::null_mut(), -1) };
         FAILING.with(|on| on.set(false));
         panic!("the call returned {status:?} although its allocation failed");
     }

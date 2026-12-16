@@ -211,6 +211,72 @@ pub fn cycle_set_trigger(
     registration.runtime.set_trigger(index).map_err(Error::from)
 }
 
+/// A cycle's bell, which the application's own thread rings to run a step of the cycle.
+/// Opaque to callers.
+///
+/// The caller owns the handle and frees it with `hypha_bell_destroy`, also after the
+/// destruction of the node or the cycle: a ring is then refused with `Disconnected`. A ring is
+/// safe from any thread. Clones share one bell.
+#[derive(Debug, Clone)]
+pub struct HyphaBell {
+    bell: crate::backend::Bell,
+}
+
+impl HyphaBell {
+    /// Ring the bell: the cycle runs one step at its next turn, a bell step. Rings before
+    /// that step merge into one. It never blocks.
+    ///
+    /// # Errors
+    /// `Disconnected` after the cycle or its `WaitSet` is gone, or when the wake-up cannot
+    /// be sent.
+    pub fn ring(&self) -> Result<(), Error> {
+        self.bell.ring().map_err(|_| {
+            crate::last_error::record(
+                Error::Disconnected,
+                "the bell cannot ring: its cycle or its node is gone",
+            )
+        })
+    }
+}
+
+/// Adds a bell to the uncommitted, period-less cycle `cycle` of `set`, and returns it. The
+/// cycle runs one step per ring, beside its trigger samples, and may have no trigger.
+/// `silence_ms` is the bell's silence limit as a trigger port has one: after it without a
+/// ring or another trigger a fallback step runs; zero is no limit. The bell closes with the
+/// cycle.
+///
+/// # Errors
+/// `InvalidArgument` for a cycle `set` does not hold, a rate cycle or a `silence_ms` that
+/// is not 0 or 1 ms to one hour; `InvalidState` for a cycle that has a bell or is committed.
+pub fn cycle_add_bell(
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    silence_ms: u32,
+) -> Result<HyphaBell, Error> {
+    crate::last_error::clear();
+    let cycle = set.cycle(cycle)?;
+    let mut registration = cycle.configurable()?;
+    let refuse = |status, reason: &str| {
+        let name = cycle.name();
+        crate::last_error::refuse(status, &format!("cycle '{name}' is refused a bell: {reason}"))
+    };
+    if cycle.period_nanos() != 0 {
+        return Err(refuse(Error::InvalidArgument, "a rate and a bell exclude each other"));
+    }
+    if registration.bell.is_some() {
+        return Err(refuse(Error::InvalidState, "it has a bell"));
+    }
+    let silence = hypha_cycle::port_limits::limit_nanos(i64::from(silence_ms))
+        .and_then(|nanos| i64::try_from(nanos).ok())
+        .ok_or_else(|| {
+            refuse(Error::InvalidArgument, "its silence limit is not 0 or 1 ms to 1 h")
+        })?;
+    let bell = set.native_bell()?;
+    registration.bell =
+        Some(super::state::CycleBell { bell: bell.clone(), silence_nanos: silence });
+    Ok(HyphaBell { bell })
+}
+
 /// Marks the cycle `cycle` of `set` class-based, so its `[cycle]` and input tables
 /// override code defaults.
 ///
@@ -274,6 +340,7 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
             silences,
             newest: newest_triggers(step)?,
             listeners: trigger_listeners(step)?,
+            bell: step.bell.as_ref().map(|held| (held.bell.clone(), held.silence_nanos)),
         },
         None => Attach::Timer,
     };
@@ -282,8 +349,8 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
         Attach::Driver(setup) => {
             crate::waitset::attach_driver_cycle(set, cycle, &setup).map(|id| (id, Vec::new()))
         }
-        Attach::Triggered { silences, newest, listeners } => {
-            crate::waitset::attach_triggered_cycle(set, cycle, silences, newest, listeners)
+        Attach::Triggered { silences, newest, listeners, bell } => {
+            crate::waitset::attach_triggered_cycle(set, cycle, silences, newest, listeners, bell)
         }
         Attach::Timer => crate::waitset::attach_cycle_timer(set, cycle).map(|id| (id, Vec::new())),
     };
@@ -303,6 +370,8 @@ enum Attach {
         silences: Vec<i64>,
         newest: hypha_cycle::TriggerPorts,
         listeners: Vec<Vec<crate::backend::Listener>>,
+        /// The cycle's bell and its silence limit in nanoseconds.
+        bell: Option<(crate::backend::Bell, i64)>,
     },
     Driver(super::DriverSetup),
 }
@@ -349,7 +418,7 @@ fn check_clock_owner(
 /// The silence limit of each trigger in nanoseconds, in port order, for a triggered
 /// cycle, zero for an untimed trigger (`silence_ms = 0` or `unsupervised`), which runs no
 /// fallback of its own; `None` for a rate cycle. A cycle with both a rate and a trigger,
-/// or with neither, is refused.
+/// or with neither a trigger nor a bell, is refused.
 fn trigger_silences(cycle: &Cycle, registration: &CycleStep) -> Result<Option<Vec<i64>>, Error> {
     let name = cycle.name();
     let refuse = |reason: &str| {
@@ -359,7 +428,7 @@ fn trigger_silences(cycle: &Cycle, registration: &CycleStep) -> Result<Option<Ve
         )
     };
     let triggers = registration.runtime.triggers();
-    if triggers.is_empty() {
+    if triggers.is_empty() && registration.bell.is_none() {
         if cycle.period_nanos() == 0 {
             return Err(refuse("it has neither a rate nor a trigger"));
         }

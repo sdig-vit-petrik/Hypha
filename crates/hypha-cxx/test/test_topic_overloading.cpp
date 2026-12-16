@@ -5,8 +5,9 @@
 // inputs, the outputs, a wildcard, the ~/state rows, and what the library says to a reader
 // whose version nobody publishes.
 
-#include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/node.h"
+#include "hypha/testing/bus.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -112,7 +113,7 @@ struct KeepReadings
 {
     std::vector<int>* values;
 
-    void operator()(const hypha::MessagePtr<Reading>& message) const
+    void operator()(const hypha::testing::MessagePtr<Reading>& message) const
     {
         this->values->push_back(message->value);
     }
@@ -123,7 +124,7 @@ struct KeepCommands
 {
     std::vector<double>* targets;
 
-    void operator()(const hypha::MessagePtr<Command>& message) const
+    void operator()(const hypha::testing::MessagePtr<Command>& message) const
     {
         this->targets->push_back(message->target);
     }
@@ -154,7 +155,7 @@ bool refusedNothing(const hypha::InputState& state)
 /// Runs short slices of simulated time until @p done holds, or fails after a generous
 /// real-time bound. Ages are judged on the simulated clock; the real sleep only gives
 /// the transport time to deliver.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done)
+bool runUntil(hypha::testing::Bus& node, const std::function<bool()>& done)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (!done()) {
@@ -171,7 +172,7 @@ bool runUntil(hypha::Node& node, const std::function<bool()>& done)
 }
 
 /// Runs @p slices slices of 10 ms of simulated time, with no event awaited.
-bool runSlices(hypha::Node& node, int slices)
+bool runSlices(hypha::testing::Bus& node, int slices)
 {
     for (int slice = 0; slice < slices; ++slice) {
         hypha_test::advance(10_ms);
@@ -207,9 +208,9 @@ class OverloadingFixture : public ::testing::Test
         static_cast<void>(hypha::disableSimTime());
     }
 
-    std::optional<hypha::Node> node;
-    std::filesystem::path      path;
-    std::string                topic;
+    std::optional<hypha::testing::Bus> node;
+    std::filesystem::path              path;
+    std::string                        topic;
 };
 
 /// One port name, two input types: the case of #209. The step records what it saw.
@@ -269,11 +270,11 @@ class JointOutputs final : public hypha_test::StepCycle
 
 TEST_F(OverloadingFixture, ALatestAndAnArrivalsOfTwoTypesOnOnePortNameAreEachUsable)
 {
-    auto       readingPublisher = hypha::Node().advertise<Reading>(hypha::Topic{this->topic});
-    auto       commandPublisher = hypha::Node().advertise<Command>(hypha::Topic{this->topic});
+    auto readingPublisher = hypha::testing::Bus().advertise<Reading>(hypha::Topic{this->topic});
+    auto commandPublisher = hypha::testing::Bus().advertise<Command>(hypha::Topic{this->topic});
     JointCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     ASSERT_TRUE(readingPublisher.publish(reading(11)));
     ASSERT_TRUE(commandPublisher.publish(command(1.5)));
@@ -292,11 +293,11 @@ TEST_F(OverloadingFixture, ALatestAndAnArrivalsOfTwoTypesOnOnePortNameAreEachUsa
 
 TEST_F(OverloadingFixture, EachInputOfTheNameHasItsOwnVerdictAndItsOwnSilence)
 {
-    auto       readingPublisher = hypha::Node().advertise<Reading>(hypha::Topic{this->topic});
-    auto       commandPublisher = hypha::Node().advertise<Command>(hypha::Topic{this->topic});
+    auto readingPublisher = hypha::testing::Bus().advertise<Reading>(hypha::Topic{this->topic});
+    auto commandPublisher = hypha::testing::Bus().advertise<Command>(hypha::Topic{this->topic});
     JointCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     // Only the Command type is published: the Latest never arrived, the Arrivals is usable.
     int sent = 0;
@@ -340,10 +341,10 @@ TEST_F(OverloadingFixture, EachInputOfTheNameHasItsOwnVerdictAndItsOwnSilence)
 
 TEST_F(OverloadingFixture, EachTypeOfTheTopicIsARowOfItsOwnInTheState)
 {
-    auto       commandPublisher = hypha::Node().advertise<Command>(hypha::Topic{this->topic});
+    auto commandPublisher = hypha::testing::Bus().advertise<Command>(hypha::Topic{this->topic});
     JointCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     for (int slice = 0; slice < 40; ++slice) {
         ASSERT_TRUE(commandPublisher.publish(command(1.0)));
@@ -377,14 +378,16 @@ TEST_F(OverloadingFixture, TwoOutputsOfTwoTypesOnOnePortNameReachTheSubscriberOf
 {
     std::vector<int>    readings;
     std::vector<double> commands;
-    auto                readingSubscriber =
-        hypha::Node().subscribe<Reading>(hypha::Topic{this->topic}, KeepReadings{&readings});
-    auto commandSubscriber =
-        hypha::Node().subscribe<Command>(hypha::Topic{this->topic}, KeepCommands{&commands});
+    auto                readingSubscriber = hypha::testing::Bus().subscribe<Reading>(
+        hypha::Topic{this->topic}, KeepReadings{&readings}
+    );
+    auto commandSubscriber = hypha::testing::Bus().subscribe<Command>(
+        hypha::Topic{this->topic}, KeepCommands{&commands}
+    );
 
     JointOutputs cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
     ASSERT_TRUE(readingSubscriber.enabled());
     ASSERT_TRUE(commandSubscriber.enabled());
     ASSERT_TRUE(runUntil(*this->node, [&] {
@@ -405,14 +408,14 @@ TEST_F(OverloadingFixture, ATypedWildcardSubscriberReadsOnlyItsTypeOfAnOverloade
 {
     std::vector<int>    readings;
     std::vector<double> commands;
-    auto readingPublisher = hypha::Node().advertise<Reading>(hypha::Topic{this->topic});
-    auto commandPublisher = hypha::Node().advertise<Command>(hypha::Topic{this->topic});
+    auto readingPublisher = hypha::testing::Bus().advertise<Reading>(hypha::Topic{this->topic});
+    auto commandPublisher = hypha::testing::Bus().advertise<Command>(hypha::Topic{this->topic});
 
     const std::string pattern = testTopic("/*");
     auto              readingSubscriber =
-        hypha::Node().subscribe<Reading>(hypha::Topic{pattern}, KeepReadings{&readings});
+        hypha::testing::Bus().subscribe<Reading>(hypha::Topic{pattern}, KeepReadings{&readings});
     auto commandSubscriber =
-        hypha::Node().subscribe<Command>(hypha::Topic{pattern}, KeepCommands{&commands});
+        hypha::testing::Bus().subscribe<Command>(hypha::Topic{pattern}, KeepCommands{&commands});
     ASSERT_TRUE(readingSubscriber.enabled());
     ASSERT_TRUE(commandSubscriber.enabled());
 
@@ -455,16 +458,17 @@ class MigratingCycle final : public hypha_test::StepCycle
 TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissingOneIsTold)
 {
     std::vector<int> secondVersion;
-    auto v1 = std::optional(hypha::Node().advertise<Reading>(hypha::Topic{this->topic}));
-    auto v2 = hypha::Node().advertise<ReadingV2>(hypha::Topic{this->topic});
-    auto v2Reader = hypha::Node().subscribe<ReadingV2>(
-        hypha::Topic{this->topic}, [&secondVersion](const hypha::MessagePtr<ReadingV2>& message) {
+    auto v1 = std::optional(hypha::testing::Bus().advertise<Reading>(hypha::Topic{this->topic}));
+    auto v2 = hypha::testing::Bus().advertise<ReadingV2>(hypha::Topic{this->topic});
+    auto v2Reader = hypha::testing::Bus().subscribe<ReadingV2>(
+        hypha::Topic{this->topic},
+        [&secondVersion](const hypha::testing::MessagePtr<ReadingV2>& message) {
             secondVersion.push_back(message->value);
         }
     );
     MigratingCycle cycle;
     cycle.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(cycle.start(*this->node).has_value());
+    ASSERT_TRUE(cycle.start().has_value());
 
     ReadingV2 heavier;
     heavier.value = 20;
@@ -500,7 +504,7 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
     EXPECT_EQ(state->inputs[0].verdict, hypha_msgs::RequiredInput::STALE);
     EXPECT_EQ(state->inputs[0].rejected, 0U);
 
-    auto back = hypha::Node().advertise<Reading>(hypha::Topic{this->topic});
+    auto back = hypha::testing::Bus().advertise<Reading>(hypha::Topic{this->topic});
     ASSERT_TRUE(runUntil(*this->node, [&] {
         static_cast<void>(back.publish(reading(11)));
         return cycle.lastValue == 11;

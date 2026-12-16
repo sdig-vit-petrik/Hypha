@@ -26,6 +26,7 @@ pub(crate) unsafe fn handle_ref<'a, T>(handle: *const T) -> Result<&'a T, HyphaS
 ///
 /// # Safety
 /// `handle` must be null or point to a live `T` that nothing else touches for `'a`.
+#[cfg(feature = "testing")]
 pub(crate) unsafe fn handle_mut<'a, T>(handle: *mut T) -> Result<&'a mut T, HyphaStatus> {
     // SAFETY: non-null by the check in `as_mut`; live and exclusive for `'a` by the caller.
     unsafe { handle.as_mut() }.ok_or(HyphaStatus::InvalidArgument)
@@ -118,6 +119,7 @@ pub(crate) unsafe fn borrow_bytes<'a>(
 /// # Safety
 /// `items` must be null, or point to `count` readable, initialised, aligned `T` that nothing
 /// writes for `'a`.
+#[cfg(feature = "testing")]
 pub(crate) unsafe fn borrow_slice<'a, T>(
     items: *const T,
     count: usize,
@@ -132,23 +134,6 @@ pub(crate) unsafe fn borrow_slice<'a, T>(
     }
     // SAFETY: non-null and a size no slice can exceed, by the checks; valid by the caller.
     Ok(unsafe { std::slice::from_raw_parts(items, count) })
-}
-
-/// `len` writable bytes. `InvalidArgument` for null, or a length no slice can have.
-///
-/// # Safety
-/// `bytes` must be null, or point to `len` writable bytes nothing else touches for `'a`.
-pub(crate) unsafe fn borrow_bytes_mut<'a>(
-    bytes: *mut u8,
-    len: usize,
-) -> Result<&'a mut [u8], HyphaStatus> {
-    if bytes.is_null() || len > isize::MAX as usize {
-        // COVERAGE: its one caller (`node.rs`) refuses a null `out` for a length above 0 and
-        // writes a length that fits its capacity, so `bytes` is non-null and `len` is small.
-        return Err(HyphaStatus::InvalidArgument);
-    }
-    // SAFETY: non-null and at most `isize::MAX` by the check; exclusive by the caller.
-    Ok(unsafe { std::slice::from_raw_parts_mut(bytes, len) })
 }
 
 /// Copy `bytes` into the caller's buffer of `capacity` bytes. `TooLarge` when they do
@@ -196,9 +181,6 @@ pub(crate) unsafe fn write_text(
     // SAFETY: `out` is null or `capacity` writable bytes (`# Safety` of this function).
     unsafe { write_bytes(text.as_bytes(), out, capacity) }
 }
-
-#[cfg(feature = "replay")]
-pub(crate) use crate::status::status_of;
 
 /// The entry of every exported call that returns a `HyphaStatus`. It clears the last reason
 /// of this thread, runs `body`, and for a status other than `Ok` leaves a reason in the
@@ -265,7 +247,7 @@ pub unsafe extern "C" fn hypha_last_error(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testing"))]
 #[expect(
     clippy::multiple_unsafe_ops_per_block,
     reason = "one unsafe block makes the calls on buffers the test sized itself"
