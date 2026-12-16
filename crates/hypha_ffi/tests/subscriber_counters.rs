@@ -90,7 +90,7 @@ fn the_state_counts_a_provoked_loss_as_missing_sequences_not_as_refusals() {
     unsafe {
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }
 
@@ -120,7 +120,7 @@ fn a_null_argument_or_a_wrong_size_is_refused_and_writes_nothing() {
     unsafe {
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }
 

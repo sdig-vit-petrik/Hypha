@@ -1,57 +1,9 @@
-//! The C ABI wrapper of `hypha_node::lifecycle`: how the lifecycle of a node ends.
+//! The adapter of `hypha_node::lifecycle` for the bridge: how the lifecycle of a node ends.
 
-use crate::HyphaStatus;
-use crate::boundary::{borrow_slice, require_non_null, try_guard, write_out};
-use hypha_node::lifecycle::{Exit, Failure, LifecyclePhase, Outcome};
-use hypha_node::safe::lifecycle_end;
+use crate::bridge::{LifecycleEnd, LifecycleFailure, LifecyclePhase, Status};
+use hypha_node::lifecycle::{Exit, Failure, LifecyclePhase as Phase, Outcome};
+use hypha_node::safe;
 use hypha_node::status::Error;
-use std::os::raw::c_char;
-
-/// The step of the lifecycle that a failure ended. The function takes the phase as a plain
-/// `u32`, so a value from C that names no phase is refused.
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaLifecyclePhase {
-    /// The command-line arguments.
-    Arguments = 0,
-    /// Reading the parameter file.
-    ConfigurationLoading = 1,
-    /// Building the application object.
-    ApplicationConstruction = 2,
-    /// Joining the bus.
-    NodeCreation = 3,
-    /// The application's setup.
-    Setup = 4,
-    /// Committing the cycles.
-    CycleStart = 5,
-    /// Looking for parameters that nothing read.
-    ConfigurationCheck = 6,
-    /// Publishing the node's report.
-    NodeReport = 7,
-    /// The application's started step.
-    Started = 8,
-    /// The run loop.
-    Run = 9,
-}
-
-/// What ended the lifecycle. The function takes the failure as a plain `u32`, so a value from
-/// C that names no failure is refused.
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaLifecycleFailure {
-    /// A configuration error escaped a phase.
-    ConfigError = 0,
-    /// Any other error escaped a phase.
-    Exception = 1,
-    /// The application asked for its run to fail, with a reason.
-    FailRun = 2,
-    /// The application asked for its run to fail with a configuration error.
-    FailRunConfiguration = 3,
-    /// The run returned; `status` of `hypha_lifecycle_end` tells how.
-    RunEnded = 4,
-    /// The arguments are wrong.
-    Usage = 5,
-}
 
 /// The exit code of a run that stopped as requested.
 pub const HYPHA_EXIT_CLEAN: i32 = 0;
@@ -66,76 +18,52 @@ pub const HYPHA_EXIT_RUNTIME: i32 = 70;
 /// The exit code of a refused configuration. A restart cannot fix it.
 pub const HYPHA_EXIT_CONFIGURATION: i32 = 78;
 
-/// `InvalidArgument`, with `reason` logged and recorded for `hypha_last_error`.
-fn refused(reason: &str) -> HyphaStatus {
-    hypha_node::last_error::refuse(HyphaStatus::InvalidArgument, reason)
+/// `InvalidArgument` with `reason`.
+fn refused(reason: String) -> LifecycleEnd {
+    LifecycleEnd {
+        status: Status::refused(Error::InvalidArgument, reason),
+        exit: HYPHA_EXIT_RUNTIME,
+        restart: false,
+    }
 }
 
-/// Decide how a process ends after `failure` ended `phase`, and log the error that escaped
-/// a phase (`node failed in <phase>: <what>`, at level error, module `hypha`).
+/// Decide how a process ends after `failure` ended `phase`, and log the error that escaped a
+/// phase (`node failed in <phase>: <what>`, at level error, module `hypha`).
 ///
-/// `phase` is a `HyphaLifecyclePhase` and `failure` a `HyphaLifecycleFailure`. `status` is a
-/// `HyphaStatus` and is read for `RunEnded` only: `HYPHA_STATUS_OK` is a clean stop,
-/// `HYPHA_STATUS_CLOCK_REWOUND` a restart, any other status a failed run. `what` is the text
-/// of the error that escaped, `what_len` bytes, not terminated, any bytes; it is logged for
-/// `ConfigError` and `Exception` only. Null is valid with a length of zero.
+/// `status` is a `HyphaStatus` code and is read for `RunEnded` only: 0 is a clean stop,
+/// `ClockRewound` a restart, any other status a failed run. `what` is the text of the error
+/// that escaped, any bytes; it is logged for `ConfigError` and `Exception` only.
 ///
-/// `*out_exit` receives the exit code: one of `HYPHA_EXIT_*`. `*out_restart` receives 1 when
-/// simulated time went back and the caller builds the node again instead of exiting; then
-/// `*out_exit` holds `HYPHA_EXIT_RUNTIME`, the code of a caller that cannot restart. Otherwise
-/// it receives 0. `Ok` fills both. `InvalidArgument`, with a reason for `hypha_last_error`
-/// and both outputs untouched: a null output, an unknown phase, failure or status, or a null
-/// `what` with a length above zero.
-///
-/// # Safety
-/// `what` is null or points to `what_len` readable bytes. `out_exit` and `out_restart` are
-/// null or point to writable storage for one value each.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_lifecycle_end(
-    phase: u32,
-    failure: u32,
+/// `exit` is one of `HYPHA_EXIT_*`. `restart` is true when simulated time went back and the
+/// caller builds the node again instead of exiting; then `exit` holds `HYPHA_EXIT_RUNTIME`, the
+/// code of a caller that cannot restart. `InvalidArgument`, and `exit` and `restart` unset: an
+/// unknown phase, failure or status.
+pub(crate) fn lifecycle_end(
+    phase: LifecyclePhase,
+    failure: LifecycleFailure,
     status: i32,
-    what: *const c_char,
-    what_len: usize,
-    out_exit: *mut i32,
-    out_restart: *mut u8,
-) -> HyphaStatus {
-    try_guard("hypha_lifecycle_end", || {
-        if require_non_null(out_exit).is_err() || require_non_null(out_restart).is_err() {
-            return Err(refused("hypha_lifecycle_end: an output is null"));
-        }
-        let phase = LifecyclePhase::from_code(phase)
-            .ok_or_else(|| refused(&format!("hypha_lifecycle_end: phase {phase} is unknown")))?;
-        let failure = Failure::from_code(failure).ok_or_else(|| {
-            refused(&format!("hypha_lifecycle_end: failure {failure} is unknown"))
-        })?;
-        if !HyphaStatus::is_status(status) {
-            return Err(refused(&format!("hypha_lifecycle_end: status {status} is unknown")));
-        }
-        // SAFETY: `what` is null or points to `what_len` readable bytes (`# Safety` of this
-        // function).
-        let what = unsafe { borrow_slice(what.cast::<u8>(), what_len) }.map_err(|status| {
-            hypha_node::last_error::refuse(
-                status,
-                "hypha_lifecycle_end: what is null with a length above zero",
-            )
-        })?;
-        let outcome = lifecycle_end(
-            phase,
-            failure,
-            Error::from_status_code(status).map_or(Ok(()), Err),
-            what,
-        );
-        let (code, restart) = match outcome {
-            Outcome::Exit(exit) => (exit.code(), 0),
-            Outcome::Restart => (Exit::Runtime.code(), 1),
-        };
-        // SAFETY: `out_exit` is non-null by the check above, and writable storage for one value
-        // (`# Safety` of this function).
-        unsafe { write_out(out_exit, code) }?;
-        // SAFETY: as above, for `out_restart`.
-        unsafe { write_out(out_restart, restart) }
-    })
+    what: &[u8],
+) -> LifecycleEnd {
+    let Some(phase) = Phase::from_code(u32::from(phase.repr)) else {
+        return refused(format!("lifecycle_end: phase {} is unknown", phase.repr));
+    };
+    let Some(failure) = Failure::from_code(u32::from(failure.repr)) else {
+        return refused(format!("lifecycle_end: failure {} is unknown", failure.repr));
+    };
+    if !crate::HyphaStatus::is_status(status) {
+        return refused(format!("lifecycle_end: status {status} is unknown"));
+    }
+    let outcome = safe::lifecycle_end(
+        phase,
+        failure,
+        Error::from_status_code(status).map_or(Ok(()), Err),
+        what,
+    );
+    let (exit, restart) = match outcome {
+        Outcome::Exit(exit) => (exit.code(), false),
+        Outcome::Restart => (Exit::Runtime.code(), true),
+    };
+    LifecycleEnd { status: Status::ok(), exit, restart }
 }
 
 #[cfg(test)]
@@ -143,32 +71,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_c_numbers_are_the_numbers_of_the_safe_functions() {
+    fn the_bridge_numbers_are_the_numbers_of_the_safe_functions() {
         let phases = [
-            (HyphaLifecyclePhase::Arguments, LifecyclePhase::Arguments),
-            (HyphaLifecyclePhase::ConfigurationLoading, LifecyclePhase::ConfigurationLoading),
-            (HyphaLifecyclePhase::ApplicationConstruction, LifecyclePhase::ApplicationConstruction),
-            (HyphaLifecyclePhase::NodeCreation, LifecyclePhase::NodeCreation),
-            (HyphaLifecyclePhase::Setup, LifecyclePhase::Setup),
-            (HyphaLifecyclePhase::CycleStart, LifecyclePhase::CycleStart),
-            (HyphaLifecyclePhase::ConfigurationCheck, LifecyclePhase::ConfigurationCheck),
-            (HyphaLifecyclePhase::NodeReport, LifecyclePhase::NodeReport),
-            (HyphaLifecyclePhase::Started, LifecyclePhase::Started),
-            (HyphaLifecyclePhase::Run, LifecyclePhase::Run),
+            (LifecyclePhase::Arguments, Phase::Arguments),
+            (LifecyclePhase::ConfigurationLoading, Phase::ConfigurationLoading),
+            (LifecyclePhase::ApplicationConstruction, Phase::ApplicationConstruction),
+            (LifecyclePhase::NodeCreation, Phase::NodeCreation),
+            (LifecyclePhase::Setup, Phase::Setup),
+            (LifecyclePhase::CycleStart, Phase::CycleStart),
+            (LifecyclePhase::ConfigurationCheck, Phase::ConfigurationCheck),
+            (LifecyclePhase::NodeReport, Phase::NodeReport),
+            (LifecyclePhase::Started, Phase::Started),
+            (LifecyclePhase::Run, Phase::Run),
         ];
-        for (c, safe) in phases {
-            assert_eq!(LifecyclePhase::from_code(c as u32), Some(safe));
+        for (bridge, safe) in phases {
+            assert_eq!(Phase::from_code(u32::from(bridge.repr)), Some(safe));
         }
         let failures = [
-            (HyphaLifecycleFailure::ConfigError, Failure::ConfigError),
-            (HyphaLifecycleFailure::Exception, Failure::Exception),
-            (HyphaLifecycleFailure::FailRun, Failure::FailRun),
-            (HyphaLifecycleFailure::FailRunConfiguration, Failure::FailRunConfiguration),
-            (HyphaLifecycleFailure::RunEnded, Failure::RunEnded),
-            (HyphaLifecycleFailure::Usage, Failure::Usage),
+            (LifecycleFailure::ConfigError, Failure::ConfigError),
+            (LifecycleFailure::Exception, Failure::Exception),
+            (LifecycleFailure::FailRun, Failure::FailRun),
+            (LifecycleFailure::FailRunConfiguration, Failure::FailRunConfiguration),
+            (LifecycleFailure::RunEnded, Failure::RunEnded),
+            (LifecycleFailure::Usage, Failure::Usage),
         ];
-        for (c, safe) in failures {
-            assert_eq!(Failure::from_code(c as u32), Some(safe));
+        for (bridge, safe) in failures {
+            assert_eq!(Failure::from_code(u32::from(bridge.repr)), Some(safe));
         }
         let exits = [
             (HYPHA_EXIT_CLEAN, Exit::Clean),
@@ -178,6 +106,39 @@ mod tests {
         ];
         for (c, safe) in exits {
             assert_eq!(c, safe.code());
+        }
+    }
+
+    #[test]
+    fn an_unknown_phase_failure_or_status_is_refused_and_a_known_one_decides() {
+        let clean = lifecycle_end(LifecyclePhase::Run, LifecycleFailure::RunEnded, 0, b"");
+        assert_eq!((clean.status.code, clean.exit, clean.restart), (0, HYPHA_EXIT_CLEAN, false));
+        let usage = lifecycle_end(LifecyclePhase::Arguments, LifecycleFailure::Usage, 0, b"");
+        assert_eq!((usage.exit, usage.restart), (HYPHA_EXIT_USAGE, false));
+        let rewound = lifecycle_end(
+            LifecyclePhase::Run,
+            LifecycleFailure::RunEnded,
+            crate::HyphaStatus::ClockRewound as i32,
+            b"",
+        );
+        assert_eq!(
+            (rewound.status.code, rewound.exit, rewound.restart),
+            (0, HYPHA_EXIT_RUNTIME, true)
+        );
+        let failed = crate::HyphaStatus::ApplicationFailed as i32;
+        let run = lifecycle_end(LifecyclePhase::Run, LifecycleFailure::RunEnded, failed, b"");
+        assert_eq!((run.exit, run.restart), (HYPHA_EXIT_RUNTIME, false));
+        let setup = LifecyclePhase::Setup;
+        let bad = lifecycle_end(setup, LifecycleFailure::ConfigError, 0, b"bad");
+        assert_eq!((bad.status.code, bad.exit, bad.restart), (0, HYPHA_EXIT_CONFIGURATION, false));
+        let thrown = lifecycle_end(setup, LifecycleFailure::Exception, 0, &[0xff, b'x']);
+        assert_eq!((thrown.exit, thrown.restart), (HYPHA_EXIT_RUNTIME, false));
+        let phase = lifecycle_end(LifecyclePhase { repr: 99 }, LifecycleFailure::Usage, 0, b"");
+        let failure = lifecycle_end(LifecyclePhase::Run, LifecycleFailure { repr: 99 }, 0, b"");
+        let status = lifecycle_end(LifecyclePhase::Run, LifecycleFailure::RunEnded, 9999, b"");
+        for refused in [phase, failure, status] {
+            assert_eq!(refused.status.code, crate::HyphaStatus::InvalidArgument as i32);
+            assert!(!refused.status.reason.is_empty());
         }
     }
 }

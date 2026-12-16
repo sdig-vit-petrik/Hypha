@@ -81,25 +81,17 @@ impl HealthCheck {
     pub const STALE: u8 = 3;
 }
 
-/// The largest `~/state` report, in serialized bytes, as the C++ SDK bounds it.
-const STATE_PAYLOAD_BOUND: usize = 65_536;
-
-/// The publisher of a node's own report on `~/state` (`hypha_msgs/NodeState`): its health
-/// checks and the log engine's losses. An application publishes it about once a second.
-pub struct StateReport {
-    publisher: RawPublisher,
-    buffer: Vec<u8>,
-}
+/// The node's own report on `~/state` (`hypha_msgs/NodeState`): its health checks and the log
+/// engine's losses. An application publishes it about once a second. The runtime owns the
+/// report; this handle only says when to send it.
+pub struct StateReport;
 
 impl StateReport {
-    /// Publish the state of `node` now. False when the report is above its bound or the
-    /// transport refuses it.
+    /// Publish the state of `node` now. Nothing is built or sent while nobody reads it. False
+    /// when the report is above its bound of 64 KiB or the transport refuses it.
     #[must_use]
     pub fn publish(&mut self, node: &BusNode) -> bool {
-        use crate::message::EncodeInto;
-        let state = ffi::node_state(&node.node);
-        self.buffer.resize(state.encoded_len(), 0);
-        state.encode_into(&mut self.buffer).is_ok() && self.publisher.publish(&self.buffer)
+        ffi::node_report_publish(&node.node).is_ok()
     }
 }
 
@@ -321,18 +313,9 @@ impl BusNode {
     /// # Errors
     /// Returns a message when the library refuses the publication.
     pub fn state_report(&self) -> Result<StateReport, String> {
-        use crate::msgs::hypha_msgs::NodeState;
-        let definition = ffi::node_state_definition()
-            .map_err(|error| named_error("cannot publish '~/state'", error))?;
-        let options = PublisherOptions::default().bounded(STATE_PAYLOAD_BOUND);
-        self.publish_raw_configured(
-            "~/state",
-            NodeState::TYPE_NAME,
-            NodeState::SCHEMA_HASH,
-            &definition,
-            options,
-        )
-        .map(|publisher| StateReport { publisher, buffer: Vec::new() })
+        ffi::node_report_open(&self.node)
+            .map(|()| StateReport)
+            .map_err(|error| named_error("cannot publish '~/state'", error))
     }
 
     /// The publisher of this node's diagnostics on `~/diagnostics`.

@@ -69,40 +69,6 @@ pub struct HyphaCycleBindingOptions {
     pub optional: u8,
 }
 
-/// Time observed for one cycle iteration.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleTime {
-    /// The time the timer was scheduled to fire: simulated time under simulated time, else
-    /// the monotonic host clock. Not a wall-clock stamp.
-    pub scheduled_nanos: i64,
-    /// Framework time at entry to the SDK callback, which every frame the step sends
-    /// carries. A replay step under simulated time takes its deadline.
-    pub callback_start_nanos: i64,
-    /// Host monotonic time used to evaluate binding ages.
-    pub capture_steady_nanos: i64,
-    /// Time between the previous step and this one: the monotonic clock's difference on host
-    /// time, the simulated clock's under simulated time.
-    pub elapsed_nanos: i64,
-    /// Periods that passed since the previous step without a step: 0 when the step is on
-    /// time, in a replay step and in a triggered step.
-    pub missed_periods: u64,
-    /// Nonzero when elapsed time is present.
-    pub has_elapsed: u8,
-    /// Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
-    /// no trigger reads stale because of it.
-    pub at_deadline: u8,
-    /// Nonzero when a triggered step runs on a ring of the cycle's bell: no sample, and no
-    /// trigger reads stale because of it.
-    pub at_bell: u8,
-    /// Header stamp of this iteration, in nanoseconds since the Unix epoch.
-    /// Framework time under simulated time, otherwise wall time.
-    pub message_stamp_nanos: i64,
-    /// Nonzero when a `RosTime` can hold the stamp. Zero also when the wall clock reads
-    /// before the Unix epoch; the step still runs, so the caller checks the flag.
-    pub message_stamp_valid: u8,
-}
-
 /// Borrowed payload selected for one binding during the cycle callback.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -289,23 +255,6 @@ impl From<node::HyphaSupervisionLimits> for HyphaSupervisionLimits {
 impl From<Option<node::HyphaSupervisionLimits>> for HyphaInputSupervisionResult {
     fn from(limits: Option<node::HyphaSupervisionLimits>) -> Self {
         Self { attached: u8::from(limits.is_some()), limits: limits.unwrap_or_default().into() }
-    }
-}
-
-impl From<node::HyphaCycleTime> for HyphaCycleTime {
-    fn from(time: node::HyphaCycleTime) -> Self {
-        Self {
-            scheduled_nanos: time.scheduled_nanos,
-            callback_start_nanos: time.callback_start_nanos,
-            capture_steady_nanos: time.capture_steady_nanos,
-            elapsed_nanos: time.elapsed_nanos,
-            missed_periods: time.missed_periods,
-            has_elapsed: u8::from(time.has_elapsed),
-            at_deadline: u8::from(time.at_deadline),
-            at_bell: u8::from(time.at_bell),
-            message_stamp_nanos: time.message_stamp_nanos,
-            message_stamp_valid: u8::from(time.message_stamp_valid),
-        }
     }
 }
 

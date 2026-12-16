@@ -75,14 +75,14 @@ using Handler = std::variant<TimerPtr, hypha::backend::CycleStepRunner>;
 /// there yet.
 struct Handlers
 {
-    using Key = std::pair<uint32_t, uint64_t>;
+    using Key = std::pair<bridge::WorkKind, uint64_t>;
 
     std::mutex             mutex;
     std::map<Key, Handler> byItem;
 
     /// The handler of kind `T` for items of @p kind with @p id, empty when none is registered.
     template <typename T>
-    T find(uint32_t kind, uint64_t id)
+    T find(bridge::WorkKind kind, uint64_t id)
     {
         const std::lock_guard<std::mutex> lock(this->mutex);
         const auto                        found = this->byItem.find(Key{kind, id});
@@ -94,7 +94,7 @@ struct Handlers
 struct Session
 {
     std::mutex                               mutex;
-    HyphaNode*                               node{nullptr};
+    std::optional<rust::Box<bridge::Node>>   node;
     std::optional<rust::Box<bridge::Config>> config;
     std::string                              name;
     std::string                              parameterFile;
@@ -109,6 +109,6 @@ Session&  session();
 Handlers& handlers();
 /// Pull the work of a run of `waitset` and serve it, until the run ends; `limitNanos` is zero
 /// for no limit.
-hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos);
+hypha::RunResult pullRun(bridge::WaitSet& waitset, uint64_t limitNanos);
 
 }  // namespace hypha::backend::ffi

@@ -139,7 +139,7 @@ process only. `hypha topic delay <input> <output>` gives the time from an input 
 
 A `testing::Bus` publishes no state: a test publishes it itself. `hypha top` ([tools.md](../tools.md))
 shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg` and
-`RequiredInput.msg`. C ABI: `hypha_node_state` returns `TooLarge` with the needed length.
+`RequiredInput.msg`. The bridge call `node_state` returns the encoded record.
 
 `hypha::listTopics()` (`hypha/graph.h`) lists every stream of the domain with its publishers and
 subscribers outside this node; it fails before a session exists. `hypha node info` and `hypha top`

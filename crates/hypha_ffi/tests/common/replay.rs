@@ -17,9 +17,7 @@ pub(crate) fn run_for(waitset: *mut HyphaWaitSet, nanos: u64) {
 }
 
 pub(crate) unsafe fn create_waitset(node: *mut HyphaNode) -> *mut HyphaWaitSet {
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
-    waitset
+    unsafe { crate::common::default_waitset(node) }
 }
 
 /// A publisher and a subscriber on one topic, with the given queue depth.

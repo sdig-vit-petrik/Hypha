@@ -8,7 +8,7 @@
 //!   primitive or a `#[repr(C)]` struct.
 //! * One create, one destroy. A borrowed buffer is released by sending it or by
 //!   dropping it, never by forgetting it.
-//! * A work item's sample lives until its `hypha_waitset_done`.
+//! * A work item's sample lives until its `waitset_done`.
 //!
 //! C and C++ consumers include the installed `hypha_ffi.h`. The functions that have moved to the
 //! `cxx` bridge (`bridge.rs`, #939) are declared there instead, and the C++ SDK calls them through
@@ -38,20 +38,15 @@ pub mod waitset;
 
 pub use abi::{
     HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
-    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_PORT_INPUT,
-    HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
-    HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
-    HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER,
-    hypha_abi_revision,
+    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, hypha_abi_revision,
 };
 pub use boundary::hypha_last_error;
-pub use config::{hypha_node_config, hypha_param_topic};
 #[cfg(feature = "replay")]
 pub use cycle::HyphaClockDriverOptions;
 pub use cycle::{HyphaCycle, cycle_tick_close, cycle_tick_open};
 pub use cycle::{
     HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode, HyphaCycleSampleView,
-    HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
+    HyphaCycleState, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
     HyphaSupervisionLimits,
 };
 #[cfg(feature = "testing")]
@@ -78,7 +73,6 @@ pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::node::HyphaNode;
 pub use lifecycle::{
     HYPHA_EXIT_CLEAN, HYPHA_EXIT_CONFIGURATION, HYPHA_EXIT_RUNTIME, HYPHA_EXIT_USAGE,
-    HyphaLifecycleFailure, HyphaLifecyclePhase, hypha_lifecycle_end,
 };
 pub use loan::{hypha_loan_drop, hypha_loan_send, hypha_publisher_loan_frame};
 #[cfg(feature = "testing")]
@@ -87,10 +81,6 @@ pub use loan::{hypha_loan_shrink, hypha_publisher_reserve_frame};
 pub use node::{
     HyphaGraph, HyphaNodeInfo, HyphaTopicInfo, hypha_graph_destroy, hypha_graph_node,
     hypha_graph_snapshot, hypha_graph_snapshot_nodes, hypha_graph_topic,
-};
-pub use node::{
-    hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_set_checks,
-    hypha_node_shutdown, hypha_node_state,
 };
 
 pub use endpoint_types::{
@@ -109,14 +99,10 @@ pub use step_cycle::{
     hypha_step_cycle_deliver_input, hypha_step_cycle_destroy, hypha_step_cycle_input_silence,
     hypha_step_cycle_sent_count, hypha_step_cycle_sent_message, hypha_step_cycle_set_input,
 };
-pub use subscriber::{hypha_subscribe_typed, hypha_subscriber_destroy};
+pub use subscriber::{HyphaDelivery, hypha_subscribe_typed, hypha_subscriber_destroy};
 #[cfg(feature = "testing")]
 pub use subscriber::{hypha_subscriber_state, hypha_subscriber_topic};
-pub use value_types::{HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaWaitSetRunReport};
+pub use value_types::{HyphaLogLevel, HyphaLogModule};
 #[cfg(feature = "testing")]
 pub use waitset::hypha_waitset_attach_subscription;
-pub use waitset::{
-    HyphaAttachmentId, HyphaDelivery, HyphaWaitSet, HyphaWork, hypha_node_default_waitset,
-    hypha_waitset_attach_timer, hypha_waitset_detach, hypha_waitset_done, hypha_waitset_next,
-    hypha_waitset_request_failure, hypha_waitset_request_stop,
-};
+pub use waitset::{HyphaAttachmentId, HyphaWaitSet};

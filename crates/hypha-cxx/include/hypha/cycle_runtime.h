@@ -154,7 +154,8 @@ class Cycle
     friend class Port;
     friend class testing::StepHarness;
 
-    std::expected<void, std::string> startBound(HyphaWaitSet* waitset, detail::StepFunction step);
+    std::expected<void, std::string>
+    startBound(bridge::WaitSet* waitset, detail::StepFunction step);
     /// Idempotent.
     void release() noexcept;
     bool nodeOwnsCycle() const noexcept;

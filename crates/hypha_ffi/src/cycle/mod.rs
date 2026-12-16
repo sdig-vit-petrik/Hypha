@@ -47,7 +47,7 @@ pub(crate) use types::CYCLE_STATE_SIZE;
 pub use types::HyphaClockDriverOptions;
 pub use types::{
     HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode, HyphaCycleSampleView,
-    HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
+    HyphaCycleState, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
     HyphaSupervisionLimits,
 };
 #[cfg(feature = "testing")]

@@ -39,6 +39,9 @@ pub struct HyphaNode {
     /// `/clock` input and its progress publisher. Declared before `transport`, so its
     /// ports drop before the transport node.
     pub(crate) timeline: Box<dyn crate::timeline::Timeline>,
+    /// The node's own report on `~/state`, once opened (`node_report_open`). Declared before
+    /// `transport`, so its publisher drops before the transport node.
+    pub(crate) state_report: std::sync::Mutex<Option<crate::publisher::HyphaPublisher>>,
     /// Committed cycles of this node. A node with a clock driver runs no other cycle.
     pub(crate) committed_cycles: std::sync::atomic::AtomicUsize,
     /// The snapshots of every cycle of this node, for `~/state`.
@@ -323,6 +326,7 @@ pub fn node_create(
         default_waitset: std::sync::Mutex::new(crate::waitset::WaitSetSlot::Absent),
         source,
         timeline,
+        state_report: std::sync::Mutex::new(None),
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
         cycle_list: std::sync::Arc::default(),
         drives_clock: std::sync::atomic::AtomicBool::new(false),

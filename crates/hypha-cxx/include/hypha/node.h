@@ -58,17 +58,18 @@ inline constexpr int kExitConfiguration = HYPHA_EXIT_CONFIGURATION;
 ///        a program with its own main() calls it with the phase it was in.
 ///
 /// Logs `node failed in <phase>: <what>` (level error, module `hypha`) for
-/// HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR and HYPHA_LIFECYCLE_FAILURE_EXCEPTION only, with the text
-/// of the error that escaped in @p what. The other failures were logged where they were raised.
-/// @param status The status of the run, read for HYPHA_LIFECYCLE_FAILURE_RUN_ENDED only: OK is
+/// bridge::LifecycleFailure::ConfigError and bridge::LifecycleFailure::Exception only, with the
+/// text of the error that escaped in @p what. The other failures were logged where they were
+/// raised.
+/// @param status The status of the run, read for bridge::LifecycleFailure::RunEnded only: OK is
 ///        a clean stop, ClockRewound a restart, any other status a failed run.
 /// @return The exit code: kExitClean, kExitUsage, kExitRuntime or kExitConfiguration. Nothing
 ///         when simulated time went back: the caller builds the node again instead of exiting.
 std::optional<int> endLifecycle(
-    HyphaLifecyclePhase   phase,
-    HyphaLifecycleFailure failure,
-    ::HyphaStatus         status = HYPHA_STATUS_OK,
-    std::string_view      what = {}
+    bridge::LifecyclePhase   phase,
+    bridge::LifecycleFailure failure,
+    ::HyphaStatus            status = HYPHA_STATUS_OK,
+    std::string_view         what = {}
 );
 
 namespace detail {
@@ -78,18 +79,18 @@ class RunFailure
 {
   public:
     /// @return True only for the first reason. Later reasons, and their kind, are dropped.
-    bool record(const std::string& reason, HyphaLifecycleFailure kind);
+    bool record(const std::string& reason, bridge::LifecycleFailure kind);
 
-    /// @return HYPHA_LIFECYCLE_FAILURE_FAIL_RUN or ..._FAIL_RUN_CONFIGURATION, as the first
+    /// @return bridge::LifecycleFailure::FailRun or ::FailRunConfiguration, as the first
     ///         report gave.
-    HyphaLifecycleFailure kind() const;
+    bridge::LifecycleFailure kind() const;
 
     bool failed() const;
 
   private:
     mutable std::mutex         mutex_;
     std::optional<std::string> reason_;
-    HyphaLifecycleFailure      kind_ = HYPHA_LIFECYCLE_FAILURE_FAIL_RUN;
+    bridge::LifecycleFailure   kind_ = bridge::LifecycleFailure::FailRun;
 };
 
 /// @return The fields of a run outcome, as numbers, for one log line.
@@ -111,12 +112,14 @@ class StopOnExit
     std::stop_source& source_;
 };
 
-/// @brief Publishes the node state on `~/state`, every second while it has a subscriber.
+/// @brief Publishes the node state on `~/state`, every second while it has a subscriber. The
+///        library owns the report (its topic, its bound and the rule that nothing is built or
+///        sent while nobody reads it); this holds when it is sent.
 class NodeReport
 {
   public:
-    /// @brief Open the publisher and the timer, and publish.
-    /// @throws StatusError when an endpoint is refused.
+    /// @brief Open the report and the timer, and publish.
+    /// @throws StatusError when the report or the timer is refused.
     NodeReport();
 
     NodeReport(const NodeReport&) = delete;
@@ -139,9 +142,8 @@ class NodeReport
 
     void publishState();
 
-    backend::PublisherHandle<hypha_msgs::NodeState> state_;
-    RecurringFault                                  refusals_;
-    backend::TimerHandle                            timer_;
+    RecurringFault       refusals_;
+    backend::TimerHandle timer_;
 };
 
 }  // namespace detail
@@ -248,7 +250,7 @@ class Node : public Cycle
     template <typename App, typename... Args>
     friend int runNode(int argc, char** argv, std::string nodeName, Args&&... args);
 
-    void fail(const std::string& reason, HyphaLifecycleFailure kind);
+    void fail(const std::string& reason, bridge::LifecycleFailure kind);
 
     /// A refused cycle configuration throws ConfigError; any other refusal stays a runtime
     /// failure.
@@ -258,7 +260,7 @@ class Node : public Cycle
     /// @return The exit code of the run, or nothing when simulated time went back. An
     ///         exception goes to the caller.
     static std::optional<int>
-    runLifecycle(Node& node, detail::RunFailure& failure, HyphaLifecyclePhase& phase);
+    runLifecycle(Node& node, detail::RunFailure& failure, bridge::LifecyclePhase& phase);
 
     /// One start of runNode(). @return The exit code, or nothing when simulated time went back.
     template <typename App, typename... Args>
@@ -266,33 +268,33 @@ class Node : public Cycle
     runOnce(const std::string& nodeName, const std::string& parameterFile, Args&... args)
     {
         // Declared before the session and the node: it outlives every thread they own.
-        detail::RunFailure  failure;
-        std::optional<int>  exitCode = kExitRuntime;
-        HyphaLifecyclePhase phase = HYPHA_LIFECYCLE_PHASE_CONFIGURATION_LOADING;
+        detail::RunFailure     failure;
+        std::optional<int>     exitCode = kExitRuntime;
+        bridge::LifecyclePhase phase = bridge::LifecyclePhase::ConfigurationLoading;
         try {
             ConfigContext configContext(parameterFile);
             // Declared before the node: its ports must not outlive the session.
             std::optional<backend::SessionLease> session;
-            phase = HYPHA_LIFECYCLE_PHASE_APPLICATION_CONSTRUCTION;
+            phase = bridge::LifecyclePhase::ApplicationConstruction;
             App   application(args...);  // lvalues: a rewind constructs it again
             Node& node = application;
             node.failure_ = &failure;
             // After the node: it stops the node's threads before their owner is destroyed.
             const detail::StopOnExit stopOnExit(node.stopSource_);
-            phase = HYPHA_LIFECYCLE_PHASE_NODE_CREATION;
+            phase = bridge::LifecyclePhase::NodeCreation;
             session.emplace(nodeName, parameterFile);
             exitCode = Node::runLifecycle(node, failure, phase);
         } catch (const ConfigError& error) {
             exitCode = endLifecycle(
-                phase, HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR, HYPHA_STATUS_OK, error.what()
+                phase, bridge::LifecycleFailure::ConfigError, HYPHA_STATUS_OK, error.what()
             );
         } catch (const std::exception& error) {
             exitCode = endLifecycle(
-                phase, HYPHA_LIFECYCLE_FAILURE_EXCEPTION, HYPHA_STATUS_OK, error.what()
+                phase, bridge::LifecycleFailure::Exception, HYPHA_STATUS_OK, error.what()
             );
         } catch (...) {
             exitCode = endLifecycle(
-                phase, HYPHA_LIFECYCLE_FAILURE_EXCEPTION, HYPHA_STATUS_OK, "unknown exception"
+                phase, bridge::LifecycleFailure::Exception, HYPHA_STATUS_OK, "unknown exception"
             );
         }
         // Read after the node is destroyed, to catch a failRun() from its destructor.
@@ -342,7 +344,7 @@ int runNode(int argc, char** argv, std::string nodeName, Args&&... args)
     if (tooManyArguments) {
         std::cerr << "usage: " << nodeName << " [parameter_file]\n";
         // A usage failure never restarts.
-        return endLifecycle(HYPHA_LIFECYCLE_PHASE_ARGUMENTS, HYPHA_LIFECYCLE_FAILURE_USAGE)
+        return endLifecycle(bridge::LifecyclePhase::Arguments, bridge::LifecycleFailure::Usage)
             .value_or(kExitUsage);
     }
     const std::string parameterFile = argc == 2 ? std::string(argv[1]) : std::string{};

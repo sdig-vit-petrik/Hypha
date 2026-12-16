@@ -50,7 +50,7 @@ fn slow_timer_callbacks(parameters: &str, period_ms: u64, takes_ms: u64, run_ms:
             HyphaStatus::Ok
         })
     };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
     report.slow_callbacks
 }
 

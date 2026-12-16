@@ -49,7 +49,7 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         unsafe { hypha_subscriber_destroy(self.subscriber) };
-        unsafe { hypha_node_destroy(self.node) };
+        unsafe { crate::common::destroy_node(self.node) };
     }
 }
 
@@ -110,5 +110,5 @@ fn a_null_data_type_with_a_length_is_refused_and_with_no_length_is_empty() {
     let (status, subscriber) = subscribe(0);
     assert_eq!(status, HyphaStatus::Ok, "a null type with no length is empty");
     unsafe { hypha_subscriber_destroy(subscriber) };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }

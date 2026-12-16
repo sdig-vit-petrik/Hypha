@@ -78,5 +78,5 @@ fn upper_case_md5_is_refused_by_publisher_and_subscriber_alike() {
     let lower = "d9d213e8c146065ec958333c617eb1a6";
     assert_eq!(publish(node, &topic, lower), HyphaStatus::Ok);
     assert_eq!(subscribe(node, &topic, lower), HyphaStatus::Ok);
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }

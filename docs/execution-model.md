@@ -23,7 +23,7 @@ port a node.
 | `ros::spin()` | `runNode<App>()` | Returns an exit code (cpp-api.md §5.4). Rust: `WaitSet::run()` returns a `RunResult` that you must check. |
 | `ros::spinOnce()` | none in a node; `testing::Bus::runFor(limit)` in a test | No one-cycle call; run for a bounded time. |
 | `ros::AsyncSpinner(N)`, `MultiThreadedSpinner` | none | hypha creates no thread. Callbacks of one `WaitSet` never overlap. |
-| `ros::CallbackQueue`, `getGlobalCallbackQueue()` | `WaitSet` | One per node (`hypha_node_default_waitset`). Samples wait in shared memory. |
+| `ros::CallbackQueue`, `getGlobalCallbackQueue()` | `WaitSet` | One per node (`node_default_waitset`). Samples wait in shared memory. |
 | `nh.subscribe(topic, 10, cb)` | an `Arrivals<T>` port and `setTrigger()`, or a `Latest<T>` port | The step runs once per sample, or reads the newest value (sections 6.6, 7). |
 | `ros::Rate` + `sleep()`, `ros::Timer` | `setRate()` | Monotonic clock on host time, `/clock` on simulated time. Missed periods never fire as a burst (section 11). |
 | a driver's thread that publishes | a bell | The thread calls `bell.ring()`; the step sends (section 6.6 item 9). |
@@ -110,7 +110,7 @@ time, which can jump or rewind in a replay.
 
 `requestStop()` is the one call another thread may make on a running `WaitSet`. A stop
 requested while nothing runs is kept, so the next run returns at once. The C ABI
-(`hypha_waitset_request_stop`) reports `InvalidState` in that case; C++ returns nothing.
+(`waitset_request_stop`) reports `InvalidState` in that case; C++ returns nothing.
 
 ### 4.1 In place of `ros::spinOnce()`
 

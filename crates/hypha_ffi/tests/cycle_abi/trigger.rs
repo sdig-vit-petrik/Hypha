@@ -76,7 +76,7 @@ fn a_triggered_cycle_registers_a_wake_and_one_listener_per_trigger_until_its_des
         for publisher in publishers {
             hypha_publisher_destroy(publisher);
         }
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }
 
@@ -93,8 +93,8 @@ fn a_step_that_destroys_its_cycle_keeps_its_image_and_the_cycle_leaves_when_the_
         attempt.cycle.store(cycle, Ordering::SeqCst);
         send_payload(*publishers.get(1).expect("the second trigger"), &[1]);
         let attempted = || attempt.seen.lock().is_ok_and(|seen| seen.is_some());
-        let serve = |work: &HyphaWork| {
-            if work.kind == HYPHA_WORK_STEP {
+        let serve = |work: &hypha_ffi::waitset::Work| {
+            if work.kind == WorkKind::Step {
                 destroy_own_cycle(waitset, work.token, &attempt);
             }
             HyphaStatus::Ok
@@ -111,7 +111,7 @@ fn a_step_that_destroys_its_cycle_keeps_its_image_and_the_cycle_leaves_when_the_
         for publisher in publishers {
             hypha_publisher_destroy(publisher);
         }
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }
 
@@ -171,7 +171,7 @@ fn a_bell_is_the_callers_handle_and_a_ring_after_its_cycle_or_node_is_gone_is_re
         let second = super::common::cycle::create(waitset, "second_bell", 0);
         let (status, kept) = add_bell(second, 0);
         assert_eq!(status, HyphaStatus::Ok);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
         assert_eq!(hypha_bell_ring(kept), HyphaStatus::Disconnected);
         hypha_bell_destroy(kept);
         hypha_cycle_destroy(second);

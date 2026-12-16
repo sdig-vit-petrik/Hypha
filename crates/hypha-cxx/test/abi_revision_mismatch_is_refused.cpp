@@ -1,7 +1,9 @@
 // A library that reports another ABI revision, or another build of the bridge, must be
 // refused before any node or configuration call crosses the ABI.
 // This executable defines its own hypha_abi_revision(), which takes precedence over
-// libhypha_ffi, and counts calls to the startup entry points.
+// libhypha_ffi. The node and configuration calls are bridged calls, which it cannot
+// interpose: a library that passed the check would make a node, and the tests below would
+// not throw or would build the application.
 
 #include "hypha/backend/abi.h"
 #include "hypha/config.h"
@@ -16,7 +18,6 @@
 
 namespace {
 
-int abiCallsPastTheCheck = 0;
 int reportedRevision = 0;
 
 }  // namespace
@@ -26,14 +27,6 @@ extern "C" {
 uint32_t hypha_abi_revision(void)
 {
     return static_cast<uint32_t>(reportedRevision);
-}
-
-HyphaStatus hypha_node_create(
-    const char*, size_t, const char*, size_t, const struct HyphaConfig*, struct HyphaNode**
-)
-{
-    ++abiCallsPastTheCheck;
-    return HYPHA_STATUS_BACKEND;
 }
 
 }  // extern "C"
@@ -60,7 +53,6 @@ class AbiMismatch : public ::testing::Test
   protected:
     void SetUp() override
     {
-        abiCallsPastTheCheck = 0;
         applicationWasConstructed = false;
         reportedRevision = static_cast<int>(HYPHA_ABI_REVISION) + 1;
     }
@@ -135,11 +127,9 @@ TEST_F(AbiMismatch, NodeCreationIsRefusedBeforeAnyAbiCall)
 
     const std::string errors = testing::internal::GetCapturedStderr();
     EXPECT_NE(errors.find("ABI revision mismatch"), std::string::npos) << errors;
-    EXPECT_EQ(abiCallsPastTheCheck, 0);
 }
 
-// The configuration call is a bridged call, which this executable cannot interpose. A library
-// that passed the check would make an empty configuration and throw nothing.
+// A library that passed the check would make an empty configuration and throw nothing.
 TEST_F(AbiMismatch, ConfigurationLoadingIsRefusedBeforeAnyAbiCall)
 {
     testing::internal::CaptureStderr();
@@ -162,7 +152,6 @@ TEST_F(AbiMismatch, RunNodeReturnsTheConfigurationCodeBeforeItBuildsTheApplicati
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
     EXPECT_NE(errors.find("ABI revision mismatch"), std::string::npos) << errors;
     EXPECT_FALSE(applicationWasConstructed);
-    EXPECT_EQ(abiCallsPastTheCheck, 0);
 }
 
 }  // namespace

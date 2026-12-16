@@ -243,9 +243,9 @@ class CycleRunner
 
     /// @brief Run the step named by @p step, at @p time. The status is what the item is given
     ///        back with: ok goes on, any other fails the run.
-    ::HyphaStatus run(HyphaStep step, const HyphaCycleTime& time) noexcept;
+    ::HyphaStatus run(HyphaStep step, const bridge::CycleTime& time) noexcept;
 
-    ::HyphaStatus invoke(HyphaStep step, const HyphaCycleTime& rawTime);
+    ::HyphaStatus invoke(HyphaStep step, const bridge::CycleTime& rawTime);
 
     /// @brief Run the ports and the step named by @p step, at @p time, the way a started
     ///        cycle does and the testing::StepHarness does. The status is ok, a capture

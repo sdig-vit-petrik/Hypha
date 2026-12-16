@@ -73,7 +73,12 @@ uint64_t sessionGeneration();
 bool        ok();
 std::string nodeName();
 
-/// The node this process joined the bus with, or null before the session exists.
+/// The node this process joined the bus with, or null before the session exists. The bridge
+/// calls take it.
+bridge::Node* sessionNode();
+
+/// The node as the C calls that have not moved to the bridge take it, or null before the
+/// session exists. Step 7 of #939 removes it.
 HyphaNode* nodeHandle();
 
 /// The active parameter configuration: the node's configuration when the session exists,
@@ -81,13 +86,13 @@ HyphaNode* nodeHandle();
 const bridge::Config* configHandle();
 
 /// The node's WaitSet, owned by the library; null before the session exists.
-HyphaWaitSet* defaultWaitSet();
+bridge::WaitSet* defaultWaitSet();
 
 /// Runs the node's default WaitSet on the calling thread until it stops.
 RunResult run();
 
 /// Runs @p waitset for at most @p limit, then returns.
-RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit);
+RunResult runWaitSetFor(bridge::WaitSet* waitset, Duration limit);
 
 /// Runs the node's default WaitSet for at most `limit`, then returns.
 RunResult runFor(Duration limit);

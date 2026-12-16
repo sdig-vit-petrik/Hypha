@@ -33,7 +33,7 @@ fn a_loan_or_a_send_after_the_node_was_destroyed_is_refused() {
     assert_eq!(lent, HyphaStatus::Ok);
 
     // SAFETY: `node` is live and not used afterwards; its publisher and subscriber stay.
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 
     let mut loan = ptr::dangling_mut::<HyphaLoan>();
     let mut bytes = ptr::dangling_mut::<u8>();

@@ -54,6 +54,6 @@ impl Rig {
 impl Drop for Rig {
     fn drop(&mut self) {
         // SAFETY: the node is live and destroyed once, after every handle of the test.
-        unsafe { hypha_node_destroy(self.node) };
+        unsafe { crate::common::destroy_node(self.node) };
     }
 }

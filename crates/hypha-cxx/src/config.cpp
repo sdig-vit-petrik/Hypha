@@ -135,14 +135,16 @@ std::expected<rust::Box<bridge::Config>, Status> loadConfigFile(const std::strin
     return std::move(*config);
 }
 
-std::expected<std::string, Status> paramTopic(const std::string& name, uint32_t rule, bool output)
+std::expected<std::string, Status>
+paramTopic(const std::string& name, bridge::TopicRule rule, bool output, std::string* reason)
 {
-    HyphaNode* node = nodeHandle();
+    const bridge::Node* node = sessionNode();
     if (node == nullptr) {
         return std::unexpected(Status(HYPHA_STATUS_INVALID_STATE));
     }
-    const uint32_t direction = output ? HYPHA_PORT_OUTPUT : HYPHA_PORT_INPUT;
-    return readParamTopic(node, direction, name, rule);
+    const bridge::PortDirection direction =
+        output ? bridge::PortDirection::Output : bridge::PortDirection::Input;
+    return readParamTopic(*node, direction, name, rule, reason);
 }
 
 }  // namespace hypha::backend
@@ -219,7 +221,7 @@ std::string TopicSource::describe() const
 
 void TopicSource::requireSession() const
 {
-    if (backend::nodeHandle() != nullptr) {
+    if (backend::sessionNode() != nullptr) {
         return;
     }
     const std::string reason = "no session exists; runNode() joins one, and a test can create a "
@@ -231,13 +233,14 @@ void TopicSource::requireSession() const
     throw StatusError(Status::InvalidState, text, reason);
 }
 
-std::expected<std::string, Status> TopicSource::resolve() const
+std::expected<std::string, Status> TopicSource::resolve(std::string* reason) const
 {
     if (this->fromParam()) {
         return backend::paramTopic(
             this->paramName,
-            this->paramOptional ? HYPHA_PORT_TOPIC_OPTIONAL : HYPHA_PORT_TOPIC_REQUIRED,
-            this->paramIsOutput
+            this->paramOptional ? bridge::TopicRule::Optional : bridge::TopicRule::Required,
+            this->paramIsOutput,
+            reason
         );
     }
     if (this->literal.empty()) {
@@ -249,11 +252,11 @@ std::expected<std::string, Status> TopicSource::resolve() const
 std::string TopicSource::resolveOrThrow() const
 {
     this->requireSession();
-    const std::expected<std::string, Status> topic = this->resolve();
+    std::string                              reason;
+    const std::expected<std::string, Status> topic = this->resolve(&reason);
     if (topic) {
         return *topic;
     }
-    std::string       reason = backend::lastError();
     const std::string text = failureText(this->describe(), topic.error(), reason);
     if (this->fromParam()) {
         throw ConfigError(text, topic.error(), std::move(reason));

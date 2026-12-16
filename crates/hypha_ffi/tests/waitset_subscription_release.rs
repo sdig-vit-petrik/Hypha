@@ -8,7 +8,7 @@
 //! registration, also one detached while a run holds a work item of it, it attaches again.
 
 mod common;
-use common::pull::{attach_subscription, next};
+use common::pull::{attach_subscription, next, sample_of};
 use common::replay::{create_pubsub, create_waitset};
 use common::{create_node, unique};
 
@@ -29,22 +29,22 @@ fn a_detached_subscriber_attaches_again_to_the_same_or_another_waitset() {
     let (waitset, other) = unsafe { (create_waitset(node), create_waitset(other_node)) };
     let (publisher, subscriber) = pubsub(node, "reattach");
     let (_, id) = unsafe { attach_subscription(waitset, subscriber) };
-    assert_eq!(unsafe { hypha_waitset_detach(waitset, id) }, HyphaStatus::Ok);
+    assert_eq!(unsafe { crate::common::pull::detach(waitset, id) }, HyphaStatus::Ok);
 
     let (status, again) = unsafe { attach_subscription(waitset, subscriber) };
     assert_eq!(status, HyphaStatus::Ok, "no registration dispatches the subscriber any more");
-    assert_eq!(unsafe { hypha_waitset_detach(waitset, again) }, HyphaStatus::Ok);
+    assert_eq!(unsafe { crate::common::pull::detach(waitset, again) }, HyphaStatus::Ok);
     // SAFETY: the other `WaitSet` is live; the subscriber is shared by no registration.
     let (status, elsewhere) = unsafe { attach_subscription(other, subscriber) };
     assert_eq!(status, HyphaStatus::Ok);
-    assert_eq!(unsafe { hypha_waitset_detach(other, elsewhere) }, HyphaStatus::Ok);
+    assert_eq!(unsafe { crate::common::pull::detach(other, elsewhere) }, HyphaStatus::Ok);
 
     // SAFETY: every handle is live and destroyed once, the nodes last.
     unsafe {
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
-        hypha_node_destroy(other_node);
+        crate::common::destroy_node(node);
+        crate::common::destroy_node(other_node);
     }
 }
 
@@ -68,30 +68,30 @@ fn a_subscription_detached_from_a_work_item_is_removed_at_once_and_its_sample_st
     unsafe { common::replay::send_stamped(publisher, 1, 1) };
 
     let (status, work) = unsafe { next(waitset, 2_000_000_000) };
-    assert_eq!((status, work.kind, work.attachment), (HyphaStatus::Ok, HYPHA_WORK_SAMPLE, id));
-    assert!(!work.sample.payload.is_null());
+    assert_eq!((status, work.kind, work.attachment), (HyphaStatus::Ok, WorkKind::Sample, id));
+    assert!(!sample_of(&work).payload.is_null());
     // SAFETY: `waitset` is live and runs on this thread.
     unsafe {
-        assert_eq!(hypha_waitset_detach(waitset, id), HyphaStatus::Ok);
-        assert!(!work.sample.payload.is_null(), "the item it holds stays valid");
-        assert_eq!(hypha_waitset_done(waitset, work.token, 0), HyphaStatus::Ok);
-        assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::Ok);
+        assert_eq!(crate::common::pull::detach(waitset, id), HyphaStatus::Ok);
+        assert!(!sample_of(&work).payload.is_null(), "the item it holds stays valid");
+        assert_eq!(crate::common::pull::done(waitset, work.token, 0), HyphaStatus::Ok);
+        assert_eq!(crate::common::pull::request_stop(waitset), HyphaStatus::Ok);
     }
     let (_, end) = unsafe { next(waitset, 0) };
-    assert_eq!((end.kind, end.report.reason), (HYPHA_WORK_END, HYPHA_RUN_REASON_STOPPED));
+    assert_eq!((end.kind, end.report.reason), (WorkKind::End, RunReason::Stopped));
     assert_eq!(end.report.status, HyphaStatus::Ok as i32, "{:?}", end.report);
 
     // The registration is gone: its subscriber attaches elsewhere.
     let (status, elsewhere) = unsafe { attach_subscription(other, subscriber) };
     assert_eq!(status, HyphaStatus::Ok, "the detached registration no longer dispatches it");
-    assert_eq!(unsafe { hypha_waitset_detach(other, elsewhere) }, HyphaStatus::Ok);
-    assert_eq!(unsafe { hypha_waitset_detach(waitset, id) }, HyphaStatus::InvalidArgument);
+    assert_eq!(unsafe { crate::common::pull::detach(other, elsewhere) }, HyphaStatus::Ok);
+    assert_eq!(unsafe { crate::common::pull::detach(waitset, id) }, HyphaStatus::InvalidArgument);
 
     // SAFETY: every handle is live and destroyed once, the nodes last.
     unsafe {
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
-        hypha_node_destroy(other_node);
+        crate::common::destroy_node(node);
+        crate::common::destroy_node(other_node);
     }
 }

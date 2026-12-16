@@ -56,7 +56,9 @@ resolveConfigKey(const std::string& key, const bridge::Config* own = nullptr);
 /// @brief A TOML file at @p path loaded apart from the process configuration, owned by the box.
 std::expected<rust::Box<bridge::Config>, Status> loadConfigFile(const std::string& path);
 
-/// The topic of the port `name` in `ports.inputs.<name>`, or `ports.outputs.<name>`.
-std::expected<std::string, Status> paramTopic(const std::string& name, uint32_t rule, bool output);
+/// The topic of the port `name` in `ports.inputs.<name>`, or `ports.outputs.<name>`. A refusal
+/// also writes its reason to @p reason when that is not null.
+std::expected<std::string, Status>
+paramTopic(const std::string& name, bridge::TopicRule rule, bool output, std::string* reason);
 
 }  // namespace hypha::backend

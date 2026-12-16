@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 mod common;
 use crate::common::{create_node, unique};
 
-use hypha_ffi::{HyphaNode, HyphaStatus, hypha_node_destroy, hypha_node_ok};
+use hypha_ffi::HyphaNode;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -26,15 +26,14 @@ impl Node {
     }
 
     fn ok(&self) -> bool {
-        let mut ok = 9_u8;
-        assert_eq!(unsafe { hypha_node_ok(self.0, &raw mut ok) }, HyphaStatus::Ok);
-        ok == 1
+        // SAFETY: the node is live until this handle drops.
+        hypha_node::safe::node_ok(unsafe { &*self.0 })
     }
 }
 
 impl Drop for Node {
     fn drop(&mut self) {
-        unsafe { hypha_node_destroy(self.0) };
+        unsafe { crate::common::destroy_node(self.0) };
     }
 }
 
@@ -66,10 +65,8 @@ fn a_node_created_after_a_stop_signal_stops_at_once() {
     // The process is ending: a node created after the signal does not run again.
     let next = Node::new(&unique("stop_signal"));
     assert!(!next.ok());
-    let mut waitset = std::ptr::null_mut();
-    let status = unsafe { hypha_ffi::hypha_node_default_waitset(next.0, &raw mut waitset) };
-    assert_eq!(status, hypha_ffi::HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(next.0) };
     // A 60 s limit: a run that ends as stopped, not at its deadline, stopped at once.
     let report = unsafe { common::pull::run_idle(waitset, 60_000_000_000) };
-    assert_eq!(report.reason, hypha_ffi::waitset::HYPHA_RUN_REASON_STOPPED);
+    assert_eq!(report.reason, hypha_ffi::waitset::RunReason::Stopped);
 }

@@ -52,13 +52,13 @@ loading*, *application construction* (read and validate `hypha::config()` here; 
 (`started()`), *run*. Then the application is destroyed and the node leaves the bus. The ports
 register with `*this`, so `setup()` and `started()` take no argument. A
 failure logs `node failed in <phase>: <what>`. The library writes that line and picks the code
-(`hypha_lifecycle_end`), so a Rust node exits alike (`hypha_sdk::lifecycle`).
+(`lifecycle_end`), so a Rust node exits alike (`hypha_sdk::lifecycle`).
 
 A program with its own `main()` ends the same way with `hypha::endLifecycle(phase, failure, status,
-what)` (`hypha/node.h`), which `runNode` calls too. It takes a `HyphaLifecyclePhase` and a
-`HyphaLifecycleFailure`, logs the line above for `HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR` and
-`HYPHA_LIFECYCLE_FAILURE_EXCEPTION`, and returns the exit code, or nothing for a run that ended with
-`ClockRewound`: build the node again then. `status` is read for `HYPHA_LIFECYCLE_FAILURE_RUN_ENDED`
+what)` (`hypha/node.h`), which `runNode` calls too. It takes a `LifecyclePhase` and a
+`LifecycleFailure`, logs the line above for `LifecycleFailure::ConfigError` and
+`LifecycleFailure::Exception`, and returns the exit code, or nothing for a run that ended with
+`ClockRewound`: build the node again then. `status` is read for `LifecycleFailure::RunEnded`
 only. `hypha_gateway` does this.
 
 Exit codes (0, 2, 70, 78; `hypha/node.h`; restarts: tools.md, `hypha launch`):

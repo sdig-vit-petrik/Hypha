@@ -4,6 +4,7 @@
 /// The outcome of one blocking run.
 
 #include "hypha/status.h"
+#include "hypha_base/bridge.h"
 
 #include <cstdint>
 #include <string_view>
@@ -54,11 +55,11 @@ class [[nodiscard]] RunResult
     }
 
     /// The call completed. The report says how the run itself ended.
-    static RunResult fromReport(const HyphaWaitSetRunReport& report)
+    static RunResult fromReport(const bridge::RunReport& report)
     {
         RunResult result;
         result.callStatus = HYPHA_STATUS_OK;
-        result.stopReason = static_cast<StopReason>(report.reason);
+        result.stopReason = static_cast<StopReason>(static_cast<uint8_t>(report.reason));
         result.runStatus = Status(static_cast<::HyphaStatus>(report.status));
         result.attachment = report.attachment;
         return result;

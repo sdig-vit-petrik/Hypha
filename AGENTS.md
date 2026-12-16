@@ -49,7 +49,7 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Native shared-memory transport on Linux and macOS: segments, rings, registry, wake-ups, QoS, loans | `hypha_shm` | any other crate or `apps/` |
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
 | Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe`, installs `hypha_replay`) | `hypha_node`, `apps/` |
-| C ABI shims & raw-pointer conversion | `hypha_ffi` (thin wrappers, ≤500 lines/file) | policy, state machines, or retry loops |
+| C ABI shims & raw-pointer conversion | `hypha_ffi` (thin wrappers, ≤500 lines/file; the bridge declarations in `bridge.rs` ≤1,000) | policy, state machines, or retry loops |
 | C++23 ergonomics | `crates/hypha-cxx` (thin facade, ≤500 code lines/header) | runtime logic or OS threads |
 | Robotics helpers (TF, `DiagnosticUpdater`, PointCloud2 iterators) | Hypha-playground `ports/hypha_companions`, on the public SDK (#550) | any crate of this repository |
 | Fieldbus gateway: endpoints, bridges, run loop, plugin C interface | `apps/hypha_gateway` (Rust over `hypha_sdk` and `hypha_fieldbus`; C++ only in its plugin headers) | `hypha_node`, `hypha_ffi`, `hypha-cxx` |

@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
 pub(crate) mod cycle;
+mod node;
 pub(crate) mod pull;
 pub(crate) mod receive;
 pub(crate) mod replay;
@@ -11,6 +12,8 @@ pub(crate) mod supervision;
 use std::sync::atomic::AtomicU64;
 
 pub(crate) use hypha_testkit::unique_name as unique;
+#[allow(unused_imports, reason = "each test binary uses some of these")]
+pub(crate) use node::{create_node_with_file, default_waitset, destroy_node};
 
 static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
 
@@ -46,31 +49,6 @@ pub(crate) unsafe fn emit_message(
 
 pub(crate) fn create_node(name: &str) -> *mut hypha_ffi::HyphaNode {
     create_node_with_file(name, None)
-}
-
-pub(crate) fn create_node_with_file(
-    name: &str,
-    parameters: Option<&std::path::Path>,
-) -> *mut hypha_ffi::HyphaNode {
-    let name_c = c_text(name);
-    let path_c = parameters
-        .map(|file| std::ffi::CString::new(file.to_string_lossy().as_bytes()).expect("valid path"));
-    let (path_ptr, path_len) = path_c
-        .as_ref()
-        .map_or((std::ptr::null(), 0), |path| (path.as_ptr(), path.as_bytes().len()));
-    let mut node = std::ptr::null_mut();
-    let status = unsafe {
-        hypha_ffi::hypha_node_create(
-            name_c.as_ptr(),
-            name_c.as_bytes().len(),
-            path_ptr,
-            path_len,
-            std::ptr::null(),
-            &raw mut node,
-        )
-    };
-    assert_eq!(status, hypha_ffi::HyphaStatus::Ok);
-    node
 }
 
 pub(crate) fn c_text(text: &str) -> std::ffi::CString {

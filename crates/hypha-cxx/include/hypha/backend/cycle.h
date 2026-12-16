@@ -7,6 +7,7 @@
 #include "hypha/backend/handles.h"
 #include "hypha/hypha_ffi.h"
 #include "hypha/input_state.h"
+#include "hypha_base/bridge.h"
 
 #include <cstdint>
 #include <expected>
@@ -20,11 +21,11 @@ namespace hypha::backend {
 /// @brief Create a cycle on @p waitset. The caller owns the handle and frees it with
 ///        hypha_cycle_destroy. @p id receives the id of the cycle, which its step items carry.
 std::expected<HyphaCycle*, ::HyphaStatus>
-createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, uint64_t& id);
+createCycle(bridge::WaitSet& waitset, std::string_view name, uint64_t periodNanos, uint64_t& id);
 
 /// @brief The runner of a cycle: it serves one step item, named by the step token, at the time
 ///        of the step. The status is what the item is given back with.
-using CycleStepRunner = std::function<::HyphaStatus(HyphaStep, const HyphaCycleTime&)>;
+using CycleStepRunner = std::function<::HyphaStatus(HyphaStep, const bridge::CycleTime&)>;
 
 /// @brief Hand the step items of cycle @p id to @p run, until unregisterCycle().
 void registerCycle(uint64_t id, CycleStepRunner run);
@@ -35,7 +36,7 @@ void unregisterCycle(uint64_t id);
 /// @brief A managed source over @p subscriber, which the source takes; a refused
 ///        create destroys it. A null @p subscriber makes a disabled source.
 std::expected<UniqueInputSource, ::HyphaStatus>
-createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber);
+createInputSource(bridge::WaitSet& waitset, HyphaSubscriber* subscriber);
 
 /// @brief Bind a publisher as an output of @p cycle. The endpoint is taken in every case.
 ::HyphaStatus cycleBindOutput(

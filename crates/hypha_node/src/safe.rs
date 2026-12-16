@@ -37,7 +37,8 @@ pub use crate::node_discovery::{
     GraphWatch, ListedNode, ListedServicePort, graph_watch, list_nodes, list_service_ports,
 };
 pub use crate::node_state::{
-    NodeRecord, diagnostics_definition, node_record, node_state, node_state_definition,
+    NodeRecord, diagnostics_definition, node_record, node_report_open, node_report_publish,
+    node_state, node_state_definition,
 };
 pub use crate::param_topic::param_topic;
 pub use crate::parameter_parse::{ParamRead, config_list_len, config_list_value, config_value};

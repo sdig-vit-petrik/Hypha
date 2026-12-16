@@ -53,7 +53,7 @@ void throwFailure(std::string_view context, Status status)
     throw StatusError(status, text, std::move(reason));
 }
 
-bool RunFailure::record(const std::string& reason, HyphaLifecycleFailure kind)
+bool RunFailure::record(const std::string& reason, bridge::LifecycleFailure kind)
 {
     const std::lock_guard<std::mutex> lock(this->mutex_);
     if (this->reason_.has_value()) {
@@ -64,7 +64,7 @@ bool RunFailure::record(const std::string& reason, HyphaLifecycleFailure kind)
     return true;
 }
 
-HyphaLifecycleFailure RunFailure::kind() const
+bridge::LifecycleFailure RunFailure::kind() const
 {
     const std::lock_guard<std::mutex> lock(this->mutex_);
     return this->kind_;
@@ -95,52 +95,47 @@ StopOnExit::~StopOnExit()
 
 namespace {
 
-/// The largest `~/state` report, in serialized bytes: the 64 checks at their longest take
-/// 25 KB, and the rest holds about 200 inputs with 60-byte topic names. A larger report is
-/// TooLarge, never grown.
-constexpr uint64_t STATE_PAYLOAD_BOUND = 65536;
-
-/// The settings of the `~/state` publisher.
-detail::EndpointSettings stateSettings()
+/// The refusal of a bridged call as the exception of the call named by @p context.
+void requireOk(const bridge::Status& status, std::string_view context)
 {
-    return detail::settingsOf<detail::EndpointSettings>(maxPayloadDynamic(STATE_PAYLOAD_BOUND));
-}
-
-/// The topic of the node's own report, `~/state` resolved and checked.
-std::string stateTopic()
-{
-    const detail::TopicSource source = detail::TopicSource::ofLiteral(Topic{"~/state"});
-    std::string               topic = source.resolveOrThrow();
-    require(validateTopicName(topic), source.describe());
-    return topic;
+    if (status.code == HYPHA_STATUS_OK) {
+        return;
+    }
+    const Status failed(bridge::code(status));
+    std::string  reason = static_cast<std::string>(status.reason);
+    const auto   text = failureText(context, failed, reason);
+    throw StatusError(failed, text, std::move(reason));
 }
 
 }  // namespace
 
 NodeReport::NodeReport()
-    : state_(stateTopic(), backend::typedPublisherOptions(stateSettings(), 0))
-    , timer_(require(backend::createTimer(Duration::fromSeconds(1.0), Tick{this}), "timer"))
+    : timer_(require(backend::createTimer(Duration::fromSeconds(1.0), Tick{this}), "timer"))
 {
-    require(this->state_.creationStatus(), "node state publisher");
+    const bridge::Node* node = backend::sessionNode();
+    if (node == nullptr) {
+        throw StatusError(
+            Status::InvalidState,
+            failureText("node state publisher", Status::InvalidState, "no session exists"),
+            "no session exists"
+        );
+    }
+    requireOk(bridge::node_report_open(*node), "node state publisher");
     this->publishState();
 }
 
 void NodeReport::publishState()
 {
-    // Nobody reads the state: build and send nothing, so the report takes no locks and no
-    // loan. A count the transport cannot tell publishes.
-    if (this->state_.subscriberCount() == std::optional<size_t>{0}) {
+    const bridge::Node* node = backend::sessionNode();
+    if (node == nullptr) {
         return;
     }
-    const std::expected<hypha_msgs::NodeState, Status> state = nodeState();
-    if (state) {
-        const Status sent = this->state_.publish(*state);
-        if (sent != Status::Ok) {
-            // A report above its bound is counted and warned about once a period.
-            static_cast<void>(this->refusals_.noteWarning(
-                "hypha: node state not sent: " + std::string(sent.name())
-            ));
-        }
+    const bridge::Status sent = bridge::node_report_publish(*node);
+    if (sent.code != HYPHA_STATUS_OK) {
+        // A report above its bound is counted and warned about once a period.
+        static_cast<void>(this->refusals_.noteWarning(
+            "hypha: node state not sent: " + std::string(Status(bridge::code(sent)).name())
+        ));
     }
 }
 
@@ -189,7 +184,7 @@ StepEmission::~StepEmission()
     }
 }
 
-::HyphaStatus CycleRunner::run(HyphaStep step, const HyphaCycleTime& time) noexcept
+::HyphaStatus CycleRunner::run(HyphaStep step, const bridge::CycleTime& time) noexcept
 {
     try {
         return this->invoke(step, time);
@@ -208,7 +203,7 @@ StepEmission::~StepEmission()
     }
 }
 
-::HyphaStatus CycleRunner::invoke(HyphaStep step, const HyphaCycleTime& rawTime)
+::HyphaStatus CycleRunner::invoke(HyphaStep step, const bridge::CycleTime& rawTime)
 {
     if (this->link_->released) {
         return HYPHA_STATUS_INVALID_STATE;
@@ -262,7 +257,7 @@ namespace {
 /// Open a source on @p topic for messages of @p type with subscriber @p options. An empty @p topic
 /// gives a disabled source.
 std::expected<InputSource, Status> openSource(
-    HyphaWaitSet*                 waitset,
+    bridge::WaitSet*              waitset,
     const std::string&            topic,
     const MessageType&            type,
     const HyphaSubscriberOptions& options
@@ -285,7 +280,7 @@ std::expected<InputSource, Status> openSource(
         subscriber = opened.release();
     }
     std::expected<backend::UniqueInputSource, ::HyphaStatus> created =
-        backend::createInputSource(waitset, subscriber);
+        backend::createInputSource(*waitset, subscriber);
     if (!created) {
         return std::unexpected(Status(created.error()));
     }
@@ -414,25 +409,29 @@ std::string InputSupervision::describe(const TopicSource& topic) const
 }  // namespace detail
 
 std::optional<int> endLifecycle(
-    HyphaLifecyclePhase   phase,
-    HyphaLifecycleFailure failure,
-    ::HyphaStatus         status,
-    std::string_view      what
+    bridge::LifecyclePhase   phase,
+    bridge::LifecycleFailure failure,
+    ::HyphaStatus            status,
+    std::string_view         what
 )
 {
-    int32_t             exitCode = 0;
-    uint8_t             restart = 0;
-    const ::HyphaStatus ended =
-        hypha_lifecycle_end(phase, failure, status, what.data(), what.size(), &exitCode, &restart);
-    if (ended != HYPHA_STATUS_OK) {
+    const bridge::LifecycleEnd ended =
+        bridge::lifecycle_end(phase, failure, status, bridge::bytes(what));
+    if (ended.status.code != HYPHA_STATUS_OK) {
         // The arguments are typed, so this is a broken library. A supervisor restarts on 70.
-        detail::error(detail::currentFailureText("lifecycle end", ended));
+        detail::error(
+            detail::failureText(
+                "lifecycle end",
+                Status(bridge::code(ended.status)),
+                static_cast<std::string>(ended.status.reason)
+            )
+        );
         return kExitRuntime;
     }
-    if (restart != 0) {
+    if (ended.restart) {
         return std::nullopt;
     }
-    return exitCode;
+    return ended.exit;
 }
 
 void require(const std::expected<void, Status>& result, std::string_view context)
@@ -478,15 +477,15 @@ std::stop_token Node::stopToken() const
 
 void Node::failRun(const std::string& reason)
 {
-    this->fail(reason, HYPHA_LIFECYCLE_FAILURE_FAIL_RUN);
+    this->fail(reason, bridge::LifecycleFailure::FailRun);
 }
 
 void Node::failRun(const ConfigError& error)
 {
-    this->fail(error.what(), HYPHA_LIFECYCLE_FAILURE_FAIL_RUN_CONFIGURATION);
+    this->fail(error.what(), bridge::LifecycleFailure::FailRunConfiguration);
 }
 
-void Node::fail(const std::string& reason, HyphaLifecycleFailure kind)
+void Node::fail(const std::string& reason, bridge::LifecycleFailure kind)
 {
     const bool firstFailure = this->failure_ == nullptr || this->failure_->record(reason, kind);
     if (!firstFailure) {
@@ -512,36 +511,36 @@ namespace {
 }  // namespace
 
 std::optional<int>
-Node::runLifecycle(Node& node, detail::RunFailure& failure, HyphaLifecyclePhase& phase)
+Node::runLifecycle(Node& node, detail::RunFailure& failure, bridge::LifecyclePhase& phase)
 {
-    phase = HYPHA_LIFECYCLE_PHASE_SETUP;
+    phase = bridge::LifecyclePhase::Setup;
     node.setup();
     if (failure.failed()) {
         return endLifecycle(phase, failure.kind());
     }
-    phase = HYPHA_LIFECYCLE_PHASE_CYCLE_START;
+    phase = bridge::LifecyclePhase::CycleStart;
     const std::expected<void, std::string> committed = node.commit();
     if (!committed) {
         throw std::runtime_error(committed.error());
     }
-    phase = HYPHA_LIFECYCLE_PHASE_CONFIGURATION_CHECK;
+    phase = bridge::LifecyclePhase::ConfigurationCheck;
     if (const bridge::Config* parameters = backend::configHandle(); parameters != nullptr) {
         const bridge::Status unread = bridge::config_check_unread(*parameters);
         if (unread.code != HYPHA_STATUS_OK) {
             throw std::runtime_error(static_cast<std::string>(unread.reason));
         }
     }
-    phase = HYPHA_LIFECYCLE_PHASE_NODE_REPORT;
+    phase = bridge::LifecyclePhase::NodeReport;
     const detail::NodeReport report;
-    phase = HYPHA_LIFECYCLE_PHASE_STARTED;
+    phase = bridge::LifecyclePhase::Started;
     node.started();
     if (failure.failed()) {
         return endLifecycle(phase, failure.kind());
     }
-    phase = HYPHA_LIFECYCLE_PHASE_RUN;
+    phase = bridge::LifecyclePhase::Run;
     const RunResult          result = backend::run();
     const std::optional<int> exitCode =
-        endLifecycle(phase, HYPHA_LIFECYCLE_FAILURE_RUN_ENDED, runEndStatus(result));
+        endLifecycle(phase, bridge::LifecycleFailure::RunEnded, runEndStatus(result));
     if (exitCode && *exitCode != kExitClean) {
         detail::error("node run failed: " + detail::describeRun(result));
     }
@@ -602,7 +601,8 @@ Bell Cycle::addBell(Duration silence)
     return Bell(this->bell_);
 }
 
-std::expected<void, std::string> Cycle::startBound(HyphaWaitSet* waitset, detail::StepFunction step)
+std::expected<void, std::string>
+Cycle::startBound(bridge::WaitSet* waitset, detail::StepFunction step)
 {
     if (this->started_) {
         return std::unexpected("hypha: cycle '" + this->name_ + "': already started");
@@ -624,13 +624,13 @@ std::expected<void, std::string> Cycle::startBound(HyphaWaitSet* waitset, detail
         std::make_shared<detail::CycleRunner>(std::move(step), link);
     uint64_t                                  id = 0;
     std::expected<HyphaCycle*, ::HyphaStatus> created = backend::createCycle(
-        waitset, this->name_, static_cast<uint64_t>(this->period_.nanos()), id
+        *waitset, this->name_, static_cast<uint64_t>(this->period_.nanos()), id
     );
     if (!created) {
         return std::unexpected(detail::cycleFailure(this->name_, "", created.error()));
     }
     // The runner serves the steps of the cycle until the cycle is released.
-    backend::registerCycle(id, [runner](HyphaStep token, const HyphaCycleTime& time) {
+    backend::registerCycle(id, [runner](HyphaStep token, const bridge::CycleTime& time) {
         return runner->run(token, time);
     });
     HyphaCycle*             raw = *created;

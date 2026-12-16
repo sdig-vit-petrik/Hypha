@@ -31,7 +31,7 @@ Every call that can fail returns `HyphaStatus`:
 | 20 | `InvalidState` | The call is not valid in the current state: a configuration call during a run, a nested run, a cycle call after its commit, an emission reservation left open. |
 | 21 | — | Retired (`Stale`; the verdict `HYPHA_CYCLE_VERDICT_STALE` names a stale input). No function returns it. |
 | 22 | `ClockRewound` | Simulated time went back under a timer or cycle of a `WaitSet`, or a node on simulated time read a `/clock` lower than its last one: a backward seek. Nothing rewinds in place; `runNode` builds the node and the application again in the same process. |
-| 23 | `ApplicationFailed` | The application asked for its run to fail (`hypha_waitset_request_failure`, C++ `failRun()`). The run report carries it with `HYPHA_RUN_REASON_RUNTIME_FAILED`. |
+| 23 | `ApplicationFailed` | The application asked for its run to fail (`waitset_request_failure`, C++ `failRun()`). The run report carries it with `RunReason::RuntimeFailed`. |
 | 24 | `LoanLimit` | The publisher's callers already hold all its loans (its loan count, two by default); the pool may have room. Lost frame or not as for `PoolExhausted`. Send or drop a held loan, then ask again. |
 
 `Panic` reports a foreign callback that threw; the C++ SDK catches the exception
@@ -99,10 +99,10 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - A delivery lives for its call. In a subscription callback `delivery->payload` is valid
   until the callback returns; the sample is then released. A callback that needs the bytes
   later copies them.
-- A cycle step is a work item: `hypha_waitset_next` hands it out as `HYPHA_WORK_STEP` with
+- A cycle step is a work item: `waitset_next` hands it out as `WorkKind::Step` with
   its `cycle` id, its `step_time` and a `token`. The image and emission calls take the token
   as `step`, until the step is done; a token that is done, or held by another thread, is
-  `InvalidState`, and one never handed out is `InvalidArgument`. `hypha_waitset_done` ends
+  `InvalidState`, and one never handed out is `InvalidArgument`. `waitset_done` ends
   the step: `HYPHA_STATUS_OK` sends what it staged, and any other status returns the loans
   unsent and fails the run with it. The caller owns the `HyphaCycle` handle that
   `hypha_cycle_create` writes, with the cycle's id, and frees it with `hypha_cycle_destroy`,
@@ -181,7 +181,7 @@ process, not to one node:
   and the header does not declare them under `-DHYPHA_VEHICLE`. Its bridge has no
   `clock_{enable,disable,set,advance}_sim_time`.
 - Stop signals. SIGINT and SIGTERM ask every node of the process to stop
-  (`hypha_node_ok`). The first `hypha_node_create` of a process installs the handler
+  (`node_ok`). The first `node_create` of a process installs the handler
   for both signals (`crates/hypha_sys/src/signal.rs`), so every SDK and tool on
   the library shares one handler. It does one atomic store and nothing else, so it is
   async-signal-safe. A handler the process installed before still runs after hypha's,
@@ -211,17 +211,16 @@ process, not to one node:
   the process is asked to stop first.
   [replay-flow-control.md](../replay-flow-control.md) section 4.4 gives the protocol.
 
-- Exit classes. `hypha_lifecycle_end(phase, failure, status, what, what_len, out_exit,
-  out_restart)` says how a process ends after `failure` (a `HyphaLifecycleFailure`) ended
-  `phase` (a `HyphaLifecyclePhase`). `*out_exit` is one of `HYPHA_EXIT_CLEAN` (0),
-  `HYPHA_EXIT_USAGE` (2), `HYPHA_EXIT_RUNTIME` (70) and `HYPHA_EXIT_CONFIGURATION` (78), and
-  `*out_restart` is 1 when simulated time went back (`status` is `ClockRewound` and the failure
-  is `RUN_ENDED`): the caller builds the node again, and `*out_exit` is then 70, for a caller
-  that cannot. A configuration error ends with 78 in every phase but the run, and any other
+- Exit classes. The bridge call `lifecycle_end(phase, failure, status, what)` says how a
+  process ends after `failure` (a `LifecycleFailure`) ended `phase` (a `LifecyclePhase`). Its
+  `exit` is one of `HYPHA_EXIT_CLEAN` (0), `HYPHA_EXIT_USAGE` (2), `HYPHA_EXIT_RUNTIME` (70)
+  and `HYPHA_EXIT_CONFIGURATION` (78), and its `restart` is true when simulated time went
+  back (`status` is `ClockRewound` and the failure is `RunEnded`): the caller builds the node
+  again, and `exit` is then 70, for a caller that cannot. A configuration error ends with 78 in every phase but the run, and any other
   error with 78 only while the configuration loads or is checked. `what` is the text of an
-  error that escaped a phase (`CONFIG_ERROR`, `EXCEPTION`): the call logs it as
+  error that escaped a phase (`ConfigError`, `Exception`): the call logs it as
   `node failed in <phase>: <what>` at level error, module `hypha`. An unknown phase, failure
-  or status, or a null output, is `InvalidArgument`. C++ `runNode` and the Rust
+  or status is `InvalidArgument`, and `exit` and `restart` stay unset. C++ `runNode` and the Rust
   `hypha_sdk::lifecycle` use it, so one failure gives one exit code in both.
 
 - Unread-key check. The bridge call `config_check_unread(config)` has the code `Ok` when every
@@ -244,10 +243,8 @@ them only under `HYPHA_FEATURE_TESTING` (`abi.revision` 50): `hypha_waitset_atta
 `hypha_publisher_reserve_frame`, `hypha_loan_shrink`, `hypha_subscriber_state` and
 `hypha_subscriber_topic`. The default library exports them as before; the vehicle library does not.
 
-The state report of every node, which `runNode` starts, still needs `hypha_publish`,
-`hypha_publisher_loan_frame`, `hypha_loan_send`, `hypha_loan_drop`, `hypha_waitset_attach_timer` and
-`hypha_waitset_detach`, so they stay in the vehicle ABI. Open follow-up: removing them needs the report to
-move into Rust.
+The state report of every node, which `runNode` starts, lives in `hypha_node`
+(`node_report_open`, `node_report_publish`) and needs no C function of the library.
 
 ## Headless step cycle
 

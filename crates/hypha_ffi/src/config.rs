@@ -1,90 +1,77 @@
-//! The configuration and parameter calls of the bridge, and the two C calls that read a node's
-//! parameters: `hypha_node_config` and `hypha_param_topic` (#939 moves them with the node).
+//! The configuration and parameter calls of the bridge (#939).
 
-use std::os::raw::c_char;
 use std::ptr;
 
-use crate::HyphaStatus;
-use crate::boundary::{borrow_str, handle_ref, require_non_null, try_guard, write_out, write_text};
-use crate::bridge::{ConfigCreated, ConfigKind, ConfigLen, ConfigValue, NumberKind, Status, Text};
+use crate::bridge::{
+    ConfigCreated, ConfigKind, ConfigLen, ConfigValue, NumberKind, PortDirection, Status, Text,
+    TopicRule,
+};
+use crate::node::Node;
 use hypha_core::parameter_constraints::{NumberConstraint, nonempty};
 use hypha_core::parameters::ParamValue;
-use hypha_node::safe::{self, HyphaConfig, HyphaNode, ParamRead, node_config, param_topic};
+use hypha_node::param_topic::{
+    HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
+};
+use hypha_node::safe::{self, HyphaConfig, ParamRead};
 use hypha_node::status::Error;
 
 /// A parameter configuration of the bridge. It has the layout of a `hypha_node` configuration,
-/// so the C++ SDK reads the pointer that `hypha_node_config` returns as a `&Config`; step 7 of
-/// #939 removes that cast with the C node.
+/// so the C++ SDK passes the same object to the C call that still takes a `HyphaConfig`
+/// (`hypha_step_cycle_create`); step 7 of #939 removes that cast.
 #[repr(transparent)]
 pub(crate) struct Config(pub(crate) HyphaConfig);
 
-/// Borrow the configuration of `node`. The pointer lives as long as `node` and
-/// must not be passed to `hypha_config_destroy`. Returns null when `node` is null.
-///
-/// # Safety
-/// `node` must come from `hypha_node_create`, or be null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_config(node: *const HyphaNode) -> *const HyphaConfig {
+impl Config {
+    /// The bridge view of `config`: the same object.
+    fn of(config: &HyphaConfig) -> &Self {
+        // SAFETY: `Config` is `repr(transparent)` over `HyphaConfig`, so a reference to one is a
+        // reference to the other with the same lifetime.
+        unsafe { &*ptr::from_ref(config).cast::<Self>() }
+    }
+}
+
+/// The configuration of `node`, which the node shares with its caller; it lives as long as
+/// the node.
+pub(crate) fn node_config(node: &Node) -> &Config {
+    Config::of(safe::node_config(node.node()))
+}
+
+/// The topic of port `name`, as written, from the parameter file of `node`. `rule` decides what
+/// an unset or empty topic means: `Required` refuses an unset topic with `NotAvailable` and
+/// `topic = ""` with `InvalidArgument`, `Optional` gives empty text for both.
+pub(crate) fn param_topic(
+    node: &Node,
+    direction: PortDirection,
+    name: &[u8],
+    rule: TopicRule,
+) -> Text {
     hypha_node::last_error::clear();
-    // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
-    // this function).
-    unsafe { handle_ref(node) }
-        .map_or(ptr::null(), |session| std::ptr::from_ref(node_config(session)))
+    let name = match utf8("param_topic", "the port name", name) {
+        Ok(name) => name,
+        Err(status) => return Text::refused(status),
+    };
+    let direction = match direction {
+        PortDirection::Input => HYPHA_PORT_INPUT,
+        PortDirection::Output => HYPHA_PORT_OUTPUT,
+        _ => return Text::refused(unknown("param_topic", "direction")),
+    };
+    let rule = match rule {
+        TopicRule::Required => HYPHA_PORT_TOPIC_REQUIRED,
+        TopicRule::Optional => HYPHA_PORT_TOPIC_OPTIONAL,
+        _ => return Text::refused(unknown("param_topic", "rule")),
+    };
+    match safe::param_topic(node.node(), direction, name, rule) {
+        Ok(topic) => Text::found(topic),
+        Err(error) => Text::refused(Status::recorded(
+            error,
+            &format!("param_topic: the port '{name}' has no usable topic"),
+        )),
+    }
 }
 
-/// Read the topic of port `name`, as written, from the parameter file of `node` into
-/// `out`. `direction` is a `HYPHA_PORT_*` value. `rule` `HYPHA_PORT_TOPIC_REQUIRED`
-/// refuses an unset topic with `NotAvailable` and `topic = ""` with `InvalidArgument`;
-/// `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for both. `InvalidArgument`: another
-/// direction or rule, an empty name or an entry that is not a table with a text `topic`.
-/// `InvalidTopic`: an invalid topic or a subscription pattern (`/*/state`). `TooLarge`: a
-/// short buffer.
-///
-/// # Safety
-/// `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`
-/// writable bytes. `out_len` points to a writable `size_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_param_topic(
-    node: *const HyphaNode,
-    direction: u32,
-    name: *const c_char,
-    name_len: usize,
-    rule: u32,
-    out: *mut c_char,
-    out_capacity: usize,
-    out_len: *mut usize,
-) -> HyphaStatus {
-    try_guard("hypha_param_topic", || {
-        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        let session = unsafe { handle_ref(node) }?;
-        require_non_null(out_len)?;
-        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
-        // function).
-        let name_str = unsafe { borrow_str(name, name_len) }?;
-        let topic = match param_topic(session, direction, name_str, rule) {
-            Ok(topic) => topic,
-            Err(error) => {
-                // SAFETY: `out_len` is null or writable storage for one value (`# Safety` of this
-                // function).
-                unsafe { write_out(out_len, 0) }?;
-                return Err(HyphaStatus::from(error));
-            }
-        };
-        // SAFETY: `out` is null or `out_capacity` writable bytes, and `out_len` is null or a
-        // writable `usize` (`# Safety` of this function).
-        unsafe { write_text(&topic, out, out_capacity, out_len) }
-    })
-}
-
-impl Text {
-    fn found(text: String) -> Self {
-        Self { status: Status::ok(), text }
-    }
-
-    fn refused(status: Status) -> Self {
-        Self { status, text: String::new() }
-    }
+/// The refusal of an enum value that names nothing.
+fn unknown(call: &str, what: &str) -> Status {
+    Status::refused(Error::InvalidArgument, format!("{call}: the {what} is unknown"))
 }
 
 impl ConfigValue {

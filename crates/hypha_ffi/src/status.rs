@@ -1,6 +1,6 @@
 //! The status every C call returns, and its conversions from the errors of `hypha_node`.
 
-use crate::bridge::Status;
+use crate::bridge::{Status, Text};
 use hypha_core::port::PortError;
 use hypha_node::status::Error;
 
@@ -51,7 +51,7 @@ pub enum HyphaStatus {
     /// time ends with it, whatever it dispatches (cycles, plain timers, plain
     /// subscriptions); a command-line tool's node is exempt. The process restarts.
     ClockRewound = 22,
-    /// The application asked for its run to fail (`hypha_waitset_request_failure`).
+    /// The application asked for its run to fail (`waitset_request_failure`).
     ApplicationFailed = 23,
     /// The publisher's callers already hold all its loans (its loan count). Nothing was
     /// taken from the pool: send or drop a held loan, then ask again.
@@ -127,10 +127,30 @@ impl Status {
         Self { code: error as i32, reason: reason.into() }
     }
 
+    /// The refusal of a call whose safe function records its reason (`hypha_node::last_error`):
+    /// that reason, or `generic` when it recorded none. The caller clears the record before
+    /// the call, so a reason of an earlier call is never taken for this one.
+    pub(crate) fn recorded(error: Error, generic: &str) -> Self {
+        let recorded = hypha_node::last_error::last_error();
+        Self::refused(error, if recorded.is_empty() { generic.to_owned() } else { recorded })
+    }
+
     /// `Ok` for an `Ok` result, else the status of its error with `reason`.
     #[cfg(feature = "replay")]
     pub(crate) fn of(result: Result<(), Error>, reason: &str) -> Self {
         result.map_or_else(|error| Self::refused(error, reason), |()| Self::ok())
+    }
+}
+
+impl Text {
+    /// The text a call found.
+    pub(crate) fn found(text: String) -> Self {
+        Self { status: Status::ok(), text }
+    }
+
+    /// A refused call: no text.
+    pub(crate) fn refused(status: Status) -> Self {
+        Self { status, text: String::new() }
     }
 }
 

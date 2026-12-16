@@ -46,7 +46,7 @@ fn a_handled_signal_does_not_end_a_bounded_run_early() {
     sender.join().expect("signal sender");
 
     // The reason, not the elapsed time, shows the run ended at its deadline (#64).
-    assert_eq!(report.reason, HYPHA_RUN_REASON_DEADLINE);
+    assert_eq!(report.reason, RunReason::Deadline);
     assert_eq!(report.status, HyphaStatus::Ok as i32);
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }

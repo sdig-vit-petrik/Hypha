@@ -41,18 +41,33 @@ inline ::HyphaStatus code(const Status& status) noexcept
     return static_cast<::HyphaStatus>(status.code);
 }
 
-/// @brief The configuration that a C call returned, read as a bridge configuration. Both are
-///        the same object: `Config` has the layout of `HyphaConfig`. Step 7 of #939 removes
-///        this cast and `toC` with the C node calls. Nothing else casts between the two.
-inline const Config* fromC(const ::HyphaConfig* config) noexcept
-{
-    return reinterpret_cast<const Config*>(config);
-}
-
-/// @brief The configuration that a C call takes, made from a bridge configuration. See fromC.
+/// @brief The handle that a C call takes, made from a bridge object. The C calls that have not
+///        moved to the bridge take the node, the WaitSet and the configuration as their C
+///        types; each bridge object has the layout of its C type, or is the address of it
+///        (the node: `node_c_handle`). Step 7 of #939 removes these casts with those C calls.
+///        Nothing else casts between the two.
 inline const ::HyphaConfig* toC(const Config* config) noexcept
 {
     return reinterpret_cast<const ::HyphaConfig*>(config);
+}
+
+/// @copydoc toC(const Config*)
+inline ::HyphaNode* toC(const Node& node) noexcept
+{
+    return reinterpret_cast<::HyphaNode*>(node_c_handle(node));
+}
+
+/// @copydoc toC(const Config*)
+inline ::HyphaWaitSet* toC(WaitSet* waitset) noexcept
+{
+    return reinterpret_cast<::HyphaWaitSet*>(waitset);
+}
+
+/// @brief The sample of a `Sample` work item, a delivery that stays where it is until the item
+///        is given back; null for any other item.
+inline const ::HyphaDelivery* sampleOf(const Work& work) noexcept
+{
+    return reinterpret_cast<const ::HyphaDelivery*>(work.sample);
 }
 
 }  // namespace hypha::bridge

@@ -46,10 +46,10 @@ namespace {
 #if defined(HYPHA_FEATURE_TESTING)
 /// One sample of the attachment `work.attachment`, served by its subscription's callback.
 /// The status is what the item answers: `HYPHA_STATUS_OK` goes on, a throw fails the run.
-::HyphaStatus serveSample(const HyphaWork& work) noexcept
+::HyphaStatus serveSample(const bridge::Work& work) noexcept
 {
     const SubscriptionPtr subscription =
-        handlers().find<SubscriptionPtr>(HYPHA_WORK_SAMPLE, work.attachment);
+        handlers().find<SubscriptionPtr>(bridge::WorkKind::Sample, work.attachment);
     if (!subscription) {
         return HYPHA_STATUS_OK;
     }
@@ -58,7 +58,7 @@ namespace {
     if (cannotDeliver) {
         return HYPHA_STATUS_OK;
     }
-    const HyphaDelivery& delivery = work.sample;
+    const HyphaDelivery& delivery = *bridge::sampleOf(work);
     if (delivery.payload == nullptr) {
         subscription->notAFrame.note(
             "dropping a sample on '" + subscription->pattern + "': payload is not an hypha frame"
@@ -88,9 +88,9 @@ namespace {
 #endif
 
 /// One due period of the attachment `work.attachment`, served by its timer's callback.
-::HyphaStatus serveTimer(const HyphaWork& work) noexcept
+::HyphaStatus serveTimer(const bridge::Work& work) noexcept
 {
-    const TimerPtr timer = handlers().find<TimerPtr>(HYPHA_WORK_TIMER, work.attachment);
+    const TimerPtr timer = handlers().find<TimerPtr>(bridge::WorkKind::Timer, work.attachment);
     if (!timer || !timer->active.load(std::memory_order_acquire)) {
         return HYPHA_STATUS_OK;
     }
@@ -108,9 +108,10 @@ namespace {
 }
 
 /// One step of the cycle `work.cycle`, served by its runner. A cycle with no runner fails.
-::HyphaStatus serveStep(const HyphaWork& work) noexcept
+::HyphaStatus serveStep(const bridge::Work& work) noexcept
 {
-    const CycleStepRunner run = handlers().find<CycleStepRunner>(HYPHA_WORK_STEP, work.cycle);
+    const CycleStepRunner run =
+        handlers().find<CycleStepRunner>(bridge::WorkKind::Step, work.cycle);
     if (!run) {
         return HYPHA_STATUS_INVALID_STATE;
     }
@@ -123,35 +124,34 @@ namespace {
 
 }  // namespace
 
-hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos)
+hypha::RunResult pullRun(bridge::WaitSet& waitset, uint64_t limitNanos)
 {
     for (;;) {
-        HyphaWork    work{};
-        const Status status = hypha_waitset_next(waitset, limitNanos, &work);
-        if (status != HYPHA_STATUS_OK) {
-            return hypha::RunResult::apiFailure(status);
+        const bridge::Work work = bridge::waitset_next(waitset, limitNanos);
+        if (work.status != HYPHA_STATUS_OK) {
+            return hypha::RunResult::apiFailure(static_cast<::HyphaStatus>(work.status));
         }
         ::HyphaStatus answer = HYPHA_STATUS_BACKEND;
         switch (work.kind) {
-            case HYPHA_WORK_END:
+            case bridge::WorkKind::End:
                 return hypha::RunResult::fromReport(work.report);
 #if defined(HYPHA_FEATURE_TESTING)
-            case HYPHA_WORK_SAMPLE:
+            case bridge::WorkKind::Sample:
                 answer = serveSample(work);
                 break;
 #endif
-            case HYPHA_WORK_TIMER:
+            case bridge::WorkKind::Timer:
                 answer = serveTimer(work);
                 break;
-            case HYPHA_WORK_STEP:
+            case bridge::WorkKind::Step:
                 answer = serveStep(work);
                 break;
             default:
                 break;
         }
-        const Status done = hypha_waitset_done(waitset, work.token, answer);
+        const int done = bridge::waitset_done(waitset, work.token, answer);
         if (done != HYPHA_STATUS_OK) {
-            return hypha::RunResult::apiFailure(done);
+            return hypha::RunResult::apiFailure(static_cast<::HyphaStatus>(done));
         }
     }
 }
@@ -161,11 +161,6 @@ hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos)
 std::string lastError()
 {
     return readSizedText(&hypha_last_error).value_or(std::string{});
-}
-
-std::expected<std::string, hypha::Status> readNodeName(const HyphaNode* node)
-{
-    return readGrownText(::hypha_node_name, 64, node);
 }
 
 std::expected<std::string, hypha::Status>
@@ -180,10 +175,19 @@ readKeyHint(const bridge::Config& config, std::string_view key)
     return textOf(bridge::config_key_hint(config, bridge::bytes(key)));
 }
 
-std::expected<std::string, hypha::Status>
-readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule)
+std::expected<std::string, hypha::Status> readParamTopic(
+    const bridge::Node&   node,
+    bridge::PortDirection direction,
+    std::string_view      name,
+    bridge::TopicRule     rule,
+    std::string*          reason
+)
 {
-    return readGrownText(::hypha_param_topic, 256, node, direction, name.data(), name.size(), rule);
+    const bridge::Text topic = bridge::param_topic(node, direction, bridge::bytes(name), rule);
+    if (topic.status.code != HYPHA_STATUS_OK && reason != nullptr) {
+        *reason = static_cast<std::string>(topic.status.reason);
+    }
+    return textOf(topic);
 }
 
 std::optional<std::string>
@@ -239,7 +243,7 @@ Status init(
     if (state.shuttingDown) {
         return Status::InvalidState;
     }
-    if (state.node != nullptr || state.config.has_value()) {
+    if (state.node.has_value() || state.config.has_value()) {
         if (const auto conflict = parameterFileConflict(parameterFile, state.parameterFile)) {
             if (refusal != nullptr) {
                 *refusal = *conflict;
@@ -247,32 +251,28 @@ Status init(
             return Status::InvalidState;
         }
     }
-    if (state.node != nullptr) {
+    if (state.node.has_value()) {
         ++state.joined;
         return Status::Ok;
     }
-    HyphaNode*          node = nullptr;
-    const ::HyphaStatus status = hypha_node_create(
-        nodeName.data(),
-        nodeName.size(),
-        parameterFile.data(),
-        parameterFile.size(),
-        state.config ? bridge::toC(&**state.config) : nullptr,
-        &node
-    );
-    if (status != HYPHA_STATUS_OK) {
-        return Status(status);
+    const bridge::NodeCreated made =
+        state.config ? bridge::node_create_from(
+                           bridge::bytes(nodeName), **state.config, bridge::bytes(parameterFile)
+                       )
+                     : bridge::node_create(bridge::bytes(nodeName), bridge::bytes(parameterFile));
+    std::optional<rust::Box<bridge::Node>> node = bridge::adopt(made.node);
+    if (!node) {
+        return Status(bridge::code(made.status));
     }
-    const std::expected<std::string, Status> name = readNodeName(node);
+    const std::expected<std::string, Status> name = textOf(bridge::node_name(**node));
     if (!name) {
-        hypha_node_destroy(node);
         return Status::Backend;
     }
     state.name = *name;
     if (!state.config) {
         state.parameterFile = parameterFile;
     }
-    state.node = node;
+    state.node = std::move(node);
     state.joined = 1;
     if (created != nullptr) {
         *created = true;
@@ -292,7 +292,7 @@ Status initConfig(const std::string& parameterFile, bool* created, std::string* 
     if (state.shuttingDown) {
         return Status::InvalidState;
     }
-    const bool alreadyConfigured = state.node != nullptr || state.config.has_value();
+    const bool alreadyConfigured = state.node.has_value() || state.config.has_value();
     if (alreadyConfigured) {
         const auto conflict = parameterFileConflict(parameterFile, state.parameterFile);
         if (conflict && refusal != nullptr) {
@@ -320,7 +320,7 @@ void shutdownConfig()
     {
         const std::lock_guard<std::mutex> lock(state.mutex);
         config.swap(state.config);
-        if (state.node == nullptr) {
+        if (!state.node.has_value()) {
             state.parameterFile.clear();
         }
     }
@@ -328,22 +328,22 @@ void shutdownConfig()
 
 void shutdown()
 {
-    ffi::Session& state = ffi::session();
-    HyphaNode*    node = nullptr;
+    ffi::Session&                          state = ffi::session();
+    std::optional<rust::Box<bridge::Node>> node;
     {
         const std::lock_guard<std::mutex> lock(state.mutex);
         if (state.shuttingDown) {
             return;
         }
         state.shuttingDown = true;
-        node = state.node;
-        state.node = nullptr;
+        node.swap(state.node);
         state.joined = 0;
         ++state.generation;
     }
-    if (node != nullptr) {
-        hypha_node_shutdown(node);
-        hypha_node_destroy(node);
+    if (node) {
+        bridge::node_shutdown(**node);
+        // Dropping the box leaves the bus.
+        node.reset();
     }
     {
         // The ids of the destroyed WaitSet mean nothing to the next one.
@@ -390,23 +390,21 @@ void registerCycle(uint64_t id, CycleStepRunner run)
 {
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    registry.byItem[{HYPHA_WORK_STEP, id}] = std::move(run);
+    registry.byItem[{bridge::WorkKind::Step, id}] = std::move(run);
 }
 
 void unregisterCycle(uint64_t id)
 {
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    registry.byItem.erase({HYPHA_WORK_STEP, id});
+    registry.byItem.erase({bridge::WorkKind::Step, id});
 }
 
 bool ok()
 {
     ffi::Session&                     state = ffi::session();
     const std::lock_guard<std::mutex> lock(state.mutex);
-    uint8_t                           nodeOk = 0;
-    return state.node != nullptr && hypha_node_ok(state.node, &nodeOk) == HYPHA_STATUS_OK
-        && nodeOk != 0;
+    return state.node.has_value() && bridge::node_ok(**state.node);
 }
 
 std::string nodeName()
@@ -416,46 +414,49 @@ std::string nodeName()
     return state.name;
 }
 
-HyphaNode* nodeHandle()
+bridge::Node* sessionNode()
 {
     ffi::Session&                     state = ffi::session();
     const std::lock_guard<std::mutex> lock(state.mutex);
-    return state.node;
+    return state.node ? &**state.node : nullptr;
+}
+
+HyphaNode* nodeHandle()
+{
+    const bridge::Node* node = sessionNode();
+    return node != nullptr ? bridge::toC(*node) : nullptr;
 }
 
 const bridge::Config* configHandle()
 {
     ffi::Session&                     state = ffi::session();
     const std::lock_guard<std::mutex> lock(state.mutex);
-    if (state.node != nullptr) {
-        return bridge::fromC(hypha_node_config(state.node));
+    if (state.node.has_value()) {
+        return &bridge::node_config(**state.node);
     }
     return state.config ? &**state.config : nullptr;
 }
 
-HyphaWaitSet* defaultWaitSet()
+bridge::WaitSet* defaultWaitSet()
 {
-    HyphaNode* node = nodeHandle();
+    bridge::Node* node = sessionNode();
     if (node == nullptr) {
         return nullptr;
     }
-    HyphaWaitSet* waitset = nullptr;
-    if (hypha_node_default_waitset(node, &waitset) != HYPHA_STATUS_OK) {
-        return nullptr;
-    }
-    return waitset;
+    const bridge::DefaultWaitSet made = bridge::node_default_waitset(*node);
+    return made.status.code == HYPHA_STATUS_OK ? made.waitset : nullptr;
 }
 
 RunResult run()
 {
-    HyphaWaitSet* waitset = defaultWaitSet();
+    bridge::WaitSet* waitset = defaultWaitSet();
     if (waitset == nullptr) {
         return RunResult::apiFailure(HYPHA_STATUS_INVALID_STATE);
     }
-    return ffi::pullRun(waitset, 0);
+    return ffi::pullRun(*waitset, 0);
 }
 
-RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit)
+RunResult runWaitSetFor(bridge::WaitSet* waitset, Duration limit)
 {
     if (waitset == nullptr) {
         return RunResult::apiFailure(HYPHA_STATUS_INVALID_STATE);
@@ -463,7 +464,7 @@ RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit)
     if (limit.nanos() <= 0) {
         return RunResult::apiFailure(HYPHA_STATUS_INVALID_ARGUMENT);
     }
-    return ffi::pullRun(waitset, static_cast<uint64_t>(limit.nanos()));
+    return ffi::pullRun(*waitset, static_cast<uint64_t>(limit.nanos()));
 }
 
 RunResult runFor(Duration limit)
@@ -473,67 +474,52 @@ RunResult runFor(Duration limit)
 
 void runStop()
 {
-    HyphaWaitSet* waitset = defaultWaitSet();
+    bridge::WaitSet* waitset = defaultWaitSet();
     if (waitset == nullptr) {
         return;
     }
-    hypha_waitset_request_stop(waitset);
+    static_cast<void>(bridge::waitset_request_stop(*waitset));
 }
 
 void runFail()
 {
-    HyphaWaitSet* waitset = defaultWaitSet();
+    bridge::WaitSet* waitset = defaultWaitSet();
     if (waitset == nullptr) {
         return;
     }
-    hypha_waitset_request_failure(waitset);
+    static_cast<void>(bridge::waitset_request_failure(*waitset));
 }
 
-namespace {
-
-template <typename Call>
-std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* node)
+std::expected<std::vector<uint8_t>, Status> readNodeState(const bridge::Node& node)
 {
-    constexpr size_t     FIRST_CAPACITY = 4096;
-    std::vector<uint8_t> bytes(FIRST_CAPACITY);
-    for (int attempt = 0; attempt < READ_ATTEMPTS; ++attempt) {
-        size_t              length = 0;
-        const ::HyphaStatus status = call(node, bytes.data(), bytes.size(), &length);
-        if (status != HYPHA_STATUS_TOO_LARGE) {
-            if (status != HYPHA_STATUS_OK) {
-                return std::unexpected(Status(status));
-            }
-            bytes.resize(length);
-            return bytes;
-        }
-        bytes.resize(length);
+    const bridge::NodeStateBytes state = bridge::node_state(node);
+    if (state.status.code != HYPHA_STATUS_OK) {
+        return std::unexpected(Status(bridge::code(state.status)));
     }
-    return std::unexpected(Status::TooLarge);
+    return std::vector<uint8_t>(state.bytes.begin(), state.bytes.end());
 }
 
-}  // namespace
-
-std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node)
+Status setChecks(const bridge::Node& node, uint64_t owner, const std::vector<CheckText>& checks)
 {
-    return readEncoded(&hypha_node_state, node);
-}
-
-Status setChecks(HyphaNode* node, uint64_t owner, const std::vector<CheckText>& checks)
-{
-    std::vector<::HyphaNodeCheck> rows;
+    std::vector<bridge::NodeCheck> rows;
     rows.reserve(checks.size());
     for (const CheckText& check : checks) {
-        rows.push_back(
-            ::HyphaNodeCheck{
-                .name = check.name.data(),
-                .name_len = check.name.size(),
-                .level = check.level,
-                .message = check.message.data(),
-                .message_len = check.message.size()
-            }
-        );
+        bridge::NodeCheck row{.name = {}, .level = check.level, .message = {}};
+        for (const char byte : check.name) {
+            row.name.push_back(static_cast<uint8_t>(byte));
+        }
+        for (const char byte : check.message) {
+            row.message.push_back(static_cast<uint8_t>(byte));
+        }
+        rows.push_back(std::move(row));
     }
-    return Status(::hypha_node_set_checks(node, owner, rows.data(), rows.size()));
+    return Status(
+        bridge::code(
+            bridge::node_set_checks(
+                node, owner, rust::Slice<const bridge::NodeCheck>(rows.data(), rows.size())
+            )
+        )
+    );
 }
 
 }  // namespace hypha::backend

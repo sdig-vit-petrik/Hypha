@@ -12,8 +12,8 @@
 #      other symbol but the shims of the cxx bridge (`cxxbridge1$`), which hold none of the
 #      four simulated-time setters (the bridge is generated without them, #939);
 #   3. under -DHYPHA_VEHICLE the C header hides replay, step-harness and graph declarations;
-#   4. a C program linked to it gets NotAvailable when a node starts with
-#      HYPHA_USE_SIM_TIME=1, with the reason in hypha_last_error;
+#   4. a node created with HYPHA_USE_SIM_TIME=1 is refused with NotAvailable and the reason
+#      "simulated time" (a unit test of the vehicle build, run in a child process);
 #   5. the CMake build with -DHYPHA_VEHICLE=ON builds and installs the C++ SDK: the installed
 #      library and the SDK archive hold no gated function, the install holds no testing
 #      header, and test/package_consumer (on host time) and examples/scan_cycle build against
@@ -103,43 +103,18 @@ EOF
   fi
 done
 
-cat > "$work/probe.c" <<'EOF'
-#define _POSIX_C_SOURCE 200809L
-#define HYPHA_VEHICLE 1
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "hypha/hypha_ffi.h"
-
-static int failures = 0;
-
-static void expect_refused(const char *what, HyphaStatus status, const char *because) {
-  char reason[256] = {0};
-  size_t length = 0;
-  hypha_last_error(reason, sizeof reason - 1, &length);
-  if (status != HYPHA_STATUS_NOT_AVAILABLE || strstr(reason, because) == NULL) {
-    fprintf(stderr, "FAIL: %s gave status %d and reason '%s'\n", what, (int)status, reason);
-    failures++;
-  }
+# A filter that matches no test passes with nothing run, so the count is checked too.
+probe="$(cargo test "${CARGO_ARGS[@]}" --target-dir "$TARGET_DIR" -- --exact \
+  node::tests::a_vehicle_node_asked_for_simulated_time_is_not_available 2>&1)" || {
+  echo "$probe" >&2
+  echo "FAIL: the vehicle build did not refuse a node asked for simulated time" >&2
+  exit 1
 }
-
-int main(void) {
-  if (hypha_abi_revision() != HYPHA_ABI_REVISION) {
-    fprintf(stderr, "FAIL: ABI revision mismatch\n");
-    failures++;
-  }
-  setenv("HYPHA_USE_SIM_TIME", "1", 1);
-  struct HyphaNode *node = NULL;
-  const char name[] = "vehicle_probe";
-  expect_refused("hypha_node_create with HYPHA_USE_SIM_TIME=1",
-                 hypha_node_create(name, sizeof name - 1, NULL, 0, NULL, &node),
-                 "simulated time");
-  return failures == 0 ? 0 : 1;
-}
-EOF
-cc -std=c11 -Wall -Werror -I crates/hypha_ffi/include "$work/probe.c" \
-  -L "$TARGET_DIR/debug" -lhypha_ffi -Wl,-rpath,"$PWD/$TARGET_DIR/debug" -o "$work/probe"
-"$work/probe"
+if ! grep -q 'test result: ok. 1 passed' <<<"$probe"; then
+  echo "$probe" >&2
+  echo "FAIL: the simulated-time test of the vehicle build did not run" >&2
+  exit 1
+fi
 
 # The C functions of the default build that the vehicle build leaves out.
 gated="$(comm -23 \

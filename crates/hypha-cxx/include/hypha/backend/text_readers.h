@@ -87,8 +87,6 @@ inline std::expected<std::string, hypha::Status> textOf(const bridge::Text& resu
 /// The reason of the last refusal on this thread, or an empty string.
 std::string lastError();
 
-std::expected<std::string, hypha::Status> readNodeName(const HyphaNode* node);
-
 /// The newline-separated unread keys under @p prefix of @p config.
 std::expected<std::string, hypha::Status>
 readUnreadKeys(const bridge::Config& config, std::string_view prefix);
@@ -97,8 +95,15 @@ readUnreadKeys(const bridge::Config& config, std::string_view prefix);
 std::expected<std::string, hypha::Status>
 readKeyHint(const bridge::Config& config, std::string_view key);
 
-std::expected<std::string, hypha::Status>
-readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule);
+/// The topic of the port @p name of @p node. A refusal also writes its reason to @p reason when
+/// that is not null.
+std::expected<std::string, hypha::Status> readParamTopic(
+    const bridge::Node&   node,
+    bridge::PortDirection direction,
+    std::string_view      name,
+    bridge::TopicRule     rule,
+    std::string*          reason = nullptr
+);
 
 #if defined(HYPHA_FEATURE_TESTING)
 std::expected<std::string, hypha::Status> readSubscriberTopic(const HyphaSubscriber* subscriber);

@@ -7,56 +7,21 @@
 //! C ABI boundary values and invalid arguments, called as a C client calls them.
 
 mod common;
-use crate::common::c_text_opt as c_text;
 use crate::common::{create_node, unique};
 
 use std::ptr;
 
-use hypha_core::parameters::ParamValue;
 use hypha_ffi::*;
 
-unsafe fn create_node_with_parameters(name: &str, parameters: &str) -> *mut HyphaNode {
-    let Some(name) = c_text(name) else { return ptr::null_mut() };
-    let path = std::env::temp_dir().join(unique("parameters.toml"));
-    if std::fs::write(&path, parameters).is_err() {
-        return ptr::null_mut();
-    }
-    let Some(path_text) = path.to_str().and_then(c_text) else { return ptr::null_mut() };
-    let mut node = ptr::null_mut();
-    let status = unsafe {
-        hypha_node_create(
-            name.as_ptr(),
-            name.as_bytes().len(),
-            path_text.as_ptr(),
-            path_text.as_bytes().len(),
-            ptr::null(),
-            &raw mut node,
-        )
-    };
-    let _removed = std::fs::remove_file(path);
-    assert_eq!(status, HyphaStatus::Ok);
-    node
-}
-
 #[test]
-fn node_and_parameter_apis_report_invalid_arguments() {
-    let mut ok = 7_u8;
-    assert_eq!(unsafe { hypha_node_ok(ptr::null(), &raw mut ok) }, HyphaStatus::InvalidArgument);
-    assert_eq!(ok, 7, "a refused call writes nothing");
-    unsafe { hypha_node_shutdown(ptr::null_mut()) };
-    unsafe { hypha_node_destroy(ptr::null_mut()) };
-    let node = unsafe { create_node_with_parameters(&unique("node_errors"), "name='value'\n") };
-    assert!(!node.is_null());
-    // SAFETY: `node` is live, and so is its configuration.
-    let config = unsafe { &*hypha_node_config(node) };
-    let name = hypha_node::safe::config_value(config, "name");
-    assert_eq!(name, hypha_node::safe::ParamRead::Found(&ParamValue::Text("value".to_owned())));
+fn a_node_listing_includes_the_node_that_asks() {
+    let node = create_node(&unique("node_listed"));
     let (mut graph, mut nodes) = (ptr::null_mut(), 0);
     let status = unsafe { hypha_graph_snapshot_nodes(&raw mut graph, &raw mut nodes) };
     assert_eq!(status, HyphaStatus::Ok);
     assert!(nodes > 0, "this node is listed");
     unsafe { hypha_graph_destroy(graph) };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
 }
 
 #[test]
@@ -91,7 +56,7 @@ fn a_topic_listing_counts_the_ports_of_other_nodes_only() {
     unsafe {
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(owner);
-        hypha_node_destroy(reader);
+        crate::common::destroy_node(owner);
+        crate::common::destroy_node(reader);
     }
 }

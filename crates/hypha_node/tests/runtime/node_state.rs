@@ -2,12 +2,14 @@
 //! before a step has judged them. The judgement rules are tested in
 //! `src/node_state.rs`.
 
+use hypha_core::message::MessageIdentity;
 use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
 use hypha_node::cycle::{InputState, InputVerdict};
 use hypha_node::safe::{
-    self,
+    self, Error, SubscriberIdentity, SubscriberSettings,
     msgs::hypha_msgs::{NodeState, RequiredInput},
 };
+use hypha_node::timeline::sent_samples;
 
 use crate::common::{Bus, MS, cycle, run, run_until, send, set_clock, source};
 
@@ -129,4 +131,37 @@ fn the_record_and_the_state_agree_on_a_gap_a_drop_and_a_stale_input() {
     assert_eq!(queue_row.dropped, inputs[1].loss.total());
     assert_eq!(state.state, NodeState::DEGRADED);
     assert_eq!(record.name, state.node);
+}
+
+#[test]
+fn the_state_report_is_built_and_sent_only_while_somebody_reads_it() {
+    let bus = Bus::new("state_report");
+    assert_eq!(safe::node_report_publish(&bus.node), Err(Error::InvalidState), "not open yet");
+    safe::node_report_open(&bus.node).expect("the report opens");
+    safe::node_report_open(&bus.node).expect("a second open keeps the report");
+
+    // Nobody reads it: the call is `Ok` and sends nothing.
+    safe::node_report_publish(&bus.node).expect("a report nobody reads");
+    assert_eq!(sent_samples(&bus.node), 0, "nothing is sent while nobody reads");
+
+    // A reader on another node: the report is sent, and it is the state of the node.
+    let reader = Bus::peer("state_reader");
+    let identity = SubscriberIdentity {
+        data_type: <NodeState as MessageIdentity>::TYPE_NAME,
+        expected_md5: Some(<NodeState as MessageIdentity>::SCHEMA_HASH),
+        definition: "",
+    };
+    let settings = SubscriberSettings { depth: 4, no_publisher_warning_after_nanos: 0 };
+    let subscriber =
+        safe::subscribe_typed(&reader.node, &format!("/{}/state", bus.name), &identity, settings)
+            .expect("a reader of the report");
+    safe::node_report_publish(&bus.node).expect("a report somebody reads");
+    assert_eq!(sent_samples(&bus.node), 1, "one report went out");
+    let (payload, ..) = crate::common::receive(&subscriber).expect("the report arrived");
+    let state = safe::node_state(&bus.node);
+    assert_eq!(payload.len(), hypha_core::message::EncodeInto::encoded_len(&state));
+    assert!(
+        payload.windows(bus.name.len()).any(|bytes| bytes == bus.name.as_bytes()),
+        "the report names the node"
+    );
 }

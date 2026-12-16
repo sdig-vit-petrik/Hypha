@@ -110,18 +110,18 @@ void SubscriberHandle::release()
         return;
     }
     this->subscription->active.store(false, std::memory_order_release);
-    HyphaNode* node = nodeHandle();
-    const bool isRegistered = this->subscription->executorId != 0;
-    const bool isSameSession = this->subscription->generation == sessionGeneration();
+    const bridge::Node* node = sessionNode();
+    const bool          isRegistered = this->subscription->executorId != 0;
+    const bool          isSameSession = this->subscription->generation == sessionGeneration();
     if (node != nullptr && isRegistered && isSameSession) {
-        HyphaWaitSet* waitset = defaultWaitSet();
+        bridge::WaitSet* waitset = defaultWaitSet();
         if (waitset != nullptr) {
-            const ::HyphaStatus status =
-                hypha_waitset_detach(waitset, this->subscription->executorId);
-            if (status != HYPHA_STATUS_OK) {
+            const bridge::Status detached =
+                bridge::waitset_detach(*waitset, this->subscription->executorId);
+            if (detached.code != HYPHA_STATUS_OK) {
                 hypha::detail::error(
                     "a subscription could not detach its registration: status "
-                    + std::to_string(static_cast<int>(status))
+                    + std::to_string(detached.code)
                     + "; the registration stays until the WaitSet is destroyed"
                 );
             }
@@ -129,7 +129,7 @@ void SubscriberHandle::release()
         {
             ffi::Handlers&                    registry = ffi::handlers();
             const std::lock_guard<std::mutex> lock(registry.mutex);
-            registry.byItem.erase({HYPHA_WORK_SAMPLE, this->subscription->executorId});
+            registry.byItem.erase({bridge::WorkKind::Sample, this->subscription->executorId});
         }
         this->subscription->executorId = 0;
     }
@@ -157,7 +157,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(status);
     }
-    HyphaWaitSet* waitset = defaultWaitSet();
+    bridge::WaitSet* waitset = defaultWaitSet();
     if (waitset == nullptr) {
         held->subscriber.reset();
         return std::unexpected(Status::InvalidState);
@@ -166,10 +166,13 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     // Held across the attach, so no run hands out a sample before its handler is registered.
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    const Status                      registerStatus =
-        hypha_waitset_attach_subscription(waitset, held->subscriber.get(), &held->executorId);
+    const Status                      registerStatus = hypha_waitset_attach_subscription(
+        bridge::toC(waitset), held->subscriber.get(), &held->executorId
+    );
     if (registerStatus == HYPHA_STATUS_OK) {
-        registry.byItem.emplace(ffi::Handlers::Key{HYPHA_WORK_SAMPLE, held->executorId}, held);
+        registry.byItem.emplace(
+            ffi::Handlers::Key{bridge::WorkKind::Sample, held->executorId}, held
+        );
     }
     if (registerStatus != HYPHA_STATUS_OK) {
         held->subscriber.reset();

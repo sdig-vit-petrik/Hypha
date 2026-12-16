@@ -27,11 +27,11 @@ namespace detail {
 template <typename M, typename Reader>
 std::expected<M, Status> readNodeRecord(Reader read, const char* call)
 {
-    HyphaNode* node = backend::nodeHandle();
+    const bridge::Node* node = backend::sessionNode();
     if (node == nullptr) {
         throw std::runtime_error(std::string("hypha: ") + call + " before a Node exists");
     }
-    const std::expected<std::vector<uint8_t>, Status> bytes = read(node);
+    const std::expected<std::vector<uint8_t>, Status> bytes = read(*node);
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
@@ -67,11 +67,11 @@ using HealthCheck = backend::CheckText;
 ///         over 64 checks in all; a refusal changes nothing.
 inline Status reportChecks(uint64_t owner, const std::vector<HealthCheck>& checks)
 {
-    HyphaNode* const node = backend::nodeHandle();
+    const bridge::Node* const node = backend::sessionNode();
     if (node == nullptr) {
         return Status(Status::Ok);
     }
-    return backend::setChecks(node, owner, checks);
+    return backend::setChecks(*node, owner, checks);
 }
 
 }  // namespace hypha

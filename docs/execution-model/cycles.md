@@ -109,7 +109,7 @@ diagnostics; reading them does not move the capture.
 | No free loan (`PoolExhausted`) | `hypha_cycle_emission_reserve` returns `PoolExhausted` with a null output; the message is dropped and the step goes on. The run fails at dispatch. The dropped message takes its sequence number, so subscribers count the loss. |
 | `Disconnected`, `Backend`, or a send's `InvalidArgument` or `InvalidState` | The run fails. |
 
-- A step ends with `hypha_waitset_done`: `OK` sends what the step staged, and any other
+- A step ends with `waitset_done`: `OK` sends what the step staged, and any other
   status returns the loans unsent and fails the run with it. A step that throws is given back
   with `Panic` (`ResourceLimit` for `std::bad_alloc`), so nothing is sent.
 - The `WaitSet` is one failure domain. A terminal failure stops the run and every

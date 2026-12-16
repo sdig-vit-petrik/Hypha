@@ -10,7 +10,7 @@
 
 mod common;
 use crate::common::replay::{create_pubsub, create_waitset};
-use crate::common::{c_text, create_node, unique};
+use crate::common::{create_node, unique};
 
 use std::ptr::{null, null_mut};
 
@@ -19,7 +19,6 @@ use hypha_ffi::*;
 /// Live handles that a row with a valid handle and one invalid argument uses.
 struct Live {
     node: *mut HyphaNode,
-    config: *const HyphaConfig,
     waitset: *mut HyphaWaitSet,
     publisher: *mut HyphaPublisher,
     subscriber: *mut HyphaSubscriber,
@@ -28,11 +27,10 @@ struct Live {
 impl Live {
     fn new() -> Self {
         let node = create_node(&unique("preamble"));
-        let config = unsafe { hypha_node_config(node) };
         let waitset = unsafe { create_waitset(node) };
         let (publisher, subscriber) =
             unsafe { create_pubsub(node, &format!("/{}", unique("preamble")), 1) };
-        Self { node, config, waitset, publisher, subscriber }
+        Self { node, waitset, publisher, subscriber }
     }
 }
 
@@ -41,7 +39,7 @@ impl Drop for Live {
         unsafe {
             hypha_subscriber_destroy(self.subscriber);
             hypha_publisher_destroy(self.publisher);
-            hypha_node_destroy(self.node);
+            crate::common::destroy_node(self.node);
         }
     }
 }
@@ -49,13 +47,7 @@ impl Drop for Live {
 const INVALID: HyphaStatus = HyphaStatus::InvalidArgument;
 
 /// The functions that take no pointer and no code to refuse. Each names its reason.
-const NO_PREAMBLE: &[(&str, &str)] = &[
-    ("hypha_abi_revision", "no argument"),
-    (
-        "hypha_lifecycle_end",
-        "an unknown phase, failure or status, a null output or a null text with a length is refused; lifecycle_boundary",
-    ),
-];
+const NO_PREAMBLE: &[(&str, &str)] = &[("hypha_abi_revision", "no argument")];
 
 /// Headless step cycle with no configuration and no port, for the rows that need a live one.
 fn step_cycle() -> *mut HyphaStepCycle {
@@ -88,7 +80,6 @@ macro_rules! rows {
 
 /// Every function with a preamble, in header order.
 static ROWS: &[Row] = rows! {
-    hypha_node_config => |_live| { assert_eq!(unsafe { hypha_node_config(null()) }, null()) }
     hypha_cycle_set_clock_driver => |_live| {
         assert_eq!(unsafe { hypha_cycle_set_clock_driver(null_mut(), null()) }, INVALID);
     }
@@ -186,66 +177,6 @@ static ROWS: &[Row] = rows! {
         );
     }
     hypha_input_source_destroy => |_live| { unsafe { hypha_input_source_destroy(null_mut()) } }
-    hypha_node_state => |live| {
-        let mut length = 0_usize;
-        assert_eq!(unsafe { hypha_node_state(null(), null_mut(), 0, &raw mut length) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_node_state(live.node, null_mut(), 0, null_mut()) },
-            INVALID,
-            "a null length"
-        );
-        assert_eq!(
-            unsafe { hypha_node_state(live.node, null_mut(), 8, &raw mut length) },
-            INVALID,
-            "a null buffer with a capacity"
-        );
-        assert_eq!(
-            unsafe { hypha_node_state(live.node, null_mut(), 0, &raw mut length) },
-            HyphaStatus::TooLarge,
-            "the size query"
-        );
-        assert!(length > 0);
-    }
-    hypha_node_set_checks => |live| {
-        let name = c_text("Device");
-        let one = HyphaNodeCheck {
-            name: name.as_ptr(),
-            name_len: 6,
-            level: 0,
-            message: null(),
-            message_len: 0,
-        };
-        assert_eq!(unsafe { hypha_node_set_checks(null(), 1, &raw const one, 1) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, null(), 1) },
-            INVALID,
-            "a null array with a count"
-        );
-        let null_name = HyphaNodeCheck { name: null(), ..one };
-        assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, &raw const null_name, 1) },
-            INVALID,
-            "a null name"
-        );
-        let null_message = HyphaNodeCheck { message_len: 3, ..one };
-        assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, &raw const null_message, 1) },
-            INVALID,
-            "a null message with a length"
-        );
-        let not_utf8 = [0xff_u8, 0xfe];
-        let bad_text = HyphaNodeCheck { name: not_utf8.as_ptr().cast(), name_len: 2, ..one };
-        assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, &raw const bad_text, 1) },
-            INVALID,
-            "a name that is not UTF-8"
-        );
-        assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, null(), 0) },
-            HyphaStatus::Ok,
-            "no checks need no array"
-        );
-    }
     hypha_last_error => |_live| {
         assert_eq!(unsafe { hypha_last_error(null_mut(), 0, null_mut()) }, INVALID);
     }
@@ -275,34 +206,6 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_loan_shrink(loan, 3) }, HyphaStatus::Ok);
         unsafe { hypha_loan_drop(loan) };
     }
-    hypha_node_name => |live| {
-        assert_eq!(unsafe { hypha_node_name(null(), null_mut(), 0, &mut 0) }, INVALID);
-        assert_eq!(unsafe { hypha_node_name(live.node, null_mut(), 0, null_mut()) }, INVALID);
-    }
-    hypha_node_create => |_live| {
-        assert_eq!(
-            unsafe { hypha_node_create(null(), 0, null(), 0, null(), null_mut()) },
-            INVALID
-        );
-        let invalid_name = [0xff_u8];
-        let mut node = null_mut();
-        assert_eq!(
-            unsafe {
-                hypha_node_create(
-                    invalid_name.as_ptr().cast(), 1, null(), 0, null(), &raw mut node,
-                )
-            },
-            INVALID,
-            "a name that is not UTF-8"
-        );
-        assert!(node.is_null());
-    }
-    hypha_node_destroy => |_live| { unsafe { hypha_node_destroy(null_mut()) } }
-    hypha_node_ok => |live| {
-        assert_eq!(unsafe { hypha_node_ok(null(), &mut 0) }, INVALID);
-        assert_eq!(unsafe { hypha_node_ok(live.node, null_mut()) }, INVALID);
-    }
-    hypha_node_shutdown => |_live| { unsafe { hypha_node_shutdown(null_mut()) } }
     hypha_graph_snapshot => |live| {
         let (mut nodes, mut topics) = (0, 0);
         let mut graph = std::ptr::dangling_mut::<HyphaGraph>();
@@ -336,17 +239,6 @@ static ROWS: &[Row] = rows! {
         unsafe { hypha_graph_destroy(graph) };
     }
     hypha_graph_destroy => |_live| { unsafe { hypha_graph_destroy(null_mut()) } }
-    hypha_param_topic => |_live| {
-        assert_eq!(
-            unsafe {
-                hypha_param_topic(
-                    null(), HYPHA_PORT_INPUT, null(), 0, HYPHA_PORT_TOPIC_REQUIRED,
-                    null_mut(), 0, &mut 0,
-                )
-            },
-            INVALID
-        );
-    }
     hypha_publish => |_live| {
         assert_eq!(
             unsafe {
@@ -393,8 +285,8 @@ static ROWS: &[Row] = rows! {
         );
     }
     hypha_subscriber_destroy => |_live| { unsafe { hypha_subscriber_destroy(null_mut()) } }
-    hypha_step_cycle_create => |live| {
-        assert_eq!(unsafe { hypha_step_cycle_create(live.config, 0, null_mut()) }, INVALID);
+    hypha_step_cycle_create => |_live| {
+        assert_eq!(unsafe { hypha_step_cycle_create(null(), 0, null_mut()) }, INVALID);
     }
     hypha_step_cycle_destroy => |_live| { unsafe { hypha_step_cycle_destroy(null_mut()) } }
     hypha_step_cycle_bind_input => |_live| {
@@ -465,33 +357,12 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_step_cycle_set_input(cycle, 0, 99, null(), 0, null_mut()) }, INVALID);
         unsafe { hypha_step_cycle_destroy(cycle) };
     }
-    hypha_node_default_waitset => |live| {
-        assert_eq!(unsafe { hypha_node_default_waitset(null_mut(), &mut null_mut()) }, INVALID);
-        assert_eq!(unsafe { hypha_node_default_waitset(live.node, null_mut()) }, INVALID);
-    }
     hypha_waitset_attach_subscription => |live| {
         let mut out: HyphaAttachmentId = 0;
         let attach = |w, s, out| unsafe { hypha_waitset_attach_subscription(w, s, out) };
         assert_eq!(attach(null_mut(), live.subscriber, &raw mut out), INVALID);
         assert_eq!(attach(live.waitset, null_mut(), &raw mut out), INVALID);
         assert_eq!(attach(live.waitset, live.subscriber, null_mut()), INVALID);
-    }
-    hypha_waitset_attach_timer => |live| {
-        let mut out: HyphaAttachmentId = 0;
-        assert_eq!(unsafe { hypha_waitset_attach_timer(null_mut(), 1_000_000, &raw mut out) }, INVALID);
-        assert_eq!(unsafe { hypha_waitset_attach_timer(live.waitset, 1_000_000, null_mut()) }, INVALID);
-    }
-    hypha_waitset_detach => |_live| { assert_eq!(unsafe { hypha_waitset_detach(null_mut(), 0) }, INVALID) }
-    hypha_waitset_next => |live| {
-        assert_eq!(unsafe { hypha_waitset_next(null_mut(), 0, &mut HyphaWork::none()) }, INVALID);
-        assert_eq!(unsafe { hypha_waitset_next(live.waitset, 0, null_mut()) }, INVALID);
-    }
-    hypha_waitset_done => |_live| { assert_eq!(unsafe { hypha_waitset_done(null_mut(), 1, 0) }, INVALID) }
-    hypha_waitset_request_stop => |_live| {
-        assert_eq!(unsafe { hypha_waitset_request_stop(null_mut()) }, INVALID);
-    }
-    hypha_waitset_request_failure => |_live| {
-        assert_eq!(unsafe { hypha_waitset_request_failure(null_mut()) }, INVALID);
     }
 };
 
@@ -532,7 +403,7 @@ fn header_functions() -> Vec<String> {
 #[test]
 fn every_header_function_has_a_row() {
     let declared = header_functions();
-    assert!(declared.len() >= 70, "the header parse found {} functions", declared.len());
+    assert!(declared.len() >= 55, "the header parse found {} functions", declared.len());
     let mut known: Vec<&str> = ROWS.iter().map(|row| row.name).collect();
     known.extend(NO_PREAMBLE.iter().map(|(name, _)| *name));
     let missing: Vec<&String> =

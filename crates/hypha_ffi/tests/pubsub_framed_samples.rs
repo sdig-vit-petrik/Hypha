@@ -80,6 +80,7 @@ fn publisher_and_subscriber_exchange_framed_samples() {
     unsafe { hypha_subscriber_destroy(owner_subscriber) };
     unsafe { hypha_publisher_destroy(publisher) };
     unsafe { hypha_subscriber_destroy(subscriber) };
-    unsafe { hypha_node_shutdown(node) };
-    unsafe { hypha_node_destroy(node) };
+    // SAFETY: `node` is live until the destroy below.
+    hypha_node::safe::node_shutdown(unsafe { &*node });
+    unsafe { crate::common::destroy_node(node) };
 }

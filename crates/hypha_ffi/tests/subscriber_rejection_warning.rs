@@ -75,6 +75,6 @@ fn a_burst_of_refused_frames_is_logged_once_per_second() {
     unsafe {
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_node_destroy(node);
+        crate::common::destroy_node(node);
     }
 }

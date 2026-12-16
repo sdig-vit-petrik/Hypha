@@ -25,8 +25,8 @@ use super::types::{
 /// Create an uncommitted cycle registration in `waitset`, and write its handle to `out` and
 /// its id to `out_id`, both zero first so that a refusal leaves zero. The caller owns the
 /// handle and frees it with `hypha_cycle_destroy`, also after the node's destruction. The id
-/// is the `cycle` of the `HYPHA_WORK_STEP` items of the cycle. The steps of a committed cycle
-/// come out of `hypha_waitset_next`.
+/// is the `cycle` of the `WorkKind::Step` items of the cycle. The steps of a committed cycle
+/// come out of `waitset_next`.
 ///
 /// `period_nanos` is at most `i64::MAX`; zero makes a triggered cycle, which needs
 /// `hypha_cycle_set_trigger` before `hypha_cycle_commit`. `InvalidArgument`: a null
@@ -244,7 +244,7 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
 /// to `out`, null first so that a refusal leaves null. The cycle runs one step per ring of the
 /// bell, beside the steps of its triggers, and needs no trigger: a cycle with a bell and no
 /// trigger runs on rings and fallbacks alone. The step tells a ring from the rest by
-/// `HyphaCycleTime::at_bell`. Rings before the step merge into one step. A ring is not
+/// `CycleTime::at_bell`. Rings before the step merge into one step. A ring is not
 /// recorded, and a playback replaces a node that a bell steps with its recorded topics.
 ///
 /// `silence_ms` is the bell's silence limit as a trigger port has one: after it without a
@@ -358,10 +358,10 @@ pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStat
 /// and drop its open step, if any. Null does nothing. A destroy never fails and the handle is
 /// never valid afterwards. When the `WaitSet` is free the cycle leaves it at once. When
 /// another thread is inside a call or a run on the `WaitSet`, or the caller works on a step of
-/// the cycle (an open item, between `hypha_waitset_next` and `hypha_waitset_done`), the cycle
+/// the cycle (an open item, between `waitset_next` and `waitset_done`), the cycle
 /// leaves it at the next safe point of the thread that holds the `WaitSet`: the start of its
-/// next `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run. Until
-/// then a step the caller works on stays valid, and that thread's `hypha_waitset_next` hands out
+/// next `waitset_next`, the end of its `waitset_done`, or the end of its run. Until
+/// then a step the caller works on stays valid, and that thread's `waitset_next` hands out
 /// no further step of the cycle. After the node's destruction the cycle is gone already, and
 /// this frees the handle alone. Destroying a clock driver turns process simulated time off.
 ///
@@ -426,7 +426,7 @@ pub unsafe extern "C" fn hypha_input_source_create(
 /// that cycle is destroyed, so the handle of a bound source is released at any time. For a source
 /// no cycle binds, a `WaitSet` that another thread is inside frees the receiver and the history
 /// at the next safe point of the thread that holds the `WaitSet`: the start of its next
-/// `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run.
+/// `waitset_next`, the end of its `waitset_done`, or the end of its run.
 ///
 /// # Safety
 /// `source` is null or a live source handle.

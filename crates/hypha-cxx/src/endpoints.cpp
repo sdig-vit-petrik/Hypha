@@ -295,17 +295,18 @@ void TimerHandle::release()
         return;
     }
     this->timer->active.store(false, std::memory_order_release);
-    HyphaNode* node = nodeHandle();
-    const bool isRegistered = this->timer->executorId != 0;
-    const bool isSameSession = this->timer->generation == sessionGeneration();
+    const bridge::Node* node = sessionNode();
+    const bool          isRegistered = this->timer->executorId != 0;
+    const bool          isSameSession = this->timer->generation == sessionGeneration();
     if (node != nullptr && isRegistered && isSameSession) {
-        HyphaWaitSet* waitset = defaultWaitSet();
+        bridge::WaitSet* waitset = defaultWaitSet();
         if (waitset != nullptr) {
-            const Status status = hypha_waitset_detach(waitset, this->timer->executorId);
-            if (status != HYPHA_STATUS_OK) {
+            const bridge::Status detached =
+                bridge::waitset_detach(*waitset, this->timer->executorId);
+            if (detached.code != HYPHA_STATUS_OK) {
                 hypha::detail::error(
                     "a timer could not detach its registration: status "
-                    + std::to_string(hypha::Status(status).asInt())
+                    + std::to_string(hypha::Status(bridge::code(detached)).asInt())
                     + "; the registration stays until the WaitSet is destroyed"
                 );
             }
@@ -313,7 +314,7 @@ void TimerHandle::release()
         {
             ffi::Handlers&                    registry = ffi::handlers();
             const std::lock_guard<std::mutex> lock(registry.mutex);
-            registry.byItem.erase({HYPHA_WORK_TIMER, this->timer->executorId});
+            registry.byItem.erase({bridge::WorkKind::Timer, this->timer->executorId});
         }
         this->timer->executorId = 0;
     }
@@ -324,7 +325,7 @@ std::expected<TimerHandle, Status> createTimer(Duration period, std::function<vo
 {
     std::shared_ptr<ffi::TimerState> held = std::make_shared<ffi::TimerState>();
     held->callback = std::move(callback);
-    HyphaWaitSet* waitset = defaultWaitSet();
+    bridge::WaitSet* waitset = defaultWaitSet();
     if (waitset == nullptr) {
         held->active.store(false, std::memory_order_release);
         return std::unexpected(Status::InvalidState);
@@ -334,21 +335,23 @@ std::expected<TimerHandle, Status> createTimer(Duration period, std::function<vo
     // Held across the attach, so no run hands out a period before its handler is registered.
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    const Status status = hypha_waitset_attach_timer(waitset, periodNanos, &held->executorId);
-    if (status != HYPHA_STATUS_OK) {
+    const bridge::Attached attached = bridge::waitset_attach_timer(*waitset, periodNanos);
+    if (attached.status.code != HYPHA_STATUS_OK) {
         held->active.store(false, std::memory_order_release);
-        return std::unexpected(status);
+        return std::unexpected(Status(bridge::code(attached.status)));
     }
-    registry.byItem.emplace(ffi::Handlers::Key{HYPHA_WORK_TIMER, held->executorId}, held);
+    held->executorId = attached.id;
+    registry.byItem.emplace(ffi::Handlers::Key{bridge::WorkKind::Timer, held->executorId}, held);
     return TimerHandle(held);
 }
 
 std::expected<HyphaCycle*, ::HyphaStatus>
-createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, uint64_t& id)
+createCycle(bridge::WaitSet& waitset, std::string_view name, uint64_t periodNanos, uint64_t& id)
 {
     HyphaCycle*         created = nullptr;
-    const ::HyphaStatus status =
-        hypha_cycle_create(waitset, name.data(), name.size(), periodNanos, &created, &id);
+    const ::HyphaStatus status = hypha_cycle_create(
+        bridge::toC(&waitset), name.data(), name.size(), periodNanos, &created, &id
+    );
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(status);
     }
@@ -356,10 +359,11 @@ createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, 
 }
 
 std::expected<UniqueInputSource, ::HyphaStatus>
-createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber)
+createInputSource(bridge::WaitSet& waitset, HyphaSubscriber* subscriber)
 {
     HyphaInputSource*   created = nullptr;
-    const ::HyphaStatus status = hypha_input_source_create(waitset, subscriber, &created);
+    const ::HyphaStatus status =
+        hypha_input_source_create(bridge::toC(&waitset), subscriber, &created);
     if (status != HYPHA_STATUS_OK) {
         if (subscriber != nullptr) {
             hypha_subscriber_destroy(subscriber);

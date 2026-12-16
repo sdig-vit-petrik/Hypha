@@ -9,7 +9,6 @@
 
 mod common;
 
-use std::ptr;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -24,8 +23,7 @@ const PERIOD_NANOS: u64 = 10_000_000;
 /// return the `missed` of each call. The call given by `stall_at` blocks for 55 ms.
 fn missed_per_call(stall_at: usize, before_run: Duration) -> Vec<u64> {
     let node = common::create_node(&unique("missed_delta"));
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
+    let waitset = unsafe { crate::common::default_waitset(node) };
     assert_eq!(unsafe { attach_timer(waitset, PERIOD_NANOS) }.0, HyphaStatus::Ok);
     std::thread::sleep(before_run);
     let missed = Mutex::new(Vec::new());
@@ -39,7 +37,7 @@ fn missed_per_call(stall_at: usize, before_run: Duration) -> Vec<u64> {
             HyphaStatus::Ok
         })
     };
-    unsafe { hypha_node_destroy(node) };
+    unsafe { crate::common::destroy_node(node) };
     missed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
