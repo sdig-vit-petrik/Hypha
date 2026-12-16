@@ -97,7 +97,8 @@ when a function has no mark or two, or when a marked function no longer exists.
 |---|---|---|
 | ABI revision and status text | subset | `hypha_abi_revision` `hypha_last_error` |
 | Time (bridge functions, #939) | subset | `clock_now_nanos` `clock_steady_now_nanos` `clock_is_sim_time` |
-| Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` `hypha_topic_validate_public_name` |
+| Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` |
+| Topic names (bridge function, #939) | subset | `topic_validate_public_name` |
 | Publisher and loans | subset | `hypha_publish` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
 | Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_state` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
 | WaitSet | subset | `hypha_node_default_waitset` `hypha_waitset_attach_subscription` `hypha_waitset_attach_timer` `hypha_waitset_detach` `hypha_waitset_next` `hypha_waitset_done` `hypha_waitset_request_stop` `hypha_waitset_request_failure` |
@@ -106,7 +107,8 @@ when a function has no mark or two, or when a marked function no longer exists.
 | Cycle step: outputs | subset | `hypha_cycle_emission_reserve` `hypha_cycle_emission_commit` `hypha_cycle_emission_set_deadline` `hypha_cycle_emission_lend` `hypha_cycle_emission_send` `hypha_cycle_emission_return` |
 | Cycle state | subset | `hypha_cycle_state` |
 | Simulated clock and replay | not needed | `clock_enable_sim_time` `clock_disable_sim_time` `clock_set_sim_time` `clock_advance_sim_time` (bridge functions, #939) `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
-| Parameter file | not needed | `hypha_config_create` `hypha_config_destroy` `hypha_node_config` `hypha_config_unread_keys` `hypha_config_check_unread` `hypha_config_key_hint` `hypha_config_ignore` `hypha_config_resolve_key` `hypha_config_value` `hypha_config_list_len` `hypha_config_list_value` `hypha_param_topic` `hypha_param_validate_number` `hypha_param_validate_nonempty` `hypha_cycle_set_class_based` |
+| Parameter file | not needed | `hypha_node_config` `hypha_param_topic` `hypha_cycle_set_class_based` |
+| Parameter file (bridge functions, #939) | not needed | `config_create` `config_unread_keys` `config_check_unread` `config_key_hint` `config_ignore` `config_resolve_key` `config_value` `config_list_len` `config_list_value` `param_validate_number` `param_validate_nonempty` |
 | Discovery and reported checks | not needed | `hypha_graph_snapshot` `hypha_graph_snapshot_nodes` `hypha_graph_node` `hypha_graph_topic` `hypha_graph_destroy` `hypha_node_set_checks` |
 | Exit classes | not needed | `hypha_lifecycle_end` |
 | Log engine (bridge functions, #939) | not needed | `log_module_register` `log_enabled` `log_write` |
@@ -132,8 +134,7 @@ What the subset does not show:
   runs code of the areas marked `not needed`: `hypha_node_create` installs the log
   engine and reads the simulated-time setting. That code stays in scope (§2).
 - It is a list of C functions. The C++ SDK is not inside it: `libhypha.a` calls
-  `hypha_config_create` at start, and its logging headers call the `hypha_log_*`
-  functions.
+  `config_create` at start, and its logging headers call the `log_*` bridge functions.
 - `not needed` says a safety function can do without a function, not that applications
   do not use it ([usage-evidence.md](usage-evidence.md)).
 

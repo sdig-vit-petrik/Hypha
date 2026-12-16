@@ -78,7 +78,7 @@ HyphaNode* nodeHandle();
 
 /// The active parameter configuration: the node's configuration when the session exists,
 /// else the standalone ConfigContext handle, or null.
-const HyphaConfig* configHandle();
+const bridge::Config* configHandle();
 
 /// The node's WaitSet, owned by the library; null before the session exists.
 HyphaWaitSet* defaultWaitSet();

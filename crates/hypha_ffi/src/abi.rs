@@ -56,18 +56,6 @@ same_as_node!(HYPHA_PORT_TOPIC_REQUIRED, param_topic);
 pub const HYPHA_PORT_TOPIC_OPTIONAL: u32 = 1;
 same_as_node!(HYPHA_PORT_TOPIC_OPTIONAL, param_topic);
 
-/// `HyphaConfigValue::kind` of a boolean.
-pub const HYPHA_CONFIG_VALUE_BOOL: u32 = 0;
-
-/// `HyphaConfigValue::kind` of a whole number.
-pub const HYPHA_CONFIG_VALUE_INT: u32 = 1;
-
-/// `HyphaConfigValue::kind` of a number with a fraction.
-pub const HYPHA_CONFIG_VALUE_FLOAT: u32 = 2;
-
-/// `HyphaConfigValue::kind` of text.
-pub const HYPHA_CONFIG_VALUE_TEXT: u32 = 3;
-
 /// The SDK default of `HyphaSubscriberOptions::no_publisher_warning_after_nanos`; the
 /// ABI value zero disables the warning.
 pub const HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS: u64 = 5_000_000_000;

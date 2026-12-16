@@ -525,9 +525,11 @@ Node::runLifecycle(Node& node, detail::RunFailure& failure, HyphaLifecyclePhase&
         throw std::runtime_error(committed.error());
     }
     phase = HYPHA_LIFECYCLE_PHASE_CONFIGURATION_CHECK;
-    if (const HyphaConfig* parameters = backend::configHandle();
-        parameters != nullptr && ::hypha_config_check_unread(parameters) != HYPHA_STATUS_OK) {
-        throw std::runtime_error(backend::lastError());
+    if (const bridge::Config* parameters = backend::configHandle(); parameters != nullptr) {
+        const bridge::Status unread = bridge::config_check_unread(*parameters);
+        if (unread.code != HYPHA_STATUS_OK) {
+            throw std::runtime_error(static_cast<std::string>(unread.reason));
+        }
     }
     phase = HYPHA_LIFECYCLE_PHASE_NODE_REPORT;
     const detail::NodeReport report;

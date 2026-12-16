@@ -20,7 +20,7 @@ nm -D --defined-only target/release/libhypha_ffi.so | grep ' T hypha_'
 
 ## The cxx bridge
 
-The C functions move to a bridge that the `cxx` crate generates, step by step (#939). A function that has moved is declared in `crates/hypha_ffi/src/bridge.rs` and has no C declaration. The C++ SDK calls it as `hypha::bridge::<name>`. The first ten are the clock and log functions. Until the last step, the header and the bridge live side by side.
+The C functions move to a bridge that the `cxx` crate generates, step by step (#939). A function that has moved is declared in `crates/hypha_ffi/src/bridge.rs` and has no C declaration. The C++ SDK calls it as `hypha::bridge::<name>`. The clock, log, configuration, parameter and topic-name checks have moved. Until the last step, the header and the bridge live side by side.
 
 - A call that cannot fail returns its value. A call that can fail returns `hypha::bridge::Status { code, reason }`, or a struct that holds a `Status` and the outputs. Code 0 is `Ok`; the other codes are those of `HyphaStatus`. No call throws and no call touches `hypha_last_error`.
 - Text and bytes cross as `rust::Slice<const uint8_t>` (`hypha::bridge::bytes(std::string_view)`), never as `rust::Str`, which throws on bytes that are not UTF-8. Rust refuses bytes that are not UTF-8 with `InvalidArgument`.

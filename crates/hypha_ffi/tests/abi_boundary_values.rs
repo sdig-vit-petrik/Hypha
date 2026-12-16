@@ -8,10 +8,11 @@
 
 mod common;
 use crate::common::c_text_opt as c_text;
-use crate::common::{config_value, create_node, stored_text, unique};
+use crate::common::{create_node, unique};
 
 use std::ptr;
 
+use hypha_core::parameters::ParamValue;
 use hypha_ffi::*;
 
 unsafe fn create_node_with_parameters(name: &str, parameters: &str) -> *mut HyphaNode {
@@ -46,9 +47,10 @@ fn node_and_parameter_apis_report_invalid_arguments() {
     unsafe { hypha_node_destroy(ptr::null_mut()) };
     let node = unsafe { create_node_with_parameters(&unique("node_errors"), "name='value'\n") };
     assert!(!node.is_null());
-    let (result, text) = config_value(unsafe { hypha_node_config(node) }, "name");
-    assert_eq!((result, text.kind), (HyphaStatus::Ok, HYPHA_CONFIG_VALUE_TEXT));
-    assert_eq!(stored_text(&text), b"value");
+    // SAFETY: `node` is live, and so is its configuration.
+    let config = unsafe { &*hypha_node_config(node) };
+    let name = hypha_node::safe::config_value(config, "name");
+    assert_eq!(name, hypha_node::safe::ParamRead::Found(&ParamValue::Text("value".to_owned())));
     let (mut graph, mut nodes) = (ptr::null_mut(), 0);
     let status = unsafe { hypha_graph_snapshot_nodes(&raw mut graph, &raw mut nodes) };
     assert_eq!(status, HyphaStatus::Ok);

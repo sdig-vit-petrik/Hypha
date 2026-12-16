@@ -190,7 +190,7 @@ class ConfigView
     void ignore(const std::string& keyOrPrefix, const std::string& reason) const
     {
         const std::string key = this->name(keyOrPrefix);
-        if (backend::ignoreParameter(key, reason, this->config_) != HYPHA_STATUS_OK) {
+        if (!backend::ignoreParameter(key, reason, this->config_)) {
             throw ParameterError(
                 "hypha: parameter '" + key + "' needs a key and a reason to ignore"
             );
@@ -201,7 +201,7 @@ class ConfigView
     friend class ConfigFile;
     friend class ConfigList;
 
-    ConfigView(const HyphaConfig* config, std::string prefix, std::optional<size_t> index = {})
+    ConfigView(const bridge::Config* config, std::string prefix, std::optional<size_t> index = {})
         : prefix_(std::move(prefix)), index_(index), config_(config)
     {
     }
@@ -284,7 +284,7 @@ class ConfigView
     std::string           prefix_;
     std::optional<size_t> index_;
     /// The ConfigFile read, or null for the configuration of the process.
-    const HyphaConfig* config_{nullptr};
+    const bridge::Config* config_{nullptr};
 };
 
 inline ConfigView config(const std::string& prefix = {})

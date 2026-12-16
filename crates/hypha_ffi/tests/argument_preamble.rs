@@ -10,7 +10,7 @@
 
 mod common;
 use crate::common::replay::{create_pubsub, create_waitset};
-use crate::common::{c_text, create_node, empty_config_value, unique};
+use crate::common::{c_text, create_node, unique};
 
 use std::ptr::{null, null_mut};
 
@@ -88,80 +88,7 @@ macro_rules! rows {
 
 /// Every function with a preamble, in header order.
 static ROWS: &[Row] = rows! {
-    hypha_config_create => |_live| {
-        assert_eq!(unsafe { hypha_config_create(null(), 0, null_mut()) }, INVALID);
-    }
-    hypha_config_destroy => |_live| { unsafe { hypha_config_destroy(null_mut()) } }
     hypha_node_config => |_live| { assert_eq!(unsafe { hypha_node_config(null()) }, null()) }
-    hypha_config_unread_keys => |live| {
-        assert_eq!(
-            unsafe { hypha_config_unread_keys(null(), null(), 0, null_mut(), 0, &mut 0) },
-            INVALID
-        );
-        assert_eq!(
-            unsafe { hypha_config_unread_keys(live.config, null(), 0, null_mut(), 0, null_mut()) },
-            INVALID
-        );
-    }
-    hypha_config_check_unread => |_live| {
-        assert_eq!(unsafe { hypha_config_check_unread(null()) }, INVALID);
-    }
-    hypha_config_key_hint => |live| {
-        let key = "a".as_ptr().cast();
-        assert_eq!(
-            unsafe { hypha_config_key_hint(null(), key, 1, null_mut(), 0, &mut 0) },
-            INVALID
-        );
-        assert_eq!(
-            unsafe { hypha_config_key_hint(live.config, null(), 1, null_mut(), 0, &mut 0) },
-            INVALID
-        );
-        assert_eq!(
-            unsafe { hypha_config_key_hint(live.config, key, 1, null_mut(), 0, null_mut()) },
-            INVALID
-        );
-    }
-    hypha_config_ignore => |live| {
-        let key = "a".as_ptr().cast();
-        let reason = "b".as_ptr().cast();
-        // SAFETY: a null configuration is refused before either text is read.
-        let null_config = unsafe { hypha_config_ignore(null(), key, 1, reason, 1) };
-        assert_eq!(null_config, INVALID);
-        // SAFETY: a null key with a length is refused before it is read.
-        let null_key = unsafe { hypha_config_ignore(live.config, null(), 1, reason, 1) };
-        assert_eq!(null_key, INVALID);
-        // SAFETY: a null reason with a length is refused before it is read.
-        let null_reason = unsafe { hypha_config_ignore(live.config, key, 1, null(), 1) };
-        assert_eq!(null_reason, INVALID);
-    }
-    hypha_config_resolve_key => |live| {
-        let mut length = 0_usize;
-        let name = "map";
-        assert_eq!(
-            unsafe {
-                hypha_config_resolve_key(
-                    null(), name.as_ptr().cast(), name.len(), null_mut(), 0, &raw mut length,
-                )
-            },
-            INVALID
-        );
-        assert_eq!(
-            unsafe {
-                hypha_config_resolve_key(live.config, null(), 0, null_mut(), 0, &raw mut length)
-            },
-            INVALID,
-            "an empty key"
-        );
-        assert_eq!(
-            unsafe {
-                hypha_config_resolve_key(
-                    live.config, name.as_ptr().cast(), name.len(), null_mut(), 0, null_mut(),
-                )
-            },
-            INVALID,
-            "a null length"
-        );
-    }
     hypha_cycle_set_clock_driver => |_live| {
         assert_eq!(unsafe { hypha_cycle_set_clock_driver(null_mut(), null()) }, INVALID);
     }
@@ -409,9 +336,6 @@ static ROWS: &[Row] = rows! {
         unsafe { hypha_graph_destroy(graph) };
     }
     hypha_graph_destroy => |_live| { unsafe { hypha_graph_destroy(null_mut()) } }
-    hypha_topic_validate_public_name => |_live| {
-        assert_eq!(unsafe { hypha_topic_validate_public_name(null(), 3) }, INVALID);
-    }
     hypha_param_topic => |_live| {
         assert_eq!(
             unsafe {
@@ -421,77 +345,6 @@ static ROWS: &[Row] = rows! {
                 )
             },
             INVALID
-        );
-    }
-    hypha_param_validate_number => |_live| {
-        assert_eq!(hypha_param_validate_number(1.0, 99, 0.0, 0.0), INVALID);
-    }
-    hypha_param_validate_nonempty => |_live| {
-        assert_eq!(unsafe { hypha_param_validate_nonempty(null(), 3) }, INVALID);
-    }
-    hypha_config_value => |live| {
-        let name = b"value";
-        let mut out = empty_config_value();
-        let result =
-            unsafe { hypha_config_value(null(), name.as_ptr().cast(), name.len(), &raw mut out) };
-        assert_eq!((result, out.kind), (HyphaStatus::InvalidArgument, u32::MAX));
-        assert_eq!(
-            unsafe { hypha_config_value(live.config, null(), 0, &raw mut out) },
-            HyphaStatus::InvalidArgument,
-            "a null name"
-        );
-        assert_eq!(
-            unsafe { hypha_config_value(live.config, name.as_ptr().cast(), name.len(), null_mut()) },
-            HyphaStatus::InvalidArgument,
-            "a null output"
-        );
-    }
-    hypha_config_list_len => |live| {
-        let list = b"values";
-        let mut out_len = 77_usize;
-        let result = unsafe {
-            hypha_config_list_len(null(), list.as_ptr().cast(), list.len(), &raw mut out_len)
-        };
-        assert_eq!((result, out_len), (HyphaStatus::InvalidArgument, 77));
-        assert_eq!(
-            unsafe { hypha_config_list_len(live.config, null(), 0, &raw mut out_len) },
-            HyphaStatus::InvalidArgument,
-            "a null name"
-        );
-        assert_eq!(
-            unsafe { hypha_config_list_len(live.config, list.as_ptr().cast(), list.len(), null_mut()) },
-            HyphaStatus::InvalidArgument,
-            "a null output"
-        );
-    }
-    hypha_config_list_value => |live| {
-        let list = b"values";
-        let field = b"";
-        let mut out = empty_config_value();
-        let result = unsafe {
-            hypha_config_list_value(
-                null(), list.as_ptr().cast(), list.len(), 0, field.as_ptr().cast(), 0, &raw mut out,
-            )
-        };
-        assert_eq!((result, out.kind), (HyphaStatus::InvalidArgument, u32::MAX));
-        assert_eq!(
-            unsafe {
-                hypha_config_list_value(
-                    live.config, list.as_ptr().cast(), list.len(), 0, null(), 0, &raw mut out,
-                )
-            },
-            HyphaStatus::InvalidArgument,
-            "a null field is refused; an empty field is the element itself"
-        );
-        assert_eq!(
-            unsafe {
-                hypha_config_list_value(
-                    live.config, list.as_ptr().cast(), list.len(), 0, field.as_ptr().cast(), 0,
-                    null_mut(),
-                )
-            },
-            HyphaStatus::InvalidArgument,
-            "a null output"
         );
     }
     hypha_publish => |_live| {
@@ -679,7 +532,7 @@ fn header_functions() -> Vec<String> {
 #[test]
 fn every_header_function_has_a_row() {
     let declared = header_functions();
-    assert!(declared.len() >= 80, "the header parse found {} functions", declared.len());
+    assert!(declared.len() >= 70, "the header parse found {} functions", declared.len());
     let mut known: Vec<&str> = ROWS.iter().map(|row| row.name).collect();
     known.extend(NO_PREAMBLE.iter().map(|(name, _)| *name));
     let missing: Vec<&String> =

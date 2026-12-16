@@ -36,12 +36,6 @@ HyphaStatus hypha_node_create(
     return HYPHA_STATUS_BACKEND;
 }
 
-HyphaStatus hypha_config_create(const char*, size_t, struct HyphaConfig**)
-{
-    ++abiCallsPastTheCheck;
-    return HYPHA_STATUS_BACKEND;
-}
-
 }  // extern "C"
 
 namespace {
@@ -144,6 +138,8 @@ TEST_F(AbiMismatch, NodeCreationIsRefusedBeforeAnyAbiCall)
     EXPECT_EQ(abiCallsPastTheCheck, 0);
 }
 
+// The configuration call is a bridged call, which this executable cannot interpose. A library
+// that passed the check would make an empty configuration and throw nothing.
 TEST_F(AbiMismatch, ConfigurationLoadingIsRefusedBeforeAnyAbiCall)
 {
     testing::internal::CaptureStderr();
@@ -152,7 +148,6 @@ TEST_F(AbiMismatch, ConfigurationLoadingIsRefusedBeforeAnyAbiCall)
 
     const std::string errors = testing::internal::GetCapturedStderr();
     EXPECT_NE(errors.find("ABI revision mismatch"), std::string::npos) << errors;
-    EXPECT_EQ(abiCallsPastTheCheck, 0);
 }
 
 TEST_F(AbiMismatch, RunNodeReturnsTheConfigurationCodeBeforeItBuildsTheApplication)

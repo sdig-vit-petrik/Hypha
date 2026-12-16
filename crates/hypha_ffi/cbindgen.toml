@@ -43,5 +43,4 @@ include = [
   "HyphaLifecyclePhase",
   "HyphaLogLevel",
   "HyphaLogModule",
-  "HyphaNumberConstraint",
 ]

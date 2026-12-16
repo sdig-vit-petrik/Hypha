@@ -65,12 +65,8 @@ type Refusal = (&'static str, fn() -> HyphaStatus);
 
 fn refusals() -> Vec<Refusal> {
     vec![
-        ("config", || unsafe {
-            hypha_config_unread_keys(null(), null(), 0, null_mut(), 0, &mut 0)
-        }),
         ("node", || unsafe { hypha_node_name(null(), null_mut(), 0, &mut 0) }),
         ("graph", || unsafe { hypha_graph_snapshot(null(), &mut null_mut(), &mut 0, &mut 0) }),
-        ("topic", || unsafe { hypha_topic_validate_public_name(null(), 3) }),
         ("publisher", || unsafe {
             let mut out = null_mut();
             hypha_publish(
@@ -108,13 +104,12 @@ fn refusals() -> Vec<Refusal> {
             hypha_step_cycle_bind_input(null_mut(), &raw const spec, &mut 0, &mut 0)
         }),
         ("step begin", || unsafe { hypha_step_cycle_begin(null_mut(), 0, &mut 0, &mut 0) }),
-        ("param", || unsafe { hypha_param_validate_nonempty(null(), 3) }),
-        ("number", || hypha_param_validate_number(1.0, 99, 0.0, 0.0)),
     ]
 }
 
 #[test]
 fn a_refused_call_records_a_reason_and_the_next_successful_call_clears_it() {
+    let node = create_node(&unique("last_error_clears"));
     for (family, refused) in refusals() {
         // A reason planted by an earlier refusal must not survive a refusal that has its own.
         assert_eq!(unsafe { hypha_cycle_state(null(), null_mut(), null_mut(), 0) }, INVALID);
@@ -123,9 +118,11 @@ fn a_refused_call_records_a_reason_and_the_next_successful_call_clears_it() {
         let reason = last_error();
         assert!(!reason.is_empty() && reason != stale, "{family}: reason {reason:?}");
 
-        assert_eq!(unsafe { hypha_param_validate_nonempty(c"x".as_ptr(), 1) }, HyphaStatus::Ok);
+        let mut ok = 0_u8;
+        assert_eq!(unsafe { hypha_node_ok(node, &raw mut ok) }, HyphaStatus::Ok);
         assert_eq!(last_error(), "", "{family}: a successful call clears the reason");
     }
+    unsafe { hypha_node_destroy(node) };
 }
 
 #[test]

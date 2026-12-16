@@ -57,7 +57,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_abi_revision`, `hypha_last_error` | 2 | kernel | keep | |
 | `hypha_clock_now_nanos`, `_steady_now_nanos`, `_is_sim_time` | 3 | kernel | keep | #647 injects the clock behind them; bridge functions `clock_*` since #939 |
 | `hypha_clock_enable_sim_time`, `_disable_`, `_set_`, `_advance_` | 4 | SDK | keep | owner decision on #647; #656 may move them onto a `Context`; not in the vehicle build (#905); bridge functions `clock_*_sim_time` since #939 |
-| `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, one exception | #660 closed, not planned |
+| `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, one exception | #660 closed, not planned; all but `hypha_node_config` and `hypha_param_topic` are bridge functions `config_*`, `param_validate_*` since #939 |
 | `hypha_cycle_create`, `_bind_*`, `_set_trigger`, `_commit`, `_destroy` | 7 | kernel | keep | #661 may reshape the registration |
 | `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647; the first two are not in the vehicle build (#905) |
 | `hypha_cycle_image_*` | 5 | kernel | keep | #659 step 2b-2: `_binding` and `_reject_sample` fill a `HyphaInputState` |
@@ -67,7 +67,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_fieldbus_*` | 12 | tool | remove | #847: the Rust gateway uses `hypha_fieldbus` directly |
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | `_reserve_frame` and `hypha_loan_shrink` are declared only under `HYPHA_FEATURE_TESTING` (#930, `abi.revision` 50) |
 | `hypha_log_*` | 3 | SDK | keep | bridge functions `log_*` since #939 |
-| `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 replaced `hypha_publish_with_qos` and its QoS options |
+| `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 replaced `hypha_publish_with_qos` and its QoS options; `topic_validate_public_name` is a bridge function since #939 |
 | `hypha_graph_*` | 5 | SDK | keep | #668 replaced `hypha_list_nodes` and `hypha_list_topics`; not in the vehicle build (#905) |
 | `hypha_step_cycle_*` | 12 | test | remove | #663, #669; not in the vehicle build (#905) |
 | `hypha_subscribe_typed`, `hypha_subscriber_*` | 4 | kernel | keep | #659 step 2a: `hypha_subscriber_state` replaced the counters and the missing-sequences read. `hypha_subscriber_state` and `hypha_subscriber_topic` are declared only under `HYPHA_FEATURE_TESTING` (#930) |
@@ -79,7 +79,7 @@ The exceptions, one by one:
 |---|---|---|
 | `hypha_param_topic` | change | Where topics are bound is an open owner question (#650) |
 
-`hypha_config_ignore` and `hypha_config_create` stay: the owner kept `ignore()` for keys a run-time choice skips, and closed #660 (2026-12-12).
+`config_ignore` and `config_create` stay: the owner kept `ignore()` for keys a run-time choice skips, and closed #660 (2026-12-12).
 
 No function of `hypha_ffi.h` takes a callback, and the header has no function-pointer type.
 

@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 51
+#define HYPHA_ABI_REVISION 52
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -49,18 +49,6 @@
 
 // An unset topic or `topic = ""` gives a disabled endpoint.
 #define HYPHA_PORT_TOPIC_OPTIONAL 1
-
-// `HyphaConfigValue::kind` of a boolean.
-#define HYPHA_CONFIG_VALUE_BOOL 0
-
-// `HyphaConfigValue::kind` of a whole number.
-#define HYPHA_CONFIG_VALUE_INT 1
-
-// `HyphaConfigValue::kind` of a number with a fraction.
-#define HYPHA_CONFIG_VALUE_FLOAT 2
-
-// `HyphaConfigValue::kind` of text.
-#define HYPHA_CONFIG_VALUE_TEXT 3
 
 // The SDK default of `HyphaSubscriberOptions::no_publisher_warning_after_nanos`; the
 // ABI value zero disables the warning.
@@ -310,33 +298,6 @@ typedef uint32_t HyphaLogLevel;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Numeric configuration constraints. A range includes both endpoints.
-enum HyphaNumberConstraint
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint32_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  // Refuse NaN and infinity.
-  HYPHA_NUMBER_CONSTRAINT_FINITE = 0,
-  // Require a finite value greater than zero.
-  HYPHA_NUMBER_CONSTRAINT_POSITIVE = 1,
-  // Require a finite value between finite, ordered bounds.
-  HYPHA_NUMBER_CONSTRAINT_RANGE = 2,
-  // Require a finite value of at least zero.
-  HYPHA_NUMBER_CONSTRAINT_NON_NEGATIVE = 3,
-  // Require a finite value less than zero.
-  HYPHA_NUMBER_CONSTRAINT_NEGATIVE = 4,
-  // Require a finite value of at most zero.
-  HYPHA_NUMBER_CONSTRAINT_NON_POSITIVE = 5,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum HyphaNumberConstraint HyphaNumberConstraint;
-#else
-typedef uint32_t HyphaNumberConstraint;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
 // A cycle's bell, which the application's own thread rings to run a step of the cycle.
 // Opaque to callers.
 //
@@ -412,25 +373,6 @@ typedef struct HyphaSubscriber HyphaSubscriber;
 // claim from its first `hypha_waitset_next` to its end, so a call or a run that another
 // thread starts meanwhile returns `InvalidState` (#83).
 typedef struct HyphaWaitSet HyphaWaitSet;
-
-// A configured value as it is stored. Only the field named by `kind` is
-// meaningful; the others are zero or null. `text` is not NUL-terminated and
-// borrows the configuration until it is destroyed (`hypha_config_destroy`, or
-// `hypha_node_destroy` for a node's own configuration).
-typedef struct HyphaConfigValue {
-  // One of `HYPHA_CONFIG_VALUE_*`.
-  uint32_t kind;
-  // 0 or 1 when `kind` is `HYPHA_CONFIG_VALUE_BOOL`, else 0.
-  uint8_t bool_value;
-  // The whole number when `kind` is `HYPHA_CONFIG_VALUE_INT`, else 0.
-  int64_t int_value;
-  // The number when `kind` is `HYPHA_CONFIG_VALUE_FLOAT`, else 0.
-  double float_value;
-  // The bytes when `kind` is `HYPHA_CONFIG_VALUE_TEXT`, else null.
-  const char *text;
-  // The byte length of `text`, else 0.
-  size_t text_len;
-} HyphaConfigValue;
 
 #if defined(HYPHA_FEATURE_REPLAY)
 // The settings of a cycle that drives `/clock` for a simulator.
@@ -924,109 +866,12 @@ HyphaStatus hypha_last_error(char *out,
                              size_t capacity,
                              size_t *out_len);
 
-// Load a parameter file without joining the bus; a zero `parameter_file_len` creates
-// an empty configuration. On success the caller owns `*out` and releases it with
-// `hypha_config_destroy`.
-//
-// # Safety
-// `parameter_file` holds `parameter_file_len` bytes when that is nonzero. `out` points
-// to one writable pointer.
-HyphaStatus hypha_config_create(const char *parameter_file,
-                                size_t parameter_file_len,
-                                struct HyphaConfig **out);
-
-// Release a configuration handle. Passing null is allowed and does nothing.
-//
-// # Safety
-// `config` must come from `hypha_config_create` and must not be used afterwards.
-void hypha_config_destroy(struct HyphaConfig *config);
-
 // Borrow the configuration of `node`. The pointer lives as long as `node` and
 // must not be passed to `hypha_config_destroy`. Returns null when `node` is null.
 //
 // # Safety
 // `node` must come from `hypha_node_create`, or be null.
 const struct HyphaConfig *hypha_node_config(const struct HyphaNode *node);
-
-// Write the unread keys of `config` under `prefix` (all for a zero `prefix_len`),
-// joined by `'\n'`, to `out`; `node.name` and the keys `hypha_config_ignore` or the
-// file's `unused` list ignore are excluded. `TooLarge` when `out_capacity`
-// is too small; `out_len` then holds the byte length.
-//
-// # Safety
-// `config` is live. `prefix` holds `prefix_len` bytes when that is nonzero. `out` is
-// null or `out_capacity` writable bytes. `out_len` points to a writable `usize`.
-HyphaStatus hypha_config_unread_keys(const struct HyphaConfig *config,
-                                     const char *prefix,
-                                     size_t prefix_len,
-                                     char *out,
-                                     size_t out_capacity,
-                                     size_t *out_len);
-
-// Check that every key of `config` was read or ignored. `Ok` when it was. `InvalidArgument`
-// when a key was not, or `config` is null; `hypha_last_error` then holds `unread parameter(s):
-// a, b`, the unread keys sorted, as `hypha_config_unread_keys` lists them (`node.name` and
-// ignored keys are not unread). That reason is recorded and not logged: the caller logs the
-// failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
-// `config`; nothing is allocated or returned to free.
-//
-// # Safety
-// `config` is live or null.
-HyphaStatus hypha_config_check_unread(const struct HyphaConfig *config);
-
-// Write to `out` where `key`, which `config` does not set, is set instead: the nearest
-// scopes that set the same last name, as `found in [height_filter]` or `found at the top
-// level`. Empty text when `key` is set or no scope sets that name. Nothing is marked as
-// read. `TooLarge` when `out_capacity` is too small; `out_len` then holds the byte length.
-//
-// `InvalidArgument`: a null `config` or `out_len`, a null `key`, or a `key`
-// that is not UTF-8.
-//
-// # Safety
-// `config` is live. `key` holds `key_len` bytes. `out` is null or `out_capacity` writable
-// bytes. `out_len` points to a writable `usize`.
-HyphaStatus hypha_config_key_hint(const struct HyphaConfig *config,
-                                  const char *key,
-                                  size_t key_len,
-                                  char *out,
-                                  size_t out_capacity,
-                                  size_t *out_len);
-
-// Mark `key`, a key, a table or a list entry (`sensors[0].rate`), as set on purpose and
-// not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`,
-// logged once at info. A key `config` does not set is accepted; a second call for the
-// same key keeps the first reason and returns `Ok`. Both texts are UTF-8, read for the
-// call only and copied; nothing is returned to free.
-//
-// `InvalidArgument`: a null `config`, a zero `key_len` or `reason_len`, a null text with
-// a nonzero length, or text that is not UTF-8.
-//
-// # Safety
-// `config` is live or null. `key` holds `key_len` bytes and `reason` holds `reason_len`
-// bytes.
-HyphaStatus hypha_config_ignore(const struct HyphaConfig *config,
-                                const char *key,
-                                size_t key_len,
-                                const char *reason,
-                                size_t reason_len);
-
-// Resolve the file name that the text parameter `key` holds against the directory of
-// the file that wrote `key`, and write it to `out`. An absolute name, or any name when
-// `config` was loaded from no file, stays as it is. Marks `key` as read.
-//
-// `InvalidArgument`: a null `config` or `out_len`, or `key` names no text value or an
-// empty one. `TooLarge`: `out_capacity` is too small; `out_len` then holds the byte
-// length. `out` may be null only with `out_capacity` 0.
-//
-// # Safety
-// `config` is live. `key` holds `key_len` bytes. `out` is null or `out_capacity`
-// writable bytes. `out_len` points to a writable `usize`.
-HyphaStatus hypha_config_resolve_key(const struct HyphaConfig *config,
-                                     const char *key,
-                                     size_t key_len,
-                                     char *out,
-                                     size_t out_capacity,
-                                     size_t *out_len);
 
 // Read the topic of port `name`, as written, from the parameter file of `node` into
 // `out`. `direction` is a `HYPHA_PORT_*` value. `rule` `HYPHA_PORT_TOPIC_REQUIRED`
@@ -1047,65 +892,6 @@ HyphaStatus hypha_param_topic(const struct HyphaNode *node,
                               char *out,
                               size_t out_capacity,
                               size_t *out_len);
-
-// Read the scalar parameter `name` of `config` into `out`, unconverted.
-//
-// `NotAvailable`: no scalar has that name. `InvalidArgument`: `name` is a list, a null
-// pointer, or not UTF-8; the reason in `hypha_last_error` tells which. `out` is written
-// only on `Ok`; a text value borrows `config`.
-//
-// # Safety
-// `config` is live. `name` holds `name_len` bytes. `out` points to one writable
-// `HyphaConfigValue`.
-HyphaStatus hypha_config_value(const struct HyphaConfig *config,
-                               const char *name,
-                               size_t name_len,
-                               struct HyphaConfigValue *out);
-
-// Write the number of elements of the list `name` in `config` to `out_len`.
-// `NotAvailable`: no list has that name. `InvalidArgument`: a scalar, a null pointer, or a
-// non-UTF-8 `name`; the reason in `hypha_last_error` tells which. `out_len` is written only
-// on `Ok`.
-//
-// # Safety
-// `config` is live. `name` holds `name_len` bytes. `out_len` points to a writable `usize`.
-HyphaStatus hypha_config_list_len(const struct HyphaConfig *config,
-                                  const char *name,
-                                  size_t name_len,
-                                  size_t *out_len);
-
-// Read element `index` of the list `name` in `config`, or its `field` when the element
-// is a table (empty `field`: the element itself), into `out`. `NotAvailable`: no such list,
-// index or field. `InvalidArgument`: a table with an empty `field`, a null pointer or a
-// non-UTF-8 name; the reason in `hypha_last_error` tells which. `out` is written only on
-// `Ok`; a text value borrows `config`.
-//
-// # Safety
-// `config` is live. `name` and `field` hold `name_len` and `field_len` bytes. `out`
-// points to one writable `HyphaConfigValue`.
-HyphaStatus hypha_config_list_value(const struct HyphaConfig *config,
-                                    const char *name,
-                                    size_t name_len,
-                                    size_t index,
-                                    const char *field,
-                                    size_t field_len,
-                                    struct HyphaConfigValue *out);
-
-// Validate a numeric value against a `HyphaNumberConstraint` (any other value:
-// `InvalidArgument`). Bounds are read only for `Range`, inclusive. NaN and infinity
-// are always refused.
-HyphaStatus hypha_param_validate_number(double value,
-                                        uint32_t constraint,
-                                        double minimum,
-                                        double maximum);
-
-// Require at least one byte of UTF-8 text: `InvalidArgument` for a null pointer, a
-// zero length or text that is not UTF-8, else `Ok`.
-//
-// # Safety
-// `value` must point to `value_len` readable bytes.
-HyphaStatus hypha_param_validate_nonempty(const char *value,
-                                          size_t value_len);
 
 #if defined(HYPHA_FEATURE_REPLAY)
 // Make an uncommitted rate cycle drive `/clock`; its period is the clock step. Commit
@@ -1774,14 +1560,6 @@ HyphaStatus hypha_graph_topic(const struct HyphaGraph *graph,
 // `graph` is null or comes from `hypha_graph_snapshot`, and is not used afterwards.
 void hypha_graph_destroy(struct HyphaGraph *graph);
 #endif
-
-// Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
-// transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.
-//
-// # Safety
-// `topic` must point to `topic_len` readable bytes.
-HyphaStatus hypha_topic_validate_public_name(const char *topic,
-                                             size_t topic_len);
 
 // Publish `topic` with the endpoint `options`. The topic's service is not configured: every
 // topic admits 64 publishers, and a 65th is `ResourceLimit`.

@@ -1,14 +1,11 @@
 #![cfg(test)]
-#![expect(
-    clippy::undocumented_unsafe_blocks,
-    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
-)]
-//! A parameter file that `hypha_config_create` refuses is reported on standard error.
+//! A parameter file that `config_create` refuses is reported on standard error.
 //! The refusal runs in a child process: the log engine is process-wide.
 
 use std::process::Command;
 
-use hypha_ffi::*;
+use hypha_node::safe::config_create;
+use hypha_node::status::Error;
 
 const CHILD_VARIABLE: &str = "HYPHA_CONFIG_ERROR_CHILD";
 const TEST_NAME: &str = "a_refused_configuration_is_reported_on_standard_error";
@@ -20,11 +17,9 @@ fn child() {
     std::fs::write(&path, format!("[ports.inputs.x]\ntopic = '${{{UNSET_VARIABLE}}}'\n"))
         .expect("write the parameter file");
     let text = path.to_str().expect("temp path is text").to_owned();
-    let mut config = std::ptr::null_mut();
-    let status = unsafe { hypha_config_create(text.as_ptr().cast(), text.len(), &raw mut config) };
+    let loaded = config_create(Some(&text));
     std::fs::remove_file(&path).unwrap_or_default();
-    assert_eq!(status, HyphaStatus::InvalidArgument);
-    assert!(config.is_null());
+    assert_eq!(loaded.err(), Some(Error::InvalidArgument));
 }
 
 #[test]

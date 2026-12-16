@@ -48,27 +48,28 @@ concept ConfigValueType =
 /// @brief The stored value as T, or std::nullopt for another kind or a value out of the
 ///        range of T. A double also reads a whole number.
 template <typename T>
-std::optional<T> convertConfigValue(const HyphaConfigValue& value)
+std::optional<T> convertConfigValue(const bridge::ConfigValue& value)
 {
     static_assert(
         ConfigValueType<T>, "parameters read bool, an integer, float, double or std::string"
     );
     if constexpr (std::is_same_v<T, bool>) {
-        if (value.kind == HYPHA_CONFIG_VALUE_BOOL) {
-            return value.bool_value != 0;
+        if (value.kind == bridge::ConfigKind::Bool) {
+            return value.bool_value;
         }
         return std::nullopt;
     } else if constexpr (ParamInteger<T>) {
-        const bool fits = value.kind == HYPHA_CONFIG_VALUE_INT && std::in_range<T>(value.int_value);
+        const bool fits =
+            value.kind == bridge::ConfigKind::Int && std::in_range<T>(value.int_value);
         if (fits) {
             return static_cast<T>(value.int_value);
         }
         return std::nullopt;
     } else if constexpr (std::is_same_v<T, double>) {
-        if (value.kind == HYPHA_CONFIG_VALUE_FLOAT) {
+        if (value.kind == bridge::ConfigKind::Float) {
             return value.float_value;
         }
-        if (value.kind == HYPHA_CONFIG_VALUE_INT) {
+        if (value.kind == bridge::ConfigKind::Int) {
             return static_cast<double>(value.int_value);
         }
         return std::nullopt;
@@ -85,13 +86,10 @@ std::optional<T> convertConfigValue(const HyphaConfigValue& value)
         return narrowed;
     } else {
         static_assert(std::is_same_v<T, std::string>);
-        if (value.kind != HYPHA_CONFIG_VALUE_TEXT) {
+        if (value.kind != bridge::ConfigKind::Text) {
             return std::nullopt;
         }
-        if (value.text_len == 0) {
-            return std::string{};
-        }
-        return std::string(value.text, value.text_len);
+        return static_cast<std::string>(value.text);
     }
 }
 
@@ -104,14 +102,12 @@ Status listReadStatus(::HyphaStatus result);
 ///        the range of T, is INVALID_ARGUMENT and leaves @p out unchanged; a missing one is
 ///        NOT_AVAILABLE.
 template <typename T>
-::HyphaStatus readParameterValue(const std::string& name, T& out, const HyphaConfig* own = nullptr)
+::HyphaStatus
+readParameterValue(const std::string& name, T& out, const bridge::Config* own = nullptr)
 {
-    using Read = std::pair<::HyphaStatus, HyphaConfigValue>;
-    const Read              read = backend::readConfigValue(name, own);
-    const ::HyphaStatus     result = read.first;
-    const HyphaConfigValue& stored = read.second;
-    if (result != HYPHA_STATUS_OK) {
-        return result;
+    const bridge::ConfigValue stored = backend::readConfigValue(name, own);
+    if (stored.status.code != HYPHA_STATUS_OK) {
+        return bridge::code(stored.status);
     }
     const std::optional<T> converted = convertConfigValue<T>(stored);
     if (!converted) {
@@ -124,19 +120,16 @@ template <typename T>
 /// @brief Read element @p index of the list @p name, or its @p field, as readParameterValue.
 template <typename T>
 ::HyphaStatus readListValue(
-    const std::string& name,
-    size_t             index,
-    const std::string& field,
-    T&                 out,
-    const HyphaConfig* own = nullptr
+    const std::string&    name,
+    size_t                index,
+    const std::string&    field,
+    T&                    out,
+    const bridge::Config* own = nullptr
 )
 {
-    using Read = std::pair<::HyphaStatus, HyphaConfigValue>;
-    const Read              read = backend::readListConfigValue(name, index, field, own);
-    const ::HyphaStatus     result = read.first;
-    const HyphaConfigValue& stored = read.second;
-    if (result != HYPHA_STATUS_OK) {
-        return result;
+    const bridge::ConfigValue stored = backend::readListConfigValue(name, index, field, own);
+    if (stored.status.code != HYPHA_STATUS_OK) {
+        return bridge::code(stored.status);
     }
     const std::optional<T> converted = convertConfigValue<T>(stored);
     if (!converted) {
@@ -149,7 +142,7 @@ template <typename T>
 /// @brief Number of elements in the TOML array `name`. A missing name is NotAvailable, a
 ///        scalar InvalidArgument.
 std::expected<size_t, Status>
-paramListLength(const std::string& name, const HyphaConfig* own = nullptr);
+paramListLength(const std::string& name, const bridge::Config* own = nullptr);
 
 /// @brief Element `index` of the TOML array `name`, typed as T. A table element is read
 ///        through `field`, a dotted name such as "limits.max". Nested arrays are not
@@ -157,10 +150,10 @@ paramListLength(const std::string& name, const HyphaConfig* own = nullptr);
 ///        InvalidArgument.
 template <typename T>
 std::expected<T, Status> paramListAt(
-    const std::string& name,
-    size_t             index,
-    const std::string& field = {},
-    const HyphaConfig* own = nullptr
+    const std::string&    name,
+    size_t                index,
+    const std::string&    field = {},
+    const bridge::Config* own = nullptr
 )
 {
     static_assert(
@@ -202,14 +195,13 @@ std::string expectedKindText()
     }
 }
 
-std::string storedValueText(const std::pair<::HyphaStatus, HyphaConfigValue>& read);
+std::string storedValueText(const bridge::ConfigValue& value);
 
 template <typename T>
 std::string
-arrayElementRefusal(const std::string& list, size_t index, const HyphaConfig* own = nullptr)
+arrayElementRefusal(const std::string& list, size_t index, const bridge::Config* own = nullptr)
 {
-    const std::pair<::HyphaStatus, HyphaConfigValue> read =
-        backend::readListConfigValue(list, index, std::string{}, own);
+    const bridge::ConfigValue read = backend::readListConfigValue(list, index, std::string{}, own);
     return "hypha: parameter '" + list + "[" + std::to_string(index) + "]': expected "
          + expectedKindText<T>() + ", found " + storedValueText(read);
 }

@@ -1,57 +1,8 @@
-//! The other `#[repr(C)]` values of the C ABI: configuration values and their results, node
-//! checks, log levels and the report of a run.
+//! The other `#[repr(C)]` values of the C ABI: node checks, log levels and the report of a run.
 
 use std::os::raw::c_char;
-use std::ptr;
 
 use hypha_node::waitset::HyphaAttachmentId;
-
-/// Numeric configuration constraints. A range includes both endpoints.
-#[repr(u32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HyphaNumberConstraint {
-    /// Refuse NaN and infinity.
-    Finite = 0,
-    /// Require a finite value greater than zero.
-    Positive = 1,
-    /// Require a finite value between finite, ordered bounds.
-    Range = 2,
-    /// Require a finite value of at least zero.
-    NonNegative = 3,
-    /// Require a finite value less than zero.
-    Negative = 4,
-    /// Require a finite value of at most zero.
-    NonPositive = 5,
-}
-
-/// A configured value as it is stored. Only the field named by `kind` is
-/// meaningful; the others are zero or null. `text` is not NUL-terminated and
-/// borrows the configuration until it is destroyed (`hypha_config_destroy`, or
-/// `hypha_node_destroy` for a node's own configuration).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HyphaConfigValue {
-    /// One of `HYPHA_CONFIG_VALUE_*`.
-    pub kind: u32,
-    /// 0 or 1 when `kind` is `HYPHA_CONFIG_VALUE_BOOL`, else 0.
-    pub bool_value: u8,
-    /// The whole number when `kind` is `HYPHA_CONFIG_VALUE_INT`, else 0.
-    pub int_value: i64,
-    /// The number when `kind` is `HYPHA_CONFIG_VALUE_FLOAT`, else 0.
-    pub float_value: f64,
-    /// The bytes when `kind` is `HYPHA_CONFIG_VALUE_TEXT`, else null.
-    pub text: *const c_char,
-    /// The byte length of `text`, else 0.
-    pub text_len: usize,
-}
-
-impl HyphaConfigValue {
-    /// A value of `kind` with every field zero or null.
-    #[must_use]
-    pub const fn empty(kind: u32) -> Self {
-        Self { kind, bool_value: 0, int_value: 0, float_value: 0.0, text: ptr::null(), text_len: 0 }
-    }
-}
 
 /// One check as the C ABI passes it: borrowed for the call that receives it and copied
 /// before that call returns. A null pointer is allowed only for a length of zero.

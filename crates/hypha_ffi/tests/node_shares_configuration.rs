@@ -20,10 +20,9 @@ fn a_node_without_a_file_shares_the_configuration_loaded_from_one() {
     let path = std::env::temp_dir().join(format!("hypha_node_shares_{}.toml", std::process::id()));
     std::fs::write(&path, "gain = 1\n").expect("write the parameter file");
     let text = path.to_str().expect("a UTF-8 path");
-    let mut config = ptr::null_mut();
-    // SAFETY: `text` holds `text.len()` bytes and `config` is one writable pointer.
-    let loaded = unsafe { hypha_config_create(text.as_ptr().cast(), text.len(), &raw mut config) };
-    assert_eq!(loaded, HyphaStatus::Ok);
+    let config = Box::into_raw(Box::new(
+        hypha_node::safe::config_create(Some(text)).expect("the parameter file loads"),
+    ));
 
     let name = c_text(&unique("node_shares"));
     let mut node = ptr::null_mut();
@@ -41,28 +40,15 @@ fn a_node_without_a_file_shares_the_configuration_loaded_from_one() {
     };
     assert_eq!(status, HyphaStatus::Ok);
 
-    let mut buffer = vec![0_u8; 64];
-    let mut length = 0_usize;
-    // SAFETY: `node` is live; `buffer` has `buffer.len()` writable bytes and `length` is one
-    // writable `usize`.
-    let read = unsafe {
-        hypha_config_unread_keys(
-            hypha_node_config(node),
-            ptr::null(),
-            0,
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-            &raw mut length,
-        )
-    };
-    assert_eq!(read, HyphaStatus::Ok);
-    buffer.truncate(length);
-    assert_eq!(buffer, b"gain", "the node holds the file of the configuration");
+    // SAFETY: `node` is live, and so is its configuration.
+    let shared = unsafe { &*hypha_node_config(node) };
+    let unread = hypha_node::safe::config_unread_keys(shared, "");
+    assert_eq!(unread, "gain", "the node holds the file of the configuration");
 
-    // SAFETY: `node` and `config` are live and not used afterwards.
+    // SAFETY: `node` is live and not used afterwards; `config` came from `Box::into_raw` above.
     unsafe {
         hypha_node_destroy(node);
-        hypha_config_destroy(config);
+        drop(Box::from_raw(config));
     }
     std::fs::remove_file(&path).unwrap_or_default();
 }

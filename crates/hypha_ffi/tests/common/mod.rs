@@ -10,7 +10,6 @@ pub(crate) mod supervision;
 
 use std::sync::atomic::AtomicU64;
 
-use hypha_ffi::{HyphaConfig, HyphaConfigValue, HyphaStatus};
 pub(crate) use hypha_testkit::unique_name as unique;
 
 static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
@@ -85,57 +84,6 @@ pub(crate) fn c_text_opt(text: &str) -> Option<std::ffi::CString> {
 pub(crate) fn create_unique_node(label: &str) -> *mut hypha_ffi::HyphaNode {
     let name = unique(label);
     create_node(&name)
-}
-
-pub(crate) fn empty_config_value() -> HyphaConfigValue {
-    HyphaConfigValue {
-        kind: u32::MAX,
-        bool_value: 0,
-        int_value: 0,
-        float_value: 0.0,
-        text: std::ptr::null(),
-        text_len: 0,
-    }
-}
-
-pub(crate) fn config_value(
-    config: *const HyphaConfig,
-    name: &str,
-) -> (HyphaStatus, HyphaConfigValue) {
-    let mut value = empty_config_value();
-    let result = unsafe {
-        hypha_ffi::hypha_config_value(config, name.as_ptr().cast(), name.len(), &raw mut value)
-    };
-    (result, value)
-}
-
-pub(crate) fn config_list_value(
-    config: *const HyphaConfig,
-    name: &str,
-    index: usize,
-    field: &str,
-) -> (HyphaStatus, HyphaConfigValue) {
-    let mut value = empty_config_value();
-    let result = unsafe {
-        hypha_ffi::hypha_config_list_value(
-            config,
-            name.as_ptr().cast(),
-            name.len(),
-            index,
-            field.as_ptr().cast(),
-            field.len(),
-            &raw mut value,
-        )
-    };
-    (result, value)
-}
-
-/// The bytes that a TEXT value borrows, valid while the configuration lives.
-pub(crate) fn stored_text(value: &HyphaConfigValue) -> &[u8] {
-    if value.text.is_null() {
-        return &[];
-    }
-    unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) }
 }
 
 /// The reason of the last refusal on the calling thread (`hypha_last_error`).

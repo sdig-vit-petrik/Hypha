@@ -421,27 +421,6 @@ pub unsafe extern "C" fn hypha_graph_destroy(graph: *mut HyphaGraph) {
     drop(unsafe { take_box(graph) });
 }
 
-/// Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
-/// transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.
-///
-/// # Safety
-/// `topic` must point to `topic_len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_topic_validate_public_name(
-    topic: *const c_char,
-    topic_len: usize,
-) -> HyphaStatus {
-    try_guard("hypha_topic_validate_public_name", || {
-        // SAFETY: `topic` is null or points to `topic_len` readable bytes (`# Safety` of this
-        // function).
-        let topic_str = unsafe { borrow_str(topic, topic_len) }?;
-        if !hypha_core::port::is_valid_topic_name(topic_str) {
-            return Err(HyphaStatus::InvalidTopic);
-        }
-        Ok(())
-    })
-}
-
 /// `len` bytes of text; null is the empty text for a length of zero.
 ///
 /// # Safety

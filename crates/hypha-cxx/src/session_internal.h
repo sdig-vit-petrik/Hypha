@@ -9,6 +9,7 @@
 #include "hypha/hypha_ffi.h"
 #include "hypha/run_result.h"
 #include "hypha/status.h"
+#include "hypha_base/bridge.h"
 #if defined(HYPHA_FEATURE_TESTING)
 #    include "hypha/testing/raw.h"
 #endif
@@ -19,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -91,11 +93,11 @@ struct Handlers
 /// Everything one process holds. The node's WaitSet owns the cycles.
 struct Session
 {
-    std::mutex   mutex;
-    HyphaNode*   node{nullptr};
-    HyphaConfig* config{nullptr};
-    std::string  name;
-    std::string  parameterFile;
+    std::mutex                               mutex;
+    HyphaNode*                               node{nullptr};
+    std::optional<rust::Box<bridge::Config>> config;
+    std::string                              name;
+    std::string                              parameterFile;
     /// Counts the sessions this process has released; a cycle of an earlier one is dead.
     uint64_t generation{0};
     /// The Nodes that joined the current session; the last one to go leaves it (#97).

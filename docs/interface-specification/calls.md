@@ -198,7 +198,7 @@ process, not to one node:
   the repository wipes every domain of the host.
 - Topic names: a public topic name begins with `/`. `/hypha` and every name under
   `/hypha/` belong to the framework and are refused with `InvalidTopic`
-  (`hypha_topic_validate_public_name` too), except `/hypha/intercept/`, where `hypha
+  (`topic_validate_public_name` too), except `/hypha/intercept/`, where `hypha
   intercept` publishes its state. The transport keeps its own services under that
   prefix (`hypha/hk/` for housekeeping), and a topic's bus name only drops the leading
   `/`: a topic `/hypha/hk/x` would otherwise collide with them.
@@ -224,12 +224,12 @@ process, not to one node:
   or status, or a null output, is `InvalidArgument`. C++ `runNode` and the Rust
   `hypha_sdk::lifecycle` use it, so one failure gives one exit code in both.
 
-- Unread-key check. `hypha_config_check_unread(config)` is `Ok` when every key of `config` was
-  read or ignored (`hypha_config_ignore`, a top-level `unused` list; `node.name` is never
-  unread). Otherwise it is `InvalidArgument`, and `hypha_last_error` holds
-  `unread parameter(s): a, b`, the unread keys sorted. The call records that reason and logs
-  nothing; the caller ends start-up with it, as `runNode` does in the `CONFIGURATION_CHECK`
-  phase (exit 78). A null `config` is `InvalidArgument`. Nothing is marked as read.
+- Unread-key check. The bridge call `config_check_unread(config)` has the code `Ok` when every
+  key of `config` was read or ignored (`config_ignore`, a top-level `unused` list; `node.name` is
+  never unread). Otherwise the code is `InvalidArgument`, and the reason of its `Status` is
+  `unread parameter(s): a, b`, the unread keys sorted. The call logs nothing; the caller ends
+  start-up with the reason, as `runNode` does in the `CONFIGURATION_CHECK` phase (exit 78).
+  Nothing is marked as read.
 
 ## Transforms
 

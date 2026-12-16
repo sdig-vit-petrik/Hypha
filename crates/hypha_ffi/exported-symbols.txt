@@ -1,16 +1,6 @@
 T hypha_abi_revision
 T hypha_bell_destroy
 T hypha_bell_ring
-T hypha_config_check_unread
-T hypha_config_create
-T hypha_config_destroy
-T hypha_config_ignore
-T hypha_config_key_hint
-T hypha_config_list_len
-T hypha_config_list_value
-T hypha_config_resolve_key
-T hypha_config_unread_keys
-T hypha_config_value
 T hypha_cycle_add_bell
 T hypha_cycle_bind_input
 T hypha_cycle_bind_input_supervision
@@ -56,8 +46,6 @@ T hypha_node_set_checks
 T hypha_node_shutdown
 T hypha_node_state
 T hypha_param_topic
-T hypha_param_validate_nonempty
-T hypha_param_validate_number
 T hypha_publish
 T hypha_publisher_destroy
 T hypha_publisher_loan_frame
@@ -79,7 +67,6 @@ T hypha_subscribe_typed
 T hypha_subscriber_destroy
 T hypha_subscriber_state
 T hypha_subscriber_topic
-T hypha_topic_validate_public_name
 T hypha_waitset_attach_subscription
 T hypha_waitset_attach_timer
 T hypha_waitset_detach

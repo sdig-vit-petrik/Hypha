@@ -169,15 +169,15 @@ std::expected<std::string, hypha::Status> readNodeName(const HyphaNode* node)
 }
 
 std::expected<std::string, hypha::Status>
-readUnreadKeys(const HyphaConfig* config, std::string_view prefix)
+readUnreadKeys(const bridge::Config& config, std::string_view prefix)
 {
-    return readSizedText(::hypha_config_unread_keys, config, prefix.data(), prefix.size());
+    return textOf(bridge::config_unread_keys(config, bridge::bytes(prefix)));
 }
 
 std::expected<std::string, hypha::Status>
-readKeyHint(const HyphaConfig* config, std::string_view key)
+readKeyHint(const bridge::Config& config, std::string_view key)
 {
-    return readSizedText(::hypha_config_key_hint, config, key.data(), key.size());
+    return textOf(bridge::config_key_hint(config, bridge::bytes(key)));
 }
 
 std::expected<std::string, hypha::Status>
@@ -239,7 +239,7 @@ Status init(
     if (state.shuttingDown) {
         return Status::InvalidState;
     }
-    if (state.node != nullptr || state.config != nullptr) {
+    if (state.node != nullptr || state.config.has_value()) {
         if (const auto conflict = parameterFileConflict(parameterFile, state.parameterFile)) {
             if (refusal != nullptr) {
                 *refusal = *conflict;
@@ -257,7 +257,7 @@ Status init(
         nodeName.size(),
         parameterFile.data(),
         parameterFile.size(),
-        state.config,
+        state.config ? bridge::toC(&**state.config) : nullptr,
         &node
     );
     if (status != HYPHA_STATUS_OK) {
@@ -269,7 +269,7 @@ Status init(
         return Status::Backend;
     }
     state.name = *name;
-    if (state.config == nullptr) {
+    if (!state.config) {
         state.parameterFile = parameterFile;
     }
     state.node = node;
@@ -292,7 +292,7 @@ Status initConfig(const std::string& parameterFile, bool* created, std::string* 
     if (state.shuttingDown) {
         return Status::InvalidState;
     }
-    const bool alreadyConfigured = state.node != nullptr || state.config != nullptr;
+    const bool alreadyConfigured = state.node != nullptr || state.config.has_value();
     if (alreadyConfigured) {
         const auto conflict = parameterFileConflict(parameterFile, state.parameterFile);
         if (conflict && refusal != nullptr) {
@@ -300,14 +300,13 @@ Status initConfig(const std::string& parameterFile, bool* created, std::string* 
         }
         return conflict ? Status::InvalidState : Status::Ok;
     }
-    HyphaConfig*        config = nullptr;
-    const ::HyphaStatus status =
-        hypha_config_create(parameterFile.data(), parameterFile.size(), &config);
-    if (status != HYPHA_STATUS_OK) {
-        return Status(status);
+    bridge::ConfigCreated made = bridge::config_create(bridge::bytes(parameterFile));
+    std::optional<rust::Box<bridge::Config>> config = bridge::adopt(made.config);
+    if (!config) {
+        return Status(bridge::code(made.status));
     }
     state.parameterFile = parameterFile;
-    state.config = config;
+    state.config = std::move(config);
     if (created != nullptr) {
         *created = true;
     }
@@ -316,18 +315,14 @@ Status initConfig(const std::string& parameterFile, bool* created, std::string* 
 
 void shutdownConfig()
 {
-    ffi::Session& state = ffi::session();
-    HyphaConfig*  config = nullptr;
+    ffi::Session&                            state = ffi::session();
+    std::optional<rust::Box<bridge::Config>> config;
     {
         const std::lock_guard<std::mutex> lock(state.mutex);
-        config = state.config;
-        state.config = nullptr;
+        config.swap(state.config);
         if (state.node == nullptr) {
             state.parameterFile.clear();
         }
-    }
-    if (config != nullptr) {
-        hypha_config_destroy(config);
     }
 }
 
@@ -360,7 +355,7 @@ void shutdown()
     {
         const std::lock_guard<std::mutex> lock(state.mutex);
         state.name.clear();
-        if (state.config == nullptr) {
+        if (!state.config) {
             state.parameterFile.clear();
         }
         state.shuttingDown = false;
@@ -428,14 +423,14 @@ HyphaNode* nodeHandle()
     return state.node;
 }
 
-const HyphaConfig* configHandle()
+const bridge::Config* configHandle()
 {
     ffi::Session&                     state = ffi::session();
     const std::lock_guard<std::mutex> lock(state.mutex);
     if (state.node != nullptr) {
-        return hypha_node_config(state.node);
+        return bridge::fromC(hypha_node_config(state.node));
     }
-    return state.config;
+    return state.config ? &**state.config : nullptr;
 }
 
 HyphaWaitSet* defaultWaitSet()

@@ -6,6 +6,7 @@
 
 #include "hypha/hypha_ffi.h"
 #include "hypha/status.h"
+#include "hypha_base/bridge.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -74,6 +75,15 @@ readGrownText(Call call, size_t capacity, Leading... leading)
     return textOfLength(buffer, length);
 }
 
+/// The text of a bridged call that returns `Text`, or its status.
+inline std::expected<std::string, hypha::Status> textOf(const bridge::Text& result)
+{
+    if (result.status.code != HYPHA_STATUS_OK) {
+        return std::unexpected(hypha::Status(bridge::code(result.status)));
+    }
+    return static_cast<std::string>(result.text);
+}
+
 /// The reason of the last refusal on this thread, or an empty string.
 std::string lastError();
 
@@ -81,11 +91,11 @@ std::expected<std::string, hypha::Status> readNodeName(const HyphaNode* node);
 
 /// The newline-separated unread keys under @p prefix of @p config.
 std::expected<std::string, hypha::Status>
-readUnreadKeys(const HyphaConfig* config, std::string_view prefix);
+readUnreadKeys(const bridge::Config& config, std::string_view prefix);
 
 /// Where @p key, which @p config does not set, is set instead; empty for nowhere.
 std::expected<std::string, hypha::Status>
-readKeyHint(const HyphaConfig* config, std::string_view key);
+readKeyHint(const bridge::Config& config, std::string_view key);
 
 std::expected<std::string, hypha::Status>
 readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule);

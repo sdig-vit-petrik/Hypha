@@ -63,11 +63,9 @@ fn a_node_creation_refused_for_a_mismatched_configuration_logs_its_cause() {
         let loaded = dir.join("a.toml");
         std::fs::write(&loaded, "gain = 1\n").expect("fixture file");
         let loaded_text = loaded.to_str().expect("text path").to_owned();
-        let mut config = ptr::null_mut();
-        let created = unsafe {
-            hypha_config_create(loaded_text.as_ptr().cast(), loaded_text.len(), &raw mut config)
-        };
-        assert_eq!(created, HyphaStatus::Ok);
+        let config = Box::into_raw(Box::new(
+            hypha_node::safe::config_create(Some(&loaded_text)).expect("the file loads"),
+        ));
         let other = "/elsewhere/b.toml";
         let name = "mismatch_node";
         let mut node = ptr::null_mut();
@@ -82,7 +80,8 @@ fn a_node_creation_refused_for_a_mismatched_configuration_logs_its_cause() {
             )
         };
         assert_eq!(status, HyphaStatus::InvalidArgument);
-        unsafe { hypha_config_destroy(config) };
+        // SAFETY: `config` came from `Box::into_raw` above and nothing holds it.
+        drop(unsafe { Box::from_raw(config) });
         std::fs::remove_dir_all(&dir).unwrap_or_default();
         return;
     }

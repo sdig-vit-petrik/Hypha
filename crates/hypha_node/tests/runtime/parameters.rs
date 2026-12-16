@@ -2,7 +2,7 @@
 //! one of its fields, as found, absent or of another shape; the keys ignored by the file and
 //! by code; and the files a node refuses. The values and the composition of the files are
 //! tested in `hypha_core` (`tests/parameters.rs`, `parameter_lists.rs`, `parameter_unused.rs`);
-//! the C out-parameter and text rules stay in `hypha_ffi/tests/parameter_*.rs`.
+//! the bridge calls over them are tested in `hypha_ffi/src/config.rs`.
 
 use hypha_core::parameters::ParamValue::{self, Bool, Float, Int, Text};
 use hypha_node::safe::{self, Error, ParamRead};

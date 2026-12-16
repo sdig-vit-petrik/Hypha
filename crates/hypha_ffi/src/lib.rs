@@ -37,21 +37,15 @@ mod value_types;
 pub mod waitset;
 
 pub use abi::{
-    HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
-    HYPHA_CONFIG_VALUE_TEXT, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
-    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP,
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT,
-    HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED, HYPHA_RUN_REASON_DEADLINE,
-    HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-    HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER, hypha_abi_revision,
+    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
+    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_PORT_INPUT,
+    HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
+    HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
+    HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER,
+    hypha_abi_revision,
 };
 pub use boundary::hypha_last_error;
-pub use config::{
-    hypha_config_check_unread, hypha_config_create, hypha_config_destroy, hypha_config_ignore,
-    hypha_config_key_hint, hypha_config_list_len, hypha_config_list_value,
-    hypha_config_resolve_key, hypha_config_unread_keys, hypha_config_value, hypha_node_config,
-    hypha_param_topic, hypha_param_validate_nonempty, hypha_param_validate_number,
-};
+pub use config::{hypha_node_config, hypha_param_topic};
 #[cfg(feature = "replay")]
 pub use cycle::HyphaClockDriverOptions;
 pub use cycle::{HyphaCycle, cycle_tick_close, cycle_tick_open};
@@ -96,7 +90,7 @@ pub use node::{
 };
 pub use node::{
     hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_set_checks,
-    hypha_node_shutdown, hypha_node_state, hypha_topic_validate_public_name,
+    hypha_node_shutdown, hypha_node_state,
 };
 
 pub use endpoint_types::{
@@ -118,10 +112,7 @@ pub use step_cycle::{
 pub use subscriber::{hypha_subscribe_typed, hypha_subscriber_destroy};
 #[cfg(feature = "testing")]
 pub use subscriber::{hypha_subscriber_state, hypha_subscriber_topic};
-pub use value_types::{
-    HyphaConfigValue, HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaNumberConstraint,
-    HyphaWaitSetRunReport,
-};
+pub use value_types::{HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaWaitSetRunReport};
 #[cfg(feature = "testing")]
 pub use waitset::hypha_waitset_attach_subscription;
 pub use waitset::{
