@@ -51,19 +51,10 @@ const INVALID: HyphaStatus = HyphaStatus::InvalidArgument;
 /// The functions that take no pointer and no code to refuse. Each names its reason.
 const NO_PREAMBLE: &[(&str, &str)] = &[
     ("hypha_abi_revision", "no argument"),
-    ("hypha_clock_now_nanos", "no argument"),
-    ("hypha_clock_steady_now_nanos", "no argument"),
-    ("hypha_clock_is_sim_time", "no argument"),
-    ("hypha_clock_disable_sim_time", "no argument"),
-    ("hypha_clock_enable_sim_time", "a negative start is refused; abi_boundary_values"),
-    ("hypha_clock_set_sim_time", "a negative time is refused; abi_boundary_values"),
-    ("hypha_clock_advance_sim_time", "a negative span is refused; abi_boundary_values"),
     (
         "hypha_lifecycle_end",
         "an unknown phase, failure or status, a null output or a null text with a length is refused; lifecycle_boundary",
     ),
-    ("hypha_log_enabled", "an unknown level or a null output is refused; log_boundary"),
-    ("hypha_log_write", "an unknown level or a null text with a length is refused; log_boundary"),
 ];
 
 /// Headless step cycle with no configuration and no port, for the rows that need a live one.
@@ -356,14 +347,6 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_loan_shrink(loan, 9) }, INVALID);
         assert_eq!(unsafe { hypha_loan_shrink(loan, 3) }, HyphaStatus::Ok);
         unsafe { hypha_loan_drop(loan) };
-    }
-    hypha_log_module_register => |_live| {
-        let mut id: HyphaLogModule = 0;
-        assert_eq!(unsafe { hypha_log_module_register(null(), 3, &raw mut id) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_log_module_register(c"abc".as_ptr(), 3, null_mut()) },
-            INVALID
-        );
     }
     hypha_node_name => |live| {
         assert_eq!(unsafe { hypha_node_name(null(), null_mut(), 0, &mut 0) }, INVALID);

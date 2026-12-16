@@ -38,34 +38,6 @@ unsafe fn create_node_with_parameters(name: &str, parameters: &str) -> *mut Hyph
 }
 
 #[test]
-fn status_and_clock_report_boundary_values() {
-    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok);
-    assert_eq!(hypha_clock_set_sim_time(1), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_clock_advance_sim_time(1), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_clock_enable_sim_time(100), HyphaStatus::Ok);
-    assert_eq!(hypha_clock_is_sim_time(), 1);
-    assert_eq!(hypha_clock_now_nanos(), 100);
-    assert_eq!(hypha_clock_set_sim_time(200), HyphaStatus::Ok);
-    assert_eq!(hypha_clock_advance_sim_time(30), HyphaStatus::Ok);
-    assert_eq!(hypha_clock_now_nanos(), 230);
-    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok);
-    assert!(hypha_clock_steady_now_nanos() >= 0);
-    assert!(hypha_clock_now_nanos() > 0);
-}
-
-#[test]
-fn a_negative_simulated_reading_or_span_is_refused() {
-    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok);
-    assert_eq!(hypha_clock_enable_sim_time(-1), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_clock_is_sim_time(), 0);
-    assert_eq!(hypha_clock_enable_sim_time(100), HyphaStatus::Ok);
-    assert_eq!(hypha_clock_set_sim_time(-1), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_clock_advance_sim_time(-1), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_clock_now_nanos(), 100);
-    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok);
-}
-
-#[test]
 fn node_and_parameter_apis_report_invalid_arguments() {
     let mut ok = 7_u8;
     assert_eq!(unsafe { hypha_node_ok(ptr::null(), &raw mut ok) }, HyphaStatus::InvalidArgument);

@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 50
+#define HYPHA_ABI_REVISION 51
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -655,9 +655,6 @@ typedef struct HyphaInputSupervisionResult {
   struct HyphaSupervisionLimits limits;
 } HyphaInputSupervisionResult;
 
-// The identifier of a registered module.
-typedef uint32_t HyphaLogModule;
-
 // One check as the C ABI passes it: borrowed for the call that receives it and copied
 // before that call returns. A null pointer is allowed only for a length of zero.
 typedef struct HyphaNodeCheck {
@@ -900,6 +897,9 @@ typedef struct HyphaWork {
   struct HyphaWaitSetRunReport report;
 } HyphaWork;
 
+// The identifier of a registered module.
+typedef uint32_t HyphaLogModule;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -923,45 +923,6 @@ uint32_t hypha_abi_revision(void);
 HyphaStatus hypha_last_error(char *out,
                              size_t capacity,
                              size_t *out_len);
-
-// Return framework time in nanoseconds since the Unix epoch (UTC), simulated while
-// simulated time is enabled. Inside a cycle step it is the time of the step.
-int64_t hypha_clock_now_nanos(void);
-
-// Return the host monotonic clock time in nanoseconds. It never follows simulated time.
-int64_t hypha_clock_steady_now_nanos(void);
-
-// Return 1 while the active clock is simulated, else 0.
-int32_t hypha_clock_is_sim_time(void);
-
-#if defined(HYPHA_FEATURE_REPLAY)
-// Enable simulated time at `initial_nanos`, for a test or a tool that owns the
-// simulation; not beside a sim-time node or a clock-driver cycle.
-//
-// Returns `HyphaStatus::InvalidArgument` when `initial_nanos` is negative.
-HyphaStatus hypha_clock_enable_sim_time(int64_t initial_nanos);
-#endif
-
-#if defined(HYPHA_FEATURE_REPLAY)
-// Disable simulated time and restore the UTC wall clock. Returns `HyphaStatus::Ok`.
-HyphaStatus hypha_clock_disable_sim_time(void);
-#endif
-
-#if defined(HYPHA_FEATURE_REPLAY)
-// Set the simulated clock value.
-//
-// Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
-// `nanos` is negative.
-HyphaStatus hypha_clock_set_sim_time(int64_t nanos);
-#endif
-
-#if defined(HYPHA_FEATURE_REPLAY)
-// Advance the simulated clock by `delta_nanos`.
-//
-// Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
-// `delta_nanos` is negative.
-HyphaStatus hypha_clock_advance_sim_time(int64_t delta_nanos);
-#endif
 
 // Load a parameter file without joining the bus; a zero `parameter_file_len` creates
 // an empty configuration. On success the caller owns `*out` and releases it with
@@ -1657,41 +1618,6 @@ HyphaStatus hypha_loan_send(struct HyphaLoan *loan,
 // # Safety
 // `loan` must come from `hypha_publisher_loan_frame` and must not be used afterwards.
 void hypha_loan_drop(struct HyphaLoan *loan);
-
-// Register a module by name; the same name gives the same identifier. Once 256 modules
-// (`default` included) exist, a new name gives `HYPHA_STATUS_RESOURCE_LIMIT`, `out`
-// untouched and the reason for `hypha_last_error`. A name has 1 to 64 bytes from `A-Z`,
-// `a-z`, `0-9`, `_` and `/`. `InvalidArgument` for a null `out` or an invalid name.
-//
-// # Safety
-// `name` holds `name_len` bytes. `out` points to writable storage for one identifier.
-HyphaStatus hypha_log_module_register(const char *name,
-                                      size_t name_len,
-                                      HyphaLogModule *out);
-
-// Write 1 to `out` when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one
-// target, otherwise 0, as for an unknown module. Lock-free. `InvalidArgument`: a null `out`
-// or an unknown `level`, and `out` is left unchanged. A success leaves `hypha_last_error` as
-// it is, so a caller may log a failure before it reads the reason.
-//
-// # Safety
-// `out` is null or writable.
-HyphaStatus hypha_log_enabled(HyphaLogModule module,
-                              uint32_t level,
-                              uint8_t *out);
-
-// Write one line at `level`, a [`HyphaLogLevel`] value. The text need not be UTF-8; a message
-// above 16 KiB is cut. `InvalidArgument`: an unknown `level`, or a null `text` with a
-// `text_len` above zero. `Ok` for every other line, also one that no target takes (an
-// unknown module, the level off). A refused line is counted. A success leaves
-// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
-//
-// # Safety
-// `text` must be null, or point to `text_len` readable bytes.
-HyphaStatus hypha_log_write(HyphaLogModule module,
-                            uint32_t level,
-                            const char *text,
-                            size_t text_len);
 
 // Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 // `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no

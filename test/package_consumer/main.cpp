@@ -10,7 +10,7 @@
 int main()
 {
     const hypha::Time current = hypha::now();
-    const bool        validClock = current.nanos() >= 0;
+    const bool        validClock = current.nanos() >= 0 && !hypha::isSimTime();
 
     // The generated message resolved its std_msgs/Header field against the .msg definitions
     // the SDK installed, so the nested type is a real type here.

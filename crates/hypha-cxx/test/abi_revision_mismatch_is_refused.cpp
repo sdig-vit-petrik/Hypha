@@ -1,5 +1,5 @@
-// A library that reports another ABI revision must be refused before any node,
-// configuration or logging call crosses the ABI.
+// A library that reports another ABI revision, or another build of the bridge, must be
+// refused before any node or configuration call crosses the ABI.
 // This executable defines its own hypha_abi_revision(), which takes precedence over
 // libhypha_ffi, and counts calls to the startup entry points.
 
@@ -37,24 +37,6 @@ HyphaStatus hypha_node_create(
 }
 
 HyphaStatus hypha_config_create(const char*, size_t, struct HyphaConfig**)
-{
-    ++abiCallsPastTheCheck;
-    return HYPHA_STATUS_BACKEND;
-}
-
-HyphaStatus hypha_log_module_register(const char*, size_t, HyphaLogModule*)
-{
-    ++abiCallsPastTheCheck;
-    return HYPHA_STATUS_BACKEND;
-}
-
-HyphaStatus hypha_log_enabled(HyphaLogModule, uint32_t, uint8_t*)
-{
-    ++abiCallsPastTheCheck;
-    return HYPHA_STATUS_BACKEND;
-}
-
-HyphaStatus hypha_log_write(HyphaLogModule, uint32_t, const char*, size_t)
 {
     ++abiCallsPastTheCheck;
     return HYPHA_STATUS_BACKEND;
@@ -114,6 +96,41 @@ TEST_F(AbiMismatch, AnOlderLibraryIsRefusedToo)
     reportedRevision = static_cast<int>(HYPHA_ABI_REVISION) - 1;
 
     EXPECT_FALSE(hypha::backend::verifyAbi());
+}
+
+TEST(BridgeMismatch, TheIdOfTheLibraryMustEqualTheIdOfTheGlue)
+{
+    EXPECT_TRUE(hypha::backend::bridgeIdMatches(0x1234U, 0x1234U));
+    EXPECT_FALSE(hypha::backend::bridgeIdMatches(0x1234U, 0x1235U));
+}
+
+TEST(BridgeMismatch, TheDiagnosticNamesBothIds)
+{
+    std::string diagnostic;
+
+    EXPECT_FALSE(
+        hypha::backend::checkAbi(7, 7, 0xAAAA0000BBBB1111ULL, 0xCCCC2222DDDD3333ULL, &diagnostic)
+    );
+
+    EXPECT_EQ(
+        diagnostic,
+        "hypha ABI bridge mismatch: SDK expects build id 0xaaaa0000bbbb1111, library reports "
+        "0xcccc2222dddd3333"
+    );
+}
+
+TEST(BridgeMismatch, ARevisionMismatchIsNamedBeforeABridgeMismatch)
+{
+    std::string diagnostic;
+
+    EXPECT_FALSE(hypha::backend::checkAbi(7, 8, 1, 2, &diagnostic));
+
+    EXPECT_EQ(diagnostic, "hypha ABI revision mismatch: SDK expects 7, library reports 8");
+}
+
+TEST(BridgeMismatch, TheLibraryOfThisBuildIsAccepted)
+{
+    EXPECT_EQ(hypha::bridge::build_id(), HYPHA_BRIDGE_ID);
 }
 
 TEST_F(AbiMismatch, NodeCreationIsRefusedBeforeAnyAbiCall)

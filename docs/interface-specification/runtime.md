@@ -33,7 +33,7 @@ minus the framework send time. Any other cycle ages inputs by the transport send
 An input binding's silence limit decides, below the ABI, whether a retained value is
 still usable; it reaches the binding only through `hypha_cycle_bind_input_supervision`.
 Subscribers do not reject frames by age. A cycle judges its bindings at one instant on
-the host monotonic clock that `hypha_clock_steady_now_nanos` reads: `NeverArrived`
+the host monotonic clock that the bridge function `clock_steady_now_nanos` reads: `NeverArrived`
 before the first frame, `Usable` inside the limit, and `Stale` after it or when the
 frame was sent after that instant. A binding without a limit never expires. Node
 health judges the same bindings with the same rule, so no SDK keeps an age rule of
@@ -298,8 +298,8 @@ no user-space buffer; each line is written on the thread that logs.
   budget of every callback of that node (0: no warning line), and two nodes of one process
   may differ in it though the rest of the table must be equal. execution-model.md §5.
 - Modules: `default` is registered at start as identifier 0. The engine keeps at
-  most 256 modules; past that `hypha_log_module_register` refuses a new name with
-  `HYPHA_STATUS_RESOURCE_LIMIT` and records the reason (`hypha_last_error`), and the C++
+  most 256 modules; past that the bridge function `log_module_register` refuses a new name with
+  `ResourceLimit` and returns the reason in its `Status`, and the C++
   SDK, the Rust `log` facade and a framework report write that name under `default`. A module's level is
   `log.module.<name>.level`, else `log.level`; `enabled = false` is `off`.
 - Lines: the prefix is `[<UTC wall time>]`, then under simulated time

@@ -36,9 +36,9 @@ TEST(LogModuleName, aValidNameRegistersAndALineWrites)
 TEST(LogModuleName, theSameNameGivesTheSameModuleIdentifier)
 {
     const std::string name = "test/log_module_name_Valid_09";
-    HyphaLogModule    first = 0;
-    HyphaLogModule    second = 0;
-    ASSERT_EQ(hypha_log_module_register(name.data(), name.size(), &first), HYPHA_STATUS_OK);
-    ASSERT_EQ(hypha_log_module_register(name.data(), name.size(), &second), HYPHA_STATUS_OK);
-    EXPECT_EQ(first, second);
+    const auto        first = hypha::bridge::log_module_register(hypha::bridge::bytes(name));
+    const auto        second = hypha::bridge::log_module_register(hypha::bridge::bytes(name));
+    ASSERT_EQ(first.status.code, HYPHA_STATUS_OK);
+    ASSERT_EQ(second.status.code, HYPHA_STATUS_OK);
+    EXPECT_EQ(first.id, second.id);
 }

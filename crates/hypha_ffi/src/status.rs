@@ -1,5 +1,6 @@
 //! The status every C call returns, and its conversions from the errors of `hypha_node`.
 
+use crate::bridge::Status;
 use hypha_core::port::PortError;
 use hypha_node::status::Error;
 
@@ -115,13 +116,21 @@ impl From<HyphaStatus> for Error {
     }
 }
 
-/// The status of a safe call's result: `Ok`, or the status of its error.
-#[must_use]
-#[cfg(feature = "replay")]
-pub(crate) fn status_of(result: Result<(), Error>) -> HyphaStatus {
-    match result {
-        Ok(()) => HyphaStatus::Ok,
-        Err(error) => HyphaStatus::from(error),
+impl Status {
+    /// The result of a call that succeeded.
+    pub(crate) const fn ok() -> Self {
+        Self { code: 0, reason: String::new() }
+    }
+
+    /// The refusal of a call, with `reason`.
+    pub(crate) fn refused(error: Error, reason: impl Into<String>) -> Self {
+        Self { code: error as i32, reason: reason.into() }
+    }
+
+    /// `Ok` for an `Ok` result, else the status of its error with `reason`.
+    #[cfg(feature = "replay")]
+    pub(crate) fn of(result: Result<(), Error>, reason: &str) -> Self {
+        result.map_or_else(|error| Self::refused(error, reason), |()| Self::ok())
     }
 }
 

@@ -1,5 +1,6 @@
 // A throttled line writes on the first call, then at most once per period.
-// An invalid period suppresses the line (and counts a rejected line, hypha_ffi/log_boundary).
+// An invalid period suppresses the line (and counts a rejected line, the unit tests of
+// crates/hypha_ffi/src/log.rs).
 
 #include <hypha_log/hypha_log.h>
 

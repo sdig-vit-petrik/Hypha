@@ -108,10 +108,8 @@ fn refusals() -> Vec<Refusal> {
             hypha_step_cycle_bind_input(null_mut(), &raw const spec, &mut 0, &mut 0)
         }),
         ("step begin", || unsafe { hypha_step_cycle_begin(null_mut(), 0, &mut 0, &mut 0) }),
-        ("log", || unsafe { hypha_log_module_register(null(), 3, &mut 0) }),
         ("param", || unsafe { hypha_param_validate_nonempty(null(), 3) }),
         ("number", || hypha_param_validate_number(1.0, 99, 0.0, 0.0)),
-        ("clock", || hypha_clock_set_sim_time(-1)),
     ]
 }
 

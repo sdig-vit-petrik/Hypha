@@ -154,10 +154,10 @@ fault.**
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
-| Framework time | What time is it for this node? | `hypha::now()`, `hypha_clock_now_nanos`, `hypha_base/time.h` | app 7, mrs 1, ex 4 |
-| Host time | How much real time passed? | `hypha::steadyNow()`, which returns `hypha::SteadyTime`: it does not mix with `Time` (#837), `hypha_clock_steady_now_nanos`, `hypha_base/clock.h` | app 2, ex 1 |
+| Framework time | What time is it for this node? | `hypha::now()`, `hypha::bridge::clock_now_nanos`, `hypha_base/time.h` | app 7, mrs 1, ex 4 |
+| Host time | How much real time passed? | `hypha::steadyNow()`, which returns `hypha::SteadyTime`: it does not mix with `Time` (#837), `hypha::bridge::clock_steady_now_nanos`, `hypha_base/clock.h` | app 2, ex 1 |
 | Step time | When is this step? | `CycleTime` (`now`, `stamp`, `dt`, `missed`); `hypha::now()` returns `now` while the step runs | all cycle users |
-| Simulated time | Does this process follow `/clock`? | `HYPHA_USE_SIM_TIME` (`1`/`true`; `follow` is refused), `hypha_clock_*sim_time`. The default-on `replay` feature of `hypha_ffi` holds it. A vehicle build (`--no-default-features`) has none of these functions, and refuses a node created with `HYPHA_USE_SIM_TIME=1` with `NotAvailable`; `scripts/check-vehicle.sh` checks that build | tests, tools |
+| Simulated time | Does this process follow `/clock`? | `HYPHA_USE_SIM_TIME` (`1`/`true`; `follow` is refused), `hypha::bridge::clock_*_sim_time`. The default-on `replay` feature of `hypha_ffi` holds the four setters. A vehicle build (`--no-default-features`) has none of them, and refuses a node created with `HYPHA_USE_SIM_TIME=1` with `NotAvailable`; `scripts/check-vehicle.sh` checks that build | tests, tools |
 | ROS stamps | How do I write or read a ROS `Header` stamp? | `hypha::toRosTime`, `hypha::fromRosTime`, `message_stamp.h` | app 9 |
 
 ### 3.6 Configuration
@@ -189,7 +189,7 @@ fault.**
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
-| Log | How do I write a log line? | `HYPHA_LOG_*`, `hypha_log/hypha_log.h`, `[log]`, `hypha_log_write`, `hypha_log_enabled`, `hypha_log_module_register` | app 15, mrs 11, ex 7 |
+| Log | How do I write a log line? | `HYPHA_LOG_*`, `hypha_log/hypha_log.h`, `[log]`, `hypha::bridge::log_write`, `hypha::bridge::log_enabled`, `hypha::bridge::log_module_register` | app 15, mrs 11, ex 7 |
 | Slow callback | Which callback is slow, and how do I set what slow means for this node? | The warning names the topic, `timer <period>` or `cycle '<name>'`, how long it took and the budget (`hypha: callback of topic '/x' took 46 ms, budget 10 ms, 9 warnings suppressed`), at most once a second for each. The budget is the node's `[log] slow_callback_ms` (0 to 3600000; 0 writes no line); without it, a timer or a cycle has its own period and a subscription 10 ms. No C ABI function: the key is read in Rust at node creation, and `slow_callbacks` of the run report counts the same callbacks (#128) | tests |
 
 ### 3.9 Discovery and schema
@@ -237,6 +237,7 @@ application use needs the owner's approval.
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
+| Bridge calls | How does the SDK call the library without a C function? | `hypha::bridge::*` (`hypha_base/bridge.h`, the header that `crates/hypha_ffi/src/bridge.rs` generates, and `hypha::bridge::bytes` for text), the functions of the `cxx` bridge: the clock and log functions so far (#939). `backend/abi.h` compares the build id of the glue with the library | all C++ users |
 | Raw endpoints | How does a node receive the bytes of one stream, and send bytes of a type known only at run time? | `testing/raw.h`, `testing/raw_api.h` (`testing::subscribeRawOfType`), `testing/raw_publisher.h` (`testing::rawPublisher`) | ex 2 |
 | Fieldbus translation | How does a bridge map fieldbus datasets to messages whose type it learns at run time? | The crate `hypha_fieldbus` (`Manifest`, `Plan`), which the Rust gateway `apps/hypha_gateway` calls directly; no C ABI or C++ SDK (#847). The plan checks size, CRC and range and supervises its bus input (`docs/gateway.md`) | `apps/hypha_gateway` |
 | Gateway plugin interface | How does an adapter add a proprietary transport or a TRDP or CANopen stack to the gateway without loading the C++ SDK? | `hypha_gateway/plugin.h`: the tables an adapter fills and `hypha_gateway_run()`, in the static library `hypha::gateway`. Its own revision, `HYPHA_GATEWAY_PLUGIN_REVISION`; not part of the C ABI of `libhypha_ffi`. C++ wrappers: `bridge.h`, `trdp_driver.h`, `can_driver.h` (`docs/gateway.md` §2, #847) | `examples/gateway` |

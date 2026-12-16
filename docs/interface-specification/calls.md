@@ -52,8 +52,9 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 
 ## Rules that apply to every call
 
-- The header gates three groups of declarations: `HYPHA_FEATURE_REPLAY` (simulated time and
-  the clock driver), `HYPHA_FEATURE_TESTING` (`hypha_step_cycle_*` and five functions of the test
+- The header gates three groups of declarations: `HYPHA_FEATURE_REPLAY` (the clock driver; the
+  simulated-time setters are bridge functions, see the cxx bridge in
+  [interface-specification.md](../interface-specification.md)), `HYPHA_FEATURE_TESTING` (`hypha_step_cycle_*` and five functions of the test
   endpoints, below) and `HYPHA_FEATURE_GRAPH`
   (`hypha_graph_*`). It defines all three unless `HYPHA_VEHICLE` is defined. A program
   linked to the vehicle build of the library defines `HYPHA_VEHICLE`; the CMake targets do
@@ -176,9 +177,9 @@ process, not to one node:
   A library built without `hypha_ffi`'s default-on `replay` feature (the vehicle build,
   `--no-default-features`) has no simulated time. There, `HYPHA_USE_SIM_TIME=1` fails
   node creation with `NotAvailable` before the node opens the bus, and `hypha_last_error`
-  says why. The library does not export `hypha_clock_{enable,disable,set,advance}_sim_time`,
-  `hypha_cycle_set_clock_driver` or `hypha_cycle_expect_participant`, and the header does
-  not declare them under `-DHYPHA_VEHICLE`.
+  says why. The library does not export `hypha_cycle_set_clock_driver` or `hypha_cycle_expect_participant`,
+  and the header does not declare them under `-DHYPHA_VEHICLE`. Its bridge has no
+  `clock_{enable,disable,set,advance}_sim_time`.
 - Stop signals. SIGINT and SIGTERM ask every node of the process to stop
   (`hypha_node_ok`). The first `hypha_node_create` of a process installs the handler
   for both signals (`crates/hypha_sys/src/signal.rs`), so every SDK and tool on

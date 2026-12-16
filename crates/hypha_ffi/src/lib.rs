@@ -10,15 +10,17 @@
 //!   dropping it, never by forgetting it.
 //! * A work item's sample lives until its `hypha_waitset_done`.
 //!
-//! C and C++ consumers include the installed `hypha_ffi.h`. This crate exports the
-//! shared library and is not a safe Rust client API.
+//! C and C++ consumers include the installed `hypha_ffi.h`. The functions that have moved to the
+//! `cxx` bridge (`bridge.rs`, #939) are declared there instead, and the C++ SDK calls them through
+//! the generated header. This crate exports the shared library and is not a safe Rust client
+//! API.
 
 mod abi;
 mod boundary;
+mod bridge;
+#[cfg(feature = "replay")]
 mod clock;
 mod config;
-#[cfg(feature = "cxx-trial")]
-mod cxx_trial;
 mod cycle;
 mod endpoint_types;
 mod lifecycle;
@@ -44,12 +46,6 @@ pub use abi::{
     HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER, hypha_abi_revision,
 };
 pub use boundary::hypha_last_error;
-#[cfg(feature = "replay")]
-pub use clock::{
-    hypha_clock_advance_sim_time, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
-    hypha_clock_set_sim_time,
-};
-pub use clock::{hypha_clock_is_sim_time, hypha_clock_now_nanos, hypha_clock_steady_now_nanos};
 pub use config::{
     hypha_config_check_unread, hypha_config_create, hypha_config_destroy, hypha_config_ignore,
     hypha_config_key_hint, hypha_config_list_len, hypha_config_list_value,
@@ -93,7 +89,6 @@ pub use lifecycle::{
 pub use loan::{hypha_loan_drop, hypha_loan_send, hypha_publisher_loan_frame};
 #[cfg(feature = "testing")]
 pub use loan::{hypha_loan_shrink, hypha_publisher_reserve_frame};
-pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
 #[cfg(feature = "graph")]
 pub use node::{
     HyphaGraph, HyphaNodeInfo, HyphaTopicInfo, hypha_graph_destroy, hypha_graph_node,

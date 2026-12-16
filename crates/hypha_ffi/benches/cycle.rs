@@ -13,15 +13,14 @@ use hypha_ffi::{
     HYPHA_WORK_END, HyphaCycle, HyphaCycleBindingOptions, HyphaCycleInputMode,
     HyphaCycleSampleView, HyphaNode, HyphaPublisher, HyphaPublisherOptions, HyphaStatus, HyphaStep,
     HyphaSubscriber, HyphaSubscriberOptions, HyphaWaitSet, HyphaWork, cycle_tick_close,
-    cycle_tick_open, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
-    hypha_cycle_bind_input, hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create,
-    hypha_cycle_destroy, hypha_cycle_emission_commit, hypha_cycle_emission_reserve,
-    hypha_cycle_image_sample, hypha_input_source_create, hypha_input_source_destroy,
-    hypha_loan_send, hypha_node_create, hypha_node_default_waitset, hypha_node_destroy,
-    hypha_publish, hypha_publisher_destroy, hypha_publisher_loan_frame, hypha_subscribe_typed,
-    hypha_subscriber_destroy, hypha_waitset_next,
+    cycle_tick_open, hypha_cycle_bind_input, hypha_cycle_bind_output, hypha_cycle_commit,
+    hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_emission_commit,
+    hypha_cycle_emission_reserve, hypha_cycle_image_sample, hypha_input_source_create,
+    hypha_input_source_destroy, hypha_loan_send, hypha_node_create, hypha_node_default_waitset,
+    hypha_node_destroy, hypha_publish, hypha_publisher_destroy, hypha_publisher_loan_frame,
+    hypha_subscribe_typed, hypha_subscriber_destroy, hypha_waitset_next,
 };
-use hypha_node::safe::subscriber_receive;
+use hypha_node::safe::{clock_disable_sim_time, clock_enable_sim_time, subscriber_receive};
 use hypha_testkit::unique_name;
 
 const DATA_TYPE: &str = "std_msgs/Counter";
@@ -248,7 +247,7 @@ const IDLE_INPUTS: usize = 32;
 /// its setup, so the cost of the drain is the difference to a run with
 /// `BENCH_IDLE_INPUTS=0`, per input.
 fn sim_turn_idle_inputs(c: &mut Criterion) {
-    assert_eq!(hypha_clock_enable_sim_time(1_000), HyphaStatus::Ok, "simulated time");
+    clock_enable_sim_time(1_000).expect("simulated time");
     let name = c_text(&unique_name("bench_sim_turn"));
     let mut node = ptr::null_mut();
     // SAFETY: the name comes with its length; null parameters and environment are accepted.
@@ -328,7 +327,7 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
     }
     // SAFETY: as above, after every endpoint of the node.
     unsafe { hypha_node_destroy(node) };
-    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok, "host time");
+    clock_disable_sim_time();
 }
 
 criterion_group!(benches, tick_one_input_one_output, sim_turn_idle_inputs);

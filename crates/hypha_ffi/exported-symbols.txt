@@ -1,13 +1,6 @@
 T hypha_abi_revision
 T hypha_bell_destroy
 T hypha_bell_ring
-T hypha_clock_advance_sim_time
-T hypha_clock_disable_sim_time
-T hypha_clock_enable_sim_time
-T hypha_clock_is_sim_time
-T hypha_clock_now_nanos
-T hypha_clock_set_sim_time
-T hypha_clock_steady_now_nanos
 T hypha_config_check_unread
 T hypha_config_create
 T hypha_config_destroy
@@ -53,9 +46,6 @@ T hypha_lifecycle_end
 T hypha_loan_drop
 T hypha_loan_send
 T hypha_loan_shrink
-T hypha_log_enabled
-T hypha_log_module_register
-T hypha_log_write
 T hypha_node_config
 T hypha_node_create
 T hypha_node_default_waitset

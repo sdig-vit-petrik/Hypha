@@ -1,6 +1,6 @@
 # hypha_ffi agent rules
 
-This crate holds the C wrappers over `hypha_node::safe` and nothing else. The root `AGENTS.md` applies as well.
+This crate holds the C wrappers over `hypha_node::safe` and the `cxx` bridge, and nothing else. The C functions move to the bridge step by step (#939); until the last step, both stay in the library. The root `AGENTS.md` applies as well.
 
 - A wrapper converts raw pointers and status codes and calls one safe function. Policy, state machines and retry loops belong below it.
 - A file stays at 500 lines or fewer.
@@ -21,7 +21,21 @@ Every function that the pull ABI adds or keeps (#649, #666 to #670) follows thes
 4. One string type, `{ptr, len}`. A null pointer with a nonzero length is `InvalidArgument`. "Absent" is a separate flag, not null.
 5. One flag shape, a `uint8_t` that is 0 or 1; any other value is refused. One destroy shape: it returns `void` and takes null.
 6. `Ok` means every output is filled. A message that was dropped is a status, not `Ok` with a null output.
-7. Every status that is not `Ok` records a reason, and every call clears the last reason on entry. Three calls leave the reason as it is: `hypha_last_error`, which reads it, and `hypha_log_write` and `hypha_log_enabled`, so a caller may log a failure before it reads the reason. One status enum, `HyphaStatus`, for every function.
+7. Every status that is not `Ok` records a reason, and every call clears the last reason on entry. One call leaves the reason as it is: `hypha_last_error`, which reads it. One status enum, `HyphaStatus`, for every function.
 8. An unknown value in any enum-like field is refused with `InvalidArgument`.
 
 Each pull ABI pull request lists the rules it applies.
+
+## Rules for bridge functions
+
+`src/bridge.rs` is the one `#[cxx::bridge]` module of the crate. It holds declarations only, and each function is an adapter in the module of its topic (`clock.rs`, `log.rs`, ...) or a function of `hypha_node::safe` that needs no adapter. Every function that moves from the C ABI to the bridge, and every new one, follows these rules.
+
+1. A call that cannot fail returns its value. A call that can fail returns the shared struct `Status { code, reason }`, or a shared struct that holds a `Status` and the outputs. Code 0 is `Ok`; the other codes are those of `HyphaStatus`. A refusal that has outputs leaves them at their zero value.
+2. No `Result` crosses the bridge, so no call throws. The reason of a refusal travels in its `Status`. A bridged call neither clears nor records `hypha_last_error`, and the C++ code of a bridged call does not read it.
+3. Text and bytes that the application supplies cross as `&[u8]` (C++ `rust::Slice<const uint8_t>`, made by `hypha::bridge::bytes`), never as `&str`: `rust::Str` throws on bytes that are not UTF-8. Rust validates them and answers `InvalidArgument`.
+4. A function is `unsafe fn` only where C++ keeps a slice after the call returns. Its declaration states the contract.
+5. A feature gate is a `#[cfg(feature = "...")]` on the bridge item, and the C++ caller stays behind the matching `#ifndef HYPHA_VEHICLE` or `#if defined(HYPHA_FEATURE_...)`. `scripts/check-vehicle.sh` shows that the vehicle build has none of the gated functions.
+6. An adapter converts values and calls one function of `hypha_node::safe` or `hypha_log`. Policy, state machines and retry loops belong below it. A function whose arguments and result already cross the bridge is declared from `hypha_node::safe` itself.
+7. `bridge.rs` stays at 500 lines or fewer. The adapters of a topic stay in its module.
+8. The glue and the library must come from one build. `build.rs` hashes the generated header and source into `build_id()`, and the SDK compares it with `HYPHA_BRIDGE_ID` in `hypha/backend/abi.h`. A change to `bridge.rs` changes the hash; nothing else needs to.
+9. Tests of an adapter are unit tests beside it, for the rules and the status it returns. A test whose subject is a null pointer, a size or the C calling shape has no subject on the bridge.

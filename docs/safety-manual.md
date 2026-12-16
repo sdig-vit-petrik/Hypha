@@ -96,7 +96,7 @@ when a function has no mark or two, or when a marked function no longer exists.
 | Area | Mark | Functions |
 |---|---|---|
 | ABI revision and status text | subset | `hypha_abi_revision` `hypha_last_error` |
-| Time | subset | `hypha_clock_now_nanos` `hypha_clock_steady_now_nanos` `hypha_clock_is_sim_time` |
+| Time (bridge functions, #939) | subset | `clock_now_nanos` `clock_steady_now_nanos` `clock_is_sim_time` |
 | Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` `hypha_topic_validate_public_name` |
 | Publisher and loans | subset | `hypha_publish` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
 | Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_state` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
@@ -105,11 +105,11 @@ when a function has no mark or two, or when a marked function no longer exists.
 | Cycle step: inputs | subset | `hypha_cycle_image_sample` `hypha_cycle_image_held` `hypha_cycle_image_alive` `hypha_cycle_image_binding` `hypha_cycle_image_reject_sample` |
 | Cycle step: outputs | subset | `hypha_cycle_emission_reserve` `hypha_cycle_emission_commit` `hypha_cycle_emission_set_deadline` `hypha_cycle_emission_lend` `hypha_cycle_emission_send` `hypha_cycle_emission_return` |
 | Cycle state | subset | `hypha_cycle_state` |
-| Simulated clock and replay | not needed | `hypha_clock_enable_sim_time` `hypha_clock_disable_sim_time` `hypha_clock_set_sim_time` `hypha_clock_advance_sim_time` `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
+| Simulated clock and replay | not needed | `clock_enable_sim_time` `clock_disable_sim_time` `clock_set_sim_time` `clock_advance_sim_time` (bridge functions, #939) `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
 | Parameter file | not needed | `hypha_config_create` `hypha_config_destroy` `hypha_node_config` `hypha_config_unread_keys` `hypha_config_check_unread` `hypha_config_key_hint` `hypha_config_ignore` `hypha_config_resolve_key` `hypha_config_value` `hypha_config_list_len` `hypha_config_list_value` `hypha_param_topic` `hypha_param_validate_number` `hypha_param_validate_nonempty` `hypha_cycle_set_class_based` |
 | Discovery and reported checks | not needed | `hypha_graph_snapshot` `hypha_graph_snapshot_nodes` `hypha_graph_node` `hypha_graph_topic` `hypha_graph_destroy` `hypha_node_set_checks` |
 | Exit classes | not needed | `hypha_lifecycle_end` |
-| Log engine | not needed | `hypha_log_module_register` `hypha_log_enabled` `hypha_log_write` |
+| Log engine (bridge functions, #939) | not needed | `log_module_register` `log_enabled` `log_write` |
 | Headless step cycle (test harness) | not needed | `hypha_step_cycle_create` `hypha_step_cycle_destroy` `hypha_step_cycle_bind_input` `hypha_step_cycle_bind_output` `hypha_step_cycle_begin` `hypha_step_cycle_end` `hypha_step_cycle_sent_count` `hypha_step_cycle_sent_message` `hypha_step_cycle_deadline` `hypha_step_cycle_input_silence` `hypha_step_cycle_deliver_input` `hypha_step_cycle_set_input` |
 
 Notes on the marks:
@@ -119,7 +119,7 @@ Notes on the marks:
   `HYPHA_FEATURE_TESTING` (`abi.revision` 50). The vehicle build has none of them, so a safety function
   built for it reads a cycle input's state with `hypha_cycle_state` and sends through a cycle.
 
-- `hypha_clock_is_sim_time` is in the subset so that an application can check AoU-17 at
+- `clock_is_sim_time` is in the subset so that an application can check AoU-17 at
   start.
 - `hypha_node_state` is in the subset because AoU-04 needs the state of the node.
 - A safety function calls `hypha_node_create` with a null `config` and no parameter file.

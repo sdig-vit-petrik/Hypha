@@ -2,7 +2,7 @@
 # usage: scripts/check-features.sh
 #
 # Every C ABI function and every public C++ header must appear in docs/features.md, in
-# backticks: by its name, or by a pattern such as `hypha_clock_*sim_time`. A new public surface
+# backticks: by its name, or by a pattern such as `hypha_graph_*`. A new public surface
 # then needs a row (docs/features.md, rule 3).
 #
 # Every C ABI function also has exactly one mark, `subset` or `not needed`, in the table of

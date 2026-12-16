@@ -186,7 +186,8 @@ TEST(LogTransition, whenThrottleWithInitialTrueWaitsOnePeriodBeforeTheFirstLine)
 
 TEST(LogTransition, whenThrottleWithAnInvalidPeriodSuppressesTheLine)
 {
-    // The rejected line is counted in log.rejected_lines (hypha_ffi/log_boundary).
+    // The rejected line is counted in log.rejected_lines (the unit tests of
+    // crates/hypha_ffi/src/log.rs).
     EXPECT_EQ(
         hypha_test::printed(
             "invalid period",

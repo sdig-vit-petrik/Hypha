@@ -198,9 +198,6 @@ pub(crate) unsafe fn write_text(
     unsafe { write_bytes(text.as_bytes(), out, capacity) }
 }
 
-#[cfg(feature = "replay")]
-pub(crate) use crate::status::status_of;
-
 /// The entry of every exported call that returns a `HyphaStatus`. It clears the last reason
 /// of this thread, runs `body`, and for a status other than `Ok` leaves a reason in the
 /// record: the one `body` recorded, else a generic one that names `function` and the status.

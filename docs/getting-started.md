@@ -71,7 +71,9 @@ C++ API is in [cpp-api.md](cpp-api.md). The Rust SDK is documented in its crate:
 `hypha ABI revision mismatch: SDK expects N, library reports M`. The binary and the
 library come from different builds, and no node starts. Rebuild the binary against the
 installed SDK and check that the loader finds that SDK's library ([cpp-api.md](cpp-api.md)
-§2.1).
+§2.1). `hypha ABI bridge mismatch: SDK expects build id 0x..., library reports 0x...` is the
+same fault found by the build id of the bridge: the library does not come from the build of
+the SDK headers.
 
 `PortError::Backend(...)` after you change a transport capacity or a version. Usually
 stale shared memory: an old segment keeps its old limits while anything uses it.

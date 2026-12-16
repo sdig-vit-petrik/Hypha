@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Checks that libhypha_ffi.so exports exactly the symbols recorded in
-# crates/hypha_ffi/exported-symbols.txt: the sorted `nm -D --defined-only`
-# output without addresses. Only a change that alters the ABI on purpose
-# rewrites it, with --update.
+# Checks that libhypha_ffi.so exports exactly the C functions recorded in
+# crates/hypha_ffi/exported-symbols.txt: the `hypha_*` lines of the sorted
+# `nm -D --defined-only` output without addresses. The shims of the cxx bridge
+# (#939) are not listed: their names carry the cxx version (`cxxbridge1$`). Any
+# other symbol is an error. Only a change that alters the ABI on purpose
+# rewrites the record, with --update.
 
 set -e
 set -u
@@ -32,9 +34,21 @@ fi
 
 cargo build -q -p hypha_ffi --locked
 
-exported_symbols() {
+all_symbols() {
   nm -D --defined-only "$LIBRARY" | awk '{ print $2, $3 }' | LC_ALL=C sort
 }
+
+# The C functions: what the record lists.
+exported_symbols() {
+  all_symbols | awk '$2 ~ /^hypha_/'
+}
+
+foreign="$(all_symbols | awk '$2 !~ /^hypha_/ && $2 !~ /cxxbridge1[$]/')"
+if [[ -n "$foreign" ]]; then
+  echo "ERROR: ${LIBRARY} exports a symbol that is neither a hypha_ function nor a bridge shim:" >&2
+  echo "$foreign" >&2
+  exit 1
+fi
 
 if [[ "$update" -eq 1 ]]; then
   exported_symbols > "$SYMBOL_FILE"
@@ -49,4 +63,4 @@ if ! diff -u "$SYMBOL_FILE" "$current_file"; then
   echo "ERROR: ${LIBRARY} exports another symbol set than ${SYMBOL_FILE}." >&2
   exit 1
 fi
-echo "OK: ${LIBRARY} exports the $(wc -l < "$SYMBOL_FILE") recorded symbols."
+echo "OK: ${LIBRARY} exports the $(wc -l < "$SYMBOL_FILE") recorded C functions and only bridge shims besides."
