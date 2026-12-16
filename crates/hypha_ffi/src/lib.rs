@@ -17,6 +17,8 @@ mod abi;
 mod boundary;
 mod clock;
 mod config;
+#[cfg(feature = "cxx-trial")]
+mod cxx_trial;
 mod cycle;
 mod endpoint_types;
 mod lifecycle;

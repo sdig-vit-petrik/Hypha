@@ -71,6 +71,18 @@ if(HYPHA_BUILD_APPS)
   list(APPEND HYPHA_CARGO_BYPRODUCTS "${HYPHA_GATEWAY_LIB}")
 endif()
 
+# The C++ half of the cxx bridge of the trial (#936): cargo writes the generated source and
+# the source of the `rust::` runtime to <target>/cxxbridge/. crates/hypha-cxx compiles them
+# into the SDK library.
+if(HYPHA_CXX_TRIAL)
+  set(HYPHA_CXX_TRIAL_GLUE_DIR "${HYPHA_CARGO_TARGET_DIR}/cxxbridge" CACHE INTERNAL "")
+  set(HYPHA_CXX_TRIAL_SOURCES
+      "${HYPHA_CXX_TRIAL_GLUE_DIR}/hypha_ffi/src/cxx_trial.rs.cc"
+      "${HYPHA_CXX_TRIAL_GLUE_DIR}/rust/cxx_runtime.cc"
+      CACHE INTERNAL "")
+  list(APPEND HYPHA_CARGO_BYPRODUCTS ${HYPHA_CXX_TRIAL_SOURCES})
+endif()
+
 add_custom_target(
   hypha_ffi_cargo ALL
   COMMAND ${CARGO_EXECUTABLE} build ${HYPHA_CARGO_PACKAGE_FLAGS} ${HYPHA_FFI_CARGO_FEATURE_FLAGS}

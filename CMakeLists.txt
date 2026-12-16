@@ -59,8 +59,14 @@ option(HYPHA_VEHICLE
 option(HYPHA_BUILD_TESTS "Build tests" ON)
 option(HYPHA_BUILD_APPS "Build and install the command line tools" ON)
 option(HYPHA_BUILD_EXAMPLES "Build and install the C++ examples" ON)
+option(HYPHA_CXX_TRIAL
+  "Trial of #936: bridge one slice of the node runtime with the cxx crate, beside the C ABI" OFF)
 option(HYPHA_BUILD_TESTING_MCAP
   "Build and install hypha::testing_mcap: the MCAP replay of the C++ testing component" ON)
+
+if(HYPHA_CXX_TRIAL AND HYPHA_VEHICLE)
+  message(FATAL_ERROR "HYPHA_CXX_TRIAL is not part of the vehicle build")
+endif()
 
 if(HYPHA_VEHICLE)
   set(HYPHA_BUILD_TESTS OFF)
@@ -101,6 +107,9 @@ if(HYPHA_VEHICLE)
   set(HYPHA_FFI_CARGO_FEATURE_FLAGS --no-default-features)
 elseif(NOT HYPHA_RUST_TARGET)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_msggen)
+endif()
+if(HYPHA_CXX_TRIAL)
+  list(APPEND HYPHA_FFI_CARGO_FEATURE_FLAGS --features hypha_ffi/cxx-trial)
 endif()
 if(HYPHA_BUILD_APPS)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_tools -p hypha_ros_bridge -p hypha_gateway)
