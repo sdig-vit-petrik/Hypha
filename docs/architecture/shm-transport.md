@@ -87,6 +87,10 @@ success means dead. A node file that cannot be opened for another reason than it
 descriptor left) gives no answer and counts as alive. The kernel drops the lock when the process
 dies in any way, SIGKILL included (`SHM-C1`).
 
+The lock belongs to the open file, not to the process. A copy of the process made by `fork`
+holds it too, so the node counts as alive until the last copy ends or calls `exec`
+(FM-127). A node's process therefore does not fork without `exec` (AoU-31).
+
 ### 5.2 Streams and ports
 
 A stream's control segment holds:
