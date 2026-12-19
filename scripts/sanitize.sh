@@ -6,12 +6,13 @@
 # target-asan/, thread (ThreadSanitizer) into build-tsan/ and target-tsan/. Any report
 # fails the run.
 #
-# On Linux the Rust code is instrumented with its standard library. The Rust tests of
-# hypha_sys, hypha_shm and hypha_node run first, then the C++ tests against that
-# libhypha_ffi. This takes the nightly toolchain docker/rust-nightly names, with
-# rust-src; HYPHA_NIGHTLY overrides it. On macOS only the C++ code is instrumented.
-# The gateway's adapter tests then run the sanitized example and probe adapter: a report
-# ends such a process with another exit code than the test expects.
+# On Linux the Rust code is instrumented with its standard library. The C++ tests run
+# against that libhypha_ffi, then the Rust tests of crates/ and of the gateway, the
+# packages of scripts/coverage.sh. This takes the nightly toolchain docker/rust-nightly
+# names, with rust-src; HYPHA_NIGHTLY overrides it. On macOS only the C++ code is
+# instrumented, and of the Rust tests only the gateway's adapter tests run. Those run the
+# sanitized example and probe adapter: a report ends such a process with another exit
+# code than the test expects.
 #
 # What the runs do not see: docs/verification-plan.md §2, dynamic analysis.
 set -euo pipefail
@@ -48,6 +49,8 @@ export TSAN_OPTIONS="halt_on_error=1"
 # Runs a command whose cargo builds get the sanitizer; on macOS it runs the command as it is.
 instrumented() { "$@"; }
 rust_target=""
+rust_tests=(-p hypha_gateway -E 'binary(adapter)')
+signals=""
 if [[ "$(uname)" == Linux ]]; then
   toolchain="${HYPHA_NIGHTLY:-$(cat docker/rust-nightly)}"
   if ! sysroot="$(rustc "+$toolchain" --print sysroot 2>/dev/null)" ||
@@ -66,16 +69,18 @@ if [[ "$(uname)" == Linux ]]; then
       CARGO_UNSTABLE_BUILD_STD=std CARGO_TARGET_DIR="$PWD/$target_dir" CARGO_INCREMENTAL=0 "$@"
   }
 
-  # A node calls the SIGBUS handler that was installed before its own. AddressSanitizer's
-  # would end the child of the bus-error tests with a report, so it installs none here.
-  # ThreadSanitizer blocks every signal while a handler runs: the handler's raise cannot
-  # end that child, which ends by the handler's fallback status. Those tests do not run.
-  rust_tests='all()'
+  # The tools and the ROS bridge hold no unsafe code. Under ThreadSanitizer the launch
+  # tests of the tools time out, and the bridge fails on a race reported inside tokio's
+  # I/O driver, which hands a pointer to another thread through epoll.
+  rust_tests=(--target "$rust_target" --workspace --exclude hypha_tools --exclude hypha_ros_bridge)
+  # Some tests end a child with SIGSEGV or SIGBUS and check that signal, and a node calls
+  # the SIGBUS handler installed before its own: the sanitizer installs none for the two.
+  # ThreadSanitizer also blocks every signal while a handler runs, so the raise of the
+  # node's handler cannot end the child of the bus-error tests. Those do not run under it.
+  signals=":handle_segv=0:handle_sigbus=0"
   if [[ "$sanitizer" == thread ]]; then
-    rust_tests='not binary(bus_error_line)'
+    rust_tests+=(-E 'not binary(bus_error_line)')
   fi
-  instrumented env ASAN_OPTIONS="$ASAN_OPTIONS:handle_sigbus=0" cargo nextest run --locked \
-    --target "$rust_target" -p hypha_sys -p hypha_shm -p hypha_node -E "$rust_tests"
 else
   # The library is not instrumented here, so ThreadSanitizer reports races on memory its
   # locks guard; the suppressions ignore the calls made from inside it.
@@ -97,4 +102,5 @@ instrumented cmake --build "$dir" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(ge
 # library over the instrumented one.
 instrumented ctest --test-dir "$dir" -j "${CTEST_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN)}" \
   --output-on-failure
-HYPHA_GATEWAY_BUILD_DIR="$PWD/$dir" cargo nextest run --locked -p hypha_gateway -E 'binary(adapter)'
+instrumented env HYPHA_GATEWAY_BUILD_DIR="$PWD/$dir" ASAN_OPTIONS="$ASAN_OPTIONS$signals" \
+  TSAN_OPTIONS="$TSAN_OPTIONS$signals" cargo nextest run --locked "${rust_tests[@]}"
