@@ -51,7 +51,9 @@ injection (`crates/hypha_shm/src/fault_tests`, [failure-analysis.md](failure-ana
   ([architecture/shm-transport.md](architecture/shm-transport.md) §8).
 - Any value in a shared mapping is therefore a valid value to the code that reads it. A
   damaged control part can give a wrong slot, a lost sample, or a refused send or
-  subscribe. It cannot write outside the mapping into the memory of the process. After a
+  subscribe. It cannot write outside the mapping into the memory of the process. A write
+  into a subscriber's own region refuses no loan: a publisher decides from its own record
+  which slot is free, and expels a subscriber that holds more than it may (`SHM-P5`, FM-126). After a
   write, no loop over those words runs longer than its ring or pool (SHM-R5); a peer that
   keeps writing a ring's `head` keeps a receive retrying while it writes (TR-12). The
   fault tests write chosen and seeded values into every shared word, and kill a peer at

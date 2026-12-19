@@ -110,23 +110,14 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             |p, s| ring_word(p, s, 0, |generation| generation ^ 0xFF),
             Expect { accepted: &[], ..INTACT },
         ),
-        // Every slot seems held: each loan is refused at once (FSR-06), never waited for. A
-        // later subscriber's new chunk seems held too: the first region's bits cover it.
-        (
-            "every mask bit set",
-            |p, _| p.set_all_masks(u64::MAX),
-            Expect {
-                send: Err(PortError::PoolExhausted),
-                accepted: &[1, 2],
-                newcomer: Ok(&[]),
-                ..INTACT
-            },
-        ),
+        // A hold bit counts only for a slot the publisher handed out (SHM-P5, #949): the
+        // bits of every other slot stop no loan, and nobody loses a frame.
+        ("every hold bit set", |p, _| p.set_all_holds(u64::MAX), INTACT),
         // The slots of 1 and 2 seem free: 3 and 4 are written into them, each is read twice,
         // and each second read is a repetition.
         (
-            "every mask bit cleared",
-            |p, _| p.set_all_masks(0),
+            "every hold bit cleared",
+            |p, _| p.set_all_holds(0),
             Expect { accepted: &[3, 4, 5], refused: 2, ..INTACT },
         ),
         (
@@ -337,6 +328,44 @@ fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
     assert_eq!(lines, 1, "the lines of one receive");
 }
 
+/// SHM-P5 (#949): a subscriber that takes every entry off its ring and never clears a hold
+/// bit holds more than its queue and the borrow limit allow. The publisher expels it. Every
+/// loan succeeds, a second subscriber receives every frame, and the expelled subscriber is
+/// served again once it is created again.
+#[test]
+fn a_subscriber_that_never_lets_go_is_expelled_and_costs_nobody_else() {
+    const SENDS: u64 = 64;
+    let log = Log::capture();
+    let run = unique_name("corruption_holds");
+    let topic = format!("/{run}");
+    let transport = Transport::with_name(&run).expect("a transport");
+    let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
+    let faulty = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
+    let healthy = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
+    let slot = faulty.with_entry(|_, index| index).expect("an entry");
+    let checks = FrameValidator::new(Some(SCHEMA_HASH));
+    let (mut accepted, mut refused) = (Vec::new(), 0);
+    for sequence in 1..=SENDS {
+        send(&publisher, 1, sequence).expect("a loan and a send");
+        // The faulty subscriber: a pop that keeps its hold bit.
+        let _ = publisher.with_ring(slot, |ring| ring.pop().is_some());
+        receive(&healthy, &checks, &mut accepted, &mut refused);
+    }
+    assert_eq!(accepted, (1..=SENDS).collect::<Vec<_>>(), "the healthy subscriber's frames");
+    assert_eq!(refused, 0);
+    assert_eq!(publisher.admitted() & crate::layout::slot_bit(slot), 0, "it is expelled");
+    assert!(faulty.try_receive().expect("a receive").is_none(), "an expelled ring gives nothing");
+    let line = format!("topic '{topic}': subscriber slot {slot}");
+    assert!(log.text().contains(&line), "no line holds '{line}'");
+
+    drop(faulty);
+    let again = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
+    send(&publisher, 1, SENDS + 1).expect("a send");
+    let (mut accepted, mut refused) = (Vec::new(), 0);
+    receive(&again, &FrameValidator::new(Some(SCHEMA_HASH)), &mut accepted, &mut refused);
+    assert_eq!(accepted, [SENDS + 1], "a subscriber created again is served");
+}
+
 /// The transport's log, written to a file of its own for the tests of this process.
 struct Log(std::path::PathBuf);
 
@@ -399,10 +428,7 @@ fn any_value_in_any_shared_word_gives_a_documented_result() {
         let (mut accepted, mut refused) = (Vec::new(), 0);
         for sequence in 2..=4 {
             let sent = send(&publisher, 1, sequence);
-            assert!(
-                matches!(sent, Ok(()) | Err(PortError::PoolExhausted)),
-                "case {case}: a send gave {sent:?}"
-            );
+            assert!(matches!(sent, Ok(())), "case {case}: a send gave {sent:?}");
             receive_some(&subscriber, &checks, &mut accepted, &mut refused, case);
         }
         assert!(accepted.is_sorted_by(|a, b| a < b), "case {case}: accepted {accepted:?}");
