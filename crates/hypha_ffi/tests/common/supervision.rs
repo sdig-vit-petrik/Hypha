@@ -184,5 +184,7 @@ pub(crate) unsafe fn cycle_with_input_mode(
         unsafe { hypha_cycle_bind_input(cycle, source, &raw const bind_options, &raw mut index) },
         HyphaStatus::Ok
     );
+    // The cycle keeps the source it binds.
+    unsafe { hypha_input_source_destroy(source) };
     cycle
 }

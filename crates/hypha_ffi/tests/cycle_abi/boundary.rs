@@ -115,7 +115,7 @@ fn the_state_call_checks_every_size_and_reports_the_count_when_the_room_is_short
     let rig = Rig::new("cyc_state");
     // SAFETY: the rig's handles are live; the cycle owns the two sources until its destroy.
     unsafe {
-        let (_publisher, other) = create_pubsub(rig.node, &format!("/{}", unique("cyc_state2")), 4);
+        let (publisher, other) = create_pubsub(rig.node, &format!("/{}", unique("cyc_state2")), 4);
         let (first, second) = (source(rig.waitset, rig.subscriber), source(rig.waitset, other));
         let cycle = super::common::cycle::create(rig.waitset, "state", 10_000_000);
         bind_input(cycle, first, HyphaCycleInputMode::Latest, 1);
@@ -167,6 +167,7 @@ fn the_state_call_checks_every_size_and_reports_the_count_when_the_room_is_short
         hypha_cycle_destroy(cycle);
         hypha_input_source_destroy(first);
         hypha_input_source_destroy(second);
+        hypha_publisher_destroy(publisher);
         hypha_publisher_destroy(rig.publisher);
     }
 }
@@ -231,6 +232,8 @@ fn a_step_answered_with_a_status_gives_the_run_that_status() {
         let answered = crate::common::cycle::tick(cycle, |_, _| HyphaStatus::Panic);
         assert_eq!(answered, HyphaStatus::Panic);
         hypha_cycle_destroy(cycle);
+        hypha_publisher_destroy(rig.publisher);
+        hypha_subscriber_destroy(rig.subscriber);
     }
 }
 
