@@ -574,12 +574,12 @@ mod tests {
         dead_node(&directory, 100);
         let dead_only = Doorbell::bind(&registry, &table, 100).expect("dead non-graph bell");
         let dead_only_handle = dead_only.handle();
-        std::mem::forget(dead_only); // simulate SIGKILL (no Drop)
+        // As after a SIGKILL, the bell is not dropped before the reclaim.
         drop(registry);
         remove_dead_bells(&directory).expect("reclaim");
         assert_eq!(waker.wake(dead_only_handle), Woken::Gone, "reclaim freed dead bell slot");
 
-        drop((dead_bell, live_bell, live));
+        drop((dead_only, dead_bell, live_bell, live));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

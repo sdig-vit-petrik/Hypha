@@ -119,6 +119,7 @@ fn t1_a_child_reader_misses_nothing_while_63_readers_join_and_leave_in_bursts() 
     let mut child = child_reader(&topic, 256, &publisher);
     let mut joined: Vec<crate::Subscriber> = Vec::new();
     let mut sequence = 0_u64;
+    let mut most_chunks = 0;
     for round in 0..16 {
         let burst = if round % 4 == 3 { 0 } else { 21 };
         if burst == 0 {
@@ -131,6 +132,9 @@ fn t1_a_child_reader_misses_nothing_while_63_readers_join_and_leave_in_bursts() 
             sequence += 1;
             send(&publisher, 1, sequence).expect("a send");
         }
+        // Counted while the readers are joined: a chunk with an owner is never released,
+        // and the chunks of readers that left go a second later, whenever that falls.
+        most_chunks = most_chunks.max(publisher.chunks().len());
         for subscriber in &joined {
             drop(super::drain(subscriber));
         }
@@ -138,7 +142,7 @@ fn t1_a_child_reader_misses_nothing_while_63_readers_join_and_leave_in_bursts() 
         let answer = child.said("drained");
         assert_eq!(answer, format!("{sequence} 0"), "round {round}: received and missed");
     }
-    assert!(publisher.chunks().len() > 60, "the port grew by chunks");
+    assert!(most_chunks > 60, "the port grew by chunks");
     child.kill();
 }
 
