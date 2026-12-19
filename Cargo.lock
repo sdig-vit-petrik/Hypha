@@ -1536,6 +1536,7 @@ dependencies = [
  "hypha_wire",
  "log",
  "loom",
+ "proptest",
  "toml",
 ]
 

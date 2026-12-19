@@ -252,8 +252,8 @@ impl Publisher {
         Some(self.live_subscribers().count())
     }
 
-    /// The live subscribers of this topic this publisher has not admitted: each waits for
-    /// the unit its admission makes (shm-transport §6.5).
+    /// The live subscribers of this topic this publisher does not serve: each waits for the
+    /// unit its admission makes (shm-transport §6.5), or was expelled (`SHM-P5`).
     #[must_use]
     pub fn waiting_subscribers(&self) -> usize {
         let admitted = self.shared.control.admitted(self.shared.entry);

@@ -29,7 +29,7 @@ transport. It does not change the wire frame, the stream shape or the topic name
 | Shared rules | The backend-neutral rules (the stream shape, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
 | Ports | A port is a base chunk and one reader unit per admitted subscriber: the subscriber's region (its ring and hold bits) and its slot chunk, made together or not at all. Mapped memory never moves; each (publisher, subscriber generation) pair has one ring for its whole life (section 6.5). |
-| Verification | loom models of the ring, masks, chunk placing and release and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests (`crates/hypha_shm/src/fault_tests`; [failure-analysis.md](../failure-analysis.md)). |
+| Verification | loom models of the ring, masks, chunk placing and release and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, the fault tests (`crates/hypha_shm/src/fault_tests`; [failure-analysis.md](../failure-analysis.md)), and a reference model of the delivery rules (section 6.6). |
 | Threads | None. Every call runs on the caller's thread (FSR-14). |
 
 ## 4. Domain layout
@@ -86,6 +86,10 @@ lock for its life. A prober takes a shared lock without waiting: `EWOULDBLOCK` m
 success means dead. A node file that cannot be opened for another reason than its absence (no
 descriptor left) gives no answer and counts as alive. The kernel drops the lock when the process
 dies in any way, SIGKILL included (`SHM-C1`).
+
+The lock belongs to the open file, not to the process. A copy of the process made by `fork`
+holds it too, so the node counts as alive until the last copy ends or calls `exec`
+(FM-127). A node's process therefore does not fork without `exec` (AoU-31).
 
 ### 5.2 Streams and ports
 
@@ -194,18 +198,27 @@ file waits for its release or a probe is due.
 
 Ownership is split across hardware-isolated places: publisher-private loan and latch bits on the
 publisher's heap, 2 bits per slot, allocated with each slot chunk, and one hold bitset over the
-port's index space in each subscriber's region. A hold bit sits at a slot's global index. Rules,
-over global indices:
+port's index space in each subscriber's region. A hold bit sits at a slot's global index. The
+publisher also keeps, on its heap, a record of the slots it handed to each admitted subscriber: 1
+bit per index, 4 KiB a subscriber, allocated at its admission. Rules, over global indices:
 
 - `SHM-P1`: only the publisher sets bits, and only on a slot it claimed from zero.
 - `SHM-P2`: a subscriber clears only its own hold bit in its own region, with `fetch_and` (`Release`).
 - `SHM-P3`: the publisher reuses a slot only after reading zero (`Acquire`) in its own loan/latch
-  bits and in every admitted region's hold bit for that slot.
+  bits and in the hold bit of every admitted subscriber it handed the slot to.
 - `SHM-P4`: a subscriber that left or died is reclaimed by taking its region out of the bitsets
   the publisher reads (`SHM-K6`); the region file is then released.
+- `SHM-P5`: a hold bit counts only for a slot of the publisher's record. A slot leaves the record
+  when the publisher evicts its ring entry, or when the publisher finds its hold bit cleared. After
+  each send, a subscriber holds at most its queue plus 2 slots: its ring and the samples it may
+  borrow. One that holds more wrote into its region or lost track of its samples, and the
+  publisher expels it: it leaves as in `SHM-K6`, with one error line, and is admitted again only
+  at another generation of its entry (the subscriber created again).
 
 A subscriber killed at any instruction leaves at most its own bit set on the slots it held or had
 queued; `SHM-P4` frees them (`fault_tests::kill`). The publisher never waits for a subscriber.
+What a subscriber writes into its own region refuses no loan (`SHM-P5`, #949): a bit it was not
+handed holds nothing, and a subscriber never pins more than the `q + 2` slots of its own unit.
 
 ### 6.3 Safely-overflowing ring
 
@@ -261,7 +274,8 @@ state exists: a waiting subscriber owns nothing.
 |---|---|---|---|
 | Slot `Free` | nothing | `sync`: an entry appears (`→ Waiting`) | port |
 | Slot `Waiting{g, depth, retry}` | its own try time and backoff | `sync`: entry gone or regenerated (`→ Free` / `→ Waiting{g'}`); `admit`: unit installed (`→ Admitted`); a refusal backs off its `retry` | port; files made under the growth mutex with no port lock |
-| Slot `Admitted{g, depth, queue, unit}` | its unit: region `g<j>-<g>` and a chunk of the class; its ring of generation `g` | `sync`: entry gone, regenerated or node dead (`→ Free` / `→ Waiting{g'}`; its chunk `→ Unowned`, its region to the release); a class growth swaps its unit's chunk | port |
+| Slot `Admitted{g, depth, queue, unit}` | its unit: region `g<j>-<g>` and a chunk of the class; its ring of generation `g`; the record of the slots handed to it | `sync`: entry gone, regenerated or node dead (`→ Free` / `→ Waiting{g'}`; its chunk `→ Unowned`, its region to the release); a send after which it holds more than `q + 2` slots (`SHM-P5`, `→ Expelled{g}`, its unit as at a leave); a class growth swaps its unit's chunk | port |
+| Slot `Expelled{g}` | nothing | `sync`: entry gone or regenerated (`→ Free` / `→ Waiting{g'}`) | port |
 | Chunk `Unowned` | a chunk of a subscriber that left, or of an old class | `sync` at a leave; a class growth | port |
 | Released | — | `release` at a housekeeping or a class growth | port, then the file unlinked with no lock |
 | Class `Current(s)` / old class | the slot class of loans / chunks that drain | `grow_class` | growth mutex, then port |
@@ -424,6 +438,19 @@ The chunked port's tests (`fault_tests::chunks*`) count and drive steady time wi
 loss is the subscriber's own count of missing sequences. Not covered: a subscriber's mapped bytes
 and `VmLck` against `port_bytes` (its mappings depend on which chunks its frames came from), and a
 child under a real `RLIMIT_MEMLOCK` (the refusal is injected at the open instead).
+
+`tests/delivery_model.rs` checks the delivery rules against a reference model; its header states
+the rules and what is not modelled. A case is a drawn sequence of opens, closes, loans, sends,
+receives, holds and releases on one topic, with one session per endpoint, in one process and one
+thread. After each operation the transport and the model must agree, and a case leaves no file in
+the domain. The model accepts the loss of the frames a publisher leaves queued when it closes
+(#616). Planted bugs fail it (2026-12-19): a ring one entry deeper, a third borrowed sample, a held
+slot taken as free, a send that skips a subscriber, and an eviction that keeps its hold bit.
+
+Planted bugs in `SHM-P5` fail the tests (2026-12-19): a hold bit counted for a slot outside the
+record, a limit that never trips, a limit taken from the record without reading what the
+subscriber let go of, an eviction that keeps its slot in the record, and a limit one slot lower.
+The last two are caught by `masks.rs` and by the delivery model.
 
 Each ordering of `ring.rs` and `masks.rs` was weakened to `Relaxed` in turn (2026-12-04).
 The models fail for the push and pop CAS, `tail`'s `Release` store, the pop's loads of `head`
