@@ -60,6 +60,7 @@ deterministically. An `ApplicationNode` gives none of that; choose it only for t
 | [features.md](features.md) | The public capabilities, the surface rules, triage |
 | [engineering-traps.md](engineering-traps.md) | Known transport, execution and integration pitfalls |
 | [rust-style.md](rust-style.md) | Rust house rules and lint policy |
+| [rust-for-cpp-readers.md](rust-for-cpp-readers.md) | How a C++ developer reads and reviews the Rust core |
 | [cpp-style.md](cpp-style.md) | The coding standard of the C++ SDK and its clang-tidy checks |
 | [Doxyfile](Doxyfile) | Optional C++ header docs (`doxygen docs/Doxyfile`, into `target/cpp-doc/`) |
 | [../AGENTS.md](../AGENTS.md) | The architecture map and rules for coding agents |
