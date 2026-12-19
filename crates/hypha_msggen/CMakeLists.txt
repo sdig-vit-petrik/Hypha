@@ -36,8 +36,12 @@ if(HYPHA_RUST_TARGET OR HYPHA_VEHICLE)
   # The generator runs on the build machine, so it is built for the host, not the target
   # (and separately from a --no-default-features vehicle build of hypha_ffi).
   # Its path is the same host path as above; no BYPRODUCTS here, to avoid declaring it twice.
+  # The compiler flags and the standard-library build of the environment are the target's
+  # (scripts/sanitize.sh sets a sanitizer there), so this build drops them.
   add_custom_target(hypha_msggen_host_cargo
-    COMMAND ${CARGO_EXECUTABLE} build -p hypha_msggen ${HYPHA_MSGGEN_PROFILE_FLAG} --locked
+    COMMAND "${CMAKE_COMMAND}" -E env --unset=RUSTFLAGS --unset=CARGO_ENCODED_RUSTFLAGS
+            --unset=CARGO_UNSTABLE_BUILD_STD
+            ${CARGO_EXECUTABLE} build -p hypha_msggen ${HYPHA_MSGGEN_PROFILE_FLAG} --locked
             --target-dir "${HYPHA_CARGO_TARGET_DIR}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
     COMMENT "Building hypha_msggen for the build machine"

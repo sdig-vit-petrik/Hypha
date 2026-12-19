@@ -1,8 +1,8 @@
 # Weekly memory-safety, concurrency and coverage evidence (#695, #894): Miri on hypha_wire,
 # hypha_shm (the ring, the slot masks and the layout) and hypha_sys, the loom models of
-# hypha_shm, the C++ tests under AddressSanitizer and ThreadSanitizer, one minute of each
-# fuzz target, and the coverage gates. Nothing of it runs on a pull request: CI minutes are
-# limited. The full qualification job of ci.yml stays on manual dispatch.
+# hypha_shm, the Rust and C++ tests under AddressSanitizer and ThreadSanitizer, one minute
+# of each fuzz target, and the coverage gates. Nothing of it runs on a pull request: CI
+# minutes are limited. The full qualification job of ci.yml stays on manual dispatch.
 # scripts/repo-health.sh prints the result of the last run.
 name: memory-models
 

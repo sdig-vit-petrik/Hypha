@@ -84,6 +84,8 @@ fn fixture_on(label: &str, topic: &str, warn_after_nanos: u64) -> Fixture {
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { attach_subscription(waitset, subscriber) }.0, HyphaStatus::Ok);
+    // The registration keeps the subscriber until the node's destroy.
+    unsafe { hypha_subscriber_destroy(subscriber) };
     Fixture { log_file: dir.join("warning.log"), topic: topic.to_owned(), node, waitset }
 }
 

@@ -40,7 +40,11 @@ fn a_commit_refused_for_its_schedule_records_the_reason_and_the_next_create_clea
     let next = unsafe { common::cycle::create(waitset, "next", 1_000_000) };
     assert_eq!(last_error(), "");
     assert!(!next.is_null());
-    unsafe { hypha_node_destroy(node) };
+    unsafe {
+        hypha_cycle_destroy(cycle);
+        hypha_cycle_destroy(next);
+        hypha_node_destroy(node);
+    }
 }
 
 #[test]
@@ -55,7 +59,10 @@ fn a_cycle_on_a_cli_tool_node_is_refused_with_the_reason() {
         last_error(),
         format!("cycle 'tool_cycle' is refused: the CLI tool node '{node_name}' runs no cycle")
     );
-    unsafe { hypha_node_destroy(node) };
+    unsafe {
+        hypha_cycle_destroy(cycle);
+        hypha_node_destroy(node);
+    }
 }
 
 const INVALID: HyphaStatus = HyphaStatus::InvalidArgument;
@@ -211,7 +218,8 @@ fn bind_input(env: &Env, options: HyphaCycleBindingOptions) -> Seen {
     let created = unsafe { hypha_input_source_create(waitset, null_mut(), &raw mut source) };
     assert_eq!(created, HyphaStatus::Ok);
     let status = unsafe { hypha_cycle_bind_input(env.cycle, source, &raw const options, &mut 0) };
-    seen(status, || {})
+    // A cycle keeps the source it binds, and a refused source stays the caller's.
+    seen(status, || unsafe { hypha_input_source_destroy(source) })
 }
 
 fn supervision(env: &Env, flags: [u8; 3]) -> Seen {
@@ -356,5 +364,8 @@ fn each_flag_site_refuses_two_and_accepts_zero_and_one() {
         let message = format!("{}: a flag of 1 was refused as a flag ({status:?})", site.name);
         assert!(!reason.contains("a flag is 0 or 1"), "{message}");
     }
-    unsafe { hypha_node_destroy(node) };
+    unsafe {
+        hypha_cycle_destroy(cycle);
+        hypha_node_destroy(node);
+    }
 }

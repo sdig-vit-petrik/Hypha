@@ -85,8 +85,8 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
     let rig = Rig::new("cyc_exec");
     // SAFETY: the rig's handles are live; the context outlives both cycles.
     unsafe {
-        let (output, _sub_out) = create_pubsub(rig.node, &format!("/{}", unique("exec_out")), 4);
-        let (spare, _sub_spare) = create_pubsub(rig.node, &format!("/{}", unique("exec_spare")), 4);
+        let (output, sub_out) = create_pubsub(rig.node, &format!("/{}", unique("exec_out")), 4);
+        let (spare, sub_spare) = create_pubsub(rig.node, &format!("/{}", unique("exec_spare")), 4);
         let pending = super::common::cycle::create(rig.waitset, "pending", 10_000_000);
         let context = Context { seen: Mutex::new(Seen::default()), pending, publisher: spare };
         let cycle = super::common::cycle::create(rig.waitset, "exec", 10_000_000);
@@ -125,6 +125,8 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         hypha_cycle_destroy(cycle);
         hypha_cycle_destroy(pending);
         hypha_input_source_destroy(input);
+        hypha_subscriber_destroy(sub_out);
+        hypha_subscriber_destroy(sub_spare);
         hypha_publisher_destroy(rig.publisher);
     }
 }
