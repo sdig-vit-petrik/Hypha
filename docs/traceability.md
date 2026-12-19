@@ -19,7 +19,7 @@ mode of class C, R or F there has at least one.
 
 | ID | Failure modes | Verified by | Gap |
 |---|---|---|---|
-| FSR-01 |  | `hypha_shm/conformance`, `hypha_shm/domain_isolation`, `hypha_sdk/framework_stamp_cross_language`; `framework_stamp_cross_language` runs a C++ and a Rust process |  |
+| FSR-01 |  | `hypha_shm/conformance`, `hypha_shm/delivery_model`, `hypha_shm/domain_isolation`, `hypha_sdk/framework_stamp_cross_language`; `framework_stamp_cross_language` runs a C++ and a Rust process |  |
 | FSR-02 |  | `hypha_shm/publish_cost_per_subscriber`; `publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: `hypha_shm` appends one index to the ring of each subscriber, so the publish is O(s). No test measures time: a test does not depend on the speed of its host |  |
 | FSR-03 |  | `hypha_node/runtime`, `hypha_ffi/pubsub_framed_samples`, `hypha_wire/frame` |  |
 | FSR-04 |  | `hypha_msgdef/golden_md5`, `cxx:test_ros1_codec_encode`, `hypha_msgs/messages`, `hypha_wire/schema_record`; `golden_md5` covers every repository message |  |

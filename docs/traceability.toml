@@ -22,6 +22,7 @@
 id = "FSR-01"
 tests = [
   "hypha_shm/conformance",
+  "hypha_shm/delivery_model",
   "hypha_shm/domain_isolation",
   "hypha_sdk/framework_stamp_cross_language",
 ]

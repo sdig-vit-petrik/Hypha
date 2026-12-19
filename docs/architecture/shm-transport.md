@@ -29,7 +29,7 @@ transport. It does not change the wire frame, the stream shape or the topic name
 | Shared rules | The backend-neutral rules (the stream shape, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
 | Ports | A port is a base chunk and one reader unit per admitted subscriber: the subscriber's region (its ring and hold bits) and its slot chunk, made together or not at all. Mapped memory never moves; each (publisher, subscriber generation) pair has one ring for its whole life (section 6.5). |
-| Verification | loom models of the ring, masks, chunk placing and release and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests (`crates/hypha_shm/src/fault_tests`; [failure-analysis.md](../failure-analysis.md)). |
+| Verification | loom models of the ring, masks, chunk placing and release and wake-up flag (section 6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, the fault tests (`crates/hypha_shm/src/fault_tests`; [failure-analysis.md](../failure-analysis.md)), and a reference model of the delivery rules (section 6.6). |
 | Threads | None. Every call runs on the caller's thread (FSR-14). |
 
 ## 4. Domain layout
@@ -424,6 +424,14 @@ The chunked port's tests (`fault_tests::chunks*`) count and drive steady time wi
 loss is the subscriber's own count of missing sequences. Not covered: a subscriber's mapped bytes
 and `VmLck` against `port_bytes` (its mappings depend on which chunks its frames came from), and a
 child under a real `RLIMIT_MEMLOCK` (the refusal is injected at the open instead).
+
+`tests/delivery_model.rs` checks the delivery rules against a reference model; its header states
+the rules and what is not modelled. A case is a drawn sequence of opens, closes, loans, sends,
+receives, holds and releases on one topic, with one session per endpoint, in one process and one
+thread. After each operation the transport and the model must agree, and a case leaves no file in
+the domain. The model accepts the loss of the frames a publisher leaves queued when it closes
+(#616). Planted bugs fail it (2026-12-19): a ring one entry deeper, a third borrowed sample, a held
+slot taken as free, a send that skips a subscriber, and an eviction that keeps its hold bit.
 
 Each ordering of `ring.rs` and `masks.rs` was weakened to `Relaxed` in turn (2026-12-04).
 The models fail for the push and pop CAS, `tail`'s `Release` store, the pop's loads of `head`
