@@ -36,7 +36,7 @@ use atomic::{AtomicU64, Ordering};
 use loom::cell::UnsafeCell;
 use loom::sync::Arc;
 use loom::thread;
-use masks::{Masks, clear_hold, hold_words, pub_flag_words};
+use masks::{Handed, Masks, clear_hold, hold_words, pub_flag_words};
 use ring::{Ring, ring_words};
 
 /// The model runner. No preemption bound: each model is small enough that loom runs every
@@ -47,6 +47,12 @@ fn model(body: impl Fn() + Sync + Send + 'static) {
 
 fn words(count: usize) -> Arc<Vec<AtomicU64>> {
     Arc::new((0..count).map(|_| AtomicU64::new(0)).collect())
+}
+
+/// The publisher's records of the slots it handed to each of `subscribers`, over `slots`
+/// slots. They are the publisher's own: no model thread but the publisher's reads them.
+fn records(subscribers: usize, slots: usize) -> Vec<Handed> {
+    (0..subscribers).map(|_| Handed::new(slots)).collect()
 }
 
 /// SHM-R1, SHM-R2, SHM-R4: a publisher pushes into a full ring while the subscriber
@@ -210,7 +216,8 @@ fn slot_reuse(subscribers: usize) {
             }
             seen
         });
-        let masks = Masks::compact(&pf, &sh, 1, subscribers).expect("masks");
+        let handed = records(subscribers, 1);
+        let masks = Masks::compact(&pf, &sh, &handed, 1).expect("masks");
         let ring = Ring::new(&ring_words_).expect("ring");
         let word = payload.first().expect("payload word");
         let mut sent = 0_u64;
@@ -286,7 +293,8 @@ fn masks_a_slot_of_two_subscribers_is_reused_only_after_both_let_go() {
         let sh = words(2 * hold_words(1));
         let rings: Vec<_> = (0..2).map(|_| words(ring_words(2))).collect();
         let bytes = Arc::new(UnsafeCell::new(0_u64));
-        let masks = Masks::compact(&pf, &sh, 1, 2).expect("masks");
+        let handed = records(2, 1);
+        let masks = Masks::compact(&pf, &sh, &handed, 1).expect("masks");
         assert!(masks.claim(0));
         bytes.with_mut(|_| ());
         masks.hand_over(0, [0, 1], false);
@@ -451,7 +459,8 @@ fn latch_a_replayed_slot_is_read_or_evicted_and_freed() {
         let sh = words(hold_words(2));
         let ring_words_ = words(ring_words(2));
         let bytes: Arc<Vec<_>> = Arc::new((0..2).map(|_| UnsafeCell::new(0_u64)).collect());
-        let masks = Masks::compact(&pf, &sh, 2, 1).expect("masks");
+        let handed = records(1, 2);
+        let masks = Masks::compact(&pf, &sh, &handed, 2).expect("masks");
         assert!(masks.claim(0));
         masks.hand_over(0, [], true);
         let (sub_holds, sub_ring, sub_bytes) =

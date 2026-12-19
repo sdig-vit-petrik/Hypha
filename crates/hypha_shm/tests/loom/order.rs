@@ -8,7 +8,7 @@ use loom::thread;
 
 use super::atomic::AtomicU64;
 use super::layout::{decode, entry};
-use super::masks::{HOLDERS, Holds, Masks, clear_hold, hold_words, pub_flag_words};
+use super::masks::{HOLDERS, Handed, Hold, Holds, Masks, clear_hold, hold_words, pub_flag_words};
 use super::ring::{Ring, ring_words};
 use super::{model, words};
 
@@ -62,8 +62,9 @@ fn chunk_a_release_waits_for_the_hold_of_a_popped_slot() {
         live.first().expect("a word").store(1, Ordering::Relaxed);
         let (sub_region, sub_ring, sub_live, sub_bytes) =
             (Arc::clone(&region), Arc::clone(&ring), Arc::clone(&live), Arc::clone(&bytes));
+        let handed = Handed::new(BASE + 1);
         let mut holds: Holds<'_> = [None; HOLDERS];
-        holds[0] = Some(&region[..]);
+        holds[0] = Some(Hold { shared: &region[..], handed: &handed });
         let masks = Masks::new(&flags, BASE, 1, &holds).expect("masks");
         assert!(masks.claim(0));
         bytes.with_mut(|_| ());

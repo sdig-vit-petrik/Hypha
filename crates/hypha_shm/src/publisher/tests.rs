@@ -72,10 +72,10 @@ impl Publisher {
         locked(&self.shared.port).with_region(slot, read)
     }
 
-    /// Set every loan and latch word of every chunk, and every hold word the port may touch
-    /// of every region, to `value`.
-    pub(crate) fn set_all_masks(&self, value: u64) {
-        locked(&self.shared.port).set_all_masks(value);
+    /// Set every hold word of every admitted subscriber's region to `value`, as a faulty
+    /// subscriber can.
+    pub(crate) fn set_all_holds(&self, value: u64) {
+        locked(&self.shared.port).set_all_holds(value);
     }
 
     /// Run what the housekeeping tick runs, at the session's steady time.
