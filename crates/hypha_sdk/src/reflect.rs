@@ -1,6 +1,6 @@
-//! The schema-driven codec for ROS 1 bytes, shared by the tools and `hypha_sovd`: a `.msg` definition read at run time, a
-//! walk over a payload, a value tree read from and written to bytes, and the `echo`
-//! dump. The builtin scalar rules are in [`crate::reflect::scalar`].
+//! The schema-driven codec for ROS 1 bytes, shared by the tools and `hypha_sovd`: a `.msg`
+//! definition read at run time, a walk over a payload, a value tree read from and written to
+//! bytes, and the `echo` dump. The builtin scalar rules are in [`crate::reflect::scalar`].
 
 pub mod scalar;
 
