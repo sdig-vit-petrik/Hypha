@@ -248,7 +248,10 @@ fn run_tui_loop(
         }
 
         if last_render.is_none_or(|at| at.elapsed() >= REFRESH) {
-            terminal.draw(|f| ui::draw(f, &mut *state, &nodes, bus, &mut *schema_cache))?;
+            terminal.draw(|f| {
+                ui::draw(f, &mut *state, &nodes, bus, &mut *schema_cache);
+                to_256_colours(f.buffer_mut());
+            })?;
             last_render = Some(Instant::now());
         }
 
@@ -271,10 +274,18 @@ fn run_tui_loop(
     Ok(())
 }
 
-/// How often the screen is redrawn while no key is pressed: with each new set of rates
-/// ([`RATE_TICK`]). Every redraw sends the changed cells, so a faster one costs CPU and, over
-/// SSH, bandwidth, and shows only counters that moved.
-const REFRESH: Duration = RATE_TICK;
+/// How often the screen is redrawn while no key is pressed. Every redraw sends only the
+/// changed cells; the rates themselves change with each [`RATE_TICK`].
+const REFRESH: Duration = Duration::from_millis(100);
+
+/// Draws the frame in the 256-colour palette: its escape codes are half the bytes of
+/// truecolor ones, which counts over SSH.
+fn to_256_colours(buffer: &mut ratatui::buffer::Buffer) {
+    for cell in &mut buffer.content {
+        cell.fg = hypha_tools::theme::indexed(cell.fg);
+        cell.bg = hypha_tools::theme::indexed(cell.bg);
+    }
+}
 
 /// Bytes the terminal writer holds before it writes: more than a full redraw of a large
 /// terminal, so a frame leaves in one write.

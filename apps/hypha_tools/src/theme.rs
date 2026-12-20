@@ -48,9 +48,65 @@ pub fn fg(color: Color, bold: bool) -> String {
     }
 }
 
+/// The nearest colour of the xterm 256-colour palette to an RGB `color`: its 6×6×6 cube or
+/// its 24 greys. Its escape code is half the bytes of a truecolor one, which counts over SSH.
+/// Any other colour is returned as it is.
+#[must_use]
+pub fn indexed(color: Color) -> Color {
+    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    let Color::Rgb(r, g, b) = color else { return color };
+    let nearest_level = |value: u8| {
+        (0..6_u8).min_by_key(|&level| CUBE[usize::from(level)].abs_diff(value)).unwrap_or(0)
+    };
+    let distance = |(x, y, z): (u8, u8, u8)| {
+        [(r, x), (g, y), (b, z)]
+            .into_iter()
+            .map(|(have, want)| u32::from(have.abs_diff(want)).pow(2))
+            .sum::<u32>()
+    };
+    let (cr, cg, cb) = (nearest_level(r), nearest_level(g), nearest_level(b));
+    let cube = (CUBE[usize::from(cr)], CUBE[usize::from(cg)], CUBE[usize::from(cb)]);
+    let cube_index = 16 + 36 * cr + 6 * cg + cb;
+    // Grey `n` (0..24) is 8 + 10n on each channel, palette index 232 + n.
+    let mean = (u16::from(r) + u16::from(g) + u16::from(b)) / 3;
+    let grey_step = u8::try_from(mean.saturating_sub(3) / 10).unwrap_or(23).min(23);
+    let grey_level = 8 + 10 * grey_step;
+    let grey = (grey_level, grey_level, grey_level);
+    if distance(grey) < distance(cube) {
+        Color::Indexed(232 + grey_step)
+    } else {
+        Color::Indexed(cube_index)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ACCENT, ON_ACCENT, fg, hex};
+    use super::{
+        ACCENT, ACCENT2, BG, ERR, FG, MUTED, OK, ON_ACCENT, RAISED, SURFACE, WARN, fg, hex, indexed,
+    };
+    use ratatui::style::Color;
+
+    #[test]
+    fn maps_rgb_to_the_nearest_of_the_256_colours() {
+        assert_eq!(indexed(Color::Rgb(0, 0, 0)), Color::Indexed(16));
+        assert_eq!(indexed(Color::Rgb(255, 255, 255)), Color::Indexed(231));
+        assert_eq!(indexed(Color::Rgb(95, 135, 175)), Color::Indexed(67));
+        assert_eq!(indexed(Color::Rgb(128, 128, 128)), Color::Indexed(244));
+        assert_eq!(indexed(Color::Reset), Color::Reset);
+        assert_eq!(indexed(Color::Indexed(5)), Color::Indexed(5));
+    }
+
+    #[test]
+    fn every_role_keeps_a_colour_of_its_own_in_256_colours() {
+        let roles = [BG, SURFACE, RAISED, FG, MUTED, ACCENT, ACCENT2, OK, WARN, ERR];
+        let mapped: std::collections::BTreeSet<String> =
+            roles.iter().map(|role| format!("{:?}", indexed(*role))).collect();
+        assert_eq!(mapped.len(), roles.len(), "{mapped:?}");
+        // The text on a badge is near-black like the screen, and stands out from the badge.
+        for badge in [ACCENT, OK] {
+            assert_ne!(indexed(ON_ACCENT), indexed(badge));
+        }
+    }
 
     #[test]
     fn derives_tmux_and_escape_formats() {
