@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tungstenite::Message;
 
 /// One payload retained per channel so a client subscribing between two
 /// publishes of a slow topic still gets data immediately.
@@ -17,17 +18,23 @@ pub(super) struct LatchedSample {
 /// One outgoing frame. A live sample or time frame goes stale; a frame that a
 /// client needs to decode the stream (an advertisement, a latched replay) does not.
 pub(super) struct QueuedFrame {
-    pub(super) bytes: Vec<u8>,
+    pub(super) message: Message,
     pub(super) stale_at: Option<Instant>,
 }
 
 impl QueuedFrame {
     pub(super) fn lasting(bytes: Vec<u8>) -> Self {
-        Self { bytes, stale_at: None }
+        Self { message: Message::Binary(bytes), stale_at: None }
+    }
+
+    /// A JSON operation, such as an `advertise`, sent as a text frame: a client reads
+    /// no operation from a binary one.
+    pub(super) fn lasting_text(text: String) -> Self {
+        Self { message: Message::Text(text), stale_at: None }
     }
 
     pub(super) fn live(bytes: Vec<u8>, max_age: Duration) -> Self {
-        Self { bytes, stale_at: Instant::now().checked_add(max_age) }
+        Self { message: Message::Binary(bytes), stale_at: Instant::now().checked_add(max_age) }
     }
 
     pub(super) fn is_stale(&self, now: Instant) -> bool {
@@ -55,7 +62,7 @@ const SEND_BUFFER_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 /// Enqueues `frame` onto `handle`'s outgoing channel, dropping it instead if
 /// that would push the client's buffered bytes past [`SEND_BUFFER_LIMIT_BYTES`].
 pub(super) fn try_enqueue(handle: &ClientHandle, frame: QueuedFrame) {
-    let frame_len = frame.bytes.len();
+    let frame_len = frame.message.len();
     let current = handle.buffered_bytes.load(Ordering::Relaxed);
     if current.saturating_add(frame_len) > SEND_BUFFER_LIMIT_BYTES {
         handle.dropped.fetch_add(1, Ordering::Relaxed);

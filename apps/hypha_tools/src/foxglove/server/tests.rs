@@ -55,3 +55,30 @@ fn a_restamped_tf_static_replaces_its_latched_entry() {
     merge_tf_static(&mut latched, 400, Arc::from(vec![1, 2, 3]));
     assert_eq!(latched.len(), 1, "an undecodable payload is not latched");
 }
+
+#[test]
+fn a_channel_added_after_a_client_connected_is_advertised_as_a_text_frame() {
+    let options = ServerOptions {
+        address: "127.0.0.1".to_owned(),
+        port: 0,
+        max_frame_age: Duration::from_secs(5),
+    };
+    let server = FoxgloveServer::bind(options).expect("a server on a free port");
+    let url = format!("ws://127.0.0.1:{}", server.local_port());
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    let server_info = client.read().expect("the server info");
+    assert!(server_info.is_text(), "serverInfo is a text frame");
+    // The listener registers the client right after it sent the server info.
+    while server.client_count() == 0 {
+        thread::yield_now();
+    }
+
+    let id = server.add_channel("/late", "std_msgs/Bool", "bool data\n");
+
+    let advertise = client.read().expect("the advertisement");
+    let Message::Text(text) = advertise else {
+        panic!("the advertisement came as {advertise:?}, not a text frame");
+    };
+    assert!(text.contains("\"advertise\"") && text.contains("/late"), "{text}");
+    assert!(text.contains(&format!("\"id\":{id}")), "{text}");
+}

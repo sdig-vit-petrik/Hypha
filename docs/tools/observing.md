@@ -179,6 +179,8 @@ outside <dir>`.
 
 An interactive terminal view of topic rates and bandwidth, a node registry, and a message inspector.
 It resolves frame hashes against each publisher's schema record before showing type and fields.
+The screen is redrawn four times a second, and at once after a key or a resize. The node registry and
+the CPU and memory of each node are read once a second, and the registry also when the graph changes.
 
 - Nodes: the node registry lists them. A `/<node>/state` topic gives a node its state only if its
   frames carry the `hypha_msgs/NodeState` hash; a same-named topic of another type is ignored. A

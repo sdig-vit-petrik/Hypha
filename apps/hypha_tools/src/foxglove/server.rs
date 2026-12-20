@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -23,6 +23,18 @@ use self::queue::{ClientHandle, LatchedSample, QueuedFrame, try_enqueue};
 
 /// The name the server reports in `serverInfo`.
 const SERVER_NAME: &str = "hypha_foxglove_bridge";
+
+/// How long the listener sleeps between two looks for a new connection: the longest a
+/// client waits to be accepted, and ten wake-ups a second while nobody connects.
+const ACCEPT_POLL: Duration = Duration::from_millis(100);
+
+/// How long a client's worker waits for a frame to send before it reads the socket again:
+/// the longest a subscribe request from an idle client waits, and fifty wake-ups a second.
+const CLIENT_POLL: Duration = Duration::from_millis(20);
+
+/// How long a client's worker sleeps after a pass that sent frames, or while its socket
+/// takes no more bytes: frames that come meanwhile go out together, not one wake-up each.
+const BUSY_POLL: Duration = Duration::from_millis(2);
 
 /// Server-level configuration.
 #[derive(Debug, Clone)]
@@ -198,7 +210,7 @@ impl FoxgloveServer {
                         }
                     }
                     Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(10));
+                        thread::sleep(ACCEPT_POLL);
                     }
                     Err(_) => {
                         thread::sleep(Duration::from_millis(50));
@@ -232,7 +244,10 @@ impl FoxgloveServer {
         // WebSocket's write buffer; until that buffer is flushed no further frame
         // is written, so later frames wait in the queue, where they go stale.
         let mut socket_full = false;
+        // A frame the idle wait below took, sent first by the next pass.
+        let mut held: Option<QueuedFrame> = None;
         'serve: while !stop_signal.load(Ordering::Relaxed) {
+            let mut sent = false;
             loop {
                 if socket_full {
                     match ws.flush() {
@@ -246,17 +261,18 @@ impl FoxgloveServer {
                         }
                     }
                 }
-                match rx.try_recv() {
+                match held.take().map_or_else(|| rx.try_recv(), Ok) {
                     Ok(frame) => {
                         buffered_bytes.fetch_sub(
-                            buffered_bytes.load(Ordering::Relaxed).min(frame.bytes.len()),
+                            buffered_bytes.load(Ordering::Relaxed).min(frame.message.len()),
                             Ordering::Relaxed,
                         );
                         if frame.is_stale(Instant::now()) {
                             dropped.fetch_add(1, Ordering::Relaxed);
                             continue;
                         }
-                        match ws.send(Message::Binary(frame.bytes)) {
+                        sent = true;
+                        match ws.send(frame.message) {
                             Ok(()) => {}
                             Err(tungstenite::Error::Io(ref e))
                                 if e.kind() == ErrorKind::WouldBlock =>
@@ -286,7 +302,22 @@ impl FoxgloveServer {
                     break 'serve;
                 }
                 Err(tungstenite::Error::Io(ref e)) if e.kind() == ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(2));
+                    // Nothing to read. A busy client batches its frames; an idle one sleeps
+                    // until a frame is queued, so it costs a few wake-ups a second.
+                    if socket_full || sent {
+                        thread::sleep(BUSY_POLL);
+                    } else {
+                        match rx.recv_timeout(CLIENT_POLL) {
+                            Ok(frame) => held = Some(frame),
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Err(RecvTimeoutError::Disconnected) => {
+                                println!(
+                                    "[Client {client_id}] Internal channel closed. Disconnecting."
+                                );
+                                break 'serve;
+                            }
+                        }
+                    }
                 }
                 Err(e) => {
                     println!("[Client {client_id}] Disconnected with error: {e}");
@@ -390,7 +421,7 @@ impl FoxgloveServer {
         let adv_msg = serialize_advertise(&[ch]);
         let clients = lock(&self.clients);
         for handle in clients.values() {
-            try_enqueue(handle, QueuedFrame::lasting(adv_msg.as_bytes().to_vec()));
+            try_enqueue(handle, QueuedFrame::lasting_text(adv_msg.clone()));
         }
 
         println!("[Server] Published channel {id} for topic '{topic}' ({schema_name})");
