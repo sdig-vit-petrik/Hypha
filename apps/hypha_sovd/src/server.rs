@@ -177,14 +177,17 @@ impl Shared {
         }
     }
 
-    /// Write the memory. A write that fails is a fault of the server's own, kept in memory
-    /// until a write succeeds.
+    /// Write the memory. A write that fails is a fault of the server's own, which passes at
+    /// the next write that succeeds; that pass is written when due, as any other.
     fn save(&self, state: &mut State, at: Stamp) {
         state.header.generation += 1;
         state.header.lost = state.faults.lost();
         state.saved_at = Instant::now();
         let Err(error) = state.memory.save(&state.header, state.faults.records()) else {
-            state.dirty = false;
+            let passed = state.faults.report(OWN_APP, &[], at);
+            state.dirty = !passed.is_empty();
+            push_events(state, passed, at);
+            self.event.notify_all();
             return;
         };
         log(

@@ -51,7 +51,7 @@ description is the fault's name, and its message is what the technician reads.
 |---|---|---|
 | A declared check | `CHECK:<name>` | `ERROR` or `STALE`; `WARN` is a fault of severity warning |
 | A node | `NODE_DEAD` | It reported since the server started and is dead now, or silent for 3 s |
-| The server | `FAULT_MEMORY` | The memory file could not be read or written; stored at once |
+| The server | `FAULT_MEMORY` | The memory file could not be read or written; stored at once. It passes at the next write that succeeds |
 
 ## Rules
 

@@ -88,6 +88,31 @@ fn an_answer_to_a_read_given_up_does_not_answer_the_next_read() {
 }
 
 #[test]
+fn a_memory_that_cannot_be_written_is_a_fault_until_a_write_succeeds() {
+    let dir = scratch("unwritable");
+    let shared = Shared::open("car".into(), Memory::new(&dir), "boot", at(0));
+    let own = |shared: &Shared| {
+        let state = shared.lock();
+        state.faults.records().find(|r| r.app == OWN_APP).map(|r| (r.code.clone(), r.active))
+    };
+    {
+        let mut state = shared.lock();
+        shared.save_due(&mut state, true, at(1));
+    }
+    assert_eq!(own(&shared), Some((MEMORY.into(), true)), "no directory to write into");
+
+    std::fs::create_dir_all(&dir).ok();
+    {
+        let mut state = shared.lock();
+        shared.save_due(&mut state, true, at(2));
+    }
+    assert_eq!(own(&shared), Some((MEMORY.into(), false)), "the write went through");
+    let loaded = Memory::new(&dir).load();
+    assert_eq!(loaded.records.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(), [MEMORY]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_last_time_and_message_of_a_fault_that_still_fails_are_written_when_due() {
     let dir = scratch("standing");
     let shared = server(&dir, 0);
