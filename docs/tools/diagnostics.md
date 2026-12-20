@@ -36,7 +36,7 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 | `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
 | `GET /apps/{id}/faults/{code}` | One fault, with its SOVD status and last message. Escape the `/` of a code as `%2F` |
 | `DELETE /faults`, `/apps/{id}/faults`, `/apps/{id}/faults/{code}` | Clear; answers 204 |
-| `GET /faults/stream` | Server-sent events `fault_confirmed`, `fault_updated` (passed) and `fault_cleared`, with `id:` for `Last-Event-ID` |
+| `GET /faults/stream` | Server-sent events `fault_confirmed`, `fault_updated` (passed) and `fault_cleared`, with `id:` for `Last-Event-ID`. A stream that names an id gets the kept events after it; one that names an id of an earlier start of the server gets every kept event |
 
 A fault's `status` is `CONFIRMED` while it fails and `PREPASSED` once it passed and waits for a
 clear (SOVD `passive`). Its `description` is the check's description and its last message.

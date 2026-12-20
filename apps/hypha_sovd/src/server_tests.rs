@@ -1,3 +1,4 @@
+use std::io;
 use std::path::PathBuf;
 
 use super::*;
@@ -28,6 +29,40 @@ fn server(dir: &std::path::Path, events: u64) -> Arc<Shared> {
         shared.apply(&mut state, changes, at(n));
     }
     shared
+}
+
+/// A client that takes one write and is gone at its flush, so a stream ends after it.
+#[derive(Default)]
+struct OneWrite(Vec<u8>);
+
+impl Write for OneWrite {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+/// The ids of the events a stream resumed after `after` writes first.
+fn resumed(shared: &Shared, after: u64) -> Vec<String> {
+    let mut client = OneWrite::default();
+    stream(&mut client, shared, Some(after));
+    let text = String::from_utf8(client.0).unwrap_or_default();
+    text.lines().filter_map(|line| line.strip_prefix("id: ")).map(str::to_owned).collect()
+}
+
+#[test]
+fn a_stream_resumes_after_the_id_it_names_or_from_the_oldest_kept_event() {
+    let dir = scratch("stream");
+    let shared = server(&dir, 3);
+    assert_eq!(resumed(&shared, 1), ["2", "3"]);
+    assert_eq!(resumed(&shared, 0), ["1", "2", "3"]);
+    assert_eq!(resumed(&shared, 99), ["1", "2", "3"], "an id of an earlier start");
+    assert_eq!(resumed(&shared, u64::MAX), ["1", "2", "3"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

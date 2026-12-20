@@ -311,13 +311,17 @@ fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
         }
     });
     if let Err(error) = spawned {
+        shared.streams.fetch_sub(1, Ordering::AcqRel);
         log(hypha_sdk::log::Level::Warn, format_args!("no thread for a fault stream: {error}"));
     }
 }
 
 /// Write each event after `after` (the next new one when `None`) until the client is gone.
+/// An id this start has not given yet is of an earlier start of the server, whose events
+/// are gone: that client gets every kept event.
 fn stream(writer: &mut dyn Write, shared: &Shared, after: Option<u64>) {
-    let mut last = after.unwrap_or_else(|| shared.lock().next_event.saturating_sub(1));
+    let newest = shared.lock().next_event.saturating_sub(1);
+    let mut last = after.map_or(newest, |after| if after > newest { 0 } else { after });
     loop {
         let frames: Vec<(u64, String)> = {
             let state = shared.lock();
