@@ -119,18 +119,18 @@ class Check
   public:
     /// @throws std::runtime_error before a Node exists; std::invalid_argument for a refused
     ///         declaration (a bad name or rule, a name declared before, a 65th check).
-    Check(std::string_view name, std::string_view description, EveryStep rule)
+    Check(std::string_view name, std::string_view description, const EveryStep& rule)
         : Check(name, description, 0, rule.cycle, 0)
     {
     }
 
-    /// @copydoc Check(std::string_view, std::string_view, EveryStep)
+    /// @copydoc Check(std::string_view, std::string_view, const EveryStep&)
     Check(std::string_view name, std::string_view description, Silence rule)
         : Check(name, description, 1, {}, rule.limit.nanos())
     {
     }
 
-    /// @copydoc Check(std::string_view, std::string_view, EveryStep)
+    /// @copydoc Check(std::string_view, std::string_view, const EveryStep&)
     Check(std::string_view name, std::string_view description, Holds /*rule*/)
         : Check(name, description, 2, {}, 0)
     {
