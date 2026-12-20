@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use hypha_sdk::log::Level;
 use hypha_sdk::message::DecodeOwned as _;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::reflect::{MessageSchema, read_tree};
@@ -92,11 +93,25 @@ fn run(address: &str, state_dir: PathBuf) -> Result<(), String> {
             .spawn(move || server::serve(&http, &shared, stamp))
             .map_err(|e| format!("no HTTP thread: {e}"))?
     };
+    {
+        let state = shared.lock();
+        server::log(
+            Level::Info,
+            format_args!(
+                "serving http://{address}{} for host '{}': boot {boot}, {} faults remembered in {}",
+                api::BASE,
+                state.host,
+                state.faults.records().count(),
+                state_dir.display()
+            ),
+        );
+    }
     let result = follow(&shared, boot);
     http.unblock();
     let _ = serving.join();
     let mut state = shared.lock();
     shared.save_due(&mut state, true, stamp(boot));
+    server::log(Level::Info, format_args!("stopped"));
     result
 }
 
@@ -116,7 +131,7 @@ fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
     while bus.ok() {
         if let Some(listing) = listings.list_if_changed(&bus)? {
             if let Err(error) = follower.apply(&bus, &listing) {
-                server::log(hypha_sdk::log::Level::Warn, format_args!("{error}"));
+                server::log(Level::Warn, format_args!("{error}"));
             }
             known.listing = listing;
         }
@@ -290,7 +305,21 @@ fn tick(
     for name in remembered {
         apps.entry(name.clone()).or_insert_with(|| App::remembered(name));
     }
-    state.apps = apps.into_values().collect();
+    let apps: Vec<App> = apps.into_values().collect();
+    for app in &apps {
+        let was = state.apps.iter().find(|old| old.id == app.id).map(|old| old.online);
+        match (was, app.online) {
+            (None | Some(false), true) => server::log(
+                Level::Info,
+                format_args!("app '{}' is online: pid {}, {}", app.id, app.pid, app.executable),
+            ),
+            (Some(true), false) => {
+                server::log(Level::Info, format_args!("app '{}' is offline", app.id));
+            }
+            _ => {}
+        }
+    }
+    state.apps = apps;
     shared.save_due(&mut state, false, at);
     Ok(())
 }

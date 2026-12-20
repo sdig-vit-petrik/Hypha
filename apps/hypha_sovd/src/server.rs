@@ -8,9 +8,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::api::{self, Action, App, View};
-use crate::fault::{Change, Failing, Faults, Severity, Stamp};
+use crate::fault::{Change, Failing, Faults, Record, Severity, Stamp};
 use crate::json::{Json, obj, s};
 use crate::memory::{Header, Memory};
+use hypha_sdk::log::Level;
 
 /// Fault streams open at once; one more is answered 503.
 pub const MAX_STREAMS: usize = 4;
@@ -184,16 +185,21 @@ impl Shared {
         state.header.lost = state.faults.lost();
         state.saved_at = Instant::now();
         let Err(error) = state.memory.save(&state.header, state.faults.records()) else {
+            log(
+                Level::Debug,
+                format_args!(
+                    "the fault memory is written: generation {}, {} records",
+                    state.header.generation,
+                    state.faults.records().count()
+                ),
+            );
             let passed = state.faults.report(OWN_APP, &[], at);
             state.dirty = !passed.is_empty();
             push_events(state, passed, at);
             self.event.notify_all();
             return;
         };
-        log(
-            hypha_sdk::log::Level::Error,
-            format_args!("the fault memory cannot be written: {error}"),
-        );
+        log(Level::Error, format_args!("the fault memory cannot be written: {error}"));
         let active =
             state.faults.records().any(|r| r.app == OWN_APP && r.code == MEMORY && r.active);
         if !active {
@@ -213,18 +219,20 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// One line in the node's log.
-pub fn log(level: hypha_sdk::log::Level, line: std::fmt::Arguments<'_>) {
+pub fn log(level: Level, line: std::fmt::Arguments<'_>) {
     hypha_sdk::log::report(OWN_APP, level, line);
 }
 
 /// Record `changes` as stream events, keeping the last [`KEPT_EVENTS`].
 fn push_events(state: &mut State, changes: Vec<Change>, at: Stamp) {
     for change in changes {
-        let (kind, record) = match &change {
-            Change::Confirmed(record) => ("fault_confirmed", record),
-            Change::Passed(record) => ("fault_updated", record),
-            Change::Cleared(record) => ("fault_cleared", record),
+        let (kind, level, record) = match &change {
+            Change::Confirmed(record) => ("fault_confirmed", Level::Warn, record),
+            Change::Passed(record) => ("fault_updated", Level::Info, record),
+            Change::Cleared(record) => ("fault_cleared", Level::Info, record),
         };
+        let Record { app, code, message, .. } = record;
+        log(level, format_args!("{kind}: {app} {code}: {message}"));
         let event = obj([
             ("event_type", s(kind)),
             ("fault", api::fault_item(record)),
@@ -248,11 +256,14 @@ fn memory_fault(message: String) -> Failing {
 pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) -> Stamp) {
     for request in server.incoming_requests() {
         let method = request.method().as_str().to_owned();
+        let url = request.url().to_owned();
         let action = {
             let state = shared.lock();
             let view = View { host: &state.host, apps: &state.apps, faults: &state.faults };
-            api::route(&method, request.url(), &view)
+            api::route(&method, &url, &view)
         };
+        // A clear and a topic read change or use the bus: they show without being asked for.
+        let acts = matches!(action, Action::Clear { .. } | Action::Read(_));
         let (status, body) = match action {
             Action::Reply(status, body) => (status, body),
             Action::Clear { app, code } => {
@@ -271,6 +282,7 @@ pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) ->
                 (status, Some(body))
             }
         };
+        log(reply_level(status, acts), format_args!("{method} {url}: {status}"));
         let body = body.map(|json| json.to_string()).unwrap_or_default();
         let json = tiny_http::Header::from_bytes("Content-Type", "application/json").ok();
         let mut response = tiny_http::Response::from_string(body).with_status_code(status);
@@ -278,15 +290,28 @@ pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) ->
             response.add_header(header);
         }
         if let Err(error) = request.respond(response) {
-            log(hypha_sdk::log::Level::Debug, format_args!("a reply was not sent: {error}"));
+            log(Level::Debug, format_args!("a reply was not sent: {error}"));
         }
+    }
+}
+
+/// The level of a reply's line: a failure of the server warns, a request it refused and one
+/// that `acts` show by default, and a plain read shows at `trace` only, for a screen polls.
+fn reply_level(status: u16, acts: bool) -> Level {
+    match status {
+        400..=499 | 501 => Level::Debug,
+        500.. => Level::Warn,
+        _ if acts => Level::Info,
+        _ => Level::Trace,
     }
 }
 
 /// Start a stream on a thread of its own, or answer 503 when [`MAX_STREAMS`] are open.
 fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
-    if shared.streams.fetch_add(1, Ordering::AcqRel) >= MAX_STREAMS {
+    let open = shared.streams.fetch_add(1, Ordering::AcqRel) + 1;
+    if open > MAX_STREAMS {
         shared.streams.fetch_sub(1, Ordering::AcqRel);
+        log(Level::Warn, format_args!("a fault stream is refused: {MAX_STREAMS} are open"));
         let body = obj([
             ("error_code", s("service-unavailable")),
             ("message", s("too many fault streams")),
@@ -307,15 +332,17 @@ fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
             let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
                         Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\
                         Connection: close\r\n\r\n";
+            log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
             if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
                 stream(&mut writer, &shared, after);
             }
-            shared.streams.fetch_sub(1, Ordering::AcqRel);
+            let open = shared.streams.fetch_sub(1, Ordering::AcqRel) - 1;
+            log(Level::Info, format_args!("a fault stream closed: {open} of {MAX_STREAMS} open"));
         }
     });
     if let Err(error) = spawned {
         shared.streams.fetch_sub(1, Ordering::AcqRel);
-        log(hypha_sdk::log::Level::Warn, format_args!("no thread for a fault stream: {error}"));
+        log(Level::Warn, format_args!("no thread for a fault stream: {error}"));
     }
 }
 

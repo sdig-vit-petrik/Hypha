@@ -70,6 +70,24 @@ stands for them.
   and the loss is counted. When all are active, the new fault is not stored and is counted.
 - The engine reads no clock. The rules are in `apps/hypha_sovd/src/fault.rs`.
 
+## What it logs
+
+The server writes to the logging engine as module `hypha_sovd`, on standard error
+([logging](../cpp-api/logging.md)). It has no `[log]` table, so the defaults hold: `debug` and above
+show.
+
+| Level | Line |
+|---|---|
+| `info` | The start, with the address, the host, the boot number, the faults remembered and the state directory; the stop |
+| `info` | An app that came online, with its pid and executable, or went offline |
+| `warn` | `fault_confirmed: <app> <code>: <message>` |
+| `info` | `fault_updated` (it passed) and `fault_cleared`, in the same form |
+| `info` | A clear or a topic read that was answered, as `<method> <url>: <status>`; a fault stream that opened or closed |
+| `warn` | A reply of 500 or 503; a fault stream that was refused |
+| `error` | The fault memory could not be written |
+| `debug` | A reply of 4xx or 501; each write of the fault memory, with its generation and record count |
+| `trace` | Every other reply. A screen polls, so these are off by default |
+
 ## The file
 
 - The memory is one file, `faults`, in the server's state directory. It is written whole: to
