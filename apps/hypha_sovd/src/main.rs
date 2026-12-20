@@ -14,7 +14,8 @@ use hypha_sdk::message::DecodeOwned as _;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::reflect::{MessageSchema, read_tree};
 use hypha_sdk::{
-    BusNode, StreamFollower, StreamListings, StreamSelector, SubscriberOptions, TopicInfo, WaitSet,
+    BusNode, RawSubscriber, ReceivedSample, StreamFollower, StreamListings, StreamSelector,
+    SubscriberOptions, TopicInfo, WaitSet,
 };
 use hypha_sovd::api;
 use hypha_sovd::api::App;
@@ -137,8 +138,8 @@ fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
             let changes = locked.faults.report(node, &failing_of(&state), at);
             shared.apply(&mut locked, changes, at);
         }
-        if let Some(topic) = shared.take_read() {
-            shared.answer_read(read_topic(&bus, &known.listing, &topic));
+        if let Some((ticket, topic)) = shared.take_read() {
+            shared.answer_read(ticket, read_topic(&bus, &known.listing, &topic));
         }
         if Instant::now() >= next_tick {
             next_tick += TICK;
@@ -177,27 +178,51 @@ fn read_topic(bus: &BusNode, listing: &[TopicInfo], topic: &str) -> ReadAnswer {
         Ok(subscriber) => subscriber,
         Err(error) => return failed(503, "service-unavailable", error.to_string()),
     };
-    let deadline = Instant::now() + server::READ_WAIT;
-    while Instant::now() < deadline {
-        if let Ok(Some(sample)) = subscriber.try_receive()
-            && let Some(bytes) = sample.bytes()
+    match next_sample(bus, &mut subscriber) {
+        Ok(Some(sample)) => match sample
+            .bytes()
+            .map(|b| read_tree(&mut reflected, &schema.data_type, b))
         {
-            return match read_tree(&mut reflected, &schema.data_type, bytes) {
-                Ok(value) => (200, api::data_reply(topic, from_value(&value))),
-                Err(error) => failed(500, "internal-error", error),
-            };
-        }
-        let Ok(mut waitset) = WaitSet::new(bus) else { break };
-        if waitset.attach_wake(&[&subscriber]).is_err() {
-            break;
-        }
-        let _ = waitset.run_for(deadline.saturating_duration_since(Instant::now()));
+            Some(Ok(value)) => (200, api::data_reply(topic, from_value(&value))),
+            Some(Err(error)) => failed(500, "internal-error", error),
+            None => failed(500, "internal-error", format!("a sample of '{topic}' has no bytes")),
+        },
+        Ok(None) => failed(
+            503,
+            "service-unavailable",
+            format!("no sample of '{topic}' within {} ms", server::READ_WAIT.as_millis()),
+        ),
+        Err(error) => failed(500, "internal-error", error),
     }
-    failed(
-        503,
-        "service-unavailable",
-        format!("no sample of '{topic}' within {} ms", server::READ_WAIT.as_millis()),
-    )
+}
+
+/// The next sample of `subscriber`, waiting at most [`server::READ_WAIT`] on the node's
+/// `WaitSet`; `None` when none came. The wake is detached again: the `WaitSet` is the node's
+/// own and outlives this read.
+fn next_sample(
+    bus: &BusNode,
+    subscriber: &mut RawSubscriber,
+) -> Result<Option<ReceivedSample>, String> {
+    let mut waitset = WaitSet::new(bus)?;
+    let wake = waitset.attach_wake(&[subscriber])?;
+    let deadline = Instant::now() + server::READ_WAIT;
+    let sample = loop {
+        match subscriber.try_receive() {
+            Ok(Some(sample)) => break Ok(Some(sample)),
+            Ok(None) => {}
+            Err(error) => break Err(error.to_string()),
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break Ok(None);
+        }
+        // Another stream of the node may end the run: read again until the deadline.
+        if let Some(error) = waitset.run_for(left).err() {
+            break Err(error);
+        }
+    };
+    waitset.detach(wake)?;
+    sample
 }
 
 /// What the server learned of the system: the last listing, and the build id of each process.

@@ -53,6 +53,8 @@ pub struct Shared {
 /// One read of a topic at a time, asked by the HTTP side and answered by the bus side.
 #[derive(Default)]
 struct ReadSlot {
+    /// Counts the reads asked, so that an answer to a read the HTTP side gave up is dropped.
+    ticket: u64,
     asked: Option<String>,
     answer: Option<ReadAnswer>,
 }
@@ -104,24 +106,30 @@ impl Shared {
 
     /// The state, locked.
     pub fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        locked(&self.state)
     }
 
-    /// The topic a technician asked to read, taken by the bus side.
-    pub fn take_read(&self) -> Option<String> {
-        self.read.lock().unwrap_or_else(PoisonError::into_inner).asked.take()
+    /// The read a technician asked for, taken by the bus side: its ticket and its topic.
+    pub fn take_read(&self) -> Option<(u64, String)> {
+        let mut slot = locked(&self.read);
+        slot.asked.take().map(|topic| (slot.ticket, topic))
     }
 
-    /// The bus side's answer to the read it took.
-    pub fn answer_read(&self, answer: ReadAnswer) {
-        self.read.lock().unwrap_or_else(PoisonError::into_inner).answer = Some(answer);
-        self.read_done.notify_all();
+    /// The bus side's answer to the read it took with `ticket`. An answer to a read the HTTP
+    /// side gave up is dropped, so it never answers the read asked after it.
+    pub fn answer_read(&self, ticket: u64, answer: ReadAnswer) {
+        let mut slot = locked(&self.read);
+        if slot.ticket == ticket {
+            slot.answer = Some(answer);
+            self.read_done.notify_all();
+        }
     }
 
     /// Ask the bus side for the next sample of `topic` and wait for it; the HTTP thread
     /// asks one at a time.
     fn ask_read(&self, topic: String) -> ReadAnswer {
-        let mut slot = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = locked(&self.read);
+        slot.ticket += 1;
         slot.answer = None;
         slot.asked = Some(topic);
         let (mut slot, _) = self
@@ -186,6 +194,10 @@ impl Shared {
             self.event.notify_all();
         }
     }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One line in the node's log.
@@ -276,15 +288,18 @@ fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
         .iter()
         .find(|h| h.field.equiv("Last-Event-ID"))
         .and_then(|h| h.value.as_str().trim().parse::<u64>().ok());
-    let shared = Arc::clone(shared);
-    let spawned = std::thread::Builder::new().name("sovd-stream".into()).spawn(move || {
-        let mut writer = request.into_writer();
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\
-                    X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
-        if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
-            stream(&mut writer, &shared, after);
+    let spawned = std::thread::Builder::new().name("sovd-stream".into()).spawn({
+        let shared = Arc::clone(shared);
+        move || {
+            let mut writer = request.into_writer();
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                        Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\
+                        Connection: close\r\n\r\n";
+            if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
+                stream(&mut writer, &shared, after);
+            }
+            shared.streams.fetch_sub(1, Ordering::AcqRel);
         }
-        shared.streams.fetch_sub(1, Ordering::AcqRel);
     });
     if let Err(error) = spawned {
         log(hypha_sdk::log::Level::Warn, format_args!("no thread for a fault stream: {error}"));
@@ -316,3 +331,7 @@ fn stream(writer: &mut dyn Write, shared: &Shared, after: Option<u64>) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;
