@@ -3,9 +3,6 @@
 #![forbid(unsafe_code)]
 
 mod checks;
-mod graph;
-mod graph_layout;
-mod graph_ui;
 mod inspector;
 mod intercept;
 mod intercept_ui;
@@ -76,7 +73,7 @@ impl Drop for TerminalGuard {
 #[derive(Debug, Parser)]
 #[command(
     name = "hypha top",
-    about = "Full-screen bus monitor: topics, nodes, the Intercept tab, the graph."
+    about = "Full-screen bus monitor: topics, nodes and the Intercept tab."
 )]
 struct Cli {
     /// Directory the Intercept tab may read and write config files under; a path outside
@@ -354,11 +351,6 @@ fn handle_key(state: &mut AppState, code: KeyCode, modifiers: KeyModifiers) -> b
         }
     }
 
-    let graph_key = state.active_tab == Tab::Graph && !state.search_focused;
-    if graph_key && state.graph.handle_key(code) {
-        return false;
-    }
-
     handle_global_key(state, code)
 }
 
@@ -433,7 +425,7 @@ fn move_selection(state: &mut AppState, delta: i32) {
     let target = match state.active_tab {
         Tab::TopicsBus => &mut state.selected_topic,
         Tab::NodeRegistry => &mut state.selected_node,
-        Tab::Intercept | Tab::Graph | Tab::Help => return,
+        Tab::Intercept | Tab::Help => return,
     };
     let step = usize::try_from(delta.unsigned_abs()).unwrap_or(usize::MAX);
     if delta < 0 {

@@ -68,17 +68,17 @@ impl Round {
 }
 
 /// The topic a node reports its state on.
-fn state_topic(node: &str) -> String {
+pub(crate) fn state_topic(node: &str) -> String {
     format!("/{}/state", node.trim_start_matches('/'))
 }
 
 /// The schema hash of a `~/state` frame.
-fn state_schema_hash() -> Option<u64> {
+pub(crate) fn state_schema_hash() -> Option<u64> {
     hypha_sdk::schema_hash_from_md5(NodeState::SCHEMA_HASH)
 }
 
 /// Whether `stream` is the `~/state` of `node`, published by it.
-fn is_state_of(stream: &TopicInfo, node: &str, state_hash: Option<u64>) -> bool {
+pub(crate) fn is_state_of(stream: &TopicInfo, node: &str, state_hash: Option<u64>) -> bool {
     stream.name == state_topic(node)
         && Some(stream.schema_hash) == state_hash
         && stream.publisher_nodes.iter().any(|publisher| publisher == node)
@@ -96,7 +96,7 @@ fn touches(stream: &TopicInfo, nodes: &[String]) -> bool {
 
 /// The `~/state` of each node in `names` that arrives within `window`: the decoded state, or
 /// why it does not decode.
-fn read_states(
+pub(crate) fn read_states(
     bus: &Arc<BusNode>,
     names: &[String],
     window: Duration,
