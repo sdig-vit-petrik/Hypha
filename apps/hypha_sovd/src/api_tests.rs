@@ -118,6 +118,7 @@ fn unknown_apps_are_404_and_unbuilt_resources_501() {
     assert!(matches!(get("/api/v1/apps/gnss/data/nothing", &faults), Action::Reply(404, _)));
     assert!(matches!(get("/api/v1/updates", &faults), Action::Reply(501, _)));
     assert!(matches!(get("/elsewhere", &faults), Action::Reply(404, _)));
+    assert!(matches!(get("/api/v10/apps", &faults), Action::Reply(404, _)));
     assert!(body(get("/api/v1/apps/nobody", &faults)).contains("entity-not-found"));
 }
 

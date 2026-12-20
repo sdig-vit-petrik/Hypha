@@ -81,7 +81,9 @@ pub enum Action {
 #[must_use]
 pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
-    let Some(rest) = path.strip_prefix(BASE) else {
+    let Some(rest) =
+        path.strip_prefix(BASE).filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    else {
         return error(404, "resource-not-found", "not an API route");
     };
     let parts: Vec<String> = rest.split('/').filter(|p| !p.is_empty()).map(decode).collect();
