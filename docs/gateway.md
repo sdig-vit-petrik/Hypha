@@ -224,12 +224,16 @@ Every `Bridge` implements `health()`, which returns a `hypha::gateway::HealthChe
 collects these checks at 1 Hz off the packet path and publishes them on the node's `~/state`
 topic. Any check at `Error` or `Stale` marks the gateway node
 `DEGRADED`, which `hypha top`, `hypha inspect` and external supervisors read directly.
+The gateway declares each check on the node the first time it is reported (`hypha_msgs/NodeCheck`,
+[cpp-api/nodes.md](cpp-api/nodes.md) §2.7). A check name is 1 to 128 bytes of `[a-z0-9_/]`; the
+node refuses any other name and the gateway logs the refusal. A bridge's `Stale` shows as `ERROR`
+in `~/state`: there `STALE` is the node's verdict on a check that was not set for 3 s.
 
 | Check name | Meaning |
 |---|---|
 | `gateway/routes` | Aggregated outgoing route supervision (`Stale` on silent or stagnant, `Warn` while waiting) and route counters. |
 | `gateway/cycle` | `Warn` when the cycle timer missed a cycle since the last report. |
-| `gateway/pending` | Present at `Warn` only while routes wait for a peer on the bus to publish their schema. |
+| `gateway/pending` | `Warn` while routes wait for a peer on the bus to publish their schema, with their names. |
 | `bridge/udp` | `Error` on a socket error in the last cycle; `Warn` on a socket error since the last report. |
 | `bridge/trdp` | `Error` on a source `put()` failure; `Stale` on a timed-out sink; `Warn` on corrupt or awaiting data. |
 | `bridge/canopen` | `Error` on `BusState::Fault`; `Warn` on an Object Dictionary read or write error in the last cycle. |
