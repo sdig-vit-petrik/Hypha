@@ -39,5 +39,9 @@ Run it, then connect Studio to the address it prints.
   not disconnected.
 - `--topics` takes names or patterns, as `hypha record` does, and is also the subscription set (with
   `/clock`), so the bridge reads only what it shows.
+- The Topic Graph panel works. The bridge serves the connection graph: each topic with the nodes that
+  publish and subscribe to it, whatever `--topics` serves. CLI tool nodes and the bridge itself are left
+  out, and services are empty. A subscribed panel gets the whole graph, then a change each time a node
+  joins or leaves a topic; nothing is sent while the graph stays the same.
 - Time frames from `/clock` go out at most every 20 ms. For a replay at a high `--rate`, add `--max-rate
   <Hz>`: it limits each topic in wall time, whatever the replay rate.

@@ -82,3 +82,121 @@ fn a_channel_added_after_a_client_connected_is_advertised_as_a_text_frame() {
     assert!(text.contains("\"advertise\"") && text.contains("/late"), "{text}");
     assert!(text.contains(&format!("\"id\":{id}")), "{text}");
 }
+
+fn stream(name: &str, publishers: &[&str], subscribers: &[&str]) -> hypha_sdk::TopicInfo {
+    let nodes = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    hypha_sdk::TopicInfo {
+        name: name.to_owned(),
+        schema_hash: 0,
+        published: !publishers.is_empty(),
+        publishers: publishers.len(),
+        subscribed: !subscribers.is_empty(),
+        subscribers: subscribers.len(),
+        publisher_nodes: nodes(publishers),
+        subscriber_nodes: nodes(subscribers),
+        waiting_subscribers: 0,
+    }
+}
+
+fn read_text(client: &mut WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>) -> String {
+    match client.read().expect("a frame") {
+        Message::Text(text) => text.to_string(),
+        other => panic!("expected a text frame, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_connection_graph_merges_streams_and_leaves_out_tools() {
+    let listing = [
+        stream("/scan", &["lidar"], &["slam", "_hyphacli_topic"]),
+        stream("/scan", &["lidar_v2"], &["slam"]),
+        stream("/gone", &[""], &["_hyphacli_echo"]),
+    ];
+    let graph = crate::foxglove::bridge::connection_graph(&listing);
+    let names: Vec<_> = graph.keys().map(String::as_str).collect();
+    assert_eq!(names, ["/scan"], "a topic with only tools or unnamed ends is left out");
+    let scan = &graph["/scan"];
+    assert_eq!(scan.publishers, ["lidar", "lidar_v2"], "both streams' publishers, sorted");
+    assert_eq!(scan.subscribers, ["slam"], "one node on two streams is named once");
+}
+
+#[test]
+fn a_graph_update_names_only_what_changed() {
+    let graph =
+        |listing: &[hypha_sdk::TopicInfo]| crate::foxglove::bridge::connection_graph(listing);
+    let before = graph(&[stream("/a", &["p"], &["s"]), stream("/b", &["p"], &[])]);
+    assert_eq!(serialize_connection_graph_update(&before, &before), None, "no change, no update");
+
+    let after = graph(&[stream("/a", &["p"], &["s", "t"]), stream("/c", &["q"], &[])]);
+    let update = serialize_connection_graph_update(&before, &after).expect("an update");
+    let json: serde_json::Value = serde_json::from_str(&update).expect("JSON");
+    assert_eq!(json["op"], "connectionGraphUpdate");
+    assert_eq!(json["publishedTopics"], serde_json::json!([{"name": "/c", "publisherIds": ["q"]}]));
+    assert_eq!(
+        json["subscribedTopics"],
+        serde_json::json!([{"name": "/a", "subscriberIds": ["s", "t"]}])
+    );
+    assert_eq!(json["removedTopics"], serde_json::json!(["/b"]));
+    assert_eq!(json["advertisedServices"], serde_json::json!([]));
+    assert_eq!(json["removedServices"], serde_json::json!([]));
+}
+
+#[test]
+fn a_graph_subscriber_gets_the_graph_then_changes_until_it_unsubscribes() {
+    let options = ServerOptions {
+        address: "127.0.0.1".to_owned(),
+        port: 0,
+        max_frame_age: Duration::from_secs(5),
+    };
+    let graph =
+        |listing: &[hypha_sdk::TopicInfo]| crate::foxglove::bridge::connection_graph(listing);
+    let server = FoxgloveServer::bind(options).expect("a server on a free port");
+    server.set_connection_graph(graph(&[stream("/plan", &["planner"], &["control"])]));
+    let marker = server.add_channel("/marker", "std_msgs/Bool", "bool data\n");
+    server.latch_replace(marker, 1, Arc::from(vec![1_u8]));
+
+    let url = format!("ws://127.0.0.1:{}", server.local_port());
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    let info: serde_json::Value = serde_json::from_str(&read_text(&mut client)).expect("JSON");
+    assert!(
+        info["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.contains(&"connectionGraph".into())),
+        "{info}"
+    );
+    assert!(read_text(&mut client).contains("\"advertise\""), "the marker channel");
+
+    let send = |client: &mut WebSocket<_>, text: &str| {
+        client.send(Message::Text(text.into())).expect("a request");
+    };
+    send(&mut client, r#"{"op":"subscribeConnectionGraph"}"#);
+    let whole: serde_json::Value = serde_json::from_str(&read_text(&mut client)).expect("JSON");
+    assert_eq!(
+        whole["publishedTopics"],
+        serde_json::json!([{"name": "/plan", "publisherIds": ["planner"]}])
+    );
+    assert_eq!(
+        whole["subscribedTopics"],
+        serde_json::json!([{"name": "/plan", "subscriberIds": ["control"]}])
+    );
+
+    server.set_connection_graph(graph(&[stream("/plan", &["planner"], &["control", "logger"])]));
+    let update: serde_json::Value = serde_json::from_str(&read_text(&mut client)).expect("JSON");
+    assert_eq!(update["publishedTopics"], serde_json::json!([]), "the publishers did not change");
+    assert_eq!(
+        update["subscribedTopics"],
+        serde_json::json!([{"name": "/plan", "subscriberIds": ["control", "logger"]}])
+    );
+
+    // The latched marker sample answers the subscribe sent with the unsubscribe, so the server
+    // has read both when it comes.
+    send(&mut client, r#"{"op":"unsubscribeConnectionGraph"}"#);
+    send(
+        &mut client,
+        &format!(r#"{{"op":"subscribe","subscriptions":[{{"id":7,"channelId":{marker}}}]}}"#),
+    );
+    assert!(client.read().expect("the latched marker").is_binary());
+    server.set_connection_graph(graph(&[stream("/plan", &["planner"], &[])]));
+    let _ = server.add_channel("/after", "std_msgs/Bool", "bool data\n");
+    assert!(read_text(&mut client).contains("/after"), "no graph update after unsubscribing");
+}

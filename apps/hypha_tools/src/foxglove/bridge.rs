@@ -2,10 +2,11 @@
 //! `/tf_static`-style latching, `/clock` sim-time handling, timeline-loop
 //! detection, and per-topic rate limiting.
 
+use super::protocol::ConnectionGraph;
 use super::server::{FoxgloveServer, ServerOptions, epoch_nanos_now};
 use crate::{CLOCK_TOPIC, lock};
 use hypha_sdk::SchemaIdentityCache;
-use hypha_sdk::{BusNode, SampleIdentity};
+use hypha_sdk::{BusNode, SampleIdentity, TopicInfo};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -324,8 +325,36 @@ impl FoxgloveBridge {
         self.latch(sample.topic, channel_id, timestamp_ns, payload);
     }
 
+    /// Sets the connection graph the clients see from a bus listing; a client subscribed to it
+    /// is sent what changed, and nothing when nothing did.
+    pub fn set_listing(&self, listing: &[TopicInfo]) {
+        self.server.set_connection_graph(connection_graph(listing));
+    }
+
     /// Stops the WebSocket server and disconnects all clients.
     pub fn stop(&mut self) {
         self.server.stop();
     }
+}
+
+/// The connection graph of a bus listing: each topic with the nodes on its ends, the streams of
+/// one topic merged. CLI tool nodes and ports of a node the registry no longer names are left
+/// out, as `hypha top` leaves them out; the listing already leaves out the bridge's own ports.
+#[must_use]
+pub fn connection_graph(listing: &[TopicInfo]) -> ConnectionGraph {
+    let shown = |node: &&String| !node.is_empty() && !hypha_sdk::is_cli_node_name(node);
+    let mut graph = ConnectionGraph::new();
+    for stream in listing {
+        let ends = graph.entry(stream.name.clone()).or_default();
+        ends.publishers.extend(stream.publisher_nodes.iter().filter(shown).cloned());
+        ends.subscribers.extend(stream.subscriber_nodes.iter().filter(shown).cloned());
+    }
+    graph.retain(|_, ends| {
+        for nodes in [&mut ends.publishers, &mut ends.subscribers] {
+            nodes.sort_unstable();
+            nodes.dedup();
+        }
+        !ends.publishers.is_empty() || !ends.subscribers.is_empty()
+    });
+    graph
 }

@@ -45,6 +45,8 @@ impl QueuedFrame {
 pub(super) struct ClientHandle {
     pub(super) tx: Sender<QueuedFrame>,
     pub(super) subscriptions: HashMap<u32, u32>, // sub_id -> channel_id
+    /// The client asked for the connection graph and its updates.
+    pub(super) graph_subscribed: bool,
     pub(super) buffered_bytes: Arc<AtomicUsize>,
     pub(super) dropped: Arc<AtomicUsize>,
 }

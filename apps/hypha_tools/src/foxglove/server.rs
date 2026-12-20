@@ -1,8 +1,9 @@
 //! Blocking multi-client WebSocket server speaking `foxglove.websocket.v1`.
 
 use super::protocol::{
-    Channel, FOXGLOVE_SUBPROTOCOL, create_binary_message, create_time_message,
-    parse_client_message, serialize_advertise, serialize_server_info,
+    Channel, ConnectionGraph, FOXGLOVE_SUBPROTOCOL, create_binary_message, create_time_message,
+    parse_client_message, serialize_advertise, serialize_connection_graph_update,
+    serialize_server_info,
 };
 use crate::lock;
 use std::collections::HashMap;
@@ -89,6 +90,17 @@ pub struct FoxgloveServer {
     clients: Arc<Mutex<HashMap<usize, ClientHandle>>>,
     next_channel_id: Arc<Mutex<u32>>,
     latched: Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>>,
+    /// The connection graph last set, which a client gets whole when it subscribes to it.
+    /// Locked after `clients` wherever both are held.
+    graph: Arc<Mutex<ConnectionGraph>>,
+}
+
+/// The state a client's worker reads beside its own socket.
+#[derive(Clone)]
+struct Shared {
+    clients: Arc<Mutex<HashMap<usize, ClientHandle>>>,
+    latched: Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>>,
+    graph: Arc<Mutex<ConnectionGraph>>,
 }
 
 impl FoxgloveServer {
@@ -109,13 +121,18 @@ impl FoxgloveServer {
         let next_channel_id = Arc::new(Mutex::new(1u32));
         let latched: Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let graph = Arc::new(Mutex::new(ConnectionGraph::new()));
+        let shared = Shared {
+            clients: Arc::clone(&clients),
+            latched: Arc::clone(&latched),
+            graph: Arc::clone(&graph),
+        };
 
         let listener_thread = Self::spawn_listener_thread(
             listener,
             Arc::clone(&stop_signal),
             Arc::clone(&channels),
-            Arc::clone(&clients),
-            Arc::clone(&latched),
+            shared,
         );
 
         Ok(Self {
@@ -127,6 +144,7 @@ impl FoxgloveServer {
             clients,
             next_channel_id,
             latched,
+            graph,
         })
     }
 
@@ -134,8 +152,7 @@ impl FoxgloveServer {
         listener: TcpListener,
         stop_signal: Arc<AtomicBool>,
         channels: Arc<Mutex<HashMap<u32, Channel>>>,
-        clients: Arc<Mutex<HashMap<usize, ClientHandle>>>,
-        latched: Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>>,
+        shared: Shared,
     ) -> JoinHandle<()> {
         thread::spawn(move || {
             let mut client_counter = 0usize;
@@ -158,7 +175,7 @@ impl FoxgloveServer {
                             let metadata = HashMap::new();
                             let server_info = serialize_server_info(
                                 SERVER_NAME,
-                                &["time"],
+                                &["time", "connectionGraph"],
                                 &["ros1"],
                                 &session_id,
                                 &metadata,
@@ -176,20 +193,20 @@ impl FoxgloveServer {
                             let buffered_bytes = Arc::new(AtomicUsize::new(0));
                             let dropped = Arc::new(AtomicUsize::new(0));
                             {
-                                let mut cl_lock = lock(&clients);
+                                let mut cl_lock = lock(&shared.clients);
                                 cl_lock.insert(
                                     client_id,
                                     ClientHandle {
                                         tx,
                                         subscriptions: HashMap::new(),
+                                        graph_subscribed: false,
                                         buffered_bytes: Arc::clone(&buffered_bytes),
                                         dropped: Arc::clone(&dropped),
                                     },
                                 );
                             }
 
-                            let cl_map_ref = Arc::clone(&clients);
-                            let latched_ref = Arc::clone(&latched);
+                            let worker_shared = shared.clone();
                             let cl_stop_ref = Arc::clone(&stop_signal);
                             let remote_addr = addr.to_string();
                             println!("[Client {client_id}] Connected from {remote_addr}");
@@ -201,8 +218,7 @@ impl FoxgloveServer {
                                     &rx,
                                     &buffered_bytes,
                                     &dropped,
-                                    &cl_map_ref,
-                                    &latched_ref,
+                                    &worker_shared,
                                     &cl_stop_ref,
                                     &remote_addr,
                                 );
@@ -231,8 +247,7 @@ impl FoxgloveServer {
         rx: &Receiver<QueuedFrame>,
         buffered_bytes: &Arc<AtomicUsize>,
         dropped: &Arc<AtomicUsize>,
-        clients_map: &Arc<Mutex<HashMap<usize, ClientHandle>>>,
-        latched_map: &Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>>,
+        shared: &Shared,
         stop_signal: &Arc<AtomicBool>,
         remote_addr: &str,
     ) {
@@ -295,7 +310,7 @@ impl FoxgloveServer {
 
             match ws.read() {
                 Ok(Message::Text(txt)) => {
-                    Self::handle_client_text(client_id, &txt, clients_map, latched_map);
+                    Self::handle_client_text(client_id, &txt, shared);
                 }
                 Ok(Message::Close(_)) => {
                     println!("[Client {client_id}] Disconnected cleanly ({remote_addr}).");
@@ -327,17 +342,13 @@ impl FoxgloveServer {
             }
         }
 
-        lock(clients_map).remove(&client_id);
+        lock(&shared.clients).remove(&client_id);
     }
 
     /// Applies one inbound text frame's subscribe/unsubscribe requests, and
-    /// replays each new subscription's latched sample(s) immediately.
-    fn handle_client_text(
-        client_id: usize,
-        text: &str,
-        clients_map: &Arc<Mutex<HashMap<usize, ClientHandle>>>,
-        latched_map: &Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>>,
-    ) {
+    /// replays each new subscription's latched sample(s) immediately. A client that subscribes
+    /// to the connection graph gets the whole graph at once.
+    fn handle_client_text(client_id: usize, text: &str, shared: &Shared) {
         let Some(client_msg) = parse_client_message(text) else {
             return;
         };
@@ -345,8 +356,22 @@ impl FoxgloveServer {
         let mut newly_subscribed: Vec<(u32, u32)> = Vec::new(); // (sub_id, channel_id)
 
         {
-            let mut clients = lock(clients_map);
+            let mut clients = lock(&shared.clients);
             if let Some(handle) = clients.get_mut(&client_id) {
+                match client_msg.op.as_str() {
+                    "subscribeConnectionGraph" if !handle.graph_subscribed => {
+                        handle.graph_subscribed = true;
+                        let whole = serialize_connection_graph_update(
+                            &ConnectionGraph::new(),
+                            &lock(&shared.graph),
+                        );
+                        if let Some(update) = whole {
+                            try_enqueue(handle, QueuedFrame::lasting_text(update));
+                        }
+                    }
+                    "unsubscribeConnectionGraph" => handle.graph_subscribed = false,
+                    _ => {}
+                }
                 if let Some(subs) = client_msg.subscriptions {
                     for sub in subs {
                         println!(
@@ -370,8 +395,8 @@ impl FoxgloveServer {
             return;
         }
 
-        let latched_lock = lock(latched_map);
-        let clients_lock = lock(clients_map);
+        let latched_lock = lock(&shared.latched);
+        let clients_lock = lock(&shared.clients);
         let Some(handle) = clients_lock.get(&client_id) else {
             return;
         };
@@ -447,6 +472,20 @@ impl FoxgloveServer {
         let clients = lock(&self.clients);
         for handle in clients.values() {
             try_enqueue(handle, QueuedFrame::live(frame.clone(), self.options.max_frame_age));
+        }
+    }
+
+    /// Sets the connection graph, and sends each client subscribed to it what changed. Nothing
+    /// is sent when the graph is the one set before.
+    pub fn set_connection_graph(&self, graph: ConnectionGraph) {
+        let clients = lock(&self.clients);
+        let mut current = lock(&self.graph);
+        let Some(update) = serialize_connection_graph_update(&current, &graph) else {
+            return;
+        };
+        *current = graph;
+        for handle in clients.values().filter(|handle| handle.graph_subscribed) {
+            try_enqueue(handle, QueuedFrame::lasting_text(update.clone()));
         }
     }
 
