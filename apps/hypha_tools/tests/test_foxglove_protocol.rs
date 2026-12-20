@@ -85,3 +85,27 @@ fn formats_binary_message_data() {
 
     assert_eq!(&frame[BINARY_HEADER_SIZE..], &payload);
 }
+
+#[test]
+fn the_bridge_reads_only_tf_static_while_no_client_is_connected() {
+    use hypha_tools::foxglove::BridgeConfig;
+    let config = |topics: &[&str]| BridgeConfig {
+        topics: topics.iter().map(|topic| (*topic).to_owned()).collect(),
+        ..BridgeConfig::default()
+    };
+    let cases: [(&[&str], bool, &[&str]); 6] = [
+        (&[], true, &["**"]),
+        (&[], false, &["/tf_static"]),
+        (&["/camera/**"], true, &["/camera/**", "/clock"]),
+        (&["/camera/**"], false, &[]),
+        (&["/**"], false, &["/tf_static"]),
+        (&["/tf_static"], true, &["/tf_static", "/clock"]),
+    ];
+    for (topics, serving, expected) in cases {
+        assert_eq!(
+            config(topics).subscription_patterns(serving),
+            expected,
+            "topics {topics:?}, a client connected: {serving}"
+        );
+    }
+}

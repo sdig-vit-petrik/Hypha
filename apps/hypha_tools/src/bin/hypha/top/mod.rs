@@ -27,7 +27,7 @@ use inspector::SchemaCache;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use state::{AppState, RATE_TICK, Tab};
-use std::io::{self, Stdout, stdout};
+use std::io::{self, BufWriter, Stdout, stdout};
 use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -137,7 +137,9 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         }
     };
 
-    let backend = CrosstermBackend::new(stdout());
+    // One write a frame: the standard output flushes every kilobyte, and over SSH each write
+    // is a packet of its own.
+    let backend = CrosstermBackend::new(BufWriter::with_capacity(FRAME_BUFFER, stdout()));
     let mut terminal = match Terminal::new(backend) {
         Ok(t) => t,
         Err(e) => {
@@ -181,24 +183,27 @@ fn exit_code_for(loop_result: &io::Result<()>) -> ExitCode {
 }
 
 fn run_tui_loop(
-    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    terminal: &mut Terminal<CrosstermBackend<BufWriter<Stdout>>>,
     bus: &BusNode,
     follower: &mut Following,
     state: &mut AppState,
     schema_cache: &mut SchemaCache,
     stop_signal: &Arc<AtomicBool>,
 ) -> io::Result<()> {
-    let mut last_render = Instant::now();
-    let mut last_rate_calc = Instant::now();
     let mut retry_schemas = std::collections::BTreeMap::new();
-    let mut last_usage = Instant::now().checked_sub(USAGE_PERIOD).unwrap_or_else(Instant::now);
+    let mut last_rate_calc = Instant::now();
+    let mut last_render: Option<Instant> = None;
+    let mut last_nodes: Option<Instant> = None;
+    let mut nodes = Vec::new();
 
     while bus.ok() && !stop_signal.load(Ordering::Relaxed) {
+        let mut graph_changed = false;
         // Told on the header line: the screen is the terminal's, not standard error's.
         match follower.pass(bus) {
             Ok(true) => {
                 state.set_live_publishers(follower.publisher_counts());
                 state.set_listing(follower.listing());
+                graph_changed = true;
             }
             Ok(false) => {}
             Err(error) => state.notice = Some(follow_error_text(bus, &error)),
@@ -227,32 +232,68 @@ fn run_tui_loop(
             }
         }
 
-        if last_usage.elapsed() >= USAGE_PERIOD {
-            last_usage = Instant::now();
-            let nodes = bus.list_nodes().map_err(io::Error::other)?;
-            let pids: Vec<i32> =
-                nodes.iter().filter(|node| node.is_alive).map(|node| node.pid).collect();
-            state.proc_usage.sample(&pids, last_usage);
-        }
-
-        if last_render.elapsed() >= Duration::from_millis(30) {
+        // The node registry is read once a period, and at once when the graph changed; its
+        // processes' CPU and memory are sampled with the periodic read.
+        let usage_due = last_nodes.is_none_or(|at| at.elapsed() >= USAGE_PERIOD);
+        if graph_changed || usage_due {
             let listed = bus.list_nodes().map_err(io::Error::other)?;
-            let nodes = state.track_nodes(listed);
-            terminal.draw(|f| ui::draw(f, &mut *state, &nodes, bus, &mut *schema_cache))?;
-            last_render = Instant::now();
+            if usage_due {
+                let now = Instant::now();
+                let pids: Vec<i32> =
+                    listed.iter().filter(|node| node.is_alive).map(|node| node.pid).collect();
+                state.proc_usage.sample(&pids, now);
+                last_nodes = Some(now);
+            }
+            nodes = state.track_nodes(listed);
         }
 
-        if event::poll(Duration::from_millis(20))?
-            && let Event::Key(key) = event::read()?
-            && key.kind == KeyEventKind::Press
-            && handle_key(state, key.code, key.modifiers)
-        {
-            return Ok(());
+        if last_render.is_none_or(|at| at.elapsed() >= REFRESH) {
+            terminal.draw(|f| {
+                ui::draw(f, &mut *state, &nodes, bus, &mut *schema_cache);
+                to_256_colours(f.buffer_mut());
+            })?;
+            last_render = Some(Instant::now());
+        }
+
+        // Waiting for a key also paces the reads of the bus. A key or a resize redraws at
+        // once, so the screen answers without a high refresh rate.
+        if event::poll(INPUT_WAIT)? {
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    if handle_key(state, key.code, key.modifiers) {
+                        return Ok(());
+                    }
+                    last_render = None;
+                }
+                Event::Resize(..) => last_render = None,
+                _ => {}
+            }
         }
     }
 
     Ok(())
 }
+
+/// How often the screen is redrawn while no key is pressed. Every redraw sends only the
+/// changed cells; the rates themselves change with each [`RATE_TICK`].
+const REFRESH: Duration = Duration::from_millis(100);
+
+/// Draws the frame in the 256-colour palette: its escape codes are half the bytes of
+/// truecolor ones, which counts over SSH.
+fn to_256_colours(buffer: &mut ratatui::buffer::Buffer) {
+    for cell in &mut buffer.content {
+        cell.fg = hypha_tools::theme::indexed(cell.fg);
+        cell.bg = hypha_tools::theme::indexed(cell.bg);
+    }
+}
+
+/// Bytes the terminal writer holds before it writes: more than a full redraw of a large
+/// terminal, so a frame leaves in one write.
+const FRAME_BUFFER: usize = 256 * 1024;
+
+/// The longest the loop waits for a key before it reads the bus again. A followed stream
+/// queues 32 samples, so this bounds the rate the monitor can count without a loss.
+const INPUT_WAIT: Duration = Duration::from_millis(20);
 
 /// How often node CPU and memory are sampled; CPU is the average over this window.
 const USAGE_PERIOD: Duration = Duration::from_secs(1);

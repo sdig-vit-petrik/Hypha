@@ -29,10 +29,20 @@ pub struct BridgeConfig {
 }
 
 impl BridgeConfig {
-    /// The patterns to subscribe to on the bus: every topic, or the served
-    /// patterns and `/clock`, which drives the clients' time.
+    /// The patterns to subscribe to on the bus. While a client is connected (`serving`): every
+    /// topic, or the served patterns and `/clock`, which drives the clients' time. While none
+    /// is: `/tf_static` alone, when it is served, so the bridge costs the bus next to nothing
+    /// and a client that connects later still gets every broadcaster's transforms.
     #[must_use]
-    pub fn subscription_patterns(&self) -> Vec<String> {
+    pub fn subscription_patterns(&self, serving: bool) -> Vec<String> {
+        if !serving {
+            let served = self.topics.is_empty()
+                || self
+                    .topics
+                    .iter()
+                    .any(|pattern| hypha_sdk::topic_matches_pattern(pattern, TF_STATIC_TOPIC));
+            return if served { vec![TF_STATIC_TOPIC.to_string()] } else { Vec::new() };
+        }
         if self.topics.is_empty() {
             return vec!["**".to_string()];
         }
@@ -89,10 +99,19 @@ impl FoxgloveBridge {
         })
     }
 
-    /// Topic patterns to subscribe to on the bus.
+    /// Topic patterns to subscribe to on the bus; see [`BridgeConfig::subscription_patterns`].
     #[must_use]
-    pub fn subscription_patterns(&self) -> Vec<String> {
-        self.config.subscription_patterns()
+    pub fn subscription_patterns(&self, serving: bool) -> Vec<String> {
+        self.config.subscription_patterns(serving)
+    }
+
+    /// Forgets the time state of the live streams when the last client left and the bridge
+    /// stops reading them: the sim time and the rate limits. The channels and their latched
+    /// samples stay for the next client.
+    pub fn go_idle(&self) {
+        self.sim_clock_nanos.store(0, Ordering::Relaxed);
+        self.last_time_broadcast_ns.store(0, Ordering::Relaxed);
+        self.lock_state().last_sent_times.clear();
     }
 
     /// TCP port the WebSocket server is actually listening on.

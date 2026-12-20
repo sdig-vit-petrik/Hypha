@@ -24,8 +24,13 @@ custom `Bridge` transport. Such a process does not load the C++ SDK. Running, ad
 Serves the bus over a WebSocket in the Foxglove protocol, so topics appear as channels in Foxglove Studio.
 Run it, then connect Studio to the address it prints.
 
+- No client, no load. While no client is connected the bridge reads `/tf_static` alone, so it costs
+  the bus and its publishers next to nothing. The first client makes it read every served topic; the
+  last one to leave stops that.
 - Late clients: it replays each channel's last value to a client that subscribes between publishes, so
-  a slow topic is visible before its next message. For `/tf_static` it keeps one message per set of
+  a slow topic is visible before its next message. A value is kept from the samples read while a
+  client was connected. A latched publisher's sample also reaches the bridge when it starts to read; a
+  topic that is neither shows from its next message. For `/tf_static` it keeps one message per set of
   (parent, child) frame pairs, so a late client gets every broadcaster's transforms and a re-stamped
   message replaces its predecessor.
 - A display, not a recorder. It drops data rather than fall behind. Each topic is read through a queue
