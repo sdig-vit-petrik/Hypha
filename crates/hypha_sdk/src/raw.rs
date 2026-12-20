@@ -1,5 +1,6 @@
 //! Raw pub/sub: a topic identity plus bytes, with no compiled-in message type.
 
+use crate::{CheckId, Freshness, SetLevel};
 use std::sync::Arc;
 
 mod discovery;
@@ -59,28 +60,6 @@ pub struct TopicInfo {
     pub waiting_subscribers: usize,
 }
 
-/// One health check of a node, as `~/state` carries it (`hypha_msgs/NodeCheck`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HealthCheck {
-    /// The name, such as `gateway/routes`.
-    pub name: String,
-    /// The severity: [`Self::OK`], [`Self::WARN`], [`Self::ERROR`] or [`Self::STALE`].
-    pub level: u8,
-    /// The message. The node bounds its length.
-    pub message: String,
-}
-
-impl HealthCheck {
-    /// The check holds.
-    pub const OK: u8 = 0;
-    /// The check holds, with a remark.
-    pub const WARN: u8 = 1;
-    /// The check failed.
-    pub const ERROR: u8 = 2;
-    /// The checked input is silent or stagnant.
-    pub const STALE: u8 = 3;
-}
-
 /// The largest `~/state` report, in serialized bytes, as the C++ SDK bounds it.
 const STATE_PAYLOAD_BOUND: usize = 65_536;
 
@@ -97,6 +76,8 @@ impl StateReport {
     #[must_use]
     pub fn publish(&mut self, node: &BusNode) -> bool {
         use crate::message::EncodeInto;
+        // The report tick judges the checks no step judges, and logs what changed.
+        ffi::node_checks_tick(&node.node);
         let state = ffi::node_state(&node.node);
         self.buffer.resize(state.encoded_len(), 0);
         state.encode_into(&mut self.buffer).is_ok() && self.publisher.publish(&self.buffer)
@@ -300,20 +281,37 @@ impl BusNode {
             .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
     }
 
-    /// Report the health checks of `owner`, replacing what `owner` reported before; an empty
-    /// slice removes them. `~/state` carries them from its next reading. A check of level
-    /// [`HealthCheck::ERROR`] or [`HealthCheck::STALE`] marks the node degraded.
+    /// Declare one check of this node (#819): a named fact its application sets, judged by
+    /// `freshness`. `cycle` names the cycle an [`Freshness::EveryStep`] check counts; empty for
+    /// another rule. A check never set holds the node `WAITING`.
     ///
     /// # Errors
-    /// Returns a message for an empty or too long name, an unknown level, or more checks
-    /// than a node holds. A refusal leaves the checks of `owner` as they were.
-    pub fn set_checks(&self, owner: u64, checks: &[HealthCheck]) -> Result<(), String> {
-        let rows = checks
-            .iter()
-            .map(|check| ffi::check_row(&check.name, check.level, &check.message))
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(|rows| ffi::node_set_checks(&self.node, owner, rows));
-        rows.map_err(|error| named_error("cannot report the checks", error))
+    /// Returns a message for a bad name (1 to 128 bytes of `[a-z0-9_/]`), a description over
+    /// 128 bytes, a rule that does not fit, a name declared before, or a 65th check.
+    pub fn declare_check(
+        &self,
+        name: &str,
+        description: &str,
+        freshness: Freshness,
+        cycle: &str,
+    ) -> Result<CheckId, String> {
+        let declaration = ffi::CheckDeclaration {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            freshness,
+            cycle: cycle.to_owned(),
+        };
+        ffi::node_check_declare(&self.node, declaration)
+            .map_err(|error| named_error(format!("cannot declare the check '{name}'"), error))
+    }
+
+    /// Set the declared check `id` to `level` with `message`, at most 256 bytes.
+    ///
+    /// # Errors
+    /// Returns a message for an id this node did not return.
+    pub fn set_check(&self, id: CheckId, level: SetLevel, message: &str) -> Result<(), String> {
+        ffi::node_check_set(&self.node, id, level, message)
+            .map_err(|error| named_error("cannot set the check", error))
     }
 
     /// Open the node's own report on `~/state`. A CLI tool node has none.

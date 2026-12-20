@@ -23,6 +23,7 @@ mod lifecycle;
 mod loan;
 mod log;
 mod node;
+mod node_checks;
 mod publisher;
 mod replay;
 mod status;
@@ -98,8 +99,13 @@ pub use node::{
     hypha_graph_snapshot, hypha_graph_snapshot_nodes, hypha_graph_topic,
 };
 pub use node::{
-    hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_set_checks,
-    hypha_node_shutdown, hypha_node_state, hypha_topic_validate_public_name,
+    hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_shutdown,
+    hypha_node_state, hypha_topic_validate_public_name,
+};
+
+pub use node_checks::{
+    hypha_node_check_declare, hypha_node_check_release, hypha_node_check_set,
+    hypha_node_checks_tick,
 };
 
 pub use endpoint_types::{
@@ -122,7 +128,7 @@ pub use subscriber::{
     hypha_subscribe_typed, hypha_subscriber_destroy, hypha_subscriber_state, hypha_subscriber_topic,
 };
 pub use value_types::{
-    HyphaConfigValue, HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaNumberConstraint,
+    HyphaCheckDeclaration, HyphaConfigValue, HyphaLogLevel, HyphaLogModule, HyphaNumberConstraint,
     HyphaWaitSetRunReport,
 };
 pub use waitset::{

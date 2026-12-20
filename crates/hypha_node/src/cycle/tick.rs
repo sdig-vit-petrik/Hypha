@@ -41,6 +41,8 @@ pub(super) struct StepEnv<'a> {
     pub(super) failure_requested: bool,
     /// What lost samples do to a replay step.
     pub(super) losses: Losses,
+    /// The node whose checks a finished step judges; none for a step harness.
+    pub(super) node: Option<&'a crate::node::HyphaNode>,
 }
 
 impl<'a> StepEnv<'a> {
@@ -53,6 +55,7 @@ impl<'a> StepEnv<'a> {
             snapshots: &cycle.snapshots,
             failure_requested: set.failure_requested(),
             losses: if set.node().open_loop() { Losses::Warn } else { Losses::Fail },
+            node: Some(set.node()),
         }
     }
 }
@@ -437,6 +440,9 @@ pub(super) fn end_step(
     }
     log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
     store_health(env.snapshots, inputs, runtime, is_replay);
+    if step_outcome.is_some() {
+        crate::node_checks::step_completed(&env.snapshots.completed_steps, env.node, cycle_name);
+    }
     match (result, fidelity) {
         (Err(error), _) => CallbackAction::Fail(error),
         (Ok(()), Err(status)) => CallbackAction::Fail(status),

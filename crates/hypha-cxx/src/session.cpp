@@ -503,22 +503,42 @@ std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node)
     return readEncoded(&hypha_node_state, node);
 }
 
-Status setChecks(HyphaNode* node, uint64_t owner, const std::vector<CheckText>& checks)
+std::expected<uint32_t, Status> declareCheck(
+    HyphaNode*       node,
+    std::string_view name,
+    std::string_view description,
+    uint8_t          freshness,
+    std::string_view cycle,
+    int64_t          silenceNanos
+)
 {
-    std::vector<::HyphaNodeCheck> rows;
-    rows.reserve(checks.size());
-    for (const CheckText& check : checks) {
-        rows.push_back(
-            ::HyphaNodeCheck{
-                .name = check.name.data(),
-                .name_len = check.name.size(),
-                .level = check.level,
-                .message = check.message.data(),
-                .message_len = check.message.size()
-            }
-        );
+    const ::HyphaCheckDeclaration declaration{
+        .size = sizeof(::HyphaCheckDeclaration),
+        .name = name.data(),
+        .name_len = name.size(),
+        .description = description.data(),
+        .description_len = description.size(),
+        .freshness = freshness,
+        .cycle = cycle.data(),
+        .cycle_len = cycle.size(),
+        .silence_nanos = silenceNanos,
+    };
+    uint32_t     id = 0;
+    const Status status = Status(::hypha_node_check_declare(node, &declaration, &id));
+    if (!status.ok()) {
+        return std::unexpected(status);
     }
-    return Status(::hypha_node_set_checks(node, owner, rows.data(), rows.size()));
+    return id;
+}
+
+Status setCheck(HyphaNode* node, uint32_t id, uint8_t level, std::string_view message)
+{
+    return Status(::hypha_node_check_set(node, id, level, message.data(), message.size()));
+}
+
+Status releaseCheck(HyphaNode* node, uint32_t id)
+{
+    return Status(::hypha_node_check_release(node, id));
 }
 
 }  // namespace hypha::backend

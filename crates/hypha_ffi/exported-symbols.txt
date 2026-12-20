@@ -53,13 +53,16 @@ T hypha_loan_shrink
 T hypha_log_enabled
 T hypha_log_module_register
 T hypha_log_write
+T hypha_node_check_declare
+T hypha_node_check_release
+T hypha_node_check_set
+T hypha_node_checks_tick
 T hypha_node_config
 T hypha_node_create
 T hypha_node_default_waitset
 T hypha_node_destroy
 T hypha_node_name
 T hypha_node_ok
-T hypha_node_set_checks
 T hypha_node_shutdown
 T hypha_node_state
 T hypha_param_topic

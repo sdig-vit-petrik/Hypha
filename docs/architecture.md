@@ -266,8 +266,9 @@ step and no `WaitSet` slot.
 Bindings of one topic give one input with the worst verdict. The node is `WAITING`
 while a binding that never arrived is not ok, else `DEGRADED` while any is not ok:
 a stagnant input degrades the node. A check that the
-application reports (`hypha_node_set_checks`, `reportChecks` in C++) at `ERROR` or
-`STALE` degrades the node too; one at `WARN` does not (`node_state.rs` holds the rule).
+application declared (`hypha_node_check_declare`, `hypha::Check` in C++) at `ERROR` or
+`STALE` degrades the node too, one never set holds it `WAITING`, and one at `WARN` changes
+nothing (`node_state.rs` holds the rule, `hypha_cycle::check_freshness` the freshness).
 `runNode` publishes the state on `~/state` every second. Each cycle logs every change of a
 judgement once, after the step that captured it; reading the state logs nothing.
 

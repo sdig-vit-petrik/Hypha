@@ -193,7 +193,7 @@ graph changes.
   listing of the ports. Node details: the health, the log counters, the required inputs (per input the
   verdict, its age, the word `STAGNANT` and the `DROP/REJ/UNDEC` counts) and the
   node's topics. Step times are not on the bus: `hypha topic delay` measures an input to an output.
-- Application checks (`hypha::reportChecks`, `NodeState.checks`) show under the health line:
+- Application checks (`hypha::Check`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
   reports none shows no line. A node degraded by a check says so in its badge (`DEGRADED / FAILED
@@ -318,7 +318,7 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 | `NODE_STATE_UNKNOWN`, `INPUT_VERDICT_UNKNOWN`, `CHECK_LEVEL_UNKNOWN` | error | a code this tool does not know |
 | `NODE_WAITING`, `NODE_DEGRADED` | error | the state holds the node back and names no input or check that explains it |
 | `INPUT_NEVER_ARRIVED`, `INPUT_STALE`, `INPUT_STAGNANT` | error or warning | a required input as the state judges it |
-| `CHECK_ERROR`, `CHECK_STALE` | error or warning | an application check (`hypha::reportChecks`) |
+| `CHECK_ERROR`, `CHECK_STALE`, `CHECK_NOT_SET` | error or warning | a declared application check (`hypha::Check`); `CHECK_NOT_SET` is one never set, with its description |
 | `CHECK_WARN` | warning | an application check at `WARN` |
 | `INPUT_LOSS` | warning | a required input dropped, rejected or could not decode samples since the start |
 | `LOG_LINES_DROPPED`, `LOG_WRITE_FAILED` | warning | the log engine lost lines |

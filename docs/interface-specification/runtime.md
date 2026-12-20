@@ -349,7 +349,7 @@ delivery lock so subscribers always receive frames in strict sequence order. For
 real-time scheduling on a single publishing thread, hand data across threads through an
 application queue (`docs/features.md`, "Hand-over to the publishing thread"). The node
 observation calls (`hypha_node_ok`, `hypha_node_shutdown`) are safe to use while another
-thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_set_checks` may be called from any thread, as the
+thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_check_set` may be called from any thread, as the
 application's checks are read under a lock held for the copy only. Call `hypha_node_state`
 on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
 

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hypha::backend {
@@ -21,16 +22,21 @@ std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
 /// The encoded NodeState of `node`, judged now.
 std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node);
 
-/// One check of the application as the node reports it: a name, the level of
-/// `diagnostic_msgs/DiagnosticStatus` (0 OK, 1 WARN, 2 ERROR, 3 STALE) and a message.
-struct CheckText
-{
-    std::string name;
-    uint8_t     level = 0;
-    std::string message;
-};
+/// Declare one check of `node` (`hypha_node_check_declare`): @p freshness 0 every step of
+/// @p cycle, 1 silence of @p silenceNanos, 2 holds. The id names it to setCheck().
+std::expected<uint32_t, Status> declareCheck(
+    HyphaNode*       node,
+    std::string_view name,
+    std::string_view description,
+    uint8_t          freshness,
+    std::string_view cycle,
+    int64_t          silenceNanos
+);
 
-/// Replace the checks that @p owner reported to `node` with @p checks; none removes them.
-Status setChecks(HyphaNode* node, uint64_t owner, const std::vector<CheckText>& checks);
+/// Set the check @p id of `node` to @p level (0 OK, 1 WARN, 2 ERROR) with @p message.
+Status setCheck(HyphaNode* node, uint32_t id, uint8_t level, std::string_view message);
+
+/// The owner of the check @p id of `node` is gone: the check is STALE from now on.
+Status releaseCheck(HyphaNode* node, uint32_t id);
 
 }  // namespace hypha::backend

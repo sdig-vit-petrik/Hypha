@@ -129,14 +129,15 @@ pub use follow::{
     FollowError, Listing, ListingFeed, ListingWork, Refusal, StreamFollower, StreamKey,
     StreamListings, StreamSelector,
 };
+pub use hypha_node::safe::{CheckId, Freshness, SetLevel};
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberState,
 };
 pub use options::{PayloadCapacity, PublisherOptions, SubscriberOptions};
 pub use raw::{
-    BusNode, DiagnosticsReport, GraphWatch, HealthCheck, NodeInfo, RawPublisher, StateReport,
-    TopicInfo, domain, is_cli_node_name, list_nodes, topic_matches_pattern,
+    BusNode, DiagnosticsReport, GraphWatch, NodeInfo, RawPublisher, StateReport, TopicInfo, domain,
+    is_cli_node_name, list_nodes, topic_matches_pattern,
 };
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};

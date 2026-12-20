@@ -28,6 +28,8 @@ pub struct CycleSnapshots {
     pub(crate) name: String,
     pub(crate) period_nanos: i64,
     pub(crate) committed: AtomicBool,
+    /// The steps that ran to their end: what an `EveryStep` check counts.
+    pub(crate) completed_steps: std::sync::atomic::AtomicU64,
     /// The health and input states of the last finished step, written once per step.
     pub(crate) last_step: Mutex<LastStep>,
 }

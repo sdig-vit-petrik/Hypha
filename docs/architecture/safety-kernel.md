@@ -67,7 +67,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_fieldbus_*` | 12 | tool | remove | #847: the Rust gateway uses `hypha_fieldbus` directly |
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
 | `hypha_log_*` | 3 | SDK | keep | |
-| `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 replaced `hypha_publish_with_qos` and its QoS options |
+| `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_check_declare`, `_check_set`, `_check_release`, `_checks_tick`, `_state`, `hypha_publish`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 14 | kernel | keep | #650 replaced `hypha_publish_with_qos` and its QoS options |
 | `hypha_graph_*` | 5 | SDK | keep | #668 replaced `hypha_list_nodes` and `hypha_list_topics`; not in the vehicle build (#905) |
 | `hypha_step_cycle_*` | 12 | test | remove | #663, #669; not in the vehicle build (#905) |
 | `hypha_subscribe_typed`, `hypha_subscriber_*` | 4 | kernel | keep | #659 step 2a: `hypha_subscriber_state` replaced the counters and the missing-sequences read |
