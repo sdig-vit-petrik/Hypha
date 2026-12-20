@@ -1,5 +1,5 @@
 # The command line tools: the one `hypha` executable (hypha topic, hypha play, ...),
-# the ROS bridge and the fieldbus gateway.
+# the ROS bridge, the fieldbus gateway and the SOVD server.
 
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 
@@ -7,7 +7,8 @@ find_program(CARGO_EXECUTABLE cargo REQUIRED)
 set(HYPHA_APP_BINARIES
     hypha
     hypha_ros_bridge
-    bus_udp_bridge)
+    bus_udp_bridge
+    hypha_sovd)
 
 # The tools of `hypha`. Each has the link hy<tool> to `hypha`, which runs the tool its
 # name names, and `hy` is a second name of `hypha` itself.
