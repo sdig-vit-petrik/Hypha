@@ -53,6 +53,10 @@ description is the fault's name, and its message is what the technician reads.
 | A node | `NODE_DEAD` | It reported since the server started and is dead now, or silent for 3 s |
 | The server | `FAULT_MEMORY` | The memory file could not be read or written; stored at once. It passes at the next write that succeeds |
 
+A required input that is stale is not a fault yet: it shows in the node's state (`hypha doctor`).
+While a node is dead or silent its checks say nothing, so its check faults pass and `NODE_DEAD`
+stands for them.
+
 ## Rules
 
 - A fault is stored after 2 failing reports in a row. Nodes report once a second.
@@ -73,7 +77,8 @@ description is the fault's name, and its message is what the technician reads.
   directory synced.
 - Each file has a format version, a generation that counts the writes, and a CRC-32C.
 - At start the server takes the newest file that verifies. If the current file does not verify,
-  the server says so as a fault of its own and keeps the bad file. It never guesses a record.
+  the server says so as a fault of its own. It never guesses a record. The bad file is not
+  changed; the next write renames it to `faults.prev`, and the write after that replaces it.
 - A new fault and a clear are written at once. A pass, and the last time and message of a fault
   that still fails, are written at most once every 10 s and at a clean stop.
 - The format is in `apps/hypha_sovd/src/memory.rs`.

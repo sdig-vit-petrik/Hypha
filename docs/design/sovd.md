@@ -1,8 +1,9 @@
 # SOVD diagnostics for technicians
 
-Status: proposal, 2026-12-17, for the owner's decision. It narrows the plan of #822 to what a
-technician needs. Nothing here is built. Fold this note into `docs/tools/` or delete it once the
-work lands.
+Status: step 1 of §5 is built, except the faults of required inputs (§4.1) and the contract test
+(§6); [tools/diagnostics.md](../tools/diagnostics.md) holds what the server does. Steps 2 and 3
+are a proposal of 2026-12-17. The note narrows the plan of #822 to what a technician needs. Fold
+the rest into `docs/tools/` or delete it once the work lands.
 
 ## 1. Goal
 
@@ -33,7 +34,7 @@ Two rules keep the work small:
 | Apps | The node registry: name, executable, process id, alive. The server remembers each node it has seen, so a node that is gone keeps its faults |
 | Component | The host |
 | The faults a node can have | The node's `~/state`: every check with its description (#819) and every required input, before any of them fails |
-| Data of an app | The topics the registry lists for the node; each schema is resolved from the bus and decoded by `hypha_sdk::codec` |
+| Data of an app | The topics the registry lists for the node; each schema is resolved from the bus and decoded by `hypha_sdk::reflect` |
 | Versions | The build id of `/proc/<pid>/exe`, the hypha version, `abi.revision` |
 
 A node that starts tomorrow, with checks nobody told the server about, shows up with them.
@@ -43,7 +44,7 @@ A node that starts tomorrow, with checks nobody told the server about, shows up 
 The technician reads the text of a check. It is the whole user interface of a fault.
 
 ```cpp
-Check fix{*this, "gnss/fix", "GNSS receiver holds a position fix", everyStep};
+hypha::Check fix{"gnss/fix", "GNSS receiver holds a position fix", hypha::everyStep("control")};
 ...
 fix.errorIf(satellites < 4, "only 3 satellites in view: check the antenna cable and the sky view");
 ```

@@ -40,7 +40,7 @@ impl Stamp {
 /// One source of an app that fails in a report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failing {
-    /// The fault code: `CHECK:<name>`, `INPUT_STALE:<topic>`, `NODE_DEAD` and so on.
+    /// The fault code: `CHECK:<name>`, `NODE_DEAD` or `FAULT_MEMORY`.
     pub code: String,
     /// What is checked, in the technician's words.
     pub name: String,
