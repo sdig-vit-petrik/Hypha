@@ -3,11 +3,11 @@
 use std::fmt::Write as _;
 
 use hypha_sdk::msgdef::spec::builtin_names;
-use hypha_tools::msg_reflect::{
+use hypha_sdk::reflect::scalar::{ScalarValue, encode_scalar, read_scalar, zero_scalar};
+use hypha_sdk::reflect::{
     MessageSchema, Value, WalkEvent, builtin_name, decode_message, decode_message_limited,
     read_tree, walk, write_tree,
 };
-use hypha_tools::msg_scalar::{ScalarValue, encode_scalar, read_scalar, zero_scalar};
 
 fn append_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());

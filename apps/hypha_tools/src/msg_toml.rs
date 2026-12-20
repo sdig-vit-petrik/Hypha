@@ -16,11 +16,13 @@ use std::fmt::Write as _;
 
 use toml::{Table, Value};
 
-use crate::msg_reflect::{
+use hypha_sdk::reflect::scalar::{
+    ScalarValue, byte_scalar, integer_width, stamp_value, zero_scalar,
+};
+use hypha_sdk::reflect::{
     MessageSchema, ReflectedField, Value as Tree, builtin_name, is_builtin_type, is_byte_array,
     read_tree, write_tree,
 };
-use crate::msg_scalar::{ScalarValue, byte_scalar, integer_width, stamp_value, zero_scalar};
 
 /// Parses `input`, a TOML document; empty text is an empty table.
 ///

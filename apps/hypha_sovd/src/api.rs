@@ -73,6 +73,8 @@ pub enum Action {
     Clear { app: Option<String>, code: Option<String> },
     /// Open the fault stream.
     Stream,
+    /// Read the next sample of a topic of the app; answered by the bus side.
+    Read(String),
 }
 
 /// The action for `method` on `url` (path and query).
@@ -144,7 +146,7 @@ fn ok(body: Json) -> Action {
 }
 
 fn error(status: u16, code: &str, message: &str) -> Action {
-    Action::Reply(status, Some(obj([("error_code", s(code)), ("message", s(message))])))
+    Action::Reply(status, Some(error_body(code, message)))
 }
 
 fn items(items: Vec<Json>) -> Json {
@@ -181,7 +183,7 @@ fn root() -> Json {
         ("endpoints", Json::Arr(endpoints.iter().map(|e| s(format!("{BASE}{e}"))).collect())),
         (
             "capabilities",
-            Json::Obj(all.iter().map(|c| (*c, Json::Bool(built.contains(c)))).collect()),
+            Json::Obj(all.iter().map(|c| ((*c).into(), Json::Bool(built.contains(c)))).collect()),
         ),
     ])
 }
@@ -242,7 +244,7 @@ fn app_detail(app: &App, host: &str) -> Json {
         "triggers",
     ];
     fields.extend(collections.iter().map(|c| (*c, at(c))));
-    Json::Obj(fields)
+    Json::Obj(fields.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
 /// The data of an app: its identification (`identData`) and its topics (`currentData`).
@@ -253,15 +255,27 @@ fn data_list(app: &App) -> Json {
     items(ident.chain(app.topics.iter().map(|topic| item(topic, "currentData"))).collect())
 }
 
-/// One data item: an identification value now; a topic's value is not built yet.
+/// One data item: an identification value now, or a topic's next sample.
 fn data_value(app: &App, item: &str) -> Action {
     if let Some((id, value)) = app.ident().into_iter().find(|(id, _)| *id == item) {
         return ok(obj([("id", s(id)), ("data", obj([("value", s(value))]))]));
     }
     if app.topics.iter().any(|topic| topic == item) {
-        return error(501, "not-implemented", "reading a topic's value is not built");
+        return Action::Read(item.to_owned());
     }
     error(404, "resource-not-found", &format!("no data '{item}'"))
+}
+
+/// A topic's sample as SOVD data.
+#[must_use]
+pub fn data_reply(topic: &str, value: Json) -> Json {
+    obj([("id", s(topic)), ("data", value)])
+}
+
+/// An error answer, for the server's own replies.
+#[must_use]
+pub fn error_body(code: &str, message: &str) -> Json {
+    obj([("error_code", s(code)), ("message", s(message))])
 }
 
 /// The list of stored faults, of `app` or of all, filtered by `status`: `confirmed` the active

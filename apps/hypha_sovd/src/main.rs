@@ -12,12 +12,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hypha_sdk::message::DecodeOwned as _;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
-use hypha_sdk::{BusNode, StreamFollower, StreamListings, StreamSelector, TopicInfo};
+use hypha_sdk::reflect::{MessageSchema, read_tree};
+use hypha_sdk::{
+    BusNode, StreamFollower, StreamListings, StreamSelector, SubscriberOptions, TopicInfo, WaitSet,
+};
+use hypha_sovd::api;
 use hypha_sovd::api::App;
 use hypha_sovd::fault::Stamp;
+use hypha_sovd::json::from_value;
 use hypha_sovd::memory::Memory;
 use hypha_sovd::observe::{failing_of, node_dead};
-use hypha_sovd::server::{self, OWN_APP, Shared};
+use hypha_sovd::server::{self, OWN_APP, ReadAnswer, Shared};
 use hypha_sovd::version::build_id;
 
 /// How often dead and silent nodes are judged, and the memory written when due.
@@ -132,6 +137,9 @@ fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
             let changes = locked.faults.report(node, &failing_of(&state), at);
             shared.apply(&mut locked, changes, at);
         }
+        if let Some(topic) = shared.take_read() {
+            shared.answer_read(read_topic(&bus, &known.listing, &topic));
+        }
         if Instant::now() >= next_tick {
             next_tick += TICK;
             tick(&bus, shared, &seen, &mut known, boot)?;
@@ -139,6 +147,57 @@ fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
         follower.wait(&bus, IDLE_WAIT.min(next_tick.saturating_duration_since(Instant::now())))?;
     }
     Ok(())
+}
+
+/// The next sample of `topic`, decoded by its schema, waiting at most [`server::READ_WAIT`].
+/// It subscribes for this read only, so a topic nobody asks for costs nothing.
+fn read_topic(bus: &BusNode, listing: &[TopicInfo], topic: &str) -> ReadAnswer {
+    let failed = |status, code, message: String| (status, api::error_body(code, &message));
+    let Some(stream) = listing.iter().find(|s| s.name == topic && s.publishers > 0) else {
+        return failed(404, "resource-not-found", format!("'{topic}' has no publisher"));
+    };
+    let schema = match bus.resolve_schema_hash_now(topic, stream.schema_hash) {
+        Ok(Some(schema)) => schema,
+        Ok(None) => {
+            return failed(
+                503,
+                "service-unavailable",
+                format!("the schema of '{topic}' is not known yet"),
+            );
+        }
+        Err(error) => return failed(500, "internal-error", format!("{error:?}")),
+    };
+    let mut reflected = match MessageSchema::from_definition(&schema.data_type, &schema.definition)
+    {
+        Ok(reflected) => reflected,
+        Err(error) => return failed(500, "internal-error", error),
+    };
+    let options = SubscriberOptions::default().keeping(1);
+    let mut subscriber = match bus.subscribe_raw_stream(topic, stream.schema_hash, options) {
+        Ok(subscriber) => subscriber,
+        Err(error) => return failed(503, "service-unavailable", error.to_string()),
+    };
+    let deadline = Instant::now() + server::READ_WAIT;
+    while Instant::now() < deadline {
+        if let Ok(Some(sample)) = subscriber.try_receive()
+            && let Some(bytes) = sample.bytes()
+        {
+            return match read_tree(&mut reflected, &schema.data_type, bytes) {
+                Ok(value) => (200, api::data_reply(topic, from_value(&value))),
+                Err(error) => failed(500, "internal-error", error),
+            };
+        }
+        let Ok(mut waitset) = WaitSet::new(bus) else { break };
+        if waitset.attach_wake(&[&subscriber]).is_err() {
+            break;
+        }
+        let _ = waitset.run_for(deadline.saturating_duration_since(Instant::now()));
+    }
+    failed(
+        503,
+        "service-unavailable",
+        format!("no sample of '{topic}' within {} ms", server::READ_WAIT.as_millis()),
+    )
 }
 
 /// What the server learned of the system: the last listing, and the build id of each process.

@@ -111,7 +111,10 @@ fn unknown_apps_are_404_and_unbuilt_resources_501() {
     let faults = faults();
     assert!(matches!(get("/api/v1/apps/nobody", &faults), Action::Reply(404, _)));
     assert!(matches!(get("/api/v1/apps/gnss/operations", &faults), Action::Reply(501, _)));
-    assert!(matches!(get("/api/v1/apps/gnss/data/%2Fgnss%2Ffix", &faults), Action::Reply(501, _)));
+    assert_eq!(
+        get("/api/v1/apps/gnss/data/%2Fgnss%2Ffix", &faults),
+        Action::Read("/gnss/fix".into())
+    );
     assert!(matches!(get("/api/v1/apps/gnss/data/nothing", &faults), Action::Reply(404, _)));
     assert!(matches!(get("/api/v1/updates", &faults), Action::Reply(501, _)));
     assert!(matches!(get("/elsewhere", &faults), Action::Reply(404, _)));

@@ -111,6 +111,7 @@ mod follow;
 mod loan;
 mod options;
 mod raw;
+pub mod reflect;
 pub mod schema;
 mod status;
 pub mod waitset;
