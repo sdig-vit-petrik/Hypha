@@ -184,10 +184,13 @@ pub fn decode(bytes: &[u8]) -> Result<(Header, Vec<Record>), String> {
     Ok((header, records))
 }
 
+/// `text` behind its length. A text over what the length holds is cut at a character
+/// boundary, so that the file still decodes.
 fn put_text(out: &mut Vec<u8>, text: &str) {
-    let text = &text.as_bytes()[..text.len().min(usize::from(u16::MAX))];
-    out.extend_from_slice(&u16::try_from(text.len()).unwrap_or(u16::MAX).to_le_bytes());
-    out.extend_from_slice(text);
+    let longest = usize::from(u16::MAX).min(text.len());
+    let end = (0..=longest).rev().find(|&at| text.is_char_boundary(at)).unwrap_or(0);
+    out.extend_from_slice(&u16::try_from(end).unwrap_or(u16::MAX).to_le_bytes());
+    out.extend_from_slice(&text.as_bytes()[..end]);
 }
 
 struct Reader<'a>(&'a [u8]);

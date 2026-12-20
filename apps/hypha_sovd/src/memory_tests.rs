@@ -35,6 +35,15 @@ fn a_file_decodes_to_what_was_encoded() {
 }
 
 #[test]
+fn a_text_over_its_length_field_is_cut_at_a_character_and_still_decodes() {
+    let mut long = record("CHECK:a");
+    long.message = "é".repeat(usize::from(u16::MAX));
+    let decoded = decode(&encode(&header(1), [long.clone()].iter()));
+    let kept = decoded.map(|(_, records)| records[0].message.clone());
+    assert_eq!(kept.as_deref(), Ok(&long.message[..usize::from(u16::MAX) - 1]));
+}
+
+#[test]
 fn a_file_cut_or_flipped_at_any_byte_does_not_verify() {
     let bytes = encode(&header(1), [record("CHECK:a")].iter());
     for len in 0..bytes.len() {
