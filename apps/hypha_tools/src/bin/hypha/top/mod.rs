@@ -27,7 +27,7 @@ use inspector::SchemaCache;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use state::{AppState, RATE_TICK, Tab};
-use std::io::{self, Stdout, stdout};
+use std::io::{self, BufWriter, Stdout, stdout};
 use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -137,7 +137,9 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         }
     };
 
-    let backend = CrosstermBackend::new(stdout());
+    // One write a frame: the standard output flushes every kilobyte, and over SSH each write
+    // is a packet of its own.
+    let backend = CrosstermBackend::new(BufWriter::with_capacity(FRAME_BUFFER, stdout()));
     let mut terminal = match Terminal::new(backend) {
         Ok(t) => t,
         Err(e) => {
@@ -181,7 +183,7 @@ fn exit_code_for(loop_result: &io::Result<()>) -> ExitCode {
 }
 
 fn run_tui_loop(
-    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    terminal: &mut Terminal<CrosstermBackend<BufWriter<Stdout>>>,
     bus: &BusNode,
     follower: &mut Following,
     state: &mut AppState,
@@ -269,9 +271,14 @@ fn run_tui_loop(
     Ok(())
 }
 
-/// How often the screen is redrawn while no key is pressed: the rates change twice a
-/// second ([`RATE_TICK`]), so a faster refresh only costs CPU.
-const REFRESH: Duration = Duration::from_millis(250);
+/// How often the screen is redrawn while no key is pressed: with each new set of rates
+/// ([`RATE_TICK`]). Every redraw sends the changed cells, so a faster one costs CPU and, over
+/// SSH, bandwidth, and shows only counters that moved.
+const REFRESH: Duration = RATE_TICK;
+
+/// Bytes the terminal writer holds before it writes: more than a full redraw of a large
+/// terminal, so a frame leaves in one write.
+const FRAME_BUFFER: usize = 256 * 1024;
 
 /// The longest the loop waits for a key before it reads the bus again. A followed stream
 /// queues 32 samples, so this bounds the rate the monitor can count without a loss.
