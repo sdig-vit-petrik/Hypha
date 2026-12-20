@@ -133,10 +133,7 @@ fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
                 node.to_owned(),
                 Seen { last_report: hypha_sdk::clock::steady_now_nanos() },
             );
-            let mut locked = shared.lock();
-            let at = stamp(boot);
-            let changes = locked.faults.report(node, &failing_of(&state), at);
-            shared.apply(&mut locked, changes, at);
+            shared.report(&mut shared.lock(), node, &failing_of(&state), stamp(boot));
         }
         if let Some((ticket, topic)) = shared.take_read() {
             shared.answer_read(ticket, read_topic(&bus, &known.listing, &topic));
@@ -247,8 +244,7 @@ fn tick(
     for (name, node) in seen {
         let alive = registry.iter().any(|n| n.name == *name && n.is_alive);
         if let Some(dead) = node_dead(alive, now - node.last_report) {
-            let changes = state.faults.report(name, &[dead], at);
-            shared.apply(&mut state, changes, at);
+            shared.report(&mut state, name, &[dead], at);
         }
     }
     let alive: Vec<i32> = registry.iter().filter(|n| n.is_alive).map(|n| n.pid).collect();

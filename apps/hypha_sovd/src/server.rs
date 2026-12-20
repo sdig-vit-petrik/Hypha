@@ -147,6 +147,15 @@ impl Shared {
         self.lock().header.boot
     }
 
+    /// One report of `app` at `at`, with every source of it that fails now: judge it and
+    /// record what changed. A fault that still fails moved its last time and message, which
+    /// are written when due, as a pass is.
+    pub fn report(&self, state: &mut State, app: &str, failing: &[Failing], at: Stamp) {
+        let changes = state.faults.report(app, failing, at);
+        state.dirty |= state.faults.records().any(|record| record.app == app && record.active);
+        self.apply(state, changes, at);
+    }
+
     /// Record `changes` as stream events, and write the memory now when one is urgent.
     pub fn apply(&self, state: &mut State, changes: Vec<Change>, at: Stamp) {
         if changes.is_empty() {

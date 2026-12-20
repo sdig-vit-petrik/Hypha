@@ -51,3 +51,26 @@ fn an_answer_to_a_read_given_up_does_not_answer_the_next_read() {
     assert_eq!(asking.join().ok(), Some(answer("of /b")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_last_time_and_message_of_a_fault_that_still_fails_are_written_when_due() {
+    let dir = scratch("standing");
+    let shared = server(&dir, 0);
+    let fix = |message: &str| Failing {
+        code: "CHECK:gnss/fix".into(),
+        name: String::new(),
+        severity: Severity::Error,
+        message: message.into(),
+    };
+    {
+        let mut state = shared.lock();
+        shared.report(&mut state, "gnss", &[fix("3 satellites")], at(1));
+        shared.report(&mut state, "gnss", &[fix("3 satellites")], at(2));
+        shared.report(&mut state, "gnss", &[fix("no satellite")], at(3));
+        shared.save_due(&mut state, true, at(3));
+    }
+    let written: Vec<_> =
+        Memory::new(&dir).load().records.into_iter().map(|r| (r.last, r.message)).collect();
+    assert_eq!(written, [(at(3), "no satellite".to_owned())]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

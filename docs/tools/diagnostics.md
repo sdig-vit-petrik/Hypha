@@ -74,8 +74,8 @@ description is the fault's name, and its message is what the technician reads.
 - Each file has a format version, a generation that counts the writes, and a CRC-32C.
 - At start the server takes the newest file that verifies. If the current file does not verify,
   the server says so as a fault of its own and keeps the bad file. It never guesses a record.
-- A new fault and a clear are written at once. A pass only changes the record's state, and is
-  written at most once every 10 s and at a clean stop.
+- A new fault and a clear are written at once. A pass, and the last time and message of a fault
+  that still fails, are written at most once every 10 s and at a clean stop.
 - The format is in `apps/hypha_sovd/src/memory.rs`.
 
 ## Versions
