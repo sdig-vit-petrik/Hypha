@@ -51,9 +51,28 @@ fn a_node_declares_at_most_the_bound() {
 
 #[test]
 fn a_long_message_is_cut_at_a_character_boundary() {
-    let long = "é".repeat(MAX_MESSAGE_BYTES);
-    let cut = bounded_message(&long);
-    assert!(cut.len() <= MAX_MESSAGE_BYTES, "{} bytes", cut.len());
-    assert!(cut.ends_with(CUT_MARK));
-    assert_eq!(bounded_message("short"), "short");
+    let mut kept = String::new();
+    keep_message(&mut kept, &"é".repeat(MAX_MESSAGE_BYTES));
+    assert!(kept.len() <= MAX_MESSAGE_BYTES, "{} bytes", kept.len());
+    assert!(kept.ends_with(CUT_MARK));
+    keep_message(&mut kept, "short");
+    assert_eq!(kept, "short");
+}
+
+#[test]
+fn the_worst_level_of_a_step_stays_until_the_next_step() {
+    let mark = |completed_steps| SetMark { completed_steps, at_nanos: 0 };
+    let mut checks = NodeChecks::default();
+    let id = checks.declare(declaration("control/loop", Freshness::EveryStep, "control"));
+    let check = checks.get_mut(id.expect("declared")).expect("the check");
+    let set = |check: &Declared| (check.last.map(|(_, level)| level), check.message.clone());
+
+    check.set(mark(3), SetLevel::Warn, "slow");
+    check.set(mark(3), SetLevel::Error, "no command");
+    check.set(mark(3), SetLevel::Ok, "");
+    assert_eq!(set(check), (Some(SetLevel::Error), "no command".to_owned()));
+    check.set(mark(3), SetLevel::Error, "still none");
+    assert_eq!(set(check).1, "still none", "the last message of the worst level");
+    check.set(mark(4), SetLevel::Ok, "");
+    assert_eq!(set(check), (Some(SetLevel::Ok), String::new()), "a new step starts over");
 }

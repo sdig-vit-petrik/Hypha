@@ -10,11 +10,9 @@
 //! [`MAX_NAME_BYTES`] bytes of `[a-z0-9_/]`, a description of at most
 //! [`MAX_DESCRIPTION_BYTES`] bytes, a message cut at [`MAX_MESSAGE_BYTES`] bytes.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use hypha_cycle::check_freshness::{
-    CheckVerdict, Freshness, JudgeMark, SetLevel, SetMark, judge, same_step,
-};
+use hypha_cycle::check_freshness::{CheckVerdict, Freshness, SetLevel, SetMark, judge, same_step};
 use hypha_msgs::hypha_msgs::NodeCheck;
 
 use crate::node::HyphaNode;
@@ -57,6 +55,19 @@ struct Declared {
     released: bool,
     /// The verdict last logged, so each transition is logged once.
     logged: CheckVerdict,
+}
+
+impl Declared {
+    /// Set the check at `mark`. A set of the step of the set before replaces it only when it
+    /// is no better, so the worst level of a step stays, with its message.
+    fn set(&mut self, mark: SetMark, level: SetLevel, message: &str) {
+        let rule = self.declaration.freshness;
+        let merged = self.last.filter(|(previous, _)| same_step(rule, *previous, mark));
+        if merged.is_none_or(|(_, before)| before <= level) {
+            self.last = Some((mark, level));
+            keep_message(&mut self.message, message);
+        }
+    }
 }
 
 /// The checks a node declared.
@@ -114,7 +125,7 @@ impl NodeChecks {
         self.checks.push(Declared {
             declaration,
             last: None,
-            message: String::new(),
+            message: String::with_capacity(MAX_MESSAGE_BYTES),
             released: false,
             logged: CheckVerdict::NotSet,
         });
@@ -122,22 +133,26 @@ impl NodeChecks {
     }
 
     fn get_mut(&mut self, id: CheckId) -> Result<&mut Declared, Error> {
-        let index = usize::try_from(id).unwrap_or(usize::MAX);
-        self.checks
-            .get_mut(index)
+        usize::try_from(id)
+            .ok()
+            .and_then(|index| self.checks.get_mut(index))
             .ok_or_else(|| refuse(Error::InvalidArgument, &format!("no check has the id {id}")))
     }
 }
 
-/// `message` as at most [`MAX_MESSAGE_BYTES`] bytes: a longer one is cut at a character
-/// boundary and ends in `...`.
-fn bounded_message(message: &str) -> String {
+/// Copy `message` into `kept` as at most [`MAX_MESSAGE_BYTES`] bytes: a longer one is cut at a
+/// character boundary and ends in `...`. `kept` holds that many bytes from its declaration,
+/// so a set allocates nothing.
+fn keep_message(kept: &mut String, message: &str) {
+    kept.clear();
     if message.len() <= MAX_MESSAGE_BYTES {
-        return message.to_owned();
+        kept.push_str(message);
+        return;
     }
     let keep = MAX_MESSAGE_BYTES.saturating_sub(CUT_MARK.len());
     let end = (0..=keep).rev().find(|&at| message.is_char_boundary(at)).unwrap_or(0);
-    format!("{}{CUT_MARK}", message.get(..end).unwrap_or_default())
+    kept.push_str(message.get(..end).unwrap_or_default());
+    kept.push_str(CUT_MARK);
 }
 
 /// The steps the cycle named `cycle` of `node` has completed; 0 for no name or no such cycle.
@@ -185,22 +200,10 @@ pub fn node_check_set(
     level: SetLevel,
     message: &str,
 ) -> Result<(), Error> {
-    let cycle = {
-        let mut checks = crate::locked(&node.checks);
-        checks.get_mut(id)?.declaration.cycle.clone()
-    };
-    let mark = mark_now(node, &cycle);
     let mut checks = crate::locked(&node.checks);
     let check = checks.get_mut(id)?;
-    let rule = check.declaration.freshness;
-    let merged = check.last.filter(|(previous, _)| same_step(rule, *previous, mark));
-    match merged {
-        Some((_, worse)) if worse > level => {}
-        _ => {
-            check.last = Some((mark, level));
-            check.message = bounded_message(message);
-        }
-    }
+    let mark = mark_now(node, &check.declaration.cycle);
+    check.set(mark, level, message);
     Ok(())
 }
 
@@ -243,21 +246,17 @@ fn verdict_of(node: &HyphaNode, check: &Declared) -> CheckVerdict {
     if check.released {
         return CheckVerdict::Stale;
     }
-    let now: JudgeMark = mark_now(node, &check.declaration.cycle);
-    judge(check.declaration.freshness, check.last, now)
+    judge(check.declaration.freshness, check.last, mark_now(node, &check.declaration.cycle))
 }
 
 /// Every check of `node`, judged now, in declaration order.
 pub(crate) fn judged_checks(node: &HyphaNode) -> Vec<NodeCheck> {
     let checks = crate::locked(&node.checks);
-    let verdicts: Vec<CheckVerdict> =
-        checks.checks.iter().map(|check| verdict_of(node, check)).collect();
     checks
         .checks
         .iter()
-        .zip(verdicts)
-        .map(|(check, verdict)| {
-            let (level, message) = verdict_row(check, verdict);
+        .map(|check| {
+            let (level, message) = verdict_row(check, verdict_of(node, check));
             let declaration = &check.declaration;
             let (freshness, silence_nanos) = match declaration.freshness {
                 Freshness::EveryStep => (NodeCheck::EVERY_STEP, 0),
@@ -282,17 +281,14 @@ pub(crate) fn judged_checks(node: &HyphaNode) -> Vec<NodeCheck> {
 /// report tick judges the others, whether or not anyone reads `~/state`.
 fn log_transitions(node: &HyphaNode, due: impl Fn(&CheckDeclaration) -> bool) {
     let mut checks = crate::locked(&node.checks);
-    for index in 0..checks.checks.len() {
-        let Some(check) = checks.checks.get(index) else { continue };
-        if !due(&check.declaration) {
-            continue;
-        }
+    for check in checks.checks.iter_mut().filter(|check| due(&check.declaration)) {
         let verdict = verdict_of(node, check);
         if verdict == check.logged {
             continue;
         }
+        check.logged = verdict;
         let (level, message) = verdict_row(check, verdict);
-        let name = check.declaration.name.clone();
+        let name = &check.declaration.name;
         let word = match level {
             NodeCheck::OK => "OK",
             NodeCheck::WARN => "WARN",
@@ -306,20 +302,13 @@ fn log_transitions(node: &HyphaNode, due: impl Fn(&CheckDeclaration) -> bool) {
             log::Level::Warn
         };
         log::log!(target: "hypha", severity, "hypha: check '{name}': {word} {message}");
-        if let Some(check) = checks.checks.get_mut(index) {
-            check.logged = verdict;
-        }
     }
 }
 
 /// A step of `cycle` ran: count it in `completed`, then judge the checks of `node` (none for a
 /// step harness).
-pub(crate) fn step_completed(
-    completed: &std::sync::atomic::AtomicU64,
-    node: Option<&HyphaNode>,
-    cycle: &str,
-) {
-    completed.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+pub(crate) fn step_completed(completed: &AtomicU64, node: Option<&HyphaNode>, cycle: &str) {
+    completed.fetch_add(1, Ordering::AcqRel);
     if let Some(node) = node {
         judge_step_end(node, cycle);
     }
