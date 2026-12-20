@@ -112,7 +112,7 @@ impl TerminalController {
         &self,
         elapsed_sec: f64,
         total_sec: f64,
-        rate: &str,
+        rate: impl std::fmt::Display,
         paused: bool,
         current_msg: u64,
         total_msgs: u64,
