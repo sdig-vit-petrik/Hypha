@@ -26,10 +26,12 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 
 | Route | Answer |
 |---|---|
-| `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `faults`) and the SOVD version |
+| `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `data_access`, `faults`) and the SOVD version |
 | `GET /components` | The host, the one component |
 | `GET /areas`, `/functions` | Empty lists |
 | `GET /apps`, `/apps/{id}` | Every node seen, online or not; a node with stored faults stays listed |
+| `GET /apps/{id}/data` | What software it runs (`identData`: `executable`, `pid`, `build_id`, `hypha_version`, `abi_revision`) and the topics it publishes (`currentData`) |
+| `GET /apps/{id}/data/{item}` | An `identData` value as `{"id", "data": {"value"}}`. A topic's value answers 501 for now |
 | `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
 | `GET /apps/{id}/faults/{code}` | One fault, with its SOVD status and last message. Escape the `/` of a code as `%2F` |
 | `DELETE /faults`, `/apps/{id}/faults`, `/apps/{id}/faults/{code}` | Clear; answers 204 |
@@ -74,3 +76,9 @@ description is the fault's name, and its message is what the technician reads.
 - A new fault and a clear are written at once. A pass only changes the record's state, and is
   written at most once every 10 s and at a clean stop.
 - The format is in `apps/hypha_sovd/src/memory.rs`.
+
+## Versions
+
+The build id is the GNU build id note of the node's executable, read from `/proc/<pid>/exe`
+once per process. The server must be allowed to read that file: run it as the nodes' user or as
+root. `hypha_version` and `abi_revision` are those the server was built with.

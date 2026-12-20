@@ -12,12 +12,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hypha_sdk::message::DecodeOwned as _;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
-use hypha_sdk::{BusNode, StreamFollower, StreamListings, StreamSelector};
+use hypha_sdk::{BusNode, StreamFollower, StreamListings, StreamSelector, TopicInfo};
 use hypha_sovd::api::App;
 use hypha_sovd::fault::Stamp;
 use hypha_sovd::memory::Memory;
 use hypha_sovd::observe::{failing_of, node_dead};
 use hypha_sovd::server::{self, OWN_APP, Shared};
+use hypha_sovd::version::build_id;
 
 /// How often dead and silent nodes are judged, and the memory written when due.
 const TICK: Duration = Duration::from_secs(1);
@@ -104,12 +105,14 @@ fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
     let mut listings = StreamListings::new(&bus)?;
     let mut follower = StreamFollower::new(vec!["/*/state".into()], StreamSelector::default(), 4);
     let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+    let mut known = Known::default();
     let mut next_tick = Instant::now();
     while bus.ok() {
-        if let Some(listing) = listings.list_if_changed(&bus)?
-            && let Err(error) = follower.apply(&bus, &listing)
-        {
-            server::log(hypha_sdk::log::Level::Warn, format_args!("{error}"));
+        if let Some(listing) = listings.list_if_changed(&bus)? {
+            if let Err(error) = follower.apply(&bus, &listing) {
+                server::log(hypha_sdk::log::Level::Warn, format_args!("{error}"));
+            }
+            known.listing = listing;
         }
         while let Some(sample) = follower.next_sample()? {
             let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) else {
@@ -131,11 +134,18 @@ fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
         }
         if Instant::now() >= next_tick {
             next_tick += TICK;
-            tick(&bus, shared, &seen, boot)?;
+            tick(&bus, shared, &seen, &mut known, boot)?;
         }
         follower.wait(&bus, IDLE_WAIT.min(next_tick.saturating_duration_since(Instant::now())))?;
     }
     Ok(())
+}
+
+/// What the server learned of the system: the last listing, and the build id of each process.
+#[derive(Default)]
+struct Known {
+    listing: Vec<TopicInfo>,
+    build_ids: BTreeMap<i32, String>,
 }
 
 /// Judge the nodes that stopped reporting, update the apps, and write the memory when due.
@@ -143,6 +153,7 @@ fn tick(
     bus: &BusNode,
     shared: &Shared,
     seen: &BTreeMap<String, Seen>,
+    known: &mut Known,
     boot: u32,
 ) -> Result<(), String> {
     let registry = bus.list_nodes()?;
@@ -156,24 +167,48 @@ fn tick(
             shared.apply(&mut state, changes, at);
         }
     }
-    let mut apps: BTreeMap<String, App> = registry
-        .iter()
-        .filter(|n| !hypha_sdk::is_cli_node_name(&n.name) && n.name != OWN_APP)
-        .map(|n| {
-            (
-                n.name.clone(),
-                App { id: n.name.clone(), executable: n.executable.clone(), online: n.is_alive },
-            )
-        })
-        .collect();
+    let alive: Vec<i32> = registry.iter().filter(|n| n.is_alive).map(|n| n.pid).collect();
+    known.build_ids.retain(|pid, _| alive.contains(pid));
+    let mut apps: BTreeMap<String, App> = BTreeMap::new();
+    for node in
+        registry.iter().filter(|n| !hypha_sdk::is_cli_node_name(&n.name) && n.name != OWN_APP)
+    {
+        let build = if node.is_alive {
+            let path = PathBuf::from(format!("/proc/{}/exe", node.pid));
+            known
+                .build_ids
+                .entry(node.pid)
+                .or_insert_with(|| build_id(&path).unwrap_or_default())
+                .clone()
+        } else {
+            String::new()
+        };
+        let topics = known
+            .listing
+            .iter()
+            .filter(|topic| topic.publisher_nodes.contains(&node.name))
+            .map(|topic| topic.name.clone())
+            .collect();
+        let app = App {
+            id: node.name.clone(),
+            executable: node.executable.clone(),
+            online: node.is_alive,
+            pid: node.pid,
+            build_id: build,
+            topics,
+        };
+        apps.entry(node.name.clone())
+            .and_modify(|old| {
+                if app.online {
+                    *old = app.clone();
+                }
+            })
+            .or_insert(app);
+    }
     let remembered: Vec<String> =
         state.faults.records().map(|r| r.app.clone()).chain(seen.keys().cloned()).collect();
     for name in remembered {
-        apps.entry(name.clone()).or_insert(App {
-            id: name,
-            executable: String::new(),
-            online: false,
-        });
+        apps.entry(name.clone()).or_insert_with(|| App::remembered(name));
     }
     state.apps = apps.into_values().collect();
     shared.save_due(&mut state, false, at);

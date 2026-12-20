@@ -23,7 +23,14 @@ fn faults() -> Faults {
 }
 
 fn apps() -> Vec<App> {
-    vec![App { id: "gnss".into(), executable: "/usr/bin/gnss".into(), online: true }]
+    vec![App {
+        id: "gnss".into(),
+        executable: "/usr/bin/gnss".into(),
+        online: true,
+        pid: 42,
+        build_id: "ab01".into(),
+        topics: vec!["/gnss/fix".into()],
+    }]
 }
 
 fn body(action: Action) -> String {
@@ -104,7 +111,32 @@ fn unknown_apps_are_404_and_unbuilt_resources_501() {
     let faults = faults();
     assert!(matches!(get("/api/v1/apps/nobody", &faults), Action::Reply(404, _)));
     assert!(matches!(get("/api/v1/apps/gnss/operations", &faults), Action::Reply(501, _)));
+    assert!(matches!(get("/api/v1/apps/gnss/data/%2Fgnss%2Ffix", &faults), Action::Reply(501, _)));
+    assert!(matches!(get("/api/v1/apps/gnss/data/nothing", &faults), Action::Reply(404, _)));
     assert!(matches!(get("/api/v1/updates", &faults), Action::Reply(501, _)));
     assert!(matches!(get("/elsewhere", &faults), Action::Reply(404, _)));
     assert!(body(get("/api/v1/apps/nobody", &faults)).contains("entity-not-found"));
+}
+
+#[test]
+fn an_app_lists_what_software_it_runs_and_its_topics() {
+    let faults = faults();
+    let list = body(get("/api/v1/apps/gnss/data", &faults));
+    for id in ["executable", "pid", "build_id", "hypha_version", "abi_revision"] {
+        assert!(
+            list.contains(&format!(r#""id":"{id}","name":"{id}","category":"identData""#)),
+            "{id}: {list}"
+        );
+    }
+    assert!(
+        list.contains(r#""id":"/gnss/fix","name":"/gnss/fix","category":"currentData""#),
+        "{list}"
+    );
+    let build = body(get("/api/v1/apps/gnss/data/build_id", &faults));
+    assert_eq!(build, r#"{"id":"build_id","data":{"value":"ab01"}}"#);
+    let remembered = App::remembered("old".into());
+    assert_eq!(
+        remembered.ident().iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        ["hypha_version", "abi_revision"]
+    );
 }
