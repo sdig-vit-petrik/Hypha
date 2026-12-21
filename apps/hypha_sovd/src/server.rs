@@ -252,11 +252,47 @@ fn memory_fault(message: String) -> Failing {
     Failing { code: MEMORY.into(), name, severity: Severity::Error, message }
 }
 
+/// Every answer lets a browser page of any origin read it (CORS), so the medkit web UI
+/// connects from wherever it is served. Whoever reaches the server may read and clear anyway.
+const CORS: (&str, &str) = ("Access-Control-Allow-Origin", "*");
+
+fn respond(request: tiny_http::Request, status: u16, body: String, headers: &[(&str, &str)]) {
+    let mut response = tiny_http::Response::from_string(body).with_status_code(status);
+    for (name, value) in [CORS].iter().chain(headers) {
+        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            response.add_header(header);
+        }
+    }
+    if let Err(error) = request.respond(response) {
+        log(Level::Debug, format_args!("a reply was not sent: {error}"));
+    }
+}
+
+/// The answer to a browser's preflight: any page may send what it asks to.
+fn preflight(request: tiny_http::Request) {
+    let asked = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Access-Control-Request-Headers"))
+        .map_or_else(|| "*".to_owned(), |h| h.value.as_str().to_owned());
+    let headers = [
+        ("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS"),
+        ("Access-Control-Allow-Headers", asked.as_str()),
+        ("Access-Control-Max-Age", "600"),
+    ];
+    respond(request, 204, String::new(), &headers);
+}
+
 /// Answer requests on `server` until it is unblocked; `stamp` reads the time of a clear.
 pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) -> Stamp) {
     for request in server.incoming_requests() {
         let method = request.method().as_str().to_owned();
         let url = request.url().to_owned();
+        if method == "OPTIONS" {
+            log(Level::Trace, format_args!("{method} {url}: 204"));
+            preflight(request);
+            continue;
+        }
         let action = {
             let state = shared.lock();
             let view = View { host: &state.host, apps: &state.apps, faults: &state.faults };
@@ -284,14 +320,7 @@ pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) ->
         };
         log(reply_level(status, acts), format_args!("{method} {url}: {status}"));
         let body = body.map(|json| json.to_string()).unwrap_or_default();
-        let json = tiny_http::Header::from_bytes("Content-Type", "application/json").ok();
-        let mut response = tiny_http::Response::from_string(body).with_status_code(status);
-        if let Some(header) = json {
-            response.add_header(header);
-        }
-        if let Err(error) = request.respond(response) {
-            log(Level::Debug, format_args!("a reply was not sent: {error}"));
-        }
+        respond(request, status, body, &[("Content-Type", "application/json")]);
     }
 }
 
@@ -316,8 +345,7 @@ fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
             ("error_code", s("service-unavailable")),
             ("message", s("too many fault streams")),
         ]);
-        let _ = request
-            .respond(tiny_http::Response::from_string(body.to_string()).with_status_code(503));
+        respond(request, 503, body.to_string(), &[]);
         return;
     }
     let after = request
@@ -329,9 +357,12 @@ fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
         let shared = Arc::clone(shared);
         move || {
             let mut writer = request.into_writer();
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
-                        Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\
-                        Connection: close\r\n\r\n";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                 Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n{}: {}\r\n\
+                 Connection: close\r\n\r\n",
+                CORS.0, CORS.1
+            );
             log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
             if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
                 stream(&mut writer, &shared, after);

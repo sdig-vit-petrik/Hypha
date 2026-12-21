@@ -134,3 +134,44 @@ fn the_last_time_and_message_of_a_fault_that_still_fails_are_written_when_due() 
     assert_eq!(written, [(at(3), "no satellite".to_owned())]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One request to `serve` on a port of its own, and the head of the answer.
+fn exchange(request: &str) -> String {
+    use std::io::Read as _;
+    let dir = scratch(&format!("cors_{}", request.len()));
+    let shared = server(&dir, 0);
+    let http = Arc::new(tiny_http::Server::http("127.0.0.1:0").expect("a port"));
+    let port = http.server_addr().to_ip().expect("an IP address").port();
+    let serving = {
+        let (http, shared) = (Arc::clone(&http), Arc::clone(&shared));
+        std::thread::spawn(move || serve(&http, &shared, |_| at(0)))
+    };
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("a connection");
+    client.write_all(request.as_bytes()).expect("the request is sent");
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).expect("an answer");
+    http.unblock();
+    serving.join().expect("the server thread ends");
+    answer.split("\r\n\r\n").next().unwrap_or_default().to_lowercase()
+}
+
+#[test]
+fn a_page_of_any_origin_may_read_the_answers_and_send_its_preflight() {
+    let get = exchange(
+        "GET /api/v1/health HTTP/1.1\r\nHost: x\r\nOrigin: http://ui:3000\r\nConnection: close\r\n\r\n",
+    );
+    assert!(get.starts_with("http/1.1 200"), "{get}");
+    assert!(get.contains("access-control-allow-origin: *"), "{get}");
+    let preflight = exchange(
+        "OPTIONS /api/v1/faults HTTP/1.1\r\nHost: x\r\nOrigin: http://ui:3000\r\n\
+         Access-Control-Request-Method: DELETE\r\nAccess-Control-Request-Headers: x-a\r\n\
+         Connection: close\r\n\r\n",
+    );
+    assert!(preflight.starts_with("http/1.1 204"), "{preflight}");
+    assert!(preflight.contains("access-control-allow-origin: *"), "{preflight}");
+    assert!(
+        preflight.contains("access-control-allow-methods: get, delete, options"),
+        "{preflight}"
+    );
+    assert!(preflight.contains("access-control-allow-headers: x-a"), "{preflight}");
+}

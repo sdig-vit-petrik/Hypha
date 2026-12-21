@@ -14,6 +14,8 @@ hypha_sovd --state-dir /var/lib/hypha_sovd [--address 127.0.0.1:8080]
   them, so a normal shutdown stores no burst of dead nodes.
 - It binds to loopback by default. A technician reaches it through SSH port forwarding or the
   vehicle's service port. Whoever reaches it may read and clear.
+- Every answer carries `Access-Control-Allow-Origin: *`, and a preflight `OPTIONS` answers 204.
+  So a browser page of any origin, such as the medkit web UI, may read and clear.
 - It has no configuration file. It finds the nodes in the registry and their checks in `~/state`.
 - It is one more subscriber: it reads `~/state` and adds no work to the data path (FSR-22). It
   subscribes to another topic only while a technician reads it, one read at a time.
@@ -29,10 +31,13 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 |---|---|
 | `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `data_access`, `faults`) and the SOVD version |
 | `GET /components` | The host, the one component |
+| `GET /components/{host}/status`, `/apps/{id}/status` | `{"status": "ready"}` while the node runs, or while any node of the host runs; `notReady` otherwise |
+| `GET /components/{host}/hosts`, `/subcomponents` | Every app, as `GET /apps`; an empty list |
+| `GET /components/{host}/faults`, `/data`, `/data/{item}` | The faults and the topics of every app, as the routes of one app |
 | `GET /areas`, `/functions` | Empty lists |
 | `GET /apps`, `/apps/{id}` | Every node seen, online or not; a node with stored faults stays listed |
 | `GET /apps/{id}/data` | What software it runs (`identData`: `executable`, `pid`, `build_id`, `hypha_version`, `abi_revision`) and the topics it publishes (`currentData`) |
-| `GET /apps/{id}/data/{item}` | An `identData` value as `{"id", "data": {"value"}}`, or the next sample of a topic as `{"id", "data": {...}}`, decoded by its schema with `hypha_sdk::reflect`. A topic is escaped as `%2Fgnss%2Ffix`. No sample within 1.5 s answers 503 |
+| `GET /apps/{id}/data/{item}` | An `identData` value as `{"id", "data": {"value"}}`, or the next sample of a topic as `{"id", "data": {...}}`, decoded by its schema with `hypha_sdk::reflect`. A topic is escaped as `%2Fgnss%2Ffix`, or named without its first `/` as `gnss%2Ffix`, as the web UI does. No sample within 1.5 s answers 503 |
 | `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
 | `GET /apps/{id}/faults/{code}` | One fault, with its SOVD status and last message. Escape the `/` of a code as `%2F` |
 | `DELETE /faults`, `/apps/{id}/faults`, `/apps/{id}/faults/{code}` | Clear; answers 204 |
