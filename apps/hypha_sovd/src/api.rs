@@ -5,59 +5,28 @@
 
 use crate::fault::{Faults, Record};
 use crate::json::{Json, obj, s};
+use crate::system::{App, Host, host_ready};
 
 /// The base of every route.
 pub const BASE: &str = "/api/v1";
 
-/// One app: a node the server has seen.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct App {
-    /// The node's name, which is the app's id.
-    pub id: String,
-    /// Its executable, empty when the registry has none.
-    pub executable: String,
-    /// Whether its process is alive now.
-    pub online: bool,
-    /// Its process id, 0 when unknown.
-    pub pid: i32,
-    /// The GNU build id of its executable, empty when unknown.
-    pub build_id: String,
-    /// The topics it publishes.
-    pub topics: Vec<String>,
-}
-
-impl App {
-    /// An app of `id` known only from the fault memory.
-    #[must_use]
-    pub fn remembered(id: String) -> Self {
-        Self {
-            id,
-            executable: String::new(),
-            online: false,
-            pid: 0,
-            build_id: String::new(),
-            topics: Vec::new(),
-        }
-    }
-
-    /// The identification data of the app, by id: what software it runs.
-    fn ident(&self) -> Vec<(&'static str, String)> {
-        let mut ident = vec![
-            ("executable", self.executable.clone()),
-            ("pid", self.pid.to_string()),
-            ("build_id", self.build_id.clone()),
-            ("hypha_version", crate::version::HYPHA_VERSION.to_owned()),
-            ("abi_revision", crate::version::ABI_REVISION.trim().to_owned()),
-        ];
-        ident.retain(|(_, value)| !value.is_empty() && value != "0");
-        ident
-    }
+/// The identification data of an app, by id: what software it runs.
+fn ident(app: &App) -> Vec<(&'static str, String)> {
+    let mut ident = vec![
+        ("executable", app.executable.clone()),
+        ("pid", app.pid.to_string()),
+        ("build_id", app.build_id.clone()),
+        ("hypha_version", crate::version::HYPHA_VERSION.to_owned()),
+        ("abi_revision", crate::version::ABI_REVISION.trim().to_owned()),
+    ];
+    ident.retain(|(_, value)| !value.is_empty() && value != "0");
+    ident
 }
 
 /// What the routes read.
 pub struct View<'a> {
     /// The host, the one component.
-    pub host: &'a str,
+    pub host: &'a Host,
     /// Every app seen, by id.
     pub apps: &'a [App],
     /// The fault memory.
@@ -99,15 +68,15 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
         ])),
         ("GET", ["version-info"]) => ok(version_info()),
         ("GET", ["areas" | "functions"]) => ok(items(Vec::new())),
-        ("GET", ["components"]) => ok(items(vec![component(view.host)])),
-        (_, ["components", id, more @ ..]) if *id == view.host => {
+        ("GET", ["components"]) => ok(items(vec![component(&view.host.name)])),
+        (_, ["components", id, more @ ..]) if *id == view.host.name => {
             component_route(method, more, status, view)
         }
         (_, ["components", id, ..]) => {
             error(404, "entity-not-found", &format!("no component '{id}'"))
         }
         ("GET", ["apps"]) => {
-            ok(items(view.apps.iter().map(|app| app_item(app, view.host)).collect()))
+            ok(items(view.apps.iter().map(|app| app_item(app, &view.host.name)).collect()))
         }
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
         ("DELETE", ["faults"]) => Action::Clear { app: None, code: None },
@@ -131,8 +100,8 @@ fn app_route(
 ) -> Action {
     let id = Some(app.id.clone());
     match (method, more) {
-        ("GET", []) => ok(app_detail(app, view.host)),
-        ("GET", ["status"]) => ok(lifecycle(app.online)),
+        ("GET", []) => ok(app_detail(app, &view.host.name)),
+        ("GET", ["status"]) => ok(lifecycle(app.ready())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, Some(&app.id), status)),
         ("GET", ["data"]) => ok(data_list(app)),
         ("GET", ["data", item]) => data_value(app, item),
@@ -153,21 +122,25 @@ fn app_route(
 /// The host, the one component: it hosts every app, so its faults and data are theirs.
 fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &View<'_>) -> Action {
     match (method, more) {
-        ("GET", []) => ok(component(view.host)),
-        ("GET", ["status"]) => ok(lifecycle(view.apps.iter().any(|app| app.online))),
+        ("GET", []) => ok(component(&view.host.name)),
+        ("GET", ["status"]) => ok(lifecycle(host_ready(view.apps))),
         ("GET", ["hosts"]) => {
-            ok(items(view.apps.iter().map(|app| app_item(app, view.host)).collect()))
+            ok(items(view.apps.iter().map(|app| app_item(app, &view.host.name)).collect()))
         }
         ("GET", ["subcomponents"]) => ok(items(Vec::new())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
         ("GET", ["data"]) => {
-            let mut topics: Vec<&String> = view.apps.iter().flat_map(|app| &app.topics).collect();
+            let mut topics: Vec<&String> =
+                view.apps.iter().flat_map(|app| &app.topics).map(|topic| &topic.name).collect();
             topics.sort();
             topics.dedup();
             ok(items(topics.into_iter().map(|topic| data_item(topic, "currentData")).collect()))
         }
         ("GET", ["data", item]) => {
-            match topic_of(view.apps.iter().flat_map(|app| &app.topics), item) {
+            match topic_of(
+                view.apps.iter().flat_map(|app| &app.topics).map(|topic| &topic.name),
+                item,
+            ) {
                 Some(topic) => Action::Read(topic.clone()),
                 None => error(404, "resource-not-found", &format!("no data '{item}'")),
             }
@@ -176,7 +149,7 @@ fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &Vie
     }
 }
 
-/// medkit's lifecycle status with no lifecycle provider: ready while it runs.
+/// medkit's lifecycle status with no lifecycle provider: whether it can do its work.
 fn lifecycle(ready: bool) -> Json {
     obj([("status", s(if ready { "ready" } else { "notReady" }))])
 }
@@ -293,8 +266,10 @@ fn data_item(id: &str, category: &str) -> Json {
 
 /// The data of an app: its identification (`identData`) and its topics (`currentData`).
 fn data_list(app: &App) -> Json {
-    let ident = app.ident().into_iter().map(|(id, _)| data_item(id, "identData"));
-    items(ident.chain(app.topics.iter().map(|topic| data_item(topic, "currentData"))).collect())
+    let ident = ident(app).into_iter().map(|(id, _)| data_item(id, "identData"));
+    items(
+        ident.chain(app.topics.iter().map(|topic| data_item(&topic.name, "currentData"))).collect(),
+    )
 }
 
 /// The topic that a data item names: the web UI names `/a/b` as `a/b`, so either matches.
@@ -304,10 +279,10 @@ fn topic_of<'a>(mut topics: impl Iterator<Item = &'a String>, item: &str) -> Opt
 
 /// One data item: an identification value now, or a topic's next sample.
 fn data_value(app: &App, item: &str) -> Action {
-    if let Some((id, value)) = app.ident().into_iter().find(|(id, _)| *id == item) {
+    if let Some((id, value)) = ident(app).into_iter().find(|(id, _)| *id == item) {
         return ok(obj([("id", s(id)), ("data", obj([("value", s(value))]))]));
     }
-    if let Some(topic) = topic_of(app.topics.iter(), item) {
+    if let Some(topic) = topic_of(app.topics.iter().map(|topic| &topic.name), item) {
         return Action::Read(topic.clone());
     }
     error(404, "resource-not-found", &format!("no data '{item}'"))

@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::api::{self, Action, App, View};
+use crate::api::{self, Action, View};
 use crate::fault::{Change, Failing, Faults, Record, Severity, Stamp};
 use crate::json::{Json, obj, s};
 use crate::memory::{Header, Memory};
+use crate::system::{App, Host};
 use hypha_sdk::log::Level;
 
 /// Fault streams open at once; one more is answered 503.
@@ -28,8 +29,8 @@ const MEMORY: &str = "FAULT_MEMORY";
 
 /// What the bus side writes and the HTTP side reads.
 pub struct State {
-    /// The host's name.
-    pub host: String,
+    /// The host.
+    pub host: Host,
     /// Every app seen.
     pub apps: Vec<App>,
     /// The fault engine.
@@ -79,7 +80,7 @@ impl Shared {
         }
         let faults = Faults::restore(loaded.records, header.lost);
         let state = State {
-            host,
+            host: Host { name: host, ..Host::default() },
             apps: Vec::new(),
             faults,
             memory,

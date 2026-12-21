@@ -1,5 +1,6 @@
 use super::*;
 use crate::fault::{Failing, Severity, Stamp};
+use crate::system::Topic;
 
 fn faults() -> Faults {
     let mut faults = Faults::default();
@@ -29,7 +30,16 @@ fn apps() -> Vec<App> {
         online: true,
         pid: 42,
         build_id: "ab01".into(),
-        topics: vec!["/gnss/fix".into()],
+        topics: vec![Topic {
+            name: "/gnss/fix".into(),
+            schema_hash: 1,
+            data_type: Some("sensor_msgs/NavSatFix".into()),
+            publishes: true,
+            subscribes: false,
+            publishers: 1,
+            subscribers: 0,
+        }],
+        ..App::remembered("gnss".into())
     }]
 }
 
@@ -40,9 +50,13 @@ fn body(action: Action) -> String {
     }
 }
 
+fn car() -> Host {
+    Host { name: "car".into(), ..Host::default() }
+}
+
 fn get(url: &str, faults: &Faults) -> Action {
     let apps = apps();
-    route("GET", url, &View { host: "car", apps: &apps, faults })
+    route("GET", url, &View { host: &car(), apps: &apps, faults })
 }
 
 #[test]
@@ -94,7 +108,8 @@ fn a_fault_code_with_a_slash_is_read_escaped() {
 fn deletes_ask_for_a_clear_of_what_exists() {
     let faults = faults();
     let apps = apps();
-    let view = View { host: "car", apps: &apps, faults: &faults };
+    let host = car();
+    let view = View { host: &host, apps: &apps, faults: &faults };
     assert_eq!(route("DELETE", "/api/v1/faults", &view), Action::Clear { app: None, code: None });
     assert_eq!(
         route("DELETE", "/api/v1/apps/gnss/faults/CHECK%3Atemp", &view),
@@ -140,7 +155,7 @@ fn an_app_lists_what_software_it_runs_and_its_topics() {
     assert_eq!(build, r#"{"id":"build_id","data":{"value":"ab01"}}"#);
     let remembered = App::remembered("old".into());
     assert_eq!(
-        remembered.ident().iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        ident(&remembered).iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         ["hypha_version", "abi_revision"]
     );
 }
@@ -149,7 +164,8 @@ fn an_app_lists_what_software_it_runs_and_its_topics() {
 fn the_host_and_its_apps_answer_the_routes_the_web_ui_polls() {
     let faults = faults();
     let offline = [App::remembered("gnss".into())];
-    let none = View { host: "car", apps: &offline, faults: &faults };
+    let host = car();
+    let none = View { host: &host, apps: &offline, faults: &faults };
     for (url, expected) in [
         ("/api/v1/apps/gnss/status", r#"{"status":"ready"}"#),
         ("/api/v1/components/car/status", r#"{"status":"ready"}"#),

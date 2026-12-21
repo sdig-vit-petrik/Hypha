@@ -10,4 +10,5 @@ pub mod json;
 pub mod memory;
 pub mod observe;
 pub mod server;
+pub mod system;
 pub mod version;
