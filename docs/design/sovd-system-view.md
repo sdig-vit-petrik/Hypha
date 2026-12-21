@@ -1,7 +1,7 @@
 # System data for the medkit clients
 
-Status: approved by the owner on 2026-12-21, step 1 in work
-(#822). It continues [sovd.md](sovd.md): it replaces the order of its §5 for logs and parameters and the
+Status: approved by the owner on 2026-12-21. Step 1 is
+built (#822); steps 2 and 3, parameters and logs, are not. It continues [sovd.md](sovd.md): it replaces the order of its §5 for logs and parameters and the
 wire rule of its §6. Fold it into [tools/diagnostics.md](../tools/diagnostics.md) and delete it once the
 work lands.
 
@@ -54,79 +54,17 @@ The owner also picked the scope: system data, then parameters, then logs, all re
 2. Where medkit leaves a choice open, follow SOVD. Load is category `sysInfo`.
 3. The fault memory and the system data hold no wire format. Only `api.rs`, and modules split from
    it, know medkit. A later `/sovd/v1` is one more mapping.
-4. The pinned versions are ros2_medkit_clients `0245d2c0` (`spec/openapi.yaml`) and
-   ros2_medkit_web_ui `c3ec5c65`, and ros2_medkit_foxglove_extension `00e5372e`. A test checks that the answers hold the fields that specification
-   requires, with their types. The test keeps the few schemas it needs as a fixture, with the commit
-   named; it reads no network. The viewer also reads two fields that specification does not name,
+4. The pinned versions are ros2_medkit_clients `0245d2c0` (`spec/openapi.yaml`),
+   ros2_medkit_web_ui `c3ec5c65` and ros2_medkit_foxglove_extension `00e5372e`. `contract_tests.rs`
+   checks that the answers hold the fields that specification requires, with their types; a new kind
+   of answer joins it. The viewer also reads two fields that specification does not name,
    and the server sends both: `value` in a data list item, and `x-medkit.access`.
 5. Every data item has `x-medkit.access: "read"`. Without it the viewer offers a form to publish.
 
 ## 5. Step 1: system data
 
-### An app's Data tab
-
-`GET /apps/{id}/data` lists, in this order, with the value of each row except topics inline as
-`value`, so the list shows it without a click:
-
-| `id` and `name` | Category | Value, as an example |
-|---|---|---|
-| `state` | `x-hypha-health` | `DEGRADED` |
-| `check:<name>` | `x-hypha-health` | `ERROR: only 3 satellites in view` |
-| `input:<topic>` | `x-hypha-health` | `STALE, 1.8 s old, 3 dropped` |
-| `cpu`, `memory`, `uptime` | `sysInfo` | `34 %`, `212 MiB`, `3 h 12 min` |
-| `executable`, `pid`, `build_id`, ... | `identData` | as today |
-| `<topic>` | `currentData` | none: a value costs a subscription, so it is read on a click, as today |
-
-- `:` keeps a check or an input apart from a topic, which cannot hold it. The names without `:` win
-  over a topic of the same name, as `executable` does today.
-- `GET /apps/{id}/data/{item}` of a check gives level, description, message and freshness; of an
-  input gives type, verdict, age, stagnant and the three loss counts; of load, the plain number
-  with its unit.
-- All checks are listed, also those that are `OK` or `NOT_SET`: a technician sees what is watched.
-- A topic row has `x-medkit.ros2.type` and `x-medkit.ros2.direction` (`publish`, `subscribe` or
-  `both`), and the publisher and subscriber counts. Subscribed topics are listed too. A type that is
-  not resolved yet is left out, never guessed. Resolving types must not block a request.
-- Two inputs of one topic with different schemas are two rows: the second id ends in `:<md5 start>`.
-- A row is left out when its fact is unknown: no state for a node that sends none, no load off a
-  process that cannot be read. When the node is dead or silent, its health rows stay and `state`
-  says how old the report is.
-- The viewer reads this list once, when the app is opened, and offers no refresh there; only the lamp
-  is polled, every 5 s. So `state` ends in the UTC time of the report, `DEGRADED at 14:32:05 UTC`,
-  and a single health item carries it too. A row can then be seen to be old.
-- `GET /apps/{id}/operations` answers an empty list, as hypha has none to offer. A 501 there shows
-  the technician a red error on a healthy system.
-
-### The lamp
-
-`GET /apps/{id}/status` is `ready` while the process is alive, its report is not silent and its
-state is `INPUTS_USABLE`; `notReady` otherwise. A live node that never sent a state is `ready`, as
-today. The host is `ready` when every app that is alive is `ready`, and at least one is.
-
-### The host's Data tab
-
-Before the topics: `cpu`, `memory`, `shared_memory` (`/dev/shm`), `disk` (the file system of the state
-directory) and `uptime` as `sysInfo`, each used and total where both exist; then `nodes`, the count
-per state, as `x-hypha-health`.
-
-The web UI shows no values in this tab without a click, and "Unknown Type" for a row with no type. So
-the rows have `x-medkit.type` (`load`, `health`). `GET /components/{host}` has a `description` in one
-line: `26 nodes: 24 ready, 1 waiting, 1 degraded. CPU 34 %, memory 5.1 of 16.0 GiB`. The web UI shows
-it on the host's page after Refresh. The list `GET /components` leaves it out, because Foxglove would
-show it as the host's name.
-
-### Where the code goes
-
-- `proc_usage.rs` and `health.rs` move from `hypha_tools` to `hypha_sdk`, with their tests. `top`,
-  `doctor`, `load` and the server use the one copy. The owner approved the move on 2026-12-21. The
-  host figures join `proc_usage`.
-- `proc_usage` reads the CPU clock of a process through `nix`, which `hypha_sdk` does not have. No
-  dependency is added: `hypha_sys` gets the function, beside `filesystem_space`, and
-  `hypha_node::safe` passes both up.
-- The server keeps the last `NodeState` of each node, and samples load in its 1 s tick. It opens no
-  new subscription.
-- `api.rs` is at 439 lines. Data moves to a module of its own.
-- A resource that is not built stays 501, except logs: 503 until step 3, which the viewer shows as
-  "not available".
+Built: [tools/diagnostics.md](../tools/diagnostics.md) holds what the server answers. The model of the
+system is in `system.rs`, its form for medkit in `data.rs`.
 
 ## 6. Step 2: parameters, read-only
 
@@ -191,13 +129,13 @@ The extension reads the same routes. It differs from the web UI in these points,
 - The contract test of §4.
 - Parameters and logs: a test starts a node with a file that uses an include and a `${NAME}` the
   server does not have.
-- By hand at the end of each step: both clients against the Autoware stack of the playground. A screenshot goes in the pull request.
+- By hand at the end of each step: both clients against the Autoware stack of the playground. A
+  screenshot goes in the pull request.
 - Cost: `hypha top` of the server with 26 nodes, before and after, in the pull request.
 
 ## 10. Delivery
 
-One issue per step, under #822. Each pull request stays under the size gate; step 1 is two: the move,
-then the data.
+One issue per step, under #822. Each pull request stays under the size gate.
 
 Left to the builder: module names, wording of the values, number formats, the fixture's form.
 

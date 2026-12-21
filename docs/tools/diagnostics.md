@@ -1,8 +1,9 @@
 # Diagnostics for technicians
 
-`hypha_sovd` keeps the fault memory of a vehicle and serves it over SOVD (ISO 17978) to a
-technician's screen (#822). It answers in the shape of ros2_medkit 0.7, so the medkit web UI and
-its Foxglove panel show a hypha system.
+`hypha_sovd` shows a technician how a hypha system is now and what went wrong in it (#822): the
+health and load of every node, its topics, and a fault memory that survives power-off. It answers in
+the shape of ros2_medkit 0.7, which is based on SOVD (ISO 17978), so the medkit web UI and the medkit
+extension of Foxglove are its screens. It does not claim to conform to SOVD.
 
 ## Running it
 
@@ -31,21 +32,68 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 |---|---|
 | `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `data_access`, `faults`) and the SOVD version |
 | `GET /components` | The host, the one component |
-| `GET /components/{host}/status`, `/apps/{id}/status` | `{"status": "ready"}` while the node runs, or while any node of the host runs; `notReady` otherwise |
+| `GET /components/{host}` | The host, with a `description` such as `26 nodes: 24 ready, 1 waiting, 1 degraded. CPU 34 %, memory 5.1 of 16.0 GiB` |
+| `GET /components/{host}/status`, `/apps/{id}/status` | `{"status": "ready"}` or `notReady`: see [Ready](#ready) |
 | `GET /components/{host}/hosts`, `/subcomponents` | Every app, as `GET /apps`; an empty list |
-| `GET /components/{host}/faults`, `/data`, `/data/{item}` | The faults and the topics of every app, as the routes of one app |
+| `GET /components/{host}/faults` | The faults of every app |
+| `GET /components/{host}/data`, `/data/{item}` | The load of the host, its nodes and the topics of every app: see [Data](#data) |
 | `GET /areas`, `/functions` | Empty lists |
 | `GET /apps`, `/apps/{id}` | Every node seen, online or not; a node with stored faults stays listed |
-| `GET /apps/{id}/data` | What software it runs (`identData`: `executable`, `pid`, `build_id`, `hypha_version`, `abi_revision`) and the topics it publishes (`currentData`) |
-| `GET /apps/{id}/data/{item}` | An `identData` value as `{"id", "data": {"value"}}`, or the next sample of a topic as `{"id", "data": {...}}`, decoded by its schema with `hypha_sdk::reflect`. A topic is escaped as `%2Fgnss%2Ffix`, or named without its first `/` as `gnss%2Ffix`, as the web UI does. No sample within 1.5 s answers 503 |
+| `GET /apps/{id}/data` | The health, load, software and topics of the node: see [Data](#data) |
+| `GET /apps/{id}/data/{item}` | One item, its value in `data`. A topic gives its next sample, decoded by its schema with `hypha_sdk::reflect`; no sample within 1.5 s answers 503. A topic is escaped as `%2Fgnss%2Ffix`, or named without its first `/` as `gnss%2Ffix`, as the web UI does |
+| `GET .../operations` | An empty list, for an app and the host: hypha has none to offer |
+| `GET .../logs` | 503, for an app and the host: not served yet. The web UI says "not available" |
 | `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
 | `GET /apps/{id}/faults/{code}` | One fault, with its SOVD status and last message. Escape the `/` of a code as `%2F` |
 | `DELETE /faults`, `/apps/{id}/faults`, `/apps/{id}/faults/{code}` | Clear; answers 204 |
 | `GET /faults/stream` | Server-sent events `fault_confirmed`, `fault_updated` (passed) and `fault_cleared`, with `id:` for `Last-Event-ID`. A stream that names an id gets the kept events after it; one that names an id of an earlier start of the server gets every kept event |
 
+The Foxglove extension writes `-` for the `_` of a node's name when it clears a fault. A node's name
+holds no `-`, so the server reads `-` in the id of an app as `_`.
+
 A fault's `status` is `CONFIRMED` while it fails and `PREPASSED` once it passed and waits for a
 clear (SOVD `passive`). Its `description` is the check's description and its last message.
 Severity is 1 (`WARN`) or 2 (`ERROR`).
+
+## Data
+
+A row that is not a topic has its value inline as `value`, one line of text. An item opened alone
+has the facts apart, and a health item the UTC time of its report. A fact that is not known has no
+row. Every item has `x-medkit.access` `read`.
+
+| `id` of an app | Category | `value`, as an example |
+|---|---|---|
+| `state` | `x-hypha-health` | `DEGRADED at 14:32:05 UTC`; for a node that is dead or silent `DEGRADED, silent since 14:32:05 UTC` |
+| `check:<name>` | `x-hypha-health` | `ERROR: only 3 satellites in view`; every declared check, also `OK` and `NOT_SET` |
+| `input:<topic>` | `x-hypha-health` | `STALE, 1.80 s old, 3 dropped`; every required input |
+| `cpu`, `memory`, `uptime` | `sysInfo` | `34.2 %` of one core, `212.0 MiB` resident, `3 h 12 min` |
+| `executable`, `pid`, `build_id`, `hypha_version`, `abi_revision` | `identData` | What software it runs |
+| `<topic>` | `currentData` | None: a value costs a subscription, so it is read when it is opened |
+
+| `id` of the host | Category | `value`, as an example |
+|---|---|---|
+| `cpu`, `uptime` | `sysInfo` | `34.2 %` of all cores, `2 d 3 h` |
+| `memory`, `shared_memory`, `disk` | `sysInfo` | `5.1 of 16.0 GiB`; `/dev/shm`, and the file system of the state directory |
+| `nodes` | `x-hypha-health` | `26 nodes: 24 ready, 1 waiting, 1 degraded` |
+| `<topic>` | `currentData` | None |
+
+- The health is what the node reported last in `~/state`. A node that sends none has no health rows. A
+  new process under the name does not show the report of the one before.
+- A topic is listed when the node publishes or subscribes it, with `x-medkit.ros2.type` and
+  `direction` (`publish`, `subscribe`, `both`) and the counts of its publishers and subscribers. The
+  type is left out until it is resolved, and for a topic that carries several schemas.
+- An input that comes in two schemas is two rows, `input:<topic>:<first 8 digits of the MD5>`.
+- The CPU, memory and uptime of the host, and the uptime of a node, come from Linux's `/proc`; other
+  systems leave them out.
+- The server reads all of this once a second.
+- The web UI reads the list of an app once, when the app is opened, and shows the values of the host
+  only when a row is opened. Foxglove shows every value only when its row is opened.
+
+## Ready
+
+A node is `ready` while it runs, its report is not older than 3 s and its state is `INPUTS_USABLE`. A
+node that runs and never sent a state is `ready`. The host is `ready` when every node that runs is, and
+at least one does.
 
 ## What becomes a fault
 
@@ -88,9 +136,9 @@ show.
 | `warn` | `fault_confirmed: <app> <code>: <message>` |
 | `info` | `fault_updated` (it passed) and `fault_cleared`, in the same form |
 | `info` | A clear or a topic read that was answered, as `<method> <url>: <status>`; a fault stream that opened or closed |
-| `warn` | A reply of 500 or 503; a fault stream that was refused |
+| `warn` | A reply of 500, or of 503 to a topic read; a fault stream that was refused |
 | `error` | The fault memory could not be written |
-| `debug` | A reply of 4xx or 501; each write of the fault memory, with its generation and record count |
+| `debug` | A reply of 4xx or 501, or of 503 for the logs; each write of the fault memory, with its generation and record count |
 | `trace` | Every other reply. A screen polls, so these are off by default |
 
 ## The file
