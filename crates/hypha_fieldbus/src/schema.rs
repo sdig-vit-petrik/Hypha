@@ -2,19 +2,20 @@
 //! a live stream retains on the bus.
 
 use hypha_msgdef::definition::parse_definition;
-use hypha_msgdef::resolve::{SpecSet, definition_text, message_identity};
+use hypha_msgdef::resolve::{SpecSet, definition_text_with_padding, message_identity};
 use hypha_msgdef::spec::{MAX_NESTING_DEPTH, TypeName};
 
 use crate::error::{ConfigError, invalid};
 
-/// A resolved message type: its identity, its canonical definition and its parsed specs.
+/// A resolved message type: its identity, its definition and its parsed specs.
 #[derive(Debug, Clone)]
 pub struct RosSchema {
     /// The type name, `package/Name`.
     pub data_type: String,
     /// The MD5 identity, 32 lower-case hexadecimal digits.
     pub md5: String,
-    /// The canonical definition text, as a stream's schema record carries it.
+    /// The definition text with its `##@Padding` and `##@CRC` lines, as a stream's schema
+    /// record carries it. A gateway that opens a stream with it hands the lines on.
     pub definition: String,
     specs: SpecSet,
     root: TypeName,
@@ -31,14 +32,14 @@ impl RosSchema {
             .map_err(|error| invalid(format!("the definition of {data_type}: {error}")))?;
         let full = root.full();
         let refused = |error| invalid(format!("{full}: {error:?}"));
-        let canonical = definition_text(&specs, &root).map_err(refused)?;
+        let definition = definition_text_with_padding(&specs, &root).map_err(refused)?;
         let actual_md5 = message_identity(&specs, &root).map_err(refused)?;
         if !actual_md5.eq_ignore_ascii_case(md5) {
             return Err(invalid(format!(
                 "the definition of {data_type} hashes to {actual_md5}, not to {md5}"
             )));
         }
-        Ok(Self { data_type: full, md5: actual_md5, definition: canonical, specs, root })
+        Ok(Self { data_type: full, md5: actual_md5, definition, specs, root })
     }
 
     /// The parsed specs of the type and every type it reaches.

@@ -4,8 +4,10 @@
 
 mod common;
 
-use hypha_fieldbus::Health;
+use hypha_fieldbus::field::Endianness;
+use hypha_fieldbus::manifest::{Coverage, Integrity};
 use hypha_fieldbus::plan::Plan;
+use hypha_fieldbus::{Health, TranslateError};
 use hypha_wire::crc32::crc32_parts;
 
 #[test]
@@ -20,10 +22,12 @@ msg_type = "train_msgs/DoorCommand"
 endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
 endianness = "le"
 alive_field = "life_sign"
+silence_ms = 50
+stagnation_ms = 100
 "#,
     );
     let schema = common::schema("train_msgs/DoorCommand").expect("loads");
-    let mut le_plan = Plan::compile(&le_route, schema.clone(), 50, 100).expect("compiles");
+    let mut le_plan = Plan::compile(&le_route, schema.clone()).expect("compiles");
     assert_eq!(le_plan.dataset_size(), 7);
     assert_eq!(le_plan.message_len(), 7);
     let ros_msg = [0x02_u8, 0x01, 1, 7, 0, 0, 0];
@@ -56,7 +60,7 @@ crc_offset = 7
 coverage = "before_crc"
 "#,
     );
-    let mut be_plan = Plan::compile(&be_route, schema, 0, 0).expect("compiles");
+    let mut be_plan = Plan::compile(&be_route, schema).expect("compiles");
     assert_eq!(be_plan.dataset_size(), 11);
     let mut be_wire = [0_u8; 11];
     assert_eq!(be_plan.execute_tx(&ros_msg, &mut be_wire, 0), Ok(11));
@@ -102,7 +106,7 @@ endianness = "be"
 "#,
     );
     let schema = common::schema("train_msgs/DoorCommand").expect("loads");
-    let dyn_plan = Plan::compile(&dynamic_route, schema, 0, 0).expect("compiles without msg_type");
+    let dyn_plan = Plan::compile(&dynamic_route, schema).expect("compiles without msg_type");
     assert_eq!(dyn_plan.dataset_size(), 7);
     assert_eq!(dyn_plan.schema().data_type, "train_msgs/DoorCommand");
 }
@@ -111,7 +115,8 @@ endianness = "be"
 fn private_padding_shifts_auto_packed_dataset_fields_but_not_ros_wire_offsets() {
     let definition = "uint8 first\n##@Padding uint16 reserve\nuint32 second";
     let schema = common::inline_schema("pad_msgs/Padded", definition);
-    assert_eq!(schema.definition, "uint8 first\nuint32 second");
+    // The gateway opens a stream with this text: it must hand the annotation on.
+    assert_eq!(schema.definition, definition);
 
     let route = common::route(
         r#"[[routes]]
@@ -123,7 +128,7 @@ endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
 endianness = "le"
 "#,
     );
-    let mut plan = Plan::compile(&route, schema, 0, 0).expect("compiles padded route");
+    let mut plan = Plan::compile(&route, schema).expect("compiles padded route");
     assert_eq!(plan.dataset_size(), 7);
     assert_eq!(plan.message_len(), 5);
 
@@ -162,7 +167,7 @@ endpoint = {{ kind = "udp", ip = "127.0.0.1", port = 5000 }}
 endianness = "{endianness}"
 "#
         ));
-        let mut plan = Plan::compile(&route, schema.clone(), 0, 0).expect("compiles route");
+        let mut plan = Plan::compile(&route, schema.clone()).expect("compiles route");
         let mut dataset = [0xFF; 8];
         assert_eq!(plan.execute_tx(&ros_message, &mut dataset, 0), Ok(8));
         let mut expected_dataset = vec![0x42, 0, 0];
@@ -176,6 +181,21 @@ endianness = "{endianness}"
         expected_ros_message.extend(crc.to_le_bytes());
         expected_ros_message.push(0x7E);
         assert_eq!(decoded.as_slice(), expected_ros_message.as_slice());
+        assert_eq!(plan.crc_mismatch(&dataset), None, "the CRC holds");
+
+        // One flipped bit in a covered byte, in the padding and in the CRC itself.
+        for corrupt_byte in [0, 1, 3] {
+            let mut corrupt = dataset;
+            corrupt[corrupt_byte] ^= 0x80;
+            decoded.fill(0xFF);
+            assert_eq!(plan.execute_rx(&corrupt, &mut decoded), Err(TranslateError::Integrity));
+            assert_eq!(decoded, [0xFF; 6], "a refused dataset writes nothing");
+            assert!(plan.crc_mismatch(&corrupt).is_some(), "byte {corrupt_byte}");
+        }
+        // The byte after the CRC field is outside its coverage.
+        let mut uncovered = dataset;
+        uncovered[7] ^= 0x80;
+        assert_eq!(plan.execute_rx(&uncovered, &mut decoded), Ok(6));
     }
 
     let route = common::route(
@@ -194,7 +214,7 @@ coverage = "before_crc"
 byte_order = "le"
 "#,
     );
-    let mut plan = Plan::compile(&route, schema, 0, 0).expect("compiles both CRCs");
+    let mut plan = Plan::compile(&route, schema).expect("compiles both CRCs");
     let mut dataset = [0xFF; 12];
     assert_eq!(plan.execute_tx(&ros_message, &mut dataset, 0), Ok(12));
     let mut expected = vec![0x42, 0, 0];
@@ -206,6 +226,24 @@ byte_order = "le"
 
     let mut decoded = [0xFF; 6];
     assert_eq!(plan.execute_rx(&dataset, &mut decoded), Ok(6));
+    // A route CRC that holds does not stand in for the message's own.
+    dataset[0] ^= 0x01;
+    let resealed = crc32_parts(&[dataset.get(..8).expect("8 bytes")]);
+    dataset[8..].copy_from_slice(&resealed.to_le_bytes());
+    assert_eq!(plan.execute_rx(&dataset, &mut decoded), Err(TranslateError::Integrity));
+
+    // A route CRC in the padding before the message's own: neither could then hold.
+    let definition = "##@Padding uint32 reserve\n##@CRC fcs32\nuint32 checksum\nuint8 trailing";
+    let mut circular = route;
+    circular.msg_type = "crc_msgs/Padded".into();
+    circular.integrity = Integrity::Fcs32 {
+        crc_offset: 0,
+        coverage: Coverage::AfterCrc,
+        byte_order: Endianness::Little,
+    };
+    let schema = common::inline_schema("crc_msgs/Padded", definition);
+    let error = Plan::compile(&circular, schema).expect_err("the message CRC covers it");
+    assert!(error.reason().contains("lies before the `##@CRC` field"), "{error}");
 }
 
 #[test]
@@ -221,7 +259,7 @@ endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
 "#,
     );
     let schema = common::schema("train_msgs/DoorStatus").expect("loads");
-    let error = Plan::compile(&var_route, schema, 0, 0).expect_err("string field refused");
+    let error = Plan::compile(&var_route, schema).expect_err("string field refused");
     assert!(error.reason().contains("`header.frame_id` is a string"), "{error}");
 
     // Empty message has no fields to pack.
@@ -235,7 +273,7 @@ endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
 "#,
     );
     let schema = common::schema("std_msgs/Empty").expect("loads");
-    let error = Plan::compile(&empty_route, schema, 0, 0).expect_err("empty message refused");
+    let error = Plan::compile(&empty_route, schema).expect_err("empty message refused");
     assert!(error.reason().contains("has no fields to pack"), "{error}");
 
     // Non-existent alive_field on auto-packed route is refused at compile time.
@@ -250,6 +288,6 @@ alive_field = "missing"
 "#,
     );
     let schema = common::schema("train_msgs/DoorCommand").expect("loads");
-    let error = Plan::compile(&bad_alive, schema, 0, 0).expect_err("missing alive_field");
+    let error = Plan::compile(&bad_alive, schema).expect_err("missing alive_field");
     assert!(error.reason().contains("`missing` is not a field"), "{error}");
 }

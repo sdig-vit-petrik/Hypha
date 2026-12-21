@@ -4,6 +4,7 @@
 /// The options of a port and an endpoint: typed tags in its declaration.
 ///
 ///     Latest<Status>  status{*this, "status", optionalTopic};
+///     Latest<Image>   image{*this, "image", queueSize(2)};
 ///     Arrivals<Imu>   imu{*this, "imu", perStep(64), advisory};
 ///     Arrivals<Twist> cmd{*this, "cmd", newestOnly};
 ///     Output<TF>      tf{*this, "tf_static", latched};
@@ -87,9 +88,11 @@ struct MaxPayloadDynamic
     uint64_t bytes;
 };
 
-/// @brief Node::subscribe only: the depth of the subscriber's queue, ROS's `queue_size`.
-///        Zero is the library's default, 32. A depth above 256 is refused when the
-///        subscriber opens (InvalidArgument).
+/// @brief The depth of the subscriber's queue, ROS's `queue_size`, for a Latest input and
+///        Node::subscribe. Zero is the library's default, 32. A depth above 256 is refused
+///        when the subscriber opens (InvalidArgument), for an input at start(). A Latest
+///        reads only the newest sample whatever the depth: on host time the older ones are
+///        superseded, not lost. Arrivals take perStep(), which is their queue.
 struct QueueSize
 {
     std::size_t samples;
@@ -141,7 +144,7 @@ concept FixedTopicOption = !std::same_as<T, OptionalTopic>;
 
 /// @brief The tags a Latest input takes.
 template <typename T>
-concept LatestOption = detail::OneOf<T, OptionalTopic, Advisory, Unsupervised>;
+concept LatestOption = detail::OneOf<T, OptionalTopic, Advisory, Unsupervised, QueueSize>;
 
 /// @brief The tags an Arrivals input takes.
 template <typename T>
@@ -170,6 +173,7 @@ struct InputSettings
     bool                    unsupervised{false};
     bool                    newestOnly{false};
     std::optional<uint32_t> perStep{};
+    std::size_t             queueSize{0};
 
     void apply(OptionalTopic)
     {
@@ -197,6 +201,11 @@ struct InputSettings
             throw std::invalid_argument("hypha: perStep() needs a positive count");
         }
         this->perStep = tag.count;
+    }
+
+    void apply(QueueSize tag)
+    {
+        this->queueSize = tag.samples;
     }
 };
 

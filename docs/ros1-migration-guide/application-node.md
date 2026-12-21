@@ -213,7 +213,8 @@ auto imu = this->subscribe<sensor_msgs::Imu>("imu", onImu, hypha::queueSize(200)
   is refused with `InvalidArgument`, and `subscribe` throws.
 - Each subscriber has its own queue. The publisher and the other subscribers need no change, and
   the nodes may start in any order. There is no QoS to declare (cpp-api.md §7).
-- An `Arrivals` port takes `hypha::perStep(n)`, which is also its queue.
+- A `Latest` port takes the same `hypha::queueSize(n)`. An `Arrivals` port takes
+  `hypha::perStep(n)`, which is also its queue.
 
 ### 10.6 Threads
 

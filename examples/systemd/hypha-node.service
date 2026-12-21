@@ -1,0 +1,31 @@
+# One application node. Copy it once per node; change Description and ExecStart.
+[Unit]
+Description=hypha node: scan_cycle
+PartOf=hypha.target
+# Ten starts within a minute end the restarts: the node stays failed until
+# `systemctl reset-failed` and a start.
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+User=hypha
+EnvironmentFile=/etc/hypha/hypha.env
+ExecStart=/usr/local/bin/hypha_scan_cycle /etc/hypha/control.toml
+Restart=on-failure
+RestartSec=1
+# 78: the configuration was refused. A restart cannot fix it.
+RestartPreventExitStatus=78
+# SIGTERM stops the run loop. A node that hangs is killed after this time.
+TimeoutStopSec=10
+
+# A real-time node (docs/safety-manual.md, AoU-24, AoU-25 and AoU-27). Choose the values for
+# your host, then remove the comment marks.
+#CPUSchedulingPolicy=fifo
+#CPUSchedulingPriority=50
+#CPUAffinity=2
+#Environment=HYPHA_MLOCK=1
+#LimitMEMLOCK=infinity
+#OOMScoreAdjust=-1000
+
+[Install]
+WantedBy=hypha.target

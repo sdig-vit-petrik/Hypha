@@ -273,7 +273,7 @@ fn a_custom_bridge_table_reads_its_parameters_and_publishes_onto_the_bus() -> Re
     let _stream = door_publisher(&peer, &in_topic)?;
     let mut subscriber = door_subscriber(&peer, &in_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let destroyed = DEMO_DESTROYED.load(Ordering::Relaxed);
     let make = factory(HyphaGatewayBridgeFactory {
         create_bridge: Some(create_demo),
@@ -445,7 +445,7 @@ fn a_driver_table_reaches_its_built_in_bridge_and_its_reason_comes_back() -> Res
     let peer = join("peer")?;
     let _stream = door_publisher(&peer, &in_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let destroyed = DRIVERS_DESTROYED.load(Ordering::Relaxed);
     let cases = [
         (

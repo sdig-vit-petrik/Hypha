@@ -14,6 +14,7 @@ measures the framework; it is not a template for an application node.
 | [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, payload bounds, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
 | `large_payload` | nothing | A measurement of large samples and loans, driven by scripts that read 0 or 1; the evidence of NFR-12. |
 | `load` | a workload file of `hypha load` | `smoke.toml`: three processes, a slow reader and the recorder; `hypha load examples/load/smoke.toml --report smoke.json` ([tools.md](../docs/tools.md)). |
+| [systemd](systemd/README.md) | the services of a target | Units that start nodes and a gateway at boot, restart one that failed, and stop them together. |
 
 What a reference shows, and where the rule is:
 

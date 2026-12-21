@@ -23,7 +23,7 @@ fn records_give_the_golden_identity() {
         assert_eq!(record.md5, md5, "{data_type}");
         assert_eq!(record.data_type, data_type);
         let again = RosSchema::from_record(data_type, md5, &record.definition)
-            .expect("the canonical definition is a valid record");
+            .expect("the definition is a valid record");
         assert_eq!(again.definition, record.definition, "{data_type}");
     }
     let path = common::schema("nav_msgs/Path").expect("loads");

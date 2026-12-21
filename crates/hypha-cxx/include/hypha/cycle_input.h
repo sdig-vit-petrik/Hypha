@@ -14,6 +14,7 @@
 #include "hypha/options.h"
 #include "hypha/source.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -43,8 +44,9 @@ struct MemberCounter
 
 /// @brief An input port of messages @p M: the base of Latest and Arrivals.
 ///
-/// The depth of its subscriber's queue is perStep() for Arrivals and the library's default for
-/// Latest. A depth the library does not admit fails start() with InvalidArgument.
+/// The depth of its subscriber's queue is perStep() for Arrivals and queueSize() for Latest,
+/// else the library's default. A depth the library does not admit fails start() with
+/// InvalidArgument.
 template <typename M>
 class Input : public Port
 {
@@ -156,11 +158,12 @@ class Input : public Port
         this->depth_ = queueDepth(settings, queued);
     }
 
-    /// @brief The queue of a port: perStep() when @p queued, else zero, the library's default.
-    static uint32_t queueDepth(const detail::InputSettings& settings, bool queued)
+    /// @brief The queue of a port: perStep() when @p queued, else queueSize(), whose zero is
+    ///        the library's default.
+    static std::size_t queueDepth(const detail::InputSettings& settings, bool queued)
     {
         if (!queued) {
-            return 0;
+            return settings.queueSize;
         }
         return settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
     }
@@ -312,7 +315,7 @@ class Input : public Port
 
     detail::SourceSlot    slot_;
     detail::InputSettings settings_;
-    uint32_t              depth_{0};
+    std::size_t           depth_{0};
     InputVerdict          verdict_{InputVerdict::NeverArrived};
     bool                  tableRefused_{false};
     bool                  headlessEnabled_{false};

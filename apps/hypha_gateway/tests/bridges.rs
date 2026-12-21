@@ -45,7 +45,7 @@ fn the_udp_bridge_carries_datagrams_both_ways_and_refuses_a_shared_length() -> R
     let mut subscriber = door_subscriber(&peer, &in_topic)?;
     let mut publisher = door_publisher(&peer, &out_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let mut bridges: Vec<Box<dyn Bridge>> = vec![Box::new(UdpBridge::new())];
     let mut pending =
         vec![Pending { bridge: 0, route: incoming }, Pending { bridge: 0, route: outgoing }];
@@ -158,7 +158,7 @@ fn the_trdp_bridge_publishes_each_telegram_once_and_puts_a_fresh_dataset() -> Re
     let mut subscriber = door_subscriber(&peer, &in_topic)?;
     let mut publisher = door_publisher(&peer, &out_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let stack = Rc::new(RefCell::new(TrdpStack::default()));
     let mut bridge = TrdpBridge::new(Box::new(FakeTrdp(Rc::clone(&stack))));
     assert!(wait_until(LIMIT, || bridge.add(&mut endpoints, sink).is_ok()));
@@ -281,7 +281,7 @@ fn the_canopen_bridge_reads_and_writes_entries_and_holds_back_on_a_bus_fault() -
     let mut subscriber = door_subscriber(&peer, &in_topic)?;
     let mut publisher = door_publisher(&peer, &out_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let stack = Rc::new(RefCell::new(CanStack::default()));
     stack.borrow_mut().entries = vec![
         ((0x2000, 1), vec![0x02, 0x01]),

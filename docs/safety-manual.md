@@ -12,7 +12,8 @@ Readers: an integrator who writes the safety case of a system that uses hypha.
 hypha is SIL 0 software. Nobody has assessed it, and it claims compliance with no
 standard. An integrator who uses it in a safety function carries the whole argument:
 in that system hypha is software of unknown pedigree, and this document is engineering
-information. hypha has no safety function of its own. It detects communication and
+information. For a rail system, [rail-standards.md](rail-standards.md) maps hypha to EN 50159 and
+EN 50716. hypha has no safety function of its own. It detects communication and
 execution faults and reports them; what a fault means, and the safe state, belong to the
 application.
 

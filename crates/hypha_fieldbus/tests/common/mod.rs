@@ -94,7 +94,9 @@ pub(crate) fn example(name: &str) -> Manifest {
 /// The one route of a manifest made of `[cycle]`, a `[supervision]` that lets an `out`
 /// route load, and `route`, a `[[routes]]` table.
 pub(crate) fn route(route: &str) -> Route {
-    let text = format!("[cycle]\nrate_hz = 10\n\n[supervision]\nsilence_ms = 1000\n\n{route}");
+    let text = format!(
+        "[cycle]\nrate_hz = 10\n\n[supervision]\nsilence_ms = 1000\nstagnation_ms = 1000\n\n{route}"
+    );
     let mut manifest = parse_manifest(&text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     manifest.routes.remove(0)
 }
@@ -102,5 +104,5 @@ pub(crate) fn route(route: &str) -> Route {
 /// The plan of `route`, its type built from the test fixtures.
 pub(crate) fn plan(route: &Route) -> Plan {
     let schema = schema(&route.msg_type).unwrap_or_else(|error| panic!("{error}"));
-    Plan::compile(route, schema, 0, 0).unwrap_or_else(|error| panic!("{error}"))
+    Plan::compile(route, schema).unwrap_or_else(|error| panic!("{error}"))
 }

@@ -61,7 +61,7 @@ fn pair(key: &str, value: impl ToString) -> KeyValue {
 }
 
 /// The status of one route on `node`. `recent` is the inputs it refused since the last
-/// report, and `now_nanos` the framework time.
+/// report, and `now_nanos` the time on the scheduling clock.
 ///
 /// The level is `STALE` for a silent or stagnant bus input, `WARN` while an outgoing
 /// route waits for its first message or the route refused an input since the last
@@ -216,7 +216,7 @@ impl Diagnostics {
         if !self.report.wanted() {
             return true;
         }
-        let now_nanos = hypha_sdk::clock::now_nanos();
+        let now_nanos = hypha_sdk::clock::scheduling_now_nanos();
         let status = checks
             .iter()
             .map(|check| check_status(&self.node, check))

@@ -251,7 +251,7 @@ fn the_supervision_of_an_outgoing_route_follows_the_time_passed_in() {
     let manifest = common::example("udp");
     let route = manifest.routes.get(1).expect("the command route");
     let schema = common::schema(&route.msg_type).expect("loads");
-    let mut plan = Plan::compile(route, schema, 50, 200).expect("compiles");
+    let mut plan = Plan::compile(route, schema).expect("compiles");
     let command = |life: u32| [1, 0, 1, life.to_le_bytes()[0], 0, 0, 0];
     let mut dataset = [0_u8; 8];
     assert_eq!(plan.health(0), waiting());
@@ -397,7 +397,7 @@ fn a_path_the_message_cannot_map_is_refused_at_compile() {
             field.msg = to.to_owned();
         }
         let schema = common::schema(&route.msg_type).expect("loads");
-        let error = Plan::compile(&route, schema, 0, 0).expect_err(to);
+        let error = Plan::compile(&route, schema).expect_err(to);
         assert!(error.reason().contains(reason), "{error}");
     }
     let mut path_route = status.clone();
@@ -406,10 +406,10 @@ fn a_path_the_message_cannot_map_is_refused_at_compile() {
         field.msg = "poses[0].header.seq".into();
     }
     let schema = common::schema("nav_msgs/Path").expect("loads");
-    let error = Plan::compile(&path_route, schema, 0, 0).expect_err("a variable array");
+    let error = Plan::compile(&path_route, schema).expect_err("a variable array");
     assert!(error.reason().contains("`poses` is a variable array"), "{error}");
     let other = common::schema("train_msgs/DoorCommand").expect("loads");
-    let error = Plan::compile(status, other, 0, 0).expect_err("another type");
+    let error = Plan::compile(status, other).expect_err("another type");
     assert!(error.reason().contains("the topic carries train_msgs/DoorCommand"), "{error}");
 }
 

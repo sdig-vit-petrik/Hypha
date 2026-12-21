@@ -9,6 +9,7 @@ use hypha_gateway::diagnostics::{Diagnostics, describe, route_status};
 use hypha_gateway::endpoints::{EndpointManager, PublishError, Refusal};
 use hypha_gateway::health::{Check, Level};
 use hypha_sdk::SubscriberOptions;
+use hypha_sdk::clock::steady_now_nanos;
 use hypha_sdk::message::DecodeOwned;
 use hypha_sdk::msgs::diagnostic_msgs::{DiagnosticArray, DiagnosticStatus};
 use hypha_testkit::wait_until;
@@ -34,7 +35,7 @@ fn a_refusal_is_counted_by_cause_and_published_while_a_subscriber_listens() -> R
     let _stream = door_publisher(&peer, &in_topic)?;
     let gateway = join("gateway")?;
     let node_name = gateway.name()?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let mut id = None;
     assert!(wait_until(LIMIT, || {
         id = endpoints.add(route).ok();
@@ -45,11 +46,15 @@ fn a_refusal_is_counted_by_cause_and_published_while_a_subscriber_listens() -> R
 
     // A dataset whose CRC bytes are zero, then one of the wrong size.
     let mut dataset = [DATASET.as_slice(), &[0; 4]].concat();
+    let before = steady_now_nanos();
     assert!(matches!(endpoints.publish(id, &dataset), Err(PublishError::Dataset(_))));
+    let after = steady_now_nanos();
     let refusals = endpoints.refusals(id);
-    let Some((Refusal::Crc(crc), _)) = refusals.last else {
+    let Some((Refusal::Crc(crc), at_nanos)) = refusals.last else {
         return Err(format!("the last refusal is {:?}", refusals.last));
     };
+    // The gateway judges ages on the clock that no wall-clock correction steps.
+    assert!((before..=after).contains(&at_nanos), "{at_nanos} is a steady reading");
     assert_eq!((refusals.crc, crc.received), (1, 0));
     let said = describe(Refusal::Crc(crc), route);
     assert_eq!(said, format!("CRC mismatch: computed 0x{:08x}, received 0x00000000", crc.computed));

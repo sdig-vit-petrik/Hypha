@@ -288,7 +288,7 @@ std::expected<InputSource, Status> openSource(
 }  // namespace
 
 ::HyphaStatus
-ensureSource(SourceSlot& slot, uint32_t depth, const MessageType& type, bool& tableRefused)
+ensureSource(SourceSlot& slot, std::size_t depth, const MessageType& type, bool& tableRefused)
 {
     if (slot.source.valid()) {
         return HYPHA_STATUS_OK;

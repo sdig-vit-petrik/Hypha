@@ -23,7 +23,7 @@ fn a_route_waits_until_a_live_stream_opens_its_topic() -> Result<(), String> {
     let manifest = manifest(&topic, "out")?;
     let route = manifest.routes.first().ok_or("no route")?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
 
     let refused = endpoints.add(route).expect_err("no stream yet");
     assert_eq!(refused.cause, Cause::NotReady, "{refused}");
@@ -41,7 +41,7 @@ fn an_outgoing_route_translates_the_newest_message_and_drops_a_refused_one() -> 
     let peer = join("peer")?;
     let mut publisher = door_publisher(&peer, &topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let mut id = None;
     assert!(wait_until(LIMIT, || {
         id = endpoints.add(route).ok();
@@ -83,7 +83,7 @@ fn an_incoming_route_publishes_its_dataset_and_counts_a_refusal() -> Result<(), 
     let _stream = door_publisher(&peer, &topic)?;
     let mut subscriber = door_subscriber(&peer, &topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let mut id = None;
     assert!(wait_until(LIMIT, || {
         id = endpoints.add(route).ok();
