@@ -140,6 +140,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call statvfs")]
     fn the_space_of_a_directory_is_read_and_a_missing_one_has_none() {
         let temp = space(&std::env::temp_dir()).expect("the space of the temporary directory");
         assert!(temp.total > 0 && temp.used <= temp.total);

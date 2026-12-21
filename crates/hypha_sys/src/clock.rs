@@ -55,6 +55,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call clock_getcpuclockid")]
     fn a_process_has_a_cpu_time_and_a_pid_that_is_none_has_not() {
         let own = i32::try_from(std::process::id()).expect("a pid");
         assert!(process_cpu_time(own).is_some());
