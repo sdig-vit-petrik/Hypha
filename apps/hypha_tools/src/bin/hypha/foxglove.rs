@@ -120,6 +120,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Ok(following) => following,
         Err(code) => return code,
     };
+    bridge.set_listing(follower.listing());
 
     let mut last_health_log = Instant::now();
     let mut told = None;
@@ -136,9 +137,15 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
                 Ok(following) => following,
                 Err(code) => return code,
             };
+            bridge.set_listing(follower.listing());
             told = None;
         }
-        if let Err(error) = follower.pass(&bus)
+        let passed = follower.pass(&bus);
+        // A listing may have come with a refused stream too; an unchanged graph sends nothing.
+        if !matches!(passed, Ok(false)) {
+            bridge.set_listing(follower.listing());
+        }
+        if let Err(error) = passed
             && told.as_ref() != Some(&error)
         {
             eprintln!("hypha foxglove: {}", follow_error_text(&bus, &error));
