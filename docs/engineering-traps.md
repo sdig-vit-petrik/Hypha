@@ -242,7 +242,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   definition a diamond: 64 levels of two fields are 2^63 paths. Resolution refuses a
   definition past `MAX_EXPANDED_MESSAGES` (the root, plus each message field's count
   times its type's instances; a variable array counts 1), the size walk is memoised
-  per type, and a walker that does not resolve first (`msg_reflect`) calls `check_expansion`. A fixed size past `usize` is refused, not
+  per type, and a walker that does not resolve first (`hypha_sdk::reflect`) calls `check_expansion`. A fixed size past `usize` is refused, not
   turned into a growable payload.
 - A wire count reserves nothing it cannot back. An array reserves room only when
   its element has a known minimum wire width, so the bytes present bound the count. A

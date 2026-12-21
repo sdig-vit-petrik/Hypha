@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use clap::Args;
 use hypha_sdk::msgdef::spec::TypeName;
+use hypha_sdk::reflect::MessageSchema;
 use hypha_sdk::{BusNode, GraphWatch, PublisherOptions, RawPublisher, WaitSet};
 use hypha_tools::following::IDLE_WAIT;
 use hypha_tools::msg_library::{MessageLibrary, installed_message_path};
-use hypha_tools::msg_reflect::MessageSchema;
 use hypha_tools::msg_toml::{encode_message, parse_request, template};
 
 use crate::cli::stop_on_signals;

@@ -46,7 +46,22 @@ pub struct Shared {
     state: Mutex<State>,
     event: Condvar,
     streams: AtomicUsize,
+    read: Mutex<ReadSlot>,
+    read_done: Condvar,
 }
+
+/// One read of a topic at a time, asked by the HTTP side and answered by the bus side.
+#[derive(Default)]
+struct ReadSlot {
+    asked: Option<String>,
+    answer: Option<ReadAnswer>,
+}
+
+/// The status and body of a read.
+pub type ReadAnswer = (u16, Json);
+
+/// How long a technician waits for a topic's sample.
+pub const READ_WAIT: Duration = Duration::from_millis(1500);
 
 impl Shared {
     /// The server over `memory`, read at start; a boot of the host with a new `boot_id`
@@ -75,6 +90,8 @@ impl Shared {
             state: Mutex::new(state),
             event: Condvar::new(),
             streams: AtomicUsize::new(0),
+            read: Mutex::new(ReadSlot::default()),
+            read_done: Condvar::new(),
         });
         if let Some(problem) = loaded.problem {
             let mut state = shared.lock();
@@ -88,6 +105,33 @@ impl Shared {
     /// The state, locked.
     pub fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The topic a technician asked to read, taken by the bus side.
+    pub fn take_read(&self) -> Option<String> {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner).asked.take()
+    }
+
+    /// The bus side's answer to the read it took.
+    pub fn answer_read(&self, answer: ReadAnswer) {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner).answer = Some(answer);
+        self.read_done.notify_all();
+    }
+
+    /// Ask the bus side for the next sample of `topic` and wait for it; the HTTP thread
+    /// asks one at a time.
+    fn ask_read(&self, topic: String) -> ReadAnswer {
+        let mut slot = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.answer = None;
+        slot.asked = Some(topic);
+        let (mut slot, _) = self
+            .read_done
+            .wait_timeout_while(slot, READ_WAIT * 2, |slot| slot.answer.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        slot.asked = None;
+        slot.answer.take().unwrap_or_else(|| {
+            (503, api::error_body("service-unavailable", "the bus side did not answer"))
+        })
     }
 
     /// The boot number of this start.
@@ -197,6 +241,10 @@ pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) ->
             Action::Stream => {
                 open_stream(request, shared);
                 continue;
+            }
+            Action::Read(topic) => {
+                let (status, body) = shared.ask_read(topic);
+                (status, Some(body))
             }
         };
         let body = body.map(|json| json.to_string()).unwrap_or_default();

@@ -16,10 +16,10 @@ use hypha_sdk::msgs::sensor_msgs::PointCloud2;
 
 use crate::cdr;
 use crate::msg_library::{MessageLibrary, Resolved, ros1_type_of};
-use crate::msg_reflect::MessageSchema;
 use crate::point_layout::xyzi_to_xyzirc;
 use crate::recorder::{McapCompression, RecordSample, Recorder};
 use crate::ros2_bag::{BagMessage, BagTopic, Ros2Bag};
+use hypha_sdk::reflect::MessageSchema;
 
 /// What to convert, and how.
 #[derive(Debug, Clone)]

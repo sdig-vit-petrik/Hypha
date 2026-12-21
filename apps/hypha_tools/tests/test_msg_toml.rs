@@ -2,7 +2,7 @@
 //! its template, and the decoding back to TOML.
 #![cfg(test)]
 
-use hypha_tools::msg_reflect::MessageSchema;
+use hypha_sdk::reflect::MessageSchema;
 use hypha_tools::msg_toml::{decode_message, encode_message, parse_request, template};
 
 const GOAL: &str = "string frame\nPoint position\nfloat64[2] range\nint32[] ids\ntime stamp\n\

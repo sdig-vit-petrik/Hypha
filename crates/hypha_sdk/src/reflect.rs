@@ -1,18 +1,22 @@
-//! The schema-driven codec for ROS 1 bytes: a `.msg` definition read at run time, a
+//! The schema-driven codec for ROS 1 bytes, shared by the tools and `hypha_sovd`: a `.msg` definition read at run time, a
 //! walk over a payload, a value tree read from and written to bytes, and the `echo`
-//! dump. The builtin scalar rules are in [`crate::msg_scalar`].
+//! dump. The builtin scalar rules are in [`crate::reflect::scalar`].
+
+pub mod scalar;
 
 use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
 use std::ops::Range;
 use std::sync::Arc;
 
-use hypha_sdk::codec::{CodecError, Reader};
-use hypha_sdk::msgdef::definition::parse_definition;
-use hypha_sdk::msgdef::resolve::SpecSet;
-use hypha_sdk::msgdef::spec::{Field, FieldType, MAX_NESTING_DEPTH, Multiplicity, TypeName};
+use crate::codec::{CodecError, Reader};
+use crate::msgdef::definition::parse_definition;
+use crate::msgdef::resolve::SpecSet;
+use crate::msgdef::spec::{Field, FieldType, MAX_NESTING_DEPTH, Multiplicity, TypeName};
 
-use crate::msg_scalar::{ScalarValue, encode_scalar, fixed_width, format_significant, read_scalar};
+use crate::reflect::scalar::{
+    ScalarValue, encode_scalar, fixed_width, format_significant, read_scalar,
+};
 
 /// Checks if a type string is a built-in primitive.
 #[must_use]
@@ -56,7 +60,7 @@ impl MessageSchema {
         let root = TypeName::new(package, name);
         let specs = parse_definition(&root, definition_text).map_err(|error| error.to_string())?;
         // The decoders walk the definition per message: bound that walk once here.
-        hypha_sdk::msgdef::resolve::check_expansion(&specs, &root)
+        crate::msgdef::resolve::check_expansion(&specs, &root)
             .map_err(|error| error.to_string())?;
         Ok(Self { specs, cache: HashMap::new() })
     }
@@ -92,7 +96,7 @@ impl SchemaCache {
     /// `Some(Err)` with the reason when the definition does not parse.
     pub fn get(
         &mut self,
-        bus: &hypha_sdk::BusNode,
+        bus: &crate::BusNode,
         topic: &str,
         data_type: &str,
         md5: &str,
@@ -458,8 +462,11 @@ impl Printer<'_, '_> {
             WalkEvent::Scalar { type_name, span } => {
                 let Some(frame) = self.stack.last() else { return };
                 let shown = frame.kind == FrameKind::Scalar || frame.index < self.limit;
-                if shown && !self.hidden(below) {
-                    print_scalar(self.out, type_name, self.bytes.get(span).unwrap_or_default());
+                if shown
+                    && !self.hidden(below)
+                    && let Some(wire) = self.bytes.get(span)
+                {
+                    print_scalar(self.out, type_name, wire);
                 }
             }
             WalkEvent::Unresolved { type_name } => {
@@ -582,7 +589,9 @@ pub fn read_tree(schema: &mut MessageSchema, root: &str, bytes: &[u8]) -> Result
     let mut fail = |reason: String| {
         failure.get_or_insert(reason);
     };
-    let wire = |span: Range<usize>| bytes.get(span).unwrap_or_default();
+    let wire = |span: Range<usize>| {
+        bytes.get(span.clone()).ok_or_else(|| format!("bytes {span:?} are past the payload"))
+    };
     walk(schema, root, bytes, &mut |event| {
         let Some(top) = frames.last_mut() else { return };
         match event {
@@ -598,7 +607,9 @@ pub fn read_tree(schema: &mut MessageSchema, root: &str, bytes: &[u8]) -> Result
                 top.element_open = true;
             }
             WalkEvent::Scalar { type_name, span } => {
-                match (builtin_name(type_name), read_scalar(type_name, wire(span))) {
+                let read = wire(span)
+                    .and_then(|wire| read_scalar(type_name, wire).map_err(|e| e.to_string()));
+                match (builtin_name(type_name), read) {
                     (Some(tag), Ok(value)) if top.array => {
                         top.items.push(Value::Scalar(tag, value));
                     }
@@ -607,7 +618,10 @@ pub fn read_tree(schema: &mut MessageSchema, root: &str, bytes: &[u8]) -> Result
                     (None, _) => fail(undefined(type_name)),
                 }
             }
-            WalkEvent::Bytes { span, .. } => top.bytes = Some(wire(span).to_vec()),
+            WalkEvent::Bytes { span, .. } => match wire(span) {
+                Ok(wire) => top.bytes = Some(wire.to_vec()),
+                Err(cause) => fail(cause),
+            },
             WalkEvent::ArrayStart { .. } => {}
             WalkEvent::ArrayEnd => {
                 top.close_element();

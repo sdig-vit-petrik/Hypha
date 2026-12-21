@@ -15,7 +15,8 @@ hypha_sovd --state-dir /var/lib/hypha_sovd [--address 127.0.0.1:8080]
 - It binds to loopback by default. A technician reaches it through SSH port forwarding or the
   vehicle's service port. Whoever reaches it may read and clear.
 - It has no configuration file. It finds the nodes in the registry and their checks in `~/state`.
-- It is one more subscriber: it reads `~/state` and adds no work to the data path (FSR-22).
+- It is one more subscriber: it reads `~/state` and adds no work to the data path (FSR-22). It
+  subscribes to another topic only while a technician reads it, one read at a time.
 - It uses little: the bus thread, one HTTP thread, and one thread per open fault stream, at most 4.
   A fifth stream is answered 503. Its memory is bounded by 256 records and 64 kept stream events.
 
@@ -31,7 +32,7 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 | `GET /areas`, `/functions` | Empty lists |
 | `GET /apps`, `/apps/{id}` | Every node seen, online or not; a node with stored faults stays listed |
 | `GET /apps/{id}/data` | What software it runs (`identData`: `executable`, `pid`, `build_id`, `hypha_version`, `abi_revision`) and the topics it publishes (`currentData`) |
-| `GET /apps/{id}/data/{item}` | An `identData` value as `{"id", "data": {"value"}}`. A topic's value answers 501 for now |
+| `GET /apps/{id}/data/{item}` | An `identData` value as `{"id", "data": {"value"}}`, or the next sample of a topic as `{"id", "data": {...}}`, decoded by its schema with `hypha_sdk::reflect`. A topic is escaped as `%2Fgnss%2Ffix`. No sample within 1.5 s answers 503 |
 | `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
 | `GET /apps/{id}/faults/{code}` | One fault, with its SOVD status and last message. Escape the `/` of a code as `%2F` |
 | `DELETE /faults`, `/apps/{id}/faults`, `/apps/{id}/faults/{code}` | Clear; answers 204 |

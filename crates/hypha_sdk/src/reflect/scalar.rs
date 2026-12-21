@@ -4,8 +4,8 @@
 
 use std::fmt::Write as _;
 
-use hypha_sdk::codec::{CodecError, Reader};
-use hypha_sdk::msgdef::spec::{FieldType, Kind};
+use crate::codec::{CodecError, Reader};
+use crate::msgdef::spec::{FieldType, Kind};
 
 /// One builtin value, decoded.
 #[derive(Debug, Clone, PartialEq)]
@@ -350,14 +350,19 @@ pub fn format_significant(value: f64) -> String {
     let Some((mantissa, exponent_text)) = scientific.split_once('e') else {
         return scientific;
     };
-    let exponent: i32 = exponent_text.parse().unwrap_or(0);
+    let Ok(exponent) = exponent_text.parse::<i32>() else {
+        return scientific;
+    };
 
     let use_fixed_point =
         exponent >= -4 && exponent < i32::try_from(significant_digits).unwrap_or(i32::MAX);
     if use_fixed_point {
-        let decimals_wanted =
-            i32::try_from(fractional_digits).unwrap_or(0).saturating_sub(exponent);
-        let decimals = usize::try_from(decimals_wanted.max(0)).unwrap_or(0);
+        let shift = exponent.unsigned_abs() as usize;
+        let decimals = if exponent >= 0 {
+            fractional_digits.saturating_sub(shift)
+        } else {
+            fractional_digits.saturating_add(shift)
+        };
         strip_trailing_zeros(&format!("{value:.decimals$}"))
     } else {
         let sign = if exponent < 0 { '-' } else { '+' };
