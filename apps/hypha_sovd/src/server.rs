@@ -1,0 +1,270 @@
+//! The server's shared state and its HTTP side: one `tiny_http` thread that answers requests,
+//! and one thread per open fault stream, at most [`MAX_STREAMS`].
+
+use std::collections::VecDeque;
+use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::api::{self, Action, App, View};
+use crate::fault::{Change, Failing, Faults, Severity, Stamp};
+use crate::json::{Json, obj, s};
+use crate::memory::{Header, Memory};
+
+/// Fault streams open at once; one more is answered 503.
+pub const MAX_STREAMS: usize = 4;
+/// Events kept for a stream that resumes with `Last-Event-ID`.
+const KEPT_EVENTS: usize = 64;
+/// The longest a pass waits to be written.
+const SAVE_WITHIN: Duration = Duration::from_secs(10);
+/// A comment sent on a quiet stream, so that a dead client is found.
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// The app of the server's own faults.
+pub const OWN_APP: &str = "hypha_sovd";
+/// The code of a fault memory that cannot be read or written.
+const MEMORY: &str = "FAULT_MEMORY";
+
+/// What the bus side writes and the HTTP side reads.
+pub struct State {
+    /// The host's name.
+    pub host: String,
+    /// Every app seen.
+    pub apps: Vec<App>,
+    /// The fault engine.
+    pub faults: Faults,
+    memory: Memory,
+    header: Header,
+    dirty: bool,
+    saved_at: Instant,
+    events: VecDeque<(u64, String)>,
+    next_event: u64,
+}
+
+/// The state and the signal of a new event.
+pub struct Shared {
+    state: Mutex<State>,
+    event: Condvar,
+    streams: AtomicUsize,
+}
+
+impl Shared {
+    /// The server over `memory`, read at start; a boot of the host with a new `boot_id`
+    /// counts one more boot.
+    #[must_use]
+    pub fn open(host: String, memory: Memory, boot_id: &str, at: Stamp) -> Arc<Self> {
+        let loaded = memory.load();
+        let mut header = loaded.header;
+        if header.boot_id != boot_id {
+            header.boot = header.boot.wrapping_add(1);
+            boot_id.clone_into(&mut header.boot_id);
+        }
+        let faults = Faults::restore(loaded.records, header.lost);
+        let state = State {
+            host,
+            apps: Vec::new(),
+            faults,
+            memory,
+            header,
+            dirty: true,
+            saved_at: Instant::now(),
+            events: VecDeque::new(),
+            next_event: 1,
+        };
+        let shared = Arc::new(Self {
+            state: Mutex::new(state),
+            event: Condvar::new(),
+            streams: AtomicUsize::new(0),
+        });
+        if let Some(problem) = loaded.problem {
+            let mut state = shared.lock();
+            let at = Stamp { boot: state.header.boot, ..at };
+            let changes = state.faults.confirm(OWN_APP, &memory_fault(problem), at);
+            shared.apply(&mut state, changes, at);
+        }
+        shared
+    }
+
+    /// The state, locked.
+    pub fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The boot number of this start.
+    pub fn boot(&self) -> u32 {
+        self.lock().header.boot
+    }
+
+    /// Record `changes` as stream events, and write the memory now when one is urgent.
+    pub fn apply(&self, state: &mut State, changes: Vec<Change>, at: Stamp) {
+        if changes.is_empty() {
+            return;
+        }
+        let urgent = changes.iter().any(Change::is_urgent);
+        push_events(state, changes, at);
+        state.dirty = true;
+        if urgent {
+            self.save(state, at);
+        }
+        self.event.notify_all();
+    }
+
+    /// Write the memory when a pass waited [`SAVE_WITHIN`], or at once with `now`.
+    pub fn save_due(&self, state: &mut State, now: bool, at: Stamp) {
+        if state.dirty && (now || state.saved_at.elapsed() >= SAVE_WITHIN) {
+            self.save(state, at);
+        }
+    }
+
+    /// Write the memory. A write that fails is a fault of the server's own, kept in memory
+    /// until a write succeeds.
+    fn save(&self, state: &mut State, at: Stamp) {
+        state.header.generation += 1;
+        state.header.lost = state.faults.lost();
+        state.saved_at = Instant::now();
+        let Err(error) = state.memory.save(&state.header, state.faults.records()) else {
+            state.dirty = false;
+            return;
+        };
+        log(
+            hypha_sdk::log::Level::Error,
+            format_args!("the fault memory cannot be written: {error}"),
+        );
+        let active =
+            state.faults.records().any(|r| r.app == OWN_APP && r.code == MEMORY && r.active);
+        if !active {
+            let changes = state.faults.confirm(
+                OWN_APP,
+                &memory_fault(format!("cannot be written: {error}")),
+                at,
+            );
+            push_events(state, changes, at);
+            self.event.notify_all();
+        }
+    }
+}
+
+/// One line in the node's log.
+pub fn log(level: hypha_sdk::log::Level, line: std::fmt::Arguments<'_>) {
+    hypha_sdk::log::report(OWN_APP, level, line);
+}
+
+/// Record `changes` as stream events, keeping the last [`KEPT_EVENTS`].
+fn push_events(state: &mut State, changes: Vec<Change>, at: Stamp) {
+    for change in changes {
+        let (kind, record) = match &change {
+            Change::Confirmed(record) => ("fault_confirmed", record),
+            Change::Passed(record) => ("fault_updated", record),
+            Change::Cleared(record) => ("fault_cleared", record),
+        };
+        let event = obj([
+            ("event_type", s(kind)),
+            ("fault", api::fault_item(record)),
+            ("timestamp", Json::Seconds(at.utc_nanos)),
+        ]);
+        let id = state.next_event;
+        state.next_event += 1;
+        state.events.push_back((id, format!("id: {id}\nevent: {kind}\ndata: {event}\n\n")));
+        if state.events.len() > KEPT_EVENTS {
+            state.events.pop_front();
+        }
+    }
+}
+
+fn memory_fault(message: String) -> Failing {
+    let name = "The fault memory is read and written".to_owned();
+    Failing { code: MEMORY.into(), name, severity: Severity::Error, message }
+}
+
+/// Answer requests on `server` until it is unblocked; `stamp` reads the time of a clear.
+pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) -> Stamp) {
+    for request in server.incoming_requests() {
+        let method = request.method().as_str().to_owned();
+        let action = {
+            let state = shared.lock();
+            let view = View { host: &state.host, apps: &state.apps, faults: &state.faults };
+            api::route(&method, request.url(), &view)
+        };
+        let (status, body) = match action {
+            Action::Reply(status, body) => (status, body),
+            Action::Clear { app, code } => {
+                let mut state = shared.lock();
+                let at = stamp(state.header.boot);
+                let changes = state.faults.clear(app.as_deref(), code.as_deref());
+                shared.apply(&mut state, changes, at);
+                (204, None)
+            }
+            Action::Stream => {
+                open_stream(request, shared);
+                continue;
+            }
+        };
+        let body = body.map(|json| json.to_string()).unwrap_or_default();
+        let json = tiny_http::Header::from_bytes("Content-Type", "application/json").ok();
+        let mut response = tiny_http::Response::from_string(body).with_status_code(status);
+        if let Some(header) = json {
+            response.add_header(header);
+        }
+        if let Err(error) = request.respond(response) {
+            log(hypha_sdk::log::Level::Debug, format_args!("a reply was not sent: {error}"));
+        }
+    }
+}
+
+/// Start a stream on a thread of its own, or answer 503 when [`MAX_STREAMS`] are open.
+fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
+    if shared.streams.fetch_add(1, Ordering::AcqRel) >= MAX_STREAMS {
+        shared.streams.fetch_sub(1, Ordering::AcqRel);
+        let body = obj([
+            ("error_code", s("service-unavailable")),
+            ("message", s("too many fault streams")),
+        ]);
+        let _ = request
+            .respond(tiny_http::Response::from_string(body.to_string()).with_status_code(503));
+        return;
+    }
+    let after = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Last-Event-ID"))
+        .and_then(|h| h.value.as_str().trim().parse::<u64>().ok());
+    let shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new().name("sovd-stream".into()).spawn(move || {
+        let mut writer = request.into_writer();
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\
+                    X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
+        if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
+            stream(&mut writer, &shared, after);
+        }
+        shared.streams.fetch_sub(1, Ordering::AcqRel);
+    });
+    if let Err(error) = spawned {
+        log(hypha_sdk::log::Level::Warn, format_args!("no thread for a fault stream: {error}"));
+    }
+}
+
+/// Write each event after `after` (the next new one when `None`) until the client is gone.
+fn stream(writer: &mut dyn Write, shared: &Shared, after: Option<u64>) {
+    let mut last = after.unwrap_or_else(|| shared.lock().next_event.saturating_sub(1));
+    loop {
+        let frames: Vec<(u64, String)> = {
+            let state = shared.lock();
+            let (state, _) = shared
+                .event
+                .wait_timeout_while(state, KEEP_ALIVE, |state| state.next_event <= last + 1)
+                .unwrap_or_else(PoisonError::into_inner);
+            state.events.iter().filter(|(id, _)| *id > last).cloned().collect()
+        };
+        let text: String = if frames.is_empty() {
+            ": keep-alive\n\n".to_owned()
+        } else {
+            frames.iter().map(|(_, frame)| frame.as_str()).collect()
+        };
+        if let Some((id, _)) = frames.last() {
+            last = *id;
+        }
+        if writer.write_all(text.as_bytes()).and_then(|()| writer.flush()).is_err() {
+            return;
+        }
+    }
+}

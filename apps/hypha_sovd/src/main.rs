@@ -1,0 +1,181 @@
+//! `hypha_sovd`: the SOVD diagnostics server of one host and domain (#822).
+//!
+//! The main thread reads the `~/state` of every node from the bus and judges its faults once
+//! per report; a `tiny_http` thread answers technicians. Usage:
+//! `hypha_sovd --state-dir DIR [--address 127.0.0.1:8080]`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use hypha_sdk::message::DecodeOwned as _;
+use hypha_sdk::msgs::hypha_msgs::NodeState;
+use hypha_sdk::{BusNode, StreamFollower, StreamListings, StreamSelector};
+use hypha_sovd::api::App;
+use hypha_sovd::fault::Stamp;
+use hypha_sovd::memory::Memory;
+use hypha_sovd::observe::{failing_of, node_dead};
+use hypha_sovd::server::{self, OWN_APP, Shared};
+
+/// How often dead and silent nodes are judged, and the memory written when due.
+const TICK: Duration = Duration::from_secs(1);
+/// The longest the main thread sleeps while the bus is quiet.
+const IDLE_WAIT: Duration = Duration::from_millis(200);
+
+fn main() -> ExitCode {
+    let (address, state_dir) = match parse(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!(
+                "hypha_sovd: {message}\nusage: hypha_sovd --state-dir DIR [--address HOST:PORT]"
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    match run(&address, state_dir) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("hypha_sovd: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse(mut args: impl Iterator<Item = String>) -> Result<(String, PathBuf), String> {
+    let mut address = "127.0.0.1:8080".to_owned();
+    let mut state_dir = None;
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--address" => address = value,
+            "--state-dir" => state_dir = Some(PathBuf::from(value)),
+            _ => return Err(format!("unknown argument '{flag}'")),
+        }
+    }
+    Ok((address, state_dir.ok_or("--state-dir is required")?))
+}
+
+fn stamp(boot: u32) -> Stamp {
+    let utc = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    Stamp {
+        boot,
+        since_boot_nanos: u64::try_from(hypha_sdk::clock::steady_now_nanos()).unwrap_or(0),
+        utc_nanos: i64::try_from(utc.as_nanos()).unwrap_or(i64::MAX),
+    }
+}
+
+fn read_line(path: &str) -> String {
+    std::fs::read_to_string(path).map(|text| text.trim().to_owned()).unwrap_or_default()
+}
+
+fn run(address: &str, state_dir: PathBuf) -> Result<(), String> {
+    std::fs::create_dir_all(&state_dir).map_err(|e| format!("{}: {e}", state_dir.display()))?;
+    let host = read_line("/proc/sys/kernel/hostname");
+    let host = if host.is_empty() { "host".to_owned() } else { host };
+    let boot_id = read_line("/proc/sys/kernel/random/boot_id");
+    let shared = Shared::open(host, Memory::new(&state_dir), &boot_id, stamp(0));
+    let boot = shared.boot();
+    let http = Arc::new(tiny_http::Server::http(address).map_err(|e| format!("{address}: {e}"))?);
+    let serving = {
+        let (http, shared) = (Arc::clone(&http), Arc::clone(&shared));
+        std::thread::Builder::new()
+            .name("sovd-http".into())
+            .spawn(move || server::serve(&http, &shared, stamp))
+            .map_err(|e| format!("no HTTP thread: {e}"))?
+    };
+    let result = follow(&shared, boot);
+    http.unblock();
+    let _ = serving.join();
+    let mut state = shared.lock();
+    shared.save_due(&mut state, true, stamp(boot));
+    result
+}
+
+/// A node whose `~/state` came: when it last came.
+struct Seen {
+    last_report: i64,
+}
+
+fn follow(shared: &Shared, boot: u32) -> Result<(), String> {
+    let bus = BusNode::new(OWN_APP)?;
+    let state_hash = hypha_sdk::schema_hash_from_md5(NodeState::SCHEMA_HASH);
+    let mut listings = StreamListings::new(&bus)?;
+    let mut follower = StreamFollower::new(vec!["/*/state".into()], StreamSelector::default(), 4);
+    let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+    let mut next_tick = Instant::now();
+    while bus.ok() {
+        if let Some(listing) = listings.list_if_changed(&bus)?
+            && let Err(error) = follower.apply(&bus, &listing)
+        {
+            server::log(hypha_sdk::log::Level::Warn, format_args!("{error}"));
+        }
+        while let Some(sample) = follower.next_sample()? {
+            let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) else {
+                continue;
+            };
+            let node = identity.topic.trim_start_matches('/').trim_end_matches("/state");
+            if Some(identity.schema_hash) != state_hash || node.contains('/') {
+                continue;
+            }
+            let Ok(state) = NodeState::decode_from(bytes) else { continue };
+            seen.insert(
+                node.to_owned(),
+                Seen { last_report: hypha_sdk::clock::steady_now_nanos() },
+            );
+            let mut locked = shared.lock();
+            let at = stamp(boot);
+            let changes = locked.faults.report(node, &failing_of(&state), at);
+            shared.apply(&mut locked, changes, at);
+        }
+        if Instant::now() >= next_tick {
+            next_tick += TICK;
+            tick(&bus, shared, &seen, boot)?;
+        }
+        follower.wait(&bus, IDLE_WAIT.min(next_tick.saturating_duration_since(Instant::now())))?;
+    }
+    Ok(())
+}
+
+/// Judge the nodes that stopped reporting, update the apps, and write the memory when due.
+fn tick(
+    bus: &BusNode,
+    shared: &Shared,
+    seen: &BTreeMap<String, Seen>,
+    boot: u32,
+) -> Result<(), String> {
+    let registry = bus.list_nodes()?;
+    let now = hypha_sdk::clock::steady_now_nanos();
+    let at = stamp(boot);
+    let mut state = shared.lock();
+    for (name, node) in seen {
+        let alive = registry.iter().any(|n| n.name == *name && n.is_alive);
+        if let Some(dead) = node_dead(alive, now - node.last_report) {
+            let changes = state.faults.report(name, &[dead], at);
+            shared.apply(&mut state, changes, at);
+        }
+    }
+    let mut apps: BTreeMap<String, App> = registry
+        .iter()
+        .filter(|n| !hypha_sdk::is_cli_node_name(&n.name) && n.name != OWN_APP)
+        .map(|n| {
+            (
+                n.name.clone(),
+                App { id: n.name.clone(), executable: n.executable.clone(), online: n.is_alive },
+            )
+        })
+        .collect();
+    let remembered: Vec<String> =
+        state.faults.records().map(|r| r.app.clone()).chain(seen.keys().cloned()).collect();
+    for name in remembered {
+        apps.entry(name.clone()).or_insert(App {
+            id: name,
+            executable: String::new(),
+            online: false,
+        });
+    }
+    state.apps = apps.into_values().collect();
+    shared.save_due(&mut state, false, at);
+    Ok(())
+}

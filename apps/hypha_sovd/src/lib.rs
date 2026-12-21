@@ -4,5 +4,9 @@
 //! The rules are in `docs/tools/diagnostics.md`. This crate holds the fault engine and its file; the server
 //! process reads node reports from the bus and adds no work to the data path (FSR-22).
 
+pub mod api;
 pub mod fault;
+pub mod json;
 pub mod memory;
+pub mod observe;
+pub mod server;

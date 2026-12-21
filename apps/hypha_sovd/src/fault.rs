@@ -156,6 +156,12 @@ impl Faults {
         changes
     }
 
+    /// Store `source` of `app` at once, with no second report: for a fault of the server's
+    /// own, such as a fault memory that could not be read.
+    pub fn confirm(&mut self, app: &str, source: &Failing, at: Stamp) -> Vec<Change> {
+        self.store((app.to_owned(), source.code.clone()), source, at)
+    }
+
     /// Store `source` as active, or make its record active again; make room when full.
     fn store(&mut self, key: (String, String), source: &Failing, at: Stamp) -> Vec<Change> {
         let mut changes = Vec::new();

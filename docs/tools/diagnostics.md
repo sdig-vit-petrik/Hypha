@@ -1,7 +1,43 @@
 # Diagnostics for technicians
 
 `hypha_sovd` keeps the fault memory of a vehicle and serves it over SOVD (ISO 17978) to a
-technician's screen (#822). This page grows with the server; today it holds the fault memory.
+technician's screen (#822). It answers in the shape of ros2_medkit 0.7, so the medkit web UI and
+its Foxglove panel show a hypha system.
+
+## Running it
+
+```sh
+hypha_sovd --state-dir /var/lib/hypha_sovd [--address 127.0.0.1:8080]
+```
+
+- Run one server per host and domain, as a unit of the same launch file as the nodes. It stops with
+  them, so a normal shutdown stores no burst of dead nodes.
+- It binds to loopback by default. A technician reaches it through SSH port forwarding or the
+  vehicle's service port. Whoever reaches it may read and clear.
+- It has no configuration file. It finds the nodes in the registry and their checks in `~/state`.
+- It is one more subscriber: it reads `~/state` and adds no work to the data path (FSR-22).
+- It uses little: the bus thread, one HTTP thread, and one thread per open fault stream, at most 4.
+  A fifth stream is answered 503. Its memory is bounded by 256 records and 64 kept stream events.
+
+## Routes
+
+All routes are under `/api/v1`. A resource that is not built answers 501 with
+`error_code` `not-implemented`.
+
+| Route | Answer |
+|---|---|
+| `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `faults`) and the SOVD version |
+| `GET /components` | The host, the one component |
+| `GET /areas`, `/functions` | Empty lists |
+| `GET /apps`, `/apps/{id}` | Every node seen, online or not; a node with stored faults stays listed |
+| `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
+| `GET /apps/{id}/faults/{code}` | One fault, with its SOVD status and last message. Escape the `/` of a code as `%2F` |
+| `DELETE /faults`, `/apps/{id}/faults`, `/apps/{id}/faults/{code}` | Clear; answers 204 |
+| `GET /faults/stream` | Server-sent events `fault_confirmed`, `fault_updated` (passed) and `fault_cleared`, with `id:` for `Last-Event-ID` |
+
+A fault's `status` is `CONFIRMED` while it fails and `PREPASSED` once it passed and waits for a
+clear (SOVD `passive`). Its `description` is the check's description and its last message.
+Severity is 1 (`WARN`) or 2 (`ERROR`).
 
 ## What becomes a fault
 
@@ -11,7 +47,8 @@ description is the fault's name, and its message is what the technician reads.
 | Source | Code | Fault while |
 |---|---|---|
 | A declared check | `CHECK:<name>` | `ERROR` or `STALE`; `WARN` is a fault of severity warning |
-| A node | `NODE_DEAD` | It was seen and is dead, or its state went silent |
+| A node | `NODE_DEAD` | It reported since the server started and is dead now, or silent for 3 s |
+| The server | `FAULT_MEMORY` | The memory file could not be read or written; stored at once |
 
 ## Rules
 
