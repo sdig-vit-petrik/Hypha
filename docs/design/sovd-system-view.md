@@ -1,9 +1,9 @@
 # System data for the medkit clients
 
-Status: approved by the owner on 2026-12-21, nothing built. The plan of step 1 is
-[sovd-system-view-plan.md](sovd-system-view-plan.md). It continues [sovd.md](sovd.md): it replaces the
-order of its §5 for logs and parameters and the wire rule of its §6. Fold it into
-[tools/diagnostics.md](../tools/diagnostics.md) and delete it once the work lands.
+Status: approved by the owner on 2026-12-21, step 1 in work
+(#822). It continues [sovd.md](sovd.md): it replaces the order of its §5 for logs and parameters and the
+wire rule of its §6. Fold it into [tools/diagnostics.md](../tools/diagnostics.md) and delete it once the
+work lands.
 
 ## 1. Intent
 
