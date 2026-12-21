@@ -1,0 +1,7 @@
+# Starts and stops every hypha service of this host together:
+#   systemctl start hypha.target
+[Unit]
+Description=hypha nodes
+
+[Install]
+WantedBy=multi-user.target

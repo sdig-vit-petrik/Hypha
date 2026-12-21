@@ -20,7 +20,8 @@ IEC 61508-3:2010 and IEC 61784-3 are background references; hypha claims complia
 | Size a queue or the shared memory of a large message | [cpp-api.md](cpp-api.md) §7, §7.1 |
 | Replay a recording, deterministically or not | [replay-flow-control.md](replay-flow-control.md), [tools.md](tools.md) (`hypha play`) |
 | See what runs on the bus | [tools.md](tools.md) (`hypha top`, `hypha topic`) |
-| Use hypha in a safety function | [safety-manual.md](safety-manual.md) |
+| Use hypha in a safety function | [safety-manual.md](safety-manual.md); for rail, [rail-standards.md](rail-standards.md) |
+| Start nodes at boot on a target | [examples/systemd](../examples/systemd/README.md) |
 | Change the C ABI or the transport | [architecture.md](architecture.md), [interface-specification.md](interface-specification.md), [engineering-traps.md](engineering-traps.md) |
 | Fix a failure I do not understand | [engineering-traps.md](engineering-traps.md), [getting-started.md](getting-started.md) ("When something goes wrong") |
 
@@ -80,6 +81,7 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |
 | [failure-analysis.md](failure-analysis.md) | Failure modes, kernel services and freedom from interference |
 | [safety-manual.md](safety-manual.md) | How to use hypha in a safety function: scope, safety subset, reactions, assumptions of use, evidence |
+| [rail-standards.md](rail-standards.md) | hypha against EN 50159 and EN 50716: what it has, the evidence, what is missing |
 | [tool-qualification.md](tool-qualification.md) | The build, generation, test and analysis tools, their class (T1 to T3), version and evidence |
 | [verification-plan.md](verification-plan.md) | The verification techniques, their pass criteria and the qualification report |
 | [safety-plan.md](safety-plan.md) | How the work is managed: lifecycle, roles and independence, modification, configuration, open items |

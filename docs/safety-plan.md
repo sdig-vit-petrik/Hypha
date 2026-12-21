@@ -84,6 +84,7 @@ is an open item (§7).
 | [tool-qualification.md](tool-qualification.md) | The tools |
 | [release-policy.md](release-policy.md) | Versions, branches, releases |
 | [isa-checklist.md](isa-checklist.md) | The clauses of the pre-assessment audit, and the format of its findings |
+| [rail-standards.md](rail-standards.md) | The map to EN 50159 and EN 50716 |
 
 ## 7. Open items
 
