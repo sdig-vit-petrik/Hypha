@@ -2,6 +2,7 @@
 //! load and its topics. The bus side fills it and the routes read it; it holds no wire format.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 use hypha_sdk::TopicInfo;
@@ -22,8 +23,6 @@ pub struct Health {
     pub state: NodeState,
     /// When it came, UTC.
     pub reported_utc_nanos: i64,
-    /// Whether no report came since for longer than a running node leaves.
-    pub silent: bool,
 }
 
 /// One stream that a node publishes or subscribes.
@@ -60,7 +59,9 @@ pub struct App {
     pub build_id: String,
     /// The topics it publishes or subscribes.
     pub topics: Vec<Topic>,
-    /// Its last report, `None` for a node that sent none.
+    /// Whether it reported once and does so no more, also under an earlier process.
+    pub silent: bool,
+    /// Its last report, `None` for a process that sent none.
     pub health: Option<Health>,
     /// The CPU and memory of its process, `None` when it cannot be read.
     pub usage: Option<Usage>,
@@ -79,6 +80,7 @@ impl App {
             pid: 0,
             build_id: String::new(),
             topics: Vec::new(),
+            silent: false,
             health: None,
             usage: None,
             uptime: None,
@@ -90,9 +92,11 @@ impl App {
     #[must_use]
     pub fn ready(&self) -> bool {
         self.online
-            && self.health.as_ref().is_none_or(|health| {
-                !health.silent && health.state.state == NodeState::INPUTS_USABLE
-            })
+            && !self.silent
+            && self
+                .health
+                .as_ref()
+                .is_none_or(|health| health.state.state == NodeState::INPUTS_USABLE)
     }
 }
 
@@ -141,7 +145,7 @@ pub fn counts(apps: &[App]) -> Counts {
         let class = match &app.health {
             _ if !app.online => &mut counts.offline,
             _ if app.ready() => &mut counts.ready,
-            Some(health) if health.silent => &mut counts.silent,
+            _ if app.silent => &mut counts.silent,
             Some(health) if health.state.state == NodeState::WAITING => &mut counts.waiting,
             _ => &mut counts.degraded,
         };
@@ -193,21 +197,48 @@ impl Report {
         Self { last_report: now, utc_nanos, state: Some(state), pid: None }
     }
 
+    /// Take the next report. It counts as one of the process known so far: the registry
+    /// tells of a new one at the next tick.
+    pub fn renew(&mut self, state: NodeState, now: i64, utc_nanos: i64) {
+        *self = Self { pid: self.pid, ..Self::new(state, now, utc_nanos) };
+    }
+
     /// Tell which process the registry has under the name: a report of an earlier one says
     /// nothing about it.
     pub fn of_process(&mut self, pid: i32) {
-        if *self.pid.get_or_insert(pid) != pid {
+        if self.pid.replace(pid).is_some_and(|before| before != pid) {
             self.state = None;
         }
     }
 
-    /// The health this report gives at `now`.
+    /// Whether the node, `alive` or not, reports no more at `now`.
     #[must_use]
-    pub fn health(&self, alive: bool, now: i64) -> Option<Health> {
-        let silent = !alive || now.saturating_sub(self.last_report) > SILENT_AFTER_NANOS;
-        let state = self.state.clone()?;
-        Some(Health { state, reported_utc_nanos: self.utc_nanos, silent })
+    pub const fn silent(&self, alive: bool, now: i64) -> bool {
+        !alive || now.saturating_sub(self.last_report) > SILENT_AFTER_NANOS
     }
+
+    /// The health it gives.
+    #[must_use]
+    pub fn health(&self) -> Option<Health> {
+        let state = self.state.clone()?;
+        Some(Health { state, reported_utc_nanos: self.utc_nanos })
+    }
+}
+
+/// Whether the process `pid`, as this server sees it, runs `executable`. A node in another
+/// container has a pid that is another process here, or none.
+#[must_use]
+pub fn runs(pid: i32, executable: &str) -> bool {
+    match std::fs::read_link(format!("/proc/{pid}/exe")) {
+        Ok(path) => is_executable(&path, executable),
+        Err(_) => !cfg!(target_os = "linux"),
+    }
+}
+
+/// Whether `path`, as `/proc` gives it, is the file `executable`, also once it was replaced.
+fn is_executable(path: &Path, executable: &str) -> bool {
+    let name = path.file_name().map(|name| name.to_string_lossy());
+    name.is_some_and(|name| name.strip_suffix(" (deleted)").unwrap_or(&name) == executable)
 }
 
 /// The message types of the listed streams, learned a few at a time.

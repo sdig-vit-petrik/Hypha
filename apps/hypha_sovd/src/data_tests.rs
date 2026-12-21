@@ -79,7 +79,7 @@ fn full() -> App {
             topic("/two", 5, true, false),
             Topic { data_type: Some("c/D".into()), ..topic("/two", 6, false, true) },
         ],
-        health: Some(Health { state, reported_utc_nanos: REPORTED, silent: false }),
+        health: Some(Health { state, reported_utc_nanos: REPORTED }),
         usage: Some(Usage { cpu_percent: Some(34.21), rss_bytes: 212 * MIB }),
         uptime: Some(Duration::from_secs(3 * 3600 + 12 * 60 + 9)),
         ..App::remembered("gnss".into())
@@ -140,9 +140,9 @@ fn an_app_lists_its_health_load_identity_and_topics_in_this_order() {
 #[test]
 fn a_silent_node_says_since_when() {
     let mut app = full();
-    app.health.as_mut().expect("a health").silent = true;
+    app.silent = true;
     let state = rows(&app_items(&app))[0].1.clone();
-    assert_eq!(state.as_deref(), Some("DEGRADED, silent since 14:32:05 UTC"));
+    assert_eq!(state.as_deref(), Some("DEGRADED, silent since 2026-12-21 14:32:05 UTC"));
 }
 
 #[test]

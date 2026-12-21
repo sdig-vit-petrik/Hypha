@@ -1,5 +1,6 @@
 use super::*;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
+use std::path::Path;
 
 /// The time a report came, on the steady clock.
 const CAME: i64 = 10_000_000_000;
@@ -9,9 +10,9 @@ fn state(code: u8) -> NodeState {
 }
 
 fn app(online: bool, health: Option<(u8, bool)>) -> App {
-    let health =
-        health.map(|(code, silent)| Health { state: state(code), reported_utc_nanos: 0, silent });
-    App { online, health, ..App::remembered("a".into()) }
+    let silent = health.is_some_and(|(_, silent)| silent);
+    let health = health.map(|(code, _)| Health { state: state(code), reported_utc_nanos: 0 });
+    App { online, silent, health, ..App::remembered("a".into()) }
 }
 
 #[test]
@@ -107,22 +108,55 @@ fn an_app_has_the_streams_it_publishes_or_subscribes() {
 }
 
 #[test]
-fn a_report_turns_silent_and_a_new_process_does_not_show_the_old_one() {
+fn a_report_turns_silent_with_its_age_or_its_process() {
+    let report = Report::new(state(NodeState::DEGRADED), CAME, 7);
+    let health = report.health().expect("a health");
+    assert_eq!((health.state.state, health.reported_utc_nanos), (NodeState::DEGRADED, 7));
+    assert!(!report.silent(true, CAME + SILENT_AFTER_NANOS));
+    assert!(report.silent(true, CAME + SILENT_AFTER_NANOS + 1));
+    assert!(report.silent(false, CAME), "a dead node reports nothing");
+}
+
+#[test]
+fn a_new_process_does_not_show_the_report_of_the_one_before() {
     let mut report = Report::new(state(NodeState::DEGRADED), CAME, 7);
     report.of_process(41);
-    let health = report.health(true, CAME + SILENT_AFTER_NANOS).expect("a health");
-    assert_eq!((health.state.state, health.reported_utc_nanos), (NodeState::DEGRADED, 7));
-    assert!(!health.silent);
-    let late = report.health(true, CAME + SILENT_AFTER_NANOS + 1);
-    assert_eq!(late.map(|health| health.silent), Some(true));
-    let dead = report.health(false, CAME);
-    assert_eq!(dead.map(|health| health.silent), Some(true), "a dead node reports nothing");
-
     report.of_process(41);
-    assert!(report.health(true, CAME).is_some(), "the same process");
+    assert!(report.health().is_some(), "the same process");
+    // The last report of the old process comes in the same tick as the new process.
+    report.renew(state(NodeState::DEGRADED), CAME + 1, 8);
     report.of_process(42);
-    assert_eq!(report.health(true, CAME), None, "a new process under the name");
-    assert_eq!(report.last_report, CAME, "the node was seen all the same");
+    assert_eq!(report.health(), None, "a new process under the name");
+    assert_eq!(report.last_report, CAME + 1, "the node was seen all the same");
+    report.renew(state(NodeState::INPUTS_USABLE), CAME + 2, 9);
+    report.of_process(42);
+    assert_eq!(report.health().map(|health| health.reported_utc_nanos), Some(9), "its own");
+}
+
+#[test]
+fn a_silent_node_is_not_ready_even_when_its_state_is_not_known() {
+    let hung = App { online: true, silent: true, ..App::remembered("a".into()) };
+    assert!(!hung.ready());
+    assert_eq!(counts(&[hung]), Counts { nodes: 1, silent: 1, ..Counts::default() });
+}
+
+#[test]
+fn a_pid_is_trusted_only_when_it_runs_the_executable_of_the_node() {
+    for (path, name, same) in [
+        ("/usr/bin/gnss", "gnss", true),
+        ("/usr/bin/gnss (deleted)", "gnss", true),
+        ("/usr/bin/hypha_sovd", "gnss", false),
+        ("/usr/bin/gnss", "", false),
+    ] {
+        assert_eq!(is_executable(Path::new(path), name), same, "{path} {name}");
+    }
+    let own = i32::try_from(std::process::id()).expect("a pid");
+    let exe = std::env::current_exe().expect("an executable");
+    let name = exe.file_name().expect("a name").to_string_lossy();
+    assert!(runs(own, &name));
+    // Only Linux tells it, and only there a node may count its pids in a container.
+    assert_eq!(runs(own, "another"), cfg!(not(target_os = "linux")));
+    assert_eq!(runs(-1, &name), cfg!(not(target_os = "linux")));
 }
 
 #[test]

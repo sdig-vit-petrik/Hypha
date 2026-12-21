@@ -162,7 +162,8 @@ fn topic_items<'a>(topics: impl Iterator<Item = &'a Topic>) -> Vec<Json> {
 }
 
 fn app_rows(app: &App) -> Vec<Row> {
-    let mut rows = app.health.as_ref().map(health_rows).unwrap_or_default();
+    let mut rows =
+        app.health.as_ref().map(|health| health_rows(health, app.silent)).unwrap_or_default();
     if let Some(usage) = app.usage {
         rows.extend(usage.cpu_percent.map(cpu_row));
         let data = measure(int(usage.rss_bytes), "bytes");
@@ -237,7 +238,7 @@ fn nodes_line(count: Counts) -> String {
     if classes.is_empty() { nodes } else { format!("{nodes}: {}", classes.join(", ")) }
 }
 
-fn health_rows(health: &Health) -> Vec<Row> {
+fn health_rows(health: &Health, silent: bool) -> Vec<Row> {
     let state = &health.state;
     let reported = || s(utc_date_time(health.reported_utc_nanos));
     let word = match state.state {
@@ -246,12 +247,17 @@ fn health_rows(health: &Health) -> Vec<Row> {
         NodeState::DEGRADED => "DEGRADED".to_owned(),
         other => format!("STATE {other}"),
     };
-    let when = if health.silent { ", silent since" } else { " at" };
-    let line = format!("{word}{when} {} UTC", utc_time(health.reported_utc_nanos));
+    // The report of a silent node may be days old, so it names its day.
+    let line = if silent {
+        let since = utc_date_time(health.reported_utc_nanos).replace('T', " ").replace('Z', " UTC");
+        format!("{word}, silent since {since}")
+    } else {
+        format!("{word} at {} UTC", utc_time(health.reported_utc_nanos))
+    };
     let data = obj([
         ("state", s(word)),
         ("reported", reported()),
-        ("silent", Json::Bool(health.silent)),
+        ("silent", Json::Bool(silent)),
         ("log_lines_dropped", int(state.log_lines_dropped)),
         ("log_write_failures", int(state.log_write_failures)),
     ]);

@@ -27,7 +27,7 @@ use hypha_sovd::json::from_value;
 use hypha_sovd::memory::Memory;
 use hypha_sovd::observe::{failing_of, node_dead};
 use hypha_sovd::server::{self, OWN_APP, ReadAnswer, Shared};
-use hypha_sovd::system::{App, Host, Report, Types, topics_of};
+use hypha_sovd::system::{App, Host, Report, Types, runs, topics_of};
 use hypha_sovd::version::build_id;
 
 /// How often dead and silent nodes are judged, and the memory written when due.
@@ -145,7 +145,12 @@ fn follow(shared: &Shared, boot: u32, state_dir: PathBuf) -> Result<(), String> 
             let at = stamp(boot);
             shared.report(&mut shared.lock(), node, &failing_of(&state), at);
             let now = hypha_sdk::clock::steady_now_nanos();
-            seen.insert(node.to_owned(), Report::new(state, now, at.utc_nanos));
+            match seen.get_mut(node) {
+                Some(report) => report.renew(state, now, at.utc_nanos),
+                None => {
+                    seen.insert(node.to_owned(), Report::new(state, now, at.utc_nanos));
+                }
+            }
         }
         if let Some((ticket, topic)) = shared.take_read() {
             shared.answer_read(ticket, read_topic(&bus, &known.listing, &topic));
@@ -281,7 +286,7 @@ impl Known {
             topics: topics_of(&node.name, &self.listing, |topic, hash| self.types.get(topic, hash)),
             ..App::remembered(node.name.clone())
         };
-        if node.is_alive {
+        if node.is_alive && runs(node.pid, &node.executable) {
             let path = PathBuf::from(format!("/proc/{}/exe", node.pid));
             self.build_ids
                 .entry(node.pid)
@@ -327,7 +332,8 @@ fn tick(
         if app.pid != 0 {
             report.of_process(app.pid);
         }
-        app.health = report.health(app.online, now);
+        app.silent = report.silent(app.online, now);
+        app.health = report.health();
         if let Some(dead) = node_dead(app.online, now - report.last_report) {
             shared.report(&mut state, name, &[dead], at);
         }

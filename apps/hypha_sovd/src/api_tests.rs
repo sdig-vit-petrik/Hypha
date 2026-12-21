@@ -51,7 +51,6 @@ fn apps() -> Vec<App> {
                 ..NodeState::default()
             },
             reported_utc_nanos: 0,
-            silent: false,
         }),
         ..App::remembered("gnss".into())
     }]

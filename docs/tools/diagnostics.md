@@ -63,7 +63,7 @@ row. Every item has `x-medkit.access` `read`.
 
 | `id` of an app | Category | `value`, as an example |
 |---|---|---|
-| `state` | `x-hypha-health` | `DEGRADED at 14:32:05 UTC`; for a node that is dead or silent `DEGRADED, silent since 14:32:05 UTC` |
+| `state` | `x-hypha-health` | `DEGRADED at 14:32:05 UTC`; for a node that is dead or silent `DEGRADED, silent since 2026-12-21 14:32:05 UTC` |
 | `check:<name>` | `x-hypha-health` | `ERROR: only 3 satellites in view`; every declared check, also `OK` and `NOT_SET` |
 | `input:<topic>` | `x-hypha-health` | `STALE, 1.80 s old, 3 dropped`; every required input |
 | `cpu`, `memory`, `uptime` | `sysInfo` | `34.2 %` of one core, `212.0 MiB` resident, `3 h 12 min` |
@@ -85,6 +85,10 @@ row. Every item has `x-medkit.access` `read`.
 - An input that comes in two schemas is two rows, `input:<topic>:<first 8 digits of the MD5>`.
 - The CPU, memory and uptime of the host, and the uptime of a node, come from Linux's `/proc`; other
   systems leave them out.
+- The CPU, memory, uptime and build id are read by the pid that the node gives. In a container of its
+  own a node counts its pids apart, so the server leaves these rows out unless that pid runs the
+  node's executable. Two containers that run the same executable under the same pid are not told
+  apart. To see the load of every node, let the containers and the server share a PID namespace.
 - The server reads all of this once a second.
 - The web UI reads the list of an app once, when the app is opened, and shows the values of the host
   only when a row is opened. Foxglove shows every value only when its row is opened.
@@ -92,7 +96,7 @@ row. Every item has `x-medkit.access` `read`.
 ## Ready
 
 A node is `ready` while it runs, its report is not older than 3 s and its state is `INPUTS_USABLE`. A
-node that runs and never sent a state is `ready`. The host is `ready` when every node that runs is, and
+node that runs and never sent a state is `ready`. One that restarted and does not report is not. The host is `ready` when every node that runs is, and
 at least one does.
 
 ## What becomes a fault
