@@ -21,6 +21,7 @@ use hypha_sdk::{
     StreamSelector, SubscriberOptions, TopicInfo, WaitSet,
 };
 use hypha_sovd::api;
+use hypha_sovd::data::data_reply;
 use hypha_sovd::fault::Stamp;
 use hypha_sovd::json::from_value;
 use hypha_sovd::memory::Memory;
@@ -191,7 +192,7 @@ fn read_topic(bus: &BusNode, listing: &[TopicInfo], topic: &str) -> ReadAnswer {
             .bytes()
             .map(|b| read_tree(&mut reflected, &schema.data_type, b))
         {
-            Some(Ok(value)) => (200, api::data_reply(topic, from_value(&value))),
+            Some(Ok(value)) => (200, data_reply(topic, &schema.data_type, from_value(&value))),
             Some(Err(error)) => failed(500, "internal-error", error),
             None => failed(500, "internal-error", format!("a sample of '{topic}' has no bytes")),
         },

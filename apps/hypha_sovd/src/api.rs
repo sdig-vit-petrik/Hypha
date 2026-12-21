@@ -3,25 +3,13 @@
 //!
 //! Routing is pure: it reads a [`View`] and says what to answer or do; `server.rs` does the I/O.
 
+use crate::data::{Item, app_item, app_items, host_item, host_items};
 use crate::fault::{Faults, Record};
 use crate::json::{Json, obj, s};
 use crate::system::{App, Host, host_ready};
 
 /// The base of every route.
 pub const BASE: &str = "/api/v1";
-
-/// The identification data of an app, by id: what software it runs.
-fn ident(app: &App) -> Vec<(&'static str, String)> {
-    let mut ident = vec![
-        ("executable", app.executable.clone()),
-        ("pid", app.pid.to_string()),
-        ("build_id", app.build_id.clone()),
-        ("hypha_version", crate::version::HYPHA_VERSION.to_owned()),
-        ("abi_revision", crate::version::ABI_REVISION.trim().to_owned()),
-    ];
-    ident.retain(|(_, value)| !value.is_empty() && value != "0");
-    ident
-}
 
 /// What the routes read.
 pub struct View<'a> {
@@ -76,7 +64,7 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
             error(404, "entity-not-found", &format!("no component '{id}'"))
         }
         ("GET", ["apps"]) => {
-            ok(items(view.apps.iter().map(|app| app_item(app, &view.host.name)).collect()))
+            ok(items(view.apps.iter().map(|app| app_entry(app, &view.host.name)).collect()))
         }
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
         ("DELETE", ["faults"]) => Action::Clear { app: None, code: None },
@@ -103,8 +91,8 @@ fn app_route(
         ("GET", []) => ok(app_detail(app, &view.host.name)),
         ("GET", ["status"]) => ok(lifecycle(app.ready())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, Some(&app.id), status)),
-        ("GET", ["data"]) => ok(data_list(app)),
-        ("GET", ["data", item]) => data_value(app, item),
+        ("GET", ["data"]) => ok(items(app_items(app))),
+        ("GET", ["data", item]) => data(app_item(app, item), item),
         ("DELETE", ["faults"]) => Action::Clear { app: id, code: None },
         (_, ["faults", code]) => {
             let found = view.faults.records().find(|r| r.app == app.id && r.code == *code);
@@ -125,26 +113,12 @@ fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &Vie
         ("GET", []) => ok(component(&view.host.name)),
         ("GET", ["status"]) => ok(lifecycle(host_ready(view.apps))),
         ("GET", ["hosts"]) => {
-            ok(items(view.apps.iter().map(|app| app_item(app, &view.host.name)).collect()))
+            ok(items(view.apps.iter().map(|app| app_entry(app, &view.host.name)).collect()))
         }
         ("GET", ["subcomponents"]) => ok(items(Vec::new())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
-        ("GET", ["data"]) => {
-            let mut topics: Vec<&String> =
-                view.apps.iter().flat_map(|app| &app.topics).map(|topic| &topic.name).collect();
-            topics.sort();
-            topics.dedup();
-            ok(items(topics.into_iter().map(|topic| data_item(topic, "currentData")).collect()))
-        }
-        ("GET", ["data", item]) => {
-            match topic_of(
-                view.apps.iter().flat_map(|app| &app.topics).map(|topic| &topic.name),
-                item,
-            ) {
-                Some(topic) => Action::Read(topic.clone()),
-                None => error(404, "resource-not-found", &format!("no data '{item}'")),
-            }
-        }
+        ("GET", ["data"]) => ok(items(host_items(view.host, view.apps))),
+        ("GET", ["data", item]) => data(host_item(view.host, view.apps, item), item),
         _ => error(501, "not-implemented", "this resource is not built"),
     }
 }
@@ -216,7 +190,7 @@ fn component(host: &str) -> Json {
     ])
 }
 
-fn app_item(app: &App, host: &str) -> Json {
+fn app_entry(app: &App, host: &str) -> Json {
     obj([
         ("id", s(&app.id)),
         ("name", s(&app.id)),
@@ -260,38 +234,13 @@ fn app_detail(app: &App, host: &str) -> Json {
     Json::Obj(fields.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
-fn data_item(id: &str, category: &str) -> Json {
-    obj([("id", s(id)), ("name", s(id)), ("category", s(category))])
-}
-
-/// The data of an app: its identification (`identData`) and its topics (`currentData`).
-fn data_list(app: &App) -> Json {
-    let ident = ident(app).into_iter().map(|(id, _)| data_item(id, "identData"));
-    items(
-        ident.chain(app.topics.iter().map(|topic| data_item(&topic.name, "currentData"))).collect(),
-    )
-}
-
-/// The topic that a data item names: the web UI names `/a/b` as `a/b`, so either matches.
-fn topic_of<'a>(mut topics: impl Iterator<Item = &'a String>, item: &str) -> Option<&'a String> {
-    topics.find(|topic| *topic == item || topic.strip_prefix('/') == Some(item))
-}
-
-/// One data item: an identification value now, or a topic's next sample.
-fn data_value(app: &App, item: &str) -> Action {
-    if let Some((id, value)) = ident(app).into_iter().find(|(id, _)| *id == item) {
-        return ok(obj([("id", s(id)), ("data", obj([("value", s(value))]))]));
+/// The answer to a data item, or 404 when there is none of that name.
+fn data(item: Option<Item>, id: &str) -> Action {
+    match item {
+        Some(Item::Value(value)) => ok(value),
+        Some(Item::Read(topic)) => Action::Read(topic),
+        None => error(404, "resource-not-found", &format!("no data '{id}'")),
     }
-    if let Some(topic) = topic_of(app.topics.iter().map(|topic| &topic.name), item) {
-        return Action::Read(topic.clone());
-    }
-    error(404, "resource-not-found", &format!("no data '{item}'"))
-}
-
-/// A topic's sample as SOVD data.
-#[must_use]
-pub fn data_reply(topic: &str, value: Json) -> Json {
-    obj([("id", s(topic)), ("data", value)])
 }
 
 /// An error answer, for the server's own replies.

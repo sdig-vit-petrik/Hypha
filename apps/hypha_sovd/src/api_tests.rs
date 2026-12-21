@@ -138,29 +138,6 @@ fn unknown_apps_are_404_and_unbuilt_resources_501() {
 }
 
 #[test]
-fn an_app_lists_what_software_it_runs_and_its_topics() {
-    let faults = faults();
-    let list = body(get("/api/v1/apps/gnss/data", &faults));
-    for id in ["executable", "pid", "build_id", "hypha_version", "abi_revision"] {
-        assert!(
-            list.contains(&format!(r#""id":"{id}","name":"{id}","category":"identData""#)),
-            "{id}: {list}"
-        );
-    }
-    assert!(
-        list.contains(r#""id":"/gnss/fix","name":"/gnss/fix","category":"currentData""#),
-        "{list}"
-    );
-    let build = body(get("/api/v1/apps/gnss/data/build_id", &faults));
-    assert_eq!(build, r#"{"id":"build_id","data":{"value":"ab01"}}"#);
-    let remembered = App::remembered("old".into());
-    assert_eq!(
-        ident(&remembered).iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        ["hypha_version", "abi_revision"]
-    );
-}
-
-#[test]
 fn the_host_and_its_apps_answer_the_routes_the_web_ui_polls() {
     let faults = faults();
     let offline = [App::remembered("gnss".into())];
@@ -170,10 +147,6 @@ fn the_host_and_its_apps_answer_the_routes_the_web_ui_polls() {
         ("/api/v1/apps/gnss/status", r#"{"status":"ready"}"#),
         ("/api/v1/components/car/status", r#"{"status":"ready"}"#),
         ("/api/v1/components/car/subcomponents", r#"{"items":[]}"#),
-        (
-            "/api/v1/components/car/data",
-            r#"{"items":[{"id":"/gnss/fix","name":"/gnss/fix","category":"currentData"}]}"#,
-        ),
     ] {
         assert_eq!(body(get(url, &faults)), expected, "{url}");
     }

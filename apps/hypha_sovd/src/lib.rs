@@ -5,6 +5,7 @@
 //! process reads node reports from the bus and adds no work to the data path (FSR-22).
 
 pub mod api;
+pub mod data;
 pub mod fault;
 pub mod json;
 pub mod memory;
