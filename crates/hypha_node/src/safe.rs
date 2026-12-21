@@ -80,9 +80,9 @@ pub use hypha_core::{locked, message, parameters};
 pub use hypha_cycle::{HistorySample, ResolvedIdentity};
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
+pub use hypha_sys::{FilesystemSpace, Policy, Scheduling, filesystem_space, set_scheduling};
 #[cfg(target_os = "linux")]
-pub use hypha_sys::set_parent_death_signal;
-pub use hypha_sys::{Policy, Scheduling, set_scheduling};
+pub use hypha_sys::{process_cpu_time, set_parent_death_signal};
 pub use hypha_wire::codec;
 pub use hypha_wire::crc32c::crc32c;
 pub use hypha_wire::ros_time::{RosDuration, RosTime};

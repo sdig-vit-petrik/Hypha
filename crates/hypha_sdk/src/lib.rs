@@ -108,8 +108,11 @@ pub mod log {
     pub use hypha_node::safe::{LogLevel as Level, log_report as report};
 }
 mod follow;
+pub mod health;
+pub mod host_usage;
 mod loan;
 mod options;
+pub mod proc_usage;
 mod raw;
 pub mod reflect;
 pub mod schema;
@@ -118,12 +121,22 @@ pub mod waitset;
 
 pub use hypha_node::safe::{pool_size, port_bytes};
 
+/// A count, size or time as `f64` for a displayed statistic. Above 2^53 the
+/// value rounds; no display needs it exact.
+#[must_use]
+#[expect(clippy::cast_precision_loss, reason = "a displayed statistic; above 2^53 it rounds")]
+pub fn approx_f64(value: u64) -> f64 {
+    value as f64
+}
+
 /// The operating-system calls a tool needs that only `unsafe` code can make, reached
 /// through `hypha_sys` by `hypha_node`.
 pub mod sys {
+    pub use hypha_node::safe::{
+        FilesystemSpace, Policy, Scheduling, filesystem_space, set_scheduling,
+    };
     #[cfg(target_os = "linux")]
-    pub use hypha_node::safe::set_parent_death_signal;
-    pub use hypha_node::safe::{Policy, Scheduling, set_scheduling};
+    pub use hypha_node::safe::{process_cpu_time, set_parent_death_signal};
 }
 
 pub use follow::{

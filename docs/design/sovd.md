@@ -3,7 +3,9 @@
 Status: step 1 of §5 is built, except the faults of required inputs (§4.1) and the contract test
 (§6); [tools/diagnostics.md](../tools/diagnostics.md) holds what the server does. Steps 2 and 3
 are a proposal of 2026-12-17. The note narrows the plan of #822 to what a technician needs. Fold
-the rest into `docs/tools/` or delete it once the work lands.
+the rest into `docs/tools/` or delete it once the work lands. A later proposal,
+[sovd-system-view.md](sovd-system-view.md), takes logs and reading parameters out of steps 2 and 3
+and replaces the wire rule of §6.
 
 ## 1. Goal
 
