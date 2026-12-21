@@ -330,6 +330,8 @@ pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) ->
 fn reply_level(status: u16, acts: bool) -> Level {
     match status {
         400..=499 | 501 => Level::Debug,
+        // Only a read of a topic can fail so; else it is a resource not offered yet.
+        503 if !acts => Level::Debug,
         500.. => Level::Warn,
         _ if acts => Level::Info,
         _ => Level::Trace,

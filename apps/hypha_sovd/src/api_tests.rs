@@ -1,6 +1,7 @@
 use super::*;
 use crate::fault::{Failing, Severity, Stamp};
-use crate::system::Topic;
+use crate::system::{Health, Topic};
+use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState};
 
 fn faults() -> Faults {
     let mut faults = Faults::default();
@@ -39,6 +40,19 @@ fn apps() -> Vec<App> {
             publishers: 1,
             subscribers: 0,
         }],
+        health: Some(Health {
+            state: NodeState {
+                state: NodeState::DEGRADED,
+                checks: vec![NodeCheck {
+                    name: "gnss/fix".into(),
+                    level: NodeCheck::ERROR,
+                    ..NodeCheck::default()
+                }],
+                ..NodeState::default()
+            },
+            reported_utc_nanos: 0,
+            silent: false,
+        }),
         ..App::remembered("gnss".into())
     }]
 }
@@ -125,7 +139,7 @@ fn deletes_ask_for_a_clear_of_what_exists() {
 fn unknown_apps_are_404_and_unbuilt_resources_501() {
     let faults = faults();
     assert!(matches!(get("/api/v1/apps/nobody", &faults), Action::Reply(404, _)));
-    assert!(matches!(get("/api/v1/apps/gnss/operations", &faults), Action::Reply(501, _)));
+    assert!(matches!(get("/api/v1/apps/gnss/configurations", &faults), Action::Reply(501, _)));
     assert_eq!(
         get("/api/v1/apps/gnss/data/%2Fgnss%2Ffix", &faults),
         Action::Read("/gnss/fix".into())
@@ -140,20 +154,20 @@ fn unknown_apps_are_404_and_unbuilt_resources_501() {
 #[test]
 fn the_host_and_its_apps_answer_the_routes_the_web_ui_polls() {
     let faults = faults();
-    let offline = [App::remembered("gnss".into())];
     let host = car();
-    let none = View { host: &host, apps: &offline, faults: &faults };
+    let online = [App { online: true, ..App::remembered("gnss".into()) }];
+    let ready = View { host: &host, apps: &online, faults: &faults };
     for (url, expected) in [
-        ("/api/v1/apps/gnss/status", r#"{"status":"ready"}"#),
-        ("/api/v1/components/car/status", r#"{"status":"ready"}"#),
+        ("/api/v1/apps/gnss/status", r#"{"status":"notReady"}"#),
+        ("/api/v1/components/car/status", r#"{"status":"notReady"}"#),
         ("/api/v1/components/car/subcomponents", r#"{"items":[]}"#),
     ] {
         assert_eq!(body(get(url, &faults)), expected, "{url}");
     }
-    assert_eq!(body(route("GET", "/api/v1/apps/gnss/status", &none)), r#"{"status":"notReady"}"#);
+    assert_eq!(body(route("GET", "/api/v1/apps/gnss/status", &ready)), r#"{"status":"ready"}"#);
     assert_eq!(
-        body(route("GET", "/api/v1/components/car/status", &none)),
-        r#"{"status":"notReady"}"#
+        body(route("GET", "/api/v1/components/car/status", &ready)),
+        r#"{"status":"ready"}"#
     );
     let hosts = body(get("/api/v1/components/car/hosts", &faults));
     assert!(hosts.contains(r#""id":"gnss""#), "{hosts}");
@@ -165,5 +179,64 @@ fn the_host_and_its_apps_answer_the_routes_the_web_ui_polls() {
     }
     assert!(matches!(get("/api/v1/components/car/data/none", &faults), Action::Reply(404, _)));
     assert!(matches!(get("/api/v1/components/boat/status", &faults), Action::Reply(404, _)));
-    assert!(matches!(get("/api/v1/components/car/operations", &faults), Action::Reply(501, _)));
+}
+
+#[test]
+fn the_data_routes_answer_the_items_of_the_app_and_of_the_host() {
+    let faults = faults();
+    for (url, row) in [
+        ("/api/v1/apps/gnss/data", r#""id":"state","name":"state","category":"x-hypha-health""#),
+        ("/api/v1/apps/gnss/data/check%3Agnss%2Ffix", r#""level":"ERROR""#),
+        ("/api/v1/components/car/data", r#""id":"nodes","name":"nodes""#),
+        ("/api/v1/components/car/data/nodes", r#""degraded":1"#),
+    ] {
+        let answer = body(get(url, &faults));
+        assert!(answer.contains(row), "{url}: {answer}");
+    }
+}
+
+#[test]
+fn the_host_describes_itself_on_its_page_and_not_in_the_list() {
+    let faults = faults();
+    let detail = body(get("/api/v1/components/car", &faults));
+    assert!(detail.contains(r#""description":"1 node: 1 degraded""#), "{detail}");
+    let list = body(get("/api/v1/components", &faults));
+    assert!(!list.contains("description"), "Foxglove shows it as the host's name: {list}");
+}
+
+#[test]
+fn what_a_screen_asks_for_and_hypha_has_not_is_no_error_to_the_technician() {
+    let faults = faults();
+    for entity in ["apps/gnss", "components/car"] {
+        let url = |resource: &str| format!("/api/v1/{entity}/{resource}");
+        assert_eq!(body(get(&url("operations"), &faults)), r#"{"items":[]}"#, "{entity}");
+        for logs in ["logs", "logs?severity=debug", "logs/configuration"] {
+            assert!(matches!(get(&url(logs), &faults), Action::Reply(503, _)), "{entity} {logs}");
+        }
+    }
+    let root = body(get("/api/v1/", &faults));
+    assert!(root.contains(r#""operations":false"#) && root.contains(r#""logs":false"#), "{root}");
+}
+
+#[test]
+fn an_app_is_found_by_the_name_foxglove_makes_of_it() {
+    let faults = Faults::default();
+    let apps = [App::remembered("ekf_localizer".into())];
+    let host = car();
+    let view = View { host: &host, apps: &apps, faults: &faults };
+    assert_eq!(
+        route("DELETE", "/api/v1/apps/ekf-localizer/faults", &view),
+        Action::Clear { app: Some("ekf_localizer".into()), code: None }
+    );
+    assert!(matches!(route("GET", "/api/v1/apps/no-body", &view), Action::Reply(404, _)));
+}
+
+#[test]
+fn a_topic_cannot_be_written() {
+    let faults = faults();
+    let apps = apps();
+    let host = car();
+    let view = View { host: &host, apps: &apps, faults: &faults };
+    let put = route("PUT", "/api/v1/apps/gnss/data/%2Fgnss%2Ffix", &view);
+    assert!(matches!(put, Action::Reply(501, _)));
 }

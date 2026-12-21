@@ -1,0 +1,188 @@
+//! The answers against the schemas of the medkit clients: `spec/openapi.yaml` of
+//! `ros2_medkit_clients` at commit `0245d2c0936b93eb32e8381b0836af2f9059efb7`, copied here as
+//! tables, so that the test reads no network. A field the tables do not name is allowed: the
+//! web UI reads some that the specification leaves out.
+
+use super::*;
+use crate::data::data_reply;
+use crate::system::Topic;
+
+#[derive(Clone, Copy, Debug)]
+enum Is {
+    Text,
+    Flag,
+    Count,
+    Object(&'static Schema),
+    List(&'static Schema),
+}
+use Is::{Count, Flag, List, Object, Text};
+
+#[derive(Debug)]
+struct Schema {
+    name: &'static str,
+    required: &'static [&'static str],
+    fields: &'static [(&'static str, Is)],
+}
+
+const ROS2: Schema = Schema {
+    name: "XMedkitRos2",
+    required: &[],
+    fields: &[("topic", Text), ("type", Text), ("direction", Text), ("node", Text)],
+};
+const X_DATA: Schema = Schema {
+    name: "XMedkitDataItem",
+    required: &[],
+    fields: &[("ros2", Object(&ROS2)), ("publisher_count", Count), ("subscriber_count", Count)],
+};
+const DATA_ITEM: Schema = Schema {
+    name: "DataItem",
+    required: &["id", "name", "category"],
+    fields: &[("id", Text), ("name", Text), ("category", Text), ("x-medkit", Object(&X_DATA))],
+};
+const X_APP: Schema = Schema {
+    name: "XMedkitApp",
+    required: &[],
+    fields: &[("is_online", Flag), ("component_id", Text), ("ros2", Object(&ROS2))],
+};
+const CAPABILITY: Schema = Schema {
+    name: "EntityCapability",
+    required: &["name", "href"],
+    fields: &[("name", Text), ("href", Text)],
+};
+const APP: Schema = Schema {
+    name: "AppDetail",
+    required: &[
+        "id",
+        "name",
+        "type",
+        "status",
+        "data",
+        "data-categories",
+        "data-groups",
+        "operations",
+        "configurations",
+        "fault-triggers",
+        "faults",
+        "logs",
+        "bulk-data",
+        "cyclic-subscriptions",
+        "triggers",
+    ],
+    fields: DETAIL,
+};
+const COMPONENT: Schema = Schema {
+    name: "ComponentDetail",
+    required: &[
+        "id",
+        "name",
+        "type",
+        "status",
+        "data",
+        "data-categories",
+        "data-groups",
+        "operations",
+        "configurations",
+        "faults",
+        "subcomponents",
+        "hosts",
+        "logs",
+        "bulk-data",
+        "cyclic-subscriptions",
+        "triggers",
+    ],
+    fields: DETAIL,
+};
+/// The fields of both details; each but the last two is a text, most a path.
+const DETAIL: &[(&str, Is)] = &[
+    ("id", Text),
+    ("name", Text),
+    ("type", Text),
+    ("status", Text),
+    ("description", Text),
+    ("is-located-on", Text),
+    ("data", Text),
+    ("data-categories", Text),
+    ("data-groups", Text),
+    ("operations", Text),
+    ("configurations", Text),
+    ("fault-triggers", Text),
+    ("faults", Text),
+    ("subcomponents", Text),
+    ("hosts", Text),
+    ("logs", Text),
+    ("bulk-data", Text),
+    ("cyclic-subscriptions", Text),
+    ("triggers", Text),
+    ("capabilities", List(&CAPABILITY)),
+    ("x-medkit", Object(&X_APP)),
+];
+const ERROR: Schema = Schema {
+    name: "GenericError",
+    required: &["error_code", "message"],
+    fields: &[("error_code", Text), ("message", Text)],
+};
+
+/// Check `json` against `schema`: every required field is there, and each has its type.
+fn check(json: &Json, schema: &Schema) {
+    let Json::Obj(pairs) = json else { panic!("{} is not an object: {json}", schema.name) };
+    for field in schema.required {
+        assert!(
+            pairs.iter().any(|(key, _)| key == field),
+            "{} has no {field}: {json}",
+            schema.name
+        );
+    }
+    for (key, value) in pairs {
+        let Some((_, is)) = schema.fields.iter().find(|(field, _)| key == field) else { continue };
+        match (is, value) {
+            (Text, Json::Str(_)) | (Flag, Json::Bool(_)) | (Count, Json::Int(_)) => {}
+            (Object(inner), value) => check(value, inner),
+            (List(inner), Json::Arr(values)) => values.iter().for_each(|v| check(v, inner)),
+            _ => panic!("{}.{key} is no {is:?}: {value}", schema.name),
+        }
+    }
+}
+
+#[test]
+fn the_answers_have_the_fields_the_medkit_clients_require() {
+    let topic = Topic {
+        name: "/fix".into(),
+        schema_hash: 1,
+        data_type: Some("a/B".into()),
+        publishes: true,
+        subscribes: false,
+        publishers: 1,
+        subscribers: 0,
+    };
+    let app = App { online: true, pid: 7, topics: vec![topic], ..App::remembered("gnss".into()) };
+    let (host, faults) = (Host { name: "car".into(), ..Host::default() }, Faults::default());
+    let apps = [app, App::remembered("old".into())];
+    let view = View { host: &host, apps: &apps, faults: &faults };
+    let answer = |path: &str| match route("GET", &format!("{BASE}/{path}"), &view) {
+        Action::Reply(_, Some(json)) => json,
+        other => panic!("{path}: {other:?}"),
+    };
+    let list = |path: &str| match answer(path) {
+        Json::Obj(pairs) => match pairs.into_iter().find(|(key, _)| key == "items") {
+            Some((_, Json::Arr(items))) if !items.is_empty() => items,
+            other => panic!("{path} lists nothing: {other:?}"),
+        },
+        other => panic!("{path}: {other}"),
+    };
+    for path in ["apps/gnss", "apps/old"] {
+        check(&answer(path), &APP);
+    }
+    check(&answer("components/car"), &COMPONENT);
+    for path in ["apps/gnss/data", "apps/old/data", "components/car/data"] {
+        for item in list(path) {
+            check(&item, &DATA_ITEM);
+        }
+    }
+    for path in ["apps/gnss/data/pid", "components/car/data/nodes"] {
+        check(&answer(path), &DATA_ITEM);
+    }
+    check(&data_reply("/fix", "a/B", Json::Null), &DATA_ITEM);
+    for path in ["apps/nobody", "apps/gnss/logs", "apps/gnss/locks", "nothing"] {
+        check(&answer(path), &ERROR);
+    }
+}

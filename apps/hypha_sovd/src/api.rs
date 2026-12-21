@@ -3,7 +3,7 @@
 //!
 //! Routing is pure: it reads a [`View`] and says what to answer or do; `server.rs` does the I/O.
 
-use crate::data::{Item, app_item, app_items, host_item, host_items};
+use crate::data::{Item, app_item, app_items, host_item, host_items, summary};
 use crate::fault::{Faults, Record};
 use crate::json::{Json, obj, s};
 use crate::system::{App, Host, host_ready};
@@ -56,6 +56,7 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
         ])),
         ("GET", ["version-info"]) => ok(version_info()),
         ("GET", ["areas" | "functions"]) => ok(items(Vec::new())),
+        // Foxglove shows the description of a listed component as its name, so none is here.
         ("GET", ["components"]) => ok(items(vec![component(&view.host.name)])),
         (_, ["components", id, more @ ..]) if *id == view.host.name => {
             component_route(method, more, status, view)
@@ -70,7 +71,10 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
         ("DELETE", ["faults"]) => Action::Clear { app: None, code: None },
         ("GET", ["faults", "stream"]) => Action::Stream,
         (_, ["apps", id, more @ ..]) => {
-            let Some(app) = view.apps.iter().find(|app| app.id == *id) else {
+            // The Foxglove extension writes `-` for the `_` of a node's name in the app of a
+            // fault. A node's name holds no `-`, so it can only stand for `_`.
+            let name = id.replace('-', "_");
+            let Some(app) = view.apps.iter().find(|app| app.id == name) else {
                 return error(404, "entity-not-found", &format!("no app '{id}'"));
             };
             app_route(method, app, more, status, view)
@@ -103,6 +107,16 @@ fn app_route(
                 _ => error(501, "not-implemented", "this method is not built"),
             }
         }
+        _ => shared_route(method, more),
+    }
+}
+
+/// What an app and the host answer alike for what hypha does not offer. The web UI shows an
+/// error for a missing list of operations, and "not available" for a 503 of the logs.
+fn shared_route(method: &str, more: &[&str]) -> Action {
+    match (method, more) {
+        ("GET", ["operations"]) => ok(items(Vec::new())),
+        ("GET", ["logs", ..]) => error(503, "service-unavailable", "the logs are not served yet"),
         _ => error(501, "not-implemented", "this resource is not built"),
     }
 }
@@ -110,7 +124,7 @@ fn app_route(
 /// The host, the one component: it hosts every app, so its faults and data are theirs.
 fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &View<'_>) -> Action {
     match (method, more) {
-        ("GET", []) => ok(component(&view.host.name)),
+        ("GET", []) => ok(component_detail(view)),
         ("GET", ["status"]) => ok(lifecycle(host_ready(view.apps))),
         ("GET", ["hosts"]) => {
             ok(items(view.apps.iter().map(|app| app_entry(app, &view.host.name)).collect()))
@@ -119,7 +133,7 @@ fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &Vie
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
         ("GET", ["data"]) => ok(items(host_items(view.host, view.apps))),
         ("GET", ["data", item]) => data(host_item(view.host, view.apps, item), item),
-        _ => error(501, "not-implemented", "this resource is not built"),
+        _ => shared_route(method, more),
     }
 }
 
@@ -201,37 +215,47 @@ fn app_entry(app: &App, host: &str) -> Json {
 }
 
 fn app_detail(app: &App, host: &str) -> Json {
-    let at = |collection: &str| s(format!("{BASE}/apps/{}/{collection}", app.id));
-    let mut fields = vec![
-        ("id", s(&app.id)),
-        ("name", s(&app.id)),
+    let fields = vec![
         ("type", s("app")),
         ("status", s(if app.online { "online" } else { "offline" })),
         ("description", s(&app.executable)),
         ("is-located-on", s(format!("{BASE}/components/{host}"))),
-        (
-            "capabilities",
-            Json::Arr(vec![
-                obj([("name", s("data")), ("href", at("data"))]),
-                obj([("name", s("faults")), ("href", at("faults"))]),
-            ]),
-        ),
     ];
+    detail("apps", &app.id, fields, &["fault-triggers"])
+}
+
+/// The host's page: its `description` says in a line how the system is.
+fn component_detail(view: &View<'_>) -> Json {
+    let fields = vec![
+        ("type", s("component")),
+        ("status", s("online")),
+        ("description", s(summary(view.host, view.apps))),
+    ];
+    detail("components", &view.host.name, fields, &["subcomponents", "hosts"])
+}
+
+/// The page of an entity: `fields`, and the path of each collection medkit's detail requires,
+/// built or not, with those that only this kind of entity has.
+fn detail(kind: &str, id: &str, fields: Vec<(&'static str, Json)>, own: &[&'static str]) -> Json {
+    let at = |collection: &str| s(format!("{BASE}/{kind}/{id}/{collection}"));
+    let built = ["data", "faults"].map(|name| obj([("name", s(name)), ("href", at(name))]));
     let collections = [
         "data",
         "data-categories",
         "data-groups",
         "operations",
         "configurations",
-        "fault-triggers",
         "faults",
         "logs",
         "bulk-data",
         "cyclic-subscriptions",
         "triggers",
     ];
-    fields.extend(collections.iter().map(|c| (*c, at(c))));
-    Json::Obj(fields.into_iter().map(|(key, value)| (key.into(), value)).collect())
+    let mut all = vec![("id", s(id)), ("name", s(id))];
+    all.extend(fields);
+    all.push(("capabilities", Json::Arr(built.to_vec())));
+    all.extend(collections.iter().chain(own).map(|collection| (*collection, at(collection))));
+    Json::Obj(all.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
 /// The answer to a data item, or 404 when there is none of that name.
@@ -361,3 +385,7 @@ fn decode(segment: &str) -> String {
 #[cfg(test)]
 #[path = "api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod contract;
