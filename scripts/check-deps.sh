@@ -20,7 +20,7 @@ RULES=(
     "hypha_sys      hypha_time hypha_log hypha_shm hypha_node"
     "hypha_ffi      -"
     "hypha_node     hypha_replay hypha_ffi hypha_sdk hypha_tools"
-    "hypha_sdk      hypha_tools hypha_ros_bridge hypha_gateway"
+    "hypha_sdk      hypha_tools hypha_ros_bridge hypha_gateway hypha_sovd"
     "hypha_cycle    hypha_node hypha_replay hypha_ffi hypha_fieldbus"
     "hypha_fieldbus hypha_gateway"
     "hypha_testing_mcap -"

@@ -145,6 +145,7 @@ pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 /// What a publisher's pool reserves, and how many loans a publisher holds by default.
 pub use hypha_node::safe::PUBLISHER_LOANED_SAMPLES as DEFAULT_LOANED_SAMPLES;
 pub use hypha_node::safe::codec;
+pub use hypha_node::safe::crc32c;
 pub use hypha_node::safe::message;
 pub use hypha_node::safe::msgdef;
 pub use hypha_node::safe::msgdef::md5;

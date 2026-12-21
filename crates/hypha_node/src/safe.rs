@@ -84,6 +84,7 @@ pub use hypha_msgs as msgs;
 pub use hypha_sys::set_parent_death_signal;
 pub use hypha_sys::{Policy, Scheduling, set_scheduling};
 pub use hypha_wire::codec;
+pub use hypha_wire::crc32c::crc32c;
 pub use hypha_wire::ros_time::{RosDuration, RosTime};
 pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 

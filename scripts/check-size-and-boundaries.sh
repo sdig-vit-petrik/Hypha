@@ -44,7 +44,7 @@ fi
 python3 -I - <<'PY' || failures=$((failures + 1))
 import subprocess, sys, tomllib
 
-TIER_B = {"apps/hypha_tools", "apps/hypha_ros_bridge", "crates/hypha_testkit",
+TIER_B = {"apps/hypha_tools", "apps/hypha_ros_bridge", "apps/hypha_sovd", "crates/hypha_testkit",
           "crates/hypha_testing_mcap"}
 TIER_B_OFF = {("rust", "missing_docs"), ("clippy", "indexing_slicing"),
               ("clippy", "arithmetic_side_effects")}
