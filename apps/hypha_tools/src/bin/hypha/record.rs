@@ -6,13 +6,15 @@ use crate::cli::{connect, parse_cli};
 use clap::Parser;
 use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamKey, StreamSelector};
 use hypha_tools::following::{Following, IDLE_WAIT};
-use hypha_tools::record_session::RecorderSession;
+use hypha_tools::record_session::{FrameRing, RecorderSession, RingWindow};
 use hypha_tools::record_sync::SyncParticipant;
 use hypha_tools::recorder::{McapCompression, Recorder};
+use hypha_tools::replay_sync::parse_seconds;
 use hypha_tools::stream::{follow_error_text, follower_title};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Pending samples one followed topic may buffer: zero, which the transport reads as the
@@ -57,6 +59,27 @@ struct Cli {
     /// first acknowledgement.
     #[arg(long = "nodes", value_name = "n", num_args = 1..)]
     nodes: Vec<String>,
+    /// Keep the newest seconds of frames in memory and write them only on a trigger: SIGUSR1
+    /// or a sample of a --trigger-topic. Each trigger writes <output stem>_<n>.mcap.
+    #[arg(long = "ring", value_name = "s", value_parser = parse_ring)]
+    ring: Option<Duration>,
+    /// With --ring: seconds after the trigger that the file also holds.
+    #[arg(long = "after", value_name = "s", default_value = "0", value_parser = parse_after)]
+    after: Duration,
+    /// With --ring: the most payload memory the ring holds, in MiB.
+    #[arg(long = "ring-memory", value_name = "MiB", default_value_t = 512)]
+    ring_memory: usize,
+    /// With --ring: a sample of this topic triggers a write.
+    #[arg(long = "trigger-topic", value_name = "topic", num_args = 1..)]
+    trigger_topics: Vec<String>,
+}
+
+fn parse_ring(text: &str) -> Result<Duration, String> {
+    parse_seconds("--ring", text)
+}
+
+fn parse_after(text: &str) -> Result<Duration, String> {
+    parse_seconds("--after", text)
 }
 
 fn default_filename() -> String {
@@ -77,8 +100,25 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         eprintln!("hypha record: --nodes needs --sync");
         return ExitCode::FAILURE;
     }
+    let ring_options =
+        cli.after != Duration::ZERO || !cli.trigger_topics.is_empty() || cli.ring_memory != 512;
+    if cli.ring.is_none() && ring_options {
+        eprintln!("hypha record: --after, --ring-memory and --trigger-topic need --ring");
+        return ExitCode::FAILURE;
+    }
+    if cli.ring.is_some() && sync_requested {
+        eprintln!("hypha record: --ring cannot be used with --sync");
+        return ExitCode::FAILURE;
+    }
     let output = cli.output.unwrap_or_else(default_filename);
-    let keys = if cli.topics.is_empty() { vec!["**".to_string()] } else { cli.topics };
+    let mut keys = if cli.topics.is_empty() { vec!["**".to_string()] } else { cli.topics };
+    if let Some(before) = cli.ring {
+        keys.extend(cli.trigger_topics.iter().cloned());
+        let memory = cli.ring_memory.saturating_mul(1024 * 1024);
+        let ring = FrameRing::new(before, cli.after, memory);
+        let trigger = RingTrigger { topics: cli.trigger_topics, output, compression };
+        return record_ring(keys, ring, &trigger);
+    }
     // A `--sync` recorder answers no chunk before it follows every named topic: a topic
     // followed late would miss the outputs of the chunks acknowledged before. A pattern
     // names no topic in advance.
@@ -423,4 +463,155 @@ fn answer_chunk(
         );
     }
     Ok(Flow::Stop)
+}
+
+/// What triggers a ring recording, and where its windows are written.
+struct RingTrigger {
+    topics: Vec<String>,
+    output: String,
+    compression: McapCompression,
+}
+
+impl RingTrigger {
+    /// The file of the `index`th window: the output's stem with `_<index>.mcap`.
+    fn path(&self, index: u64) -> String {
+        let stem = self.output.strip_suffix(".mcap").unwrap_or(&self.output);
+        format!("{stem}_{index}.mcap")
+    }
+}
+
+/// Records into a ring until SIGINT or SIGTERM, and writes a window at each trigger. The open
+/// window is written at the stop. Exits with failure when a window could not be written whole.
+fn record_ring(keys: Vec<String>, mut ring: FrameRing, trigger: &RingTrigger) -> ExitCode {
+    let fired = Arc::new(AtomicBool::new(false));
+    if let Err(error) =
+        signal_hook::flag::register(signal_hook::consts::SIGUSR1, Arc::clone(&fired))
+    {
+        eprintln!("hypha record: cannot register the SIGUSR1 trigger: {error}");
+        return ExitCode::FAILURE;
+    }
+    let bus = match connect("hypha record: ", "_hyphacli_record") {
+        Ok(bus) => Arc::new(bus),
+        Err(code) => return code,
+    };
+    let follower = StreamFollower::new(keys.clone(), StreamSelector::default(), SUBSCRIPTION_DEPTH);
+    let mut follower = match Following::start(&bus, follower) {
+        Ok(following) => following,
+        Err(error) => {
+            eprintln!("hypha record: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("Following {} stream(s) matching {keys:?}", follower.followed());
+    println!("Ring recording: send SIGUSR1 to pid {} to write a window", std::process::id());
+
+    let mut written = 0_u64;
+    let mut failed = false;
+    let mut write = |window: RingWindow, failed: &mut bool| {
+        written = written.saturating_add(1);
+        *failed |= !write_window(&bus, window, &trigger.path(written), trigger.compression);
+    };
+    let mut losses = LossWatch::new();
+    let mut told = None;
+    while bus.ok() {
+        let _ = follow_new_streams(&bus, &mut follower, false, &mut told);
+        let mut drained = 0_usize;
+        while drained < DRAIN_BUDGET_PER_PASS {
+            let next = follower.next_sample().unwrap_or_else(|error| {
+                eprintln!("hypha record: {error}");
+                None
+            });
+            let Some(sample) = next else { break };
+            drained = drained.saturating_add(1);
+            let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) else {
+                continue;
+            };
+            if let Some(window) = ring.push(&identity, bytes) {
+                write(window, &mut failed);
+            }
+            if trigger.topics.iter().any(|topic| topic == identity.topic) {
+                announce(ring.trigger(), identity.topic);
+            }
+        }
+        if fired.swap(false, Ordering::Relaxed) {
+            announce(ring.trigger(), "SIGUSR1");
+        }
+        if let Err(error) = losses.poll(&bus, &follower) {
+            eprintln!("hypha record: cannot read lost samples: {error}");
+            failed = true;
+            break;
+        }
+        if drained < DRAIN_BUDGET_PER_PASS
+            && let Err(error) = follower.wait(&bus, IDLE_WAIT)
+        {
+            eprintln!("hypha record: {error}");
+            failed = true;
+            break;
+        }
+    }
+    if let Some(window) = ring.close() {
+        println!("hypha record: the stop cut the open window short");
+        write(window, &mut failed);
+    }
+    if ring.unstamped() > 0 {
+        eprintln!(
+            "hypha record: {} frame(s) carried no framework send time and were not kept",
+            ring.unstamped()
+        );
+    }
+    if let Err(error) = losses.finish(&bus, &follower) {
+        eprintln!("hypha record: cannot read lost samples: {error}");
+        failed = true;
+    }
+    losses.print_summary();
+    if failed || losses.any_lost() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+/// Tells what a trigger did.
+fn announce(opened: bool, source: &str) {
+    if opened {
+        println!("hypha record: triggered by {source}");
+    } else {
+        eprintln!("hypha record: {source} came before any frame; nothing to write");
+    }
+}
+
+/// Writes one window to `path`. Returns whether every frame of it was written.
+fn write_window(
+    bus: &BusNode,
+    window: RingWindow,
+    path: &str,
+    compression: McapCompression,
+) -> bool {
+    let recorder = match Recorder::with_compression(path, compression) {
+        Ok(recorder) => recorder,
+        Err(error) => {
+            eprintln!("hypha record: cannot open '{path}': {error}");
+            return false;
+        }
+    };
+    let mut session = RecorderSession::new(bus, recorder, true);
+    for frame in &window.frames {
+        session.on_sample(&frame.identity(), frame.bytes());
+    }
+    let failure = session.failure().map(str::to_owned);
+    drop(session.finish());
+    println!(
+        "hypha record: wrote {} frame(s) around {} ns to '{path}'",
+        window.frames.len(),
+        window.trigger
+    );
+    if window.merged > 0 {
+        println!("hypha record: {} more trigger(s) fell into this window", window.merged);
+    }
+    if window.cut > 0 {
+        eprintln!(
+            "hypha record: '{path}' lacks {} frame(s) of its window: --ring-memory was full",
+            window.cut
+        );
+    }
+    if let Some(cause) = &failure {
+        eprintln!("hypha record: '{path}': {cause}");
+    }
+    failure.is_none() && window.cut == 0
 }

@@ -10,6 +10,7 @@ Part of [Command-line tools](../tools.md).
 hypha record [--topics <pattern>...]
            [--output <file.mcap>] [--compression <lz4|zstd|none>]
            [--sync] [--nodes <name>...]
+           [--ring <s> [--after <s>] [--ring-memory <MiB>] [--trigger-topic <topic>...]]
 ```
 
 It follows every topic that matches a `--topics` name or pattern (`*` is one segment, a trailing `**`
@@ -44,6 +45,23 @@ so a loss is not a sample the recorder dropped.
 - The recorder announces itself to the player, and with `--topics` it answers no chunk before every topic
   named without a wildcard has a publisher, so any start order of player, recorder and nodes records every
   output.
+
+`--ring <s>` keeps the newest seconds of frames in memory and writes them only on a trigger, so a fault
+can be seen and replayed without recording the whole stack all the time.
+
+- Triggers: `SIGUSR1` (the recorder prints its process id), or a sample of a `--trigger-topic`. A trigger
+  topic is followed even when `--topics` does not match it.
+- The trigger's time `T` is the framework send stamp of the newest frame received when it came, so a
+  ring on a replay follows the replayed timeline. A trigger before any frame writes nothing and says so.
+- Each trigger writes `<output stem>_<n>.mcap`, `n` from 1, with every kept frame stamped from
+  `T - ring` to `T + --after` (default 0 s). The file is written once a frame stamped after
+  `T + --after` arrives, or at the stop, which cuts the window short and says so.
+- A trigger while a window is open is merged into it and counted: `<n> more trigger(s) fell into this
+  window`.
+- `--ring-memory` (default 512 MiB) bounds the payload held. A frame it pushes out of an open window is
+  counted, named under the file, and makes the exit code 1.
+- A frame without a framework send stamp cannot be placed in time and is not kept; the count is printed
+  at the end. `--ring` does not combine with `--sync`. A window file replays under `hypha play`.
 
 Times: MCAP `log_time` and `publish_time` are both the frame's framework send stamp, in nanoseconds
 since 1970-01-01: the time its publisher gave it. On host time that is the sender's UTC (a cycle output
