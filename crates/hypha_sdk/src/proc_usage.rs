@@ -111,13 +111,29 @@ fn read_ps(pids: &[i32]) -> BTreeMap<i32, Reading> {
     parse_ps(&String::from_utf8_lossy(&output.stdout))
 }
 
+/// The time from the boot of the host to the start of `pid`, or `None` when it cannot be
+/// read (gone, not permitted, not Linux).
+#[must_use]
+pub fn started_after_boot(pid: i32) -> Option<Duration> {
+    parse_started(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The 22nd field of a `/proc/<pid>/stat` text, the start in ticks. The process name before
+/// it may hold spaces and parentheses, so the fields count from the last `)`. The kernel
+/// gives these ticks as 100 a second on every architecture hypha runs on.
+fn parse_started(text: &str) -> Option<Duration> {
+    let (_, fields) = text.rsplit_once(')')?;
+    let ticks: u64 = fields.split_whitespace().nth(19)?.parse().ok()?;
+    Some(Duration::from_millis(ticks.checked_mul(10)?))
+}
+
 /// The `VmRSS` of a `/proc/<pid>/status` text, in bytes.
 fn parse_vm_rss(text: &str) -> Option<u64> {
     parse_status_kib(text, "VmRSS:")
 }
 
-/// The field `key` (such as `VmRSS:`) of a `/proc/<pid>/status` text, given in KiB, in bytes.
-fn parse_status_kib(text: &str, key: &str) -> Option<u64> {
+/// The field `key` (such as `VmRSS:`) of a `/proc/<pid>/status` or `/proc/meminfo` text, given in KiB, in bytes.
+pub(crate) fn parse_status_kib(text: &str, key: &str) -> Option<u64> {
     let line = text.lines().find(|line| line.starts_with(key))?;
     let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     kib.checked_mul(1024)
@@ -258,5 +274,20 @@ mod tests {
         sampler.sample(&[pid], Instant::now());
         let usage = sampler.usage(pid).expect("own usage");
         assert!(usage.rss_bytes > 0);
+    }
+
+    #[test]
+    fn the_start_of_a_process_is_the_22nd_field_after_any_name() {
+        let text = "42 (a ) b) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 4200 0\n";
+        assert_eq!(parse_started(text), Some(Duration::from_secs(42)));
+        assert_eq!(parse_started("42 (a) S 1 2\n"), None);
+        assert_eq!(parse_started(""), None);
+    }
+
+    #[test]
+    fn this_process_started_after_boot_where_the_system_tells_it() {
+        let pid = i32::try_from(std::process::id()).unwrap();
+        assert_eq!(started_after_boot(pid).is_some(), cfg!(target_os = "linux"));
+        assert_eq!(started_after_boot(-1), None);
     }
 }

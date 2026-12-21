@@ -109,6 +109,7 @@ pub mod log {
 }
 mod follow;
 pub mod health;
+pub mod host_usage;
 mod loan;
 mod options;
 pub mod proc_usage;
