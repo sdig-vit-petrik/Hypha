@@ -117,6 +117,15 @@ void bind(hypha::Cycle& cycle) {
 """,
             ("LatestOption",),
         ),
+        "queue_size_does_not_apply_to_arrivals": (
+            r"""
+void bind(hypha::Cycle& cycle) {
+  hypha::Arrivals<Float64> port(cycle, "speed", hypha::queueSize(4));
+  (void)port;
+}
+""",
+            ("ArrivalsOption",),
+        ),
         "a_flag_tag_takes_no_value": (
             r"""
 void bind(hypha::Cycle& cycle) {
@@ -156,7 +165,7 @@ void bind(hypha::Cycle& cycle) {
         "endpoint_options": (
             r"""
 struct Node final : hypha::CycleNode {
-  Latest<Float64> speed{*this, "speed", hypha::advisory};
+  Latest<Float64> speed{*this, "speed", hypha::advisory, queueSize(2)};
   Arrivals<Float64> queued{*this, "queued", perStep(64)};
   Arrivals<String> frames{*this, "frames", perStep(2)};
   Output<String> image{*this, "image", latched, maxPayloadDynamic(1 << 20)};

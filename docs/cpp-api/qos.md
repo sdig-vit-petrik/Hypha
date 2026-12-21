@@ -14,10 +14,13 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   A subscriber may open a topic before its publisher, so the start order of nodes and tools does not
   matter.
 - Each subscriber has its own queue of 1 to 256 samples, 32 by default. `hypha::queueSize(n)` sets
-  it on `Node::subscribe` (ROS's `queue_size`), `hypha::perStep(n)` on an `Arrivals` port, and the
-  `depth` argument on `hypha::subscribeRawOfType`. A `Latest` port has the default queue. A queue
-  above 256 is `InvalidArgument`: `subscribe` throws, a cycle fails `start()`. A full queue drops its
-  oldest sample, and a publisher never waits.
+  it on `Node::subscribe` and on a `Latest` port (ROS's `queue_size`), `hypha::perStep(n)` on an
+  `Arrivals` port, and the `depth` argument on `hypha::subscribeRawOfType`. A queue above 256 is
+  `InvalidArgument`: `subscribe` throws, a cycle fails `start()`. A full queue drops its oldest
+  sample, and a publisher never waits.
+- A `Latest` port reads the newest sample whatever its queue, so the default suits most ports.
+  `queueSize(1)` is enough on host time: an older sample is superseded, not lost, and no counter
+  grows. Set it when the messages are large (section 7.1).
 - A queue holds at most 64 MiB of samples in one publisher's port: a queue of `n` is held to
   `max(1, 64 MiB / sample)` samples, where a sample is the message bound plus 56 bytes, rounded up to
   8. A full held queue drops its oldest sample and counts it in `loss.sequence`, as any full queue.
@@ -31,7 +34,8 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   is growable (section 7.1). A fixed-size type is bounded to its encoded size.
 - Replay: on simulated time a sample a queue drops fails the run (`SequenceGap`, "replay not
   faithful"). A node drains its inputs on every `/clock`, so under `hypha play` a queue holds one
-  chunk, which the player splits to fit. An `Arrivals` port needs a `perStep()` of what the topic
+  chunk, which the player splits to fit, so a short queue gives a replay with more, smaller chunks.
+  With a simulator as the clock driver, the queue must hold what one of its steps sends. An `Arrivals` port needs a `perStep()` of what the topic
   sends in one period of its cycle (`replay-flow-control.md` §6.7).
 - Shared topics: each port that reads a topic opens its own subscriber, with its own queue and
   its own chunk in each publisher's port (`cycles.md`, "Ports on one topic").
@@ -84,10 +88,12 @@ A large message needs a payload bound and short queues:
    of a message whose single array holds `n` bytes. `head` names the other fields (`frame_id`,
    `encoding`, a cloud's `fields`); its array is not read, so leave it empty. For a cloud of varying
    size, `n` is the largest point count you accept times `point_step`. A larger cloud is `TooLarge`.
-2. Bound the publisher with that size, and give each reader the queue it needs:
+2. Bound the publisher with that size, and give each reader the queue it needs. The three lines
+   are one publisher and its two kinds of reader:
 
    ```cpp
    hypha::Output<sensor_msgs::Image> image{*this, "image", hypha::maxPayloadDynamic(bound)};
+   hypha::Latest<sensor_msgs::Image> newest{*this, "image", hypha::queueSize(1)};
    auto frames = node.subscribe<sensor_msgs::Image>("image", onFrame, hypha::queueSize(2));
    ```
 
@@ -100,7 +106,7 @@ A large message needs a payload bound and short queues:
 | 64,000-point lidar, 26 bytes a point | `serializedSize(head, 64'000 * 26)` = 1,664,156 | 2 of 3: 13 slots of 1,664,216 | 21,634,808 bytes (20.6 MiB) |
 
 The same camera read by one `Latest` port, with the default queue of 32, has that queue held to 13
-samples (64 MiB): 18 slots, 86.5 MiB. `hypha topic pool` prints what the port maps and reserves
+samples (64 MiB): 18 slots, 86.5 MiB. With `queueSize(1)` it is 6 slots, 28.8 MiB. `hypha topic pool` prints what the port maps and reserves
 exactly, with the page rounding of each chunk.
 
 A growable publisher starts at a slot size of 4096 bytes. A loan that does not fit adds one chunk

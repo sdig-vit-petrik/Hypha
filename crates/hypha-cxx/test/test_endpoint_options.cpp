@@ -186,6 +186,73 @@ TEST_F(EndpointOptionsFixture, ASubscriberQueueSizeAbove256IsInvalidArgument)
     }
 }
 
+TEST_F(EndpointOptionsFixture, ALatestQueueSizeAbove256FailsStartWithInvalidArgument)
+{
+    const std::string topic = testTopic("/latest_queue_depth");
+
+    hypha::Cycle           fits("latest_fits_cycle");
+    hypha::Latest<Float64> deepest{
+        fits, hypha::Topic{topic}, hypha::queueSize(256), hypha::unsupervised
+    };
+    fits.setRate(hypha::Hz(100.0));
+    const auto started = fits.start(*this->node, NoStep{});
+    EXPECT_TRUE(started.has_value()) << started.error();
+
+    // The second depth is 1 above 32 bits: a depth is never cut down to one that fits.
+    for (const std::size_t samples : {std::size_t{257}, (std::size_t{1} << 32U) + 1U}) {
+        hypha::Cycle           deep("latest_deep_cycle");
+        hypha::Latest<Float64> tooDeep{
+            deep, hypha::Topic{topic}, hypha::queueSize(samples), hypha::unsupervised
+        };
+        deep.setRate(hypha::Hz(100.0));
+        const auto refused = deep.start(*this->node, NoStep{});
+        ASSERT_FALSE(refused.has_value()) << samples;
+        EXPECT_NE(refused.error().find("InvalidArgument"), std::string::npos) << refused.error();
+    }
+}
+
+// On host time a queue of one is ROS's `queue_size` 1: a Latest reads the newest sample, and the
+// ones it replaced are superseded, not lost.
+TEST(LatestQueue, AQueueOfOneKeepsTheNewestValueAndLosesNothing)
+{
+    struct Keep
+    {
+        const hypha::Latest<Float64>* port;
+        std::vector<double>*          values;
+
+        void operator()(const hypha::CycleTime&) const
+        {
+            if (this->port->usable()) {
+                this->values->push_back((*this->port)->data);
+            }
+        }
+    };
+
+    hypha::Node            node("latest_queue_test");
+    const std::string      topic = testTopic("/latest_queue");
+    hypha::Cycle           cycle("latest_queue_cycle");
+    hypha::Latest<Float64> port{
+        cycle, hypha::Topic{topic}, hypha::queueSize(1), hypha::unsupervised
+    };
+    cycle.setRate(hypha::Hz(1000.0));
+    std::vector<double> values;
+    const auto          started = cycle.start(node, Keep{&port, &values});
+    ASSERT_TRUE(started.has_value()) << started.error();
+
+    // The node does not run yet, so all five are sent before one step.
+    auto publisher = node.advertise<Float64>(hypha::Topic{topic});
+    for (int value = 1; value <= 5; ++value) {
+        ASSERT_TRUE(publisher.publish(Float64{static_cast<double>(value)}));
+    }
+    ASSERT_TRUE(hypha_test::runUntil(node, [&values] {
+        return !values.empty();
+    }));
+    EXPECT_EQ(values.front(), 5.0);
+    const auto state = port.state();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->loss.sequence + state->loss.overflow, 0U);
+}
+
 // A topic name carries one stream for each message type (topic name overloading, #209).
 TEST_F(EndpointOptionsFixture, TwoTypesOfOneNameShareTheTopic)
 {

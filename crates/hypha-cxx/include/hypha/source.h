@@ -7,6 +7,7 @@
 #include "hypha/hypha_ffi.h"
 #include "hypha/topic.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace hypha::detail {
@@ -55,6 +56,6 @@ struct MessageType
 ///        it. A topic that is an empty string gives a disabled source. @p tableRefused is set
 ///        when the `topic` of the port's table is refused, which a restart cannot fix.
 ::HyphaStatus
-ensureSource(SourceSlot& slot, uint32_t depth, const MessageType& type, bool& tableRefused);
+ensureSource(SourceSlot& slot, std::size_t depth, const MessageType& type, bool& tableRefused);
 
 }  // namespace hypha::detail

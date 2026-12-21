@@ -86,14 +86,15 @@ Three kinds of diagnostic are not tasks:
 Queue sizing: a subscriber's `queue_size` maps to its queue depth. There is no QoS, history or byte
 limit to tune: every topic has one shape (cpp-api.md §7).
 
-- `queue_size` 1, "only the newest", is the reader's choice alone: `newestOnly` on an `Arrivals<T>` port
-  (trigger or not) keeps the queue of its `perStep()`, examines the newest pending sample and counts the
-  older ones in `state()->loss.workLimit` and, for a required input, the `dropped` of its
-  `~/state` row. Publishers do not change, and a replay steps the same on every run
+- `queue_size` 1 for a value the step only reads is a `Latest<T>`: it always holds the newest sample.
+- `queue_size` 1 for work on each message, "only the newest", is the reader's choice alone: `newestOnly`
+  on an `Arrivals<T>` port (trigger or not) keeps the queue of its `perStep()`, examines the newest
+  pending sample and counts the older ones in `state()->loss.workLimit` and, for a required input, the
+  `dropped` of its `~/state` row. Publishers do not change, and a replay steps the same on every run
   (execution-model.md §6.6). A plain `subscribe` callback has no such option: port a `queue_size` 1
   callback as a triggered cycle.
-- A plain `subscribe` takes `queue_size` as `hypha::queueSize(n)`: 1 to 256 samples, 32 without it.
-  A `Latest<T>` cycle input queues 32.
+- A plain `subscribe` and a `Latest<T>` cycle input take `queue_size` as `hypha::queueSize(n)`: 1 to
+  256 samples, 32 without it.
 - On an `Arrivals<T>` input, `perStep(n)` sets both the step's share and the queue: it is the ROS queue
   size of a node that processed every message. A `perStep` above 256 fails `start()` with
   `InvalidArgument`.
