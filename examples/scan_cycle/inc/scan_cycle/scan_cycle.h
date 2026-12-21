@@ -33,10 +33,8 @@ class ScanCycle final : public hypha::CycleNode
     /// Reads every tuning value. The parameter file is loaded before the application is
     /// constructed, so a refused value stops the start with exit 78.
     ScanCycle()
-        : fallbackSetpoint_(
-              hypha::config().required<double>("fallback_setpoint", hypha::constraints::finite())
-          )
-        , gain_(hypha::config().required<double>("gain", hypha::constraints::finite()))
+        : fallbackSetpoint_(hypha::config().required<double>("fallback_setpoint"))
+        , gain_(hypha::config().required<double>("gain"))
         , commandFrame_(
               hypha::config().required<std::string>("command_frame", hypha::constraints::nonempty())
           )

@@ -217,9 +217,10 @@ process, not to one node:
   `hypha_sdk::lifecycle` use it, so one failure gives one exit code in both.
 
 - Unread-key check. `hypha_config_check_unread(config)` is `Ok` when every key of `config` was
-  read or ignored (`hypha_config_ignore`, a top-level `unused` list; `node.name` is never
-  unread). Otherwise it is `InvalidArgument`, and `hypha_last_error` holds
-  `unread parameter(s): a, b`, the unread keys sorted. The call records that reason and logs
+  read or ignored (`hypha_config_ignore`; `node.name` is never unread). Otherwise it is
+  `InvalidArgument`, and `hypha_last_error` holds a text that begins with
+  `unread parameter(s) in <file>:` and names the unread keys in sorted order. A key carries the
+  name the node most likely asked for, when there is one. The call records that reason and logs
   nothing; the caller ends start-up with it, as `runNode` does in the `CONFIGURATION_CHECK`
   phase (exit 78). A null `config` is `InvalidArgument`. Nothing is marked as read.
 

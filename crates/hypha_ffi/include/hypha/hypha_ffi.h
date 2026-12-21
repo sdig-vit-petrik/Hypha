@@ -984,9 +984,8 @@ void hypha_config_destroy(struct HyphaConfig *config);
 const struct HyphaConfig *hypha_node_config(const struct HyphaNode *node);
 
 // Write the unread keys of `config` under `prefix` (all for a zero `prefix_len`),
-// joined by `'\n'`, to `out`; `node.name` and the keys `hypha_config_ignore` or the
-// file's `unused` list ignore are excluded. `TooLarge` when `out_capacity`
-// is too small; `out_len` then holds the byte length.
+// joined by `'\n'`, to `out`; `node.name` and the keys of `hypha_config_ignore` are
+// excluded. `TooLarge` when `out_capacity` is too small; `out_len` then holds the byte length.
 //
 // # Safety
 // `config` is live. `prefix` holds `prefix_len` bytes when that is nonzero. `out` is
@@ -999,10 +998,10 @@ HyphaStatus hypha_config_unread_keys(const struct HyphaConfig *config,
                                      size_t *out_len);
 
 // Check that every key of `config` was read or ignored. `Ok` when it was. `InvalidArgument`
-// when a key was not, or `config` is null; `hypha_last_error` then holds `unread parameter(s):
-// a, b`, the unread keys sorted, as `hypha_config_unread_keys` lists them (`node.name` and
-// ignored keys are not unread). That reason is recorded and not logged: the caller logs the
-// failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
+// when a key was not, or `config` is null; `hypha_last_error` then holds a text that begins with
+// `unread parameter(s) in <file>:` and names the keys that `hypha_config_unread_keys` lists,
+// each with the name the node most likely asked for. That reason is recorded and not logged: the
+// caller logs the failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
 // `config`; nothing is allocated or returned to free.
 //
 // # Safety
@@ -1030,7 +1029,7 @@ HyphaStatus hypha_config_key_hint(const struct HyphaConfig *config,
 // Mark `key`, a key, a table or a list entry (`sensors[0].rate`), as set on purpose and
 // not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`,
 // logged once at info. A key `config` does not set is accepted; a second call for the
-// same key keeps the first reason and returns `Ok`. Both texts are UTF-8, read for the
+// same key logs nothing and returns `Ok`. Both texts are UTF-8, read for the
 // call only and copied; nothing is returned to free.
 //
 // `InvalidArgument`: a null `config`, a zero `key_len` or `reason_len`, a null text with
