@@ -3,13 +3,13 @@
 use crate::cli::{connect, parse_cli};
 use clap::{Parser, Subcommand};
 use hypha_sdk::SchemaIdentityCache;
+use hypha_sdk::reflect::{MAX_ARRAY_PRINT_ELEMENTS, SchemaCache, decode_message_limited};
 use hypha_sdk::{BusNode, ResolvedSchema, StreamKey, TopicInfo};
 use hypha_tools::delay::Delays;
 use hypha_tools::echo_args::EchoArgs;
 use hypha_tools::figures::{StampWindow, format_bandwidth};
 use hypha_tools::following::IDLE_WAIT;
 use hypha_tools::msg_plot::{plot_header, plot_row, plot_values};
-use hypha_tools::msg_reflect::{MAX_ARRAY_PRINT_ELEMENTS, SchemaCache, decode_message_limited};
 use hypha_tools::stream::{StreamFlags, stream_label, type_label};
 use std::collections::BTreeMap;
 use std::process::ExitCode;

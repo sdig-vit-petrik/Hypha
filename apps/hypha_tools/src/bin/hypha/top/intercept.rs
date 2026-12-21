@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use hypha_sdk::message::DecodeOwned as _;
+use hypha_sdk::reflect::scalar::{
+    Radix, ScalarValue, escape, format_value, integer_width, parse_value, read_scalar,
+};
+use hypha_sdk::reflect::{MessageSchema, WalkEvent, is_byte_array, walk};
 use hypha_tools::intercept_doc::{
     BackendState, InterceptConfig, InterceptionSpec, InterceptionState, OverrideSpec, load_config,
     parse_config, write_config_atomic,
-};
-use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, is_byte_array, walk};
-use hypha_tools::msg_scalar::{
-    Radix, ScalarValue, escape, format_value, integer_width, parse_value, read_scalar,
 };
 
 use crate::top::state::Topics;
@@ -175,8 +175,7 @@ pub(crate) fn build_rows(
             } else {
                 format!("{parent}.{}", field.name)
             };
-            let message =
-                !field.is_array && !hypha_tools::msg_reflect::is_builtin_type(&field.type_name);
+            let message = !field.is_array && !hypha_sdk::reflect::is_builtin_type(&field.type_name);
             let mut closed = false;
             if message {
                 let open = !toggled.contains(&path);

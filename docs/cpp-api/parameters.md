@@ -131,7 +131,8 @@ Reference: `hypha/config.h` and `hypha/config_list.h`, which it includes.
 
 `hypha::nodeState()` returns the `hypha_msgs::NodeState` that `runNode` publishes on `~/state`. Its
 `state` is `WAITING` while a required input never arrived, else `DEGRADED` while one is not ok or an
-application check is at `ERROR` or `STALE` (`hypha::reportChecks`, section 2.7), else `INPUTS_USABLE`.
+application check is at `ERROR` or `STALE` (`hypha::Check`, section 2.7), else `INPUTS_USABLE`. A
+check never set holds the node `WAITING`.
 
 A cycle's step times are `cycle.health()` (steps, last and longest step, overruns), in the
 process only. `hypha topic delay <input> <output>` gives the time from an input to an output

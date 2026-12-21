@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, decode_message, walk};
+use hypha_sdk::reflect::{MessageSchema, WalkEvent, decode_message, walk};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;

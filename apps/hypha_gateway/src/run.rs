@@ -5,15 +5,13 @@ use std::time::Duration;
 
 use hypha_fieldbus::Manifest;
 use hypha_sdk::lifecycle::{self, Exit, Failure, Outcome, Phase};
-use hypha_sdk::{BusNode, HealthCheck, StateReport, WaitSet};
+use hypha_sdk::{BusNode, CheckId, Freshness, SetLevel, StateReport, WaitSet};
 
 use crate::bridge::{Bridge, BridgeFactory, Pending, bind_pending, collect_health};
 use crate::diagnostics::{Diagnostics, LOG_MODULE};
 use crate::endpoints::EndpointManager;
 use crate::{Cause, Refused};
 
-/// The owner of the gateway's checks in the node's health report.
-const HEALTH_OWNER: u64 = 0x4757_484C_5448_0001;
 /// How often the gateway reports its health.
 const HEALTH_PERIOD: Duration = Duration::from_secs(1);
 /// How long a run lasts while a route waits for its schema, before the gateway asks again.
@@ -64,11 +62,16 @@ fn build_bridges(factories: &[BridgeFactory]) -> Result<Vec<Box<dyn Bridge>>, Re
     Ok(bridges)
 }
 
-/// What a gateway node reports with: its state and its diagnostics.
+/// What a gateway node reports with: its state, its diagnostics and the checks it declared.
 struct Reports {
     state: StateReport,
     diagnostics: Diagnostics,
+    /// Each check the gateway reported, by name, with the id its declaration returned.
+    declared: Vec<(String, CheckId)>,
 }
+
+/// A gateway check that a report did not set for three periods is stale.
+const CHECK_SILENCE: Duration = HEALTH_PERIOD.saturating_mul(3);
 
 /// One report of a running gateway: its checks to `~/state`, and its diagnostics.
 fn publish_report(
@@ -81,28 +84,51 @@ fn publish_report(
     if !reports.diagnostics.report(endpoints, &checks) {
         report(name, "the diagnostics were not sent");
     }
-    publish_health(name, node, &mut reports.state, checks);
+    set_checks(name, node, &mut reports.declared, checks);
+    publish_state(name, node, &mut reports.state);
 }
 
-/// Report the gateway's checks to the node and publish its state on `~/state`. A refused
-/// report is logged.
-fn publish_health(
+/// Set the gateway's checks on the node, declaring each name the first time it is reported:
+/// a bridge names its checks when it reports them. A `Stale` check of a bridge (its data timed
+/// out) is set at `Error`: `STALE` is the framework's verdict on a check not set. A refusal is
+/// logged.
+fn set_checks(
     name: &str,
     node: &BusNode,
-    state: &mut StateReport,
+    declared: &mut Vec<(String, CheckId)>,
     checks: Vec<crate::health::Check>,
 ) {
-    let rows: Vec<HealthCheck> = checks
-        .into_iter()
-        .map(|check| HealthCheck {
-            name: check.name,
-            level: check.level as u8,
-            message: check.message,
-        })
-        .collect();
-    if let Err(error) = node.set_checks(HEALTH_OWNER, &rows) {
-        report(name, &error);
+    use crate::health::Level;
+    let silence =
+        Freshness::Silence { nanos: i64::try_from(CHECK_SILENCE.as_nanos()).unwrap_or(i64::MAX) };
+    for check in checks {
+        let known = declared.iter().find(|(known, _)| *known == check.name).map(|(_, id)| *id);
+        let id = match known {
+            Some(id) => id,
+            None => match node.declare_check(&check.name, "gateway health", silence, "") {
+                Ok(id) => {
+                    declared.push((check.name.clone(), id));
+                    id
+                }
+                Err(error) => {
+                    report(name, &error);
+                    continue;
+                }
+            },
+        };
+        let level = match check.level {
+            Level::Ok => SetLevel::Ok,
+            Level::Warn => SetLevel::Warn,
+            Level::Error | Level::Stale => SetLevel::Error,
+        };
+        if let Err(error) = node.set_check(id, level, &check.message) {
+            report(name, &error);
+        }
     }
+}
+
+/// Publish the gateway's state on `~/state`. A report that was not sent is logged.
+fn publish_state(name: &str, node: &BusNode, state: &mut StateReport) {
     if !state.publish(node) {
         report(name, "the node state was not sent");
     }
@@ -155,8 +181,11 @@ fn serve_once(
     let timers = WaitSet::new(&node).and_then(|mut waitset| {
         let cycle = waitset.attach_timer(period)?;
         let health = waitset.attach_timer(HEALTH_PERIOD)?;
-        let reports =
-            Reports { state: node.state_report()?, diagnostics: Diagnostics::new(&node)? };
+        let reports = Reports {
+            state: node.state_report()?,
+            diagnostics: Diagnostics::new(&node)?,
+            declared: Vec::new(),
+        };
         Ok((waitset, cycle, health, reports))
     });
     let (mut waitset, cycle_timer, health_timer, mut reports) = match timers {
@@ -197,12 +226,12 @@ fn serve_once(
                 missed = 0;
             }
             Err(refusal) => {
-                publish_health(name, &node, &mut reports.state, Vec::new());
+                publish_state(name, &node, &mut reports.state);
                 return Some(refused(phase, &refusal));
             }
         }
     };
-    publish_health(name, &node, &mut reports.state, Vec::new());
+    publish_state(name, &node, &mut reports.state);
     match outcome {
         Outcome::Exit(exit) => Some(exit.code()),
         Outcome::Restart => None,

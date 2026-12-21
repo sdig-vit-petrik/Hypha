@@ -6,7 +6,7 @@ use hypha_sdk::ResolvedSchema;
 
 use crate::intercept_doc::{InterceptionSpec, InterceptionState, RelayState};
 use crate::msg_patch::{Override, apply};
-use crate::msg_reflect::MessageSchema;
+use hypha_sdk::reflect::MessageSchema;
 
 /// What becomes of one frame.
 #[derive(Debug, PartialEq, Eq)]

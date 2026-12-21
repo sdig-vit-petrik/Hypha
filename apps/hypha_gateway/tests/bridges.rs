@@ -331,6 +331,7 @@ fn the_canopen_bridge_reads_and_writes_entries_and_holds_back_on_a_bus_fault() -
         [
             ("gateway/routes", Level::Warn),
             ("gateway/cycle", Level::Warn),
+            ("gateway/pending", Level::Ok),
             ("bridge/canopen", Level::Error)
         ],
         "{checks:?}"

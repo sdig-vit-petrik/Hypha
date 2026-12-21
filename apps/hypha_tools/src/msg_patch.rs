@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use hypha_sdk::codec::CodecError;
 
-use crate::msg_reflect::{MessageSchema, WalkEvent, walk};
-use crate::msg_scalar::{encode_scalar, integer_width, parse_value};
+use hypha_sdk::reflect::scalar::{encode_scalar, integer_width, parse_value};
+use hypha_sdk::reflect::{MessageSchema, WalkEvent, walk};
 
 /// One override of a field.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -111,6 +111,7 @@ mod follow;
 mod loan;
 mod options;
 mod raw;
+pub mod reflect;
 pub mod schema;
 mod status;
 pub mod waitset;
@@ -129,14 +130,15 @@ pub use follow::{
     FollowError, Listing, ListingFeed, ListingWork, Refusal, StreamFollower, StreamKey,
     StreamListings, StreamSelector,
 };
+pub use hypha_node::safe::{CheckId, Freshness, SetLevel};
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberState,
 };
 pub use options::{PayloadCapacity, PublisherOptions, SubscriberOptions};
 pub use raw::{
-    BusNode, DiagnosticsReport, GraphWatch, HealthCheck, NodeInfo, RawPublisher, StateReport,
-    TopicInfo, domain, is_cli_node_name, list_nodes, topic_matches_pattern,
+    BusNode, DiagnosticsReport, GraphWatch, NodeInfo, RawPublisher, StateReport, TopicInfo, domain,
+    is_cli_node_name, list_nodes, topic_matches_pattern,
 };
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
@@ -144,6 +146,7 @@ pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 /// What a publisher's pool reserves, and how many loans a publisher holds by default.
 pub use hypha_node::safe::PUBLISHER_LOANED_SAMPLES as DEFAULT_LOANED_SAMPLES;
 pub use hypha_node::safe::codec;
+pub use hypha_node::safe::crc32c;
 pub use hypha_node::safe::message;
 pub use hypha_node::safe::msgdef;
 pub use hypha_node::safe::msgdef::md5;

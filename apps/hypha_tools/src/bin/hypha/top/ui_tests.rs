@@ -128,6 +128,7 @@ fn the_node_card_draws_a_failing_check_under_its_health_line() {
             name: "Device".to_owned(),
             level: hypha_sdk::msgs::hypha_msgs::NodeCheck::ERROR,
             message: "serial port absent".to_owned(),
+            ..hypha_sdk::msgs::hypha_msgs::NodeCheck::default()
         }],
         ..hypha_sdk::msgs::hypha_msgs::NodeState::default()
     };

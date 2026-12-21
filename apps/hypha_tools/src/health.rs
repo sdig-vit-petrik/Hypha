@@ -84,6 +84,7 @@ pub fn check_level_word(level: u8) -> String {
         NodeCheck::WARN => "WARN".to_owned(),
         NodeCheck::ERROR => "ERROR".to_owned(),
         NodeCheck::STALE => "STALE".to_owned(),
+        NodeCheck::NOT_SET => "NOT_SET".to_owned(),
         other => format!("LEVEL {other}"),
     }
 }
@@ -121,9 +122,16 @@ pub fn state_findings(node: &str, state: &NodeState) -> Vec<Finding> {
             NodeCheck::WARN => ("CHECK_WARN", Severity::Warn),
             NodeCheck::ERROR => ("CHECK_ERROR", weight),
             NodeCheck::STALE => ("CHECK_STALE", weight),
+            NodeCheck::NOT_SET => ("CHECK_NOT_SET", weight),
             _ => ("CHECK_LEVEL_UNKNOWN", Severity::Error),
         };
-        let mut finding = Finding::of_node(severity, code, node, check.message.clone());
+        // A check never set has no message: what it checks says what is missing.
+        let detail = if check.message.is_empty() {
+            check.description.clone()
+        } else {
+            check.message.clone()
+        };
+        let mut finding = Finding::of_node(severity, code, node, detail);
         finding.check = Some(check.name.clone());
         findings.push(finding);
     }

@@ -3,8 +3,8 @@
 
 use std::fmt::Write as _;
 
+use hypha_sdk::reflect::MessageSchema;
 use hypha_tools::msg_plot::{plot_header, plot_row, plot_values};
-use hypha_tools::msg_reflect::MessageSchema;
 
 fn append_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());

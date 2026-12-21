@@ -174,7 +174,7 @@ explicitly to reach the code or the C `HyphaStatus`. A call that throws on failu
 | `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`, `listTopics`; `RawSample`, `NodeInfo` (name, executable, pid, alive), `TopicInfo` (name, schema hash, publishers and subscribers outside this node), `InputVerdict`, `InputState` (with `InputCapture`, `InputLoss`, `InputTransport`) |
 | `hypha/status.h` | `Status`, `StatusError`, `ConfigError`, `require` |
 | `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`) and `constraints.h` (`constraints`) |
-| `hypha/introspection.h` | `nodeState`, `reportChecks`, `HealthCheck` |
+| `hypha/introspection.h` | `nodeState`, `Check`, `CheckLevel`, `everyStep`, `silence`, `holds` |
 | `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, `SteadyTime`, literals; `now`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
 | `hypha_log/hypha_log.h` | The `HYPHA_LOG_*` macros |
 | `hypha/hypha_ffi.h` | The C ABI below them all: [interface-specification.md](interface-specification.md) |

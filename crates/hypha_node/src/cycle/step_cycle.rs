@@ -93,6 +93,7 @@ fn step_env<'a>(
         snapshots,
         failure_requested: false,
         losses: Losses::Fail,
+        node: None,
     }
 }
 

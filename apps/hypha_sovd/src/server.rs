@@ -1,0 +1,380 @@
+//! The server's shared state and its HTTP side: one `tiny_http` thread that answers requests,
+//! and one thread per open fault stream, at most [`MAX_STREAMS`].
+
+use std::collections::VecDeque;
+use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::api::{self, Action, App, View};
+use crate::fault::{Change, Failing, Faults, Record, Severity, Stamp};
+use crate::json::{Json, obj, s};
+use crate::memory::{Header, Memory};
+use hypha_sdk::log::Level;
+
+/// Fault streams open at once; one more is answered 503.
+pub const MAX_STREAMS: usize = 4;
+/// Events kept for a stream that resumes with `Last-Event-ID`.
+const KEPT_EVENTS: usize = 64;
+/// The longest a pass waits to be written.
+const SAVE_WITHIN: Duration = Duration::from_secs(10);
+/// A comment sent on a quiet stream, so that a dead client is found.
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// The app of the server's own faults.
+pub const OWN_APP: &str = "hypha_sovd";
+/// The code of a fault memory that cannot be read or written.
+const MEMORY: &str = "FAULT_MEMORY";
+
+/// What the bus side writes and the HTTP side reads.
+pub struct State {
+    /// The host's name.
+    pub host: String,
+    /// Every app seen.
+    pub apps: Vec<App>,
+    /// The fault engine.
+    pub faults: Faults,
+    memory: Memory,
+    header: Header,
+    dirty: bool,
+    saved_at: Instant,
+    events: VecDeque<(u64, String)>,
+    next_event: u64,
+}
+
+/// The state and the signal of a new event.
+pub struct Shared {
+    state: Mutex<State>,
+    event: Condvar,
+    streams: AtomicUsize,
+    read: Mutex<ReadSlot>,
+    read_done: Condvar,
+}
+
+/// One read of a topic at a time, asked by the HTTP side and answered by the bus side.
+#[derive(Default)]
+struct ReadSlot {
+    /// Counts the reads asked, so that an answer to a read the HTTP side gave up is dropped.
+    ticket: u64,
+    asked: Option<String>,
+    answer: Option<ReadAnswer>,
+}
+
+/// The status and body of a read.
+pub type ReadAnswer = (u16, Json);
+
+/// How long a technician waits for a topic's sample.
+pub const READ_WAIT: Duration = Duration::from_millis(1500);
+
+impl Shared {
+    /// The server over `memory`, read at start; a boot of the host with a new `boot_id`
+    /// counts one more boot.
+    #[must_use]
+    pub fn open(host: String, memory: Memory, boot_id: &str, at: Stamp) -> Arc<Self> {
+        let loaded = memory.load();
+        let mut header = loaded.header;
+        if header.boot_id != boot_id {
+            header.boot = header.boot.wrapping_add(1);
+            boot_id.clone_into(&mut header.boot_id);
+        }
+        let faults = Faults::restore(loaded.records, header.lost);
+        let state = State {
+            host,
+            apps: Vec::new(),
+            faults,
+            memory,
+            header,
+            dirty: true,
+            saved_at: Instant::now(),
+            events: VecDeque::new(),
+            next_event: 1,
+        };
+        let shared = Arc::new(Self {
+            state: Mutex::new(state),
+            event: Condvar::new(),
+            streams: AtomicUsize::new(0),
+            read: Mutex::new(ReadSlot::default()),
+            read_done: Condvar::new(),
+        });
+        if let Some(problem) = loaded.problem {
+            let mut state = shared.lock();
+            let at = Stamp { boot: state.header.boot, ..at };
+            let changes = state.faults.confirm(OWN_APP, &memory_fault(problem), at);
+            shared.apply(&mut state, changes, at);
+        }
+        shared
+    }
+
+    /// The state, locked.
+    pub fn lock(&self) -> MutexGuard<'_, State> {
+        locked(&self.state)
+    }
+
+    /// The read a technician asked for, taken by the bus side: its ticket and its topic.
+    pub fn take_read(&self) -> Option<(u64, String)> {
+        let mut slot = locked(&self.read);
+        slot.asked.take().map(|topic| (slot.ticket, topic))
+    }
+
+    /// The bus side's answer to the read it took with `ticket`. An answer to a read the HTTP
+    /// side gave up is dropped, so it never answers the read asked after it.
+    pub fn answer_read(&self, ticket: u64, answer: ReadAnswer) {
+        let mut slot = locked(&self.read);
+        if slot.ticket == ticket {
+            slot.answer = Some(answer);
+            self.read_done.notify_all();
+        }
+    }
+
+    /// Ask the bus side for the next sample of `topic` and wait for it; the HTTP thread
+    /// asks one at a time.
+    fn ask_read(&self, topic: String) -> ReadAnswer {
+        let mut slot = locked(&self.read);
+        slot.ticket += 1;
+        slot.answer = None;
+        slot.asked = Some(topic);
+        let (mut slot, _) = self
+            .read_done
+            .wait_timeout_while(slot, READ_WAIT * 2, |slot| slot.answer.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        slot.asked = None;
+        slot.answer.take().unwrap_or_else(|| {
+            (503, api::error_body("service-unavailable", "the bus side did not answer"))
+        })
+    }
+
+    /// The boot number of this start.
+    pub fn boot(&self) -> u32 {
+        self.lock().header.boot
+    }
+
+    /// One report of `app` at `at`, with every source of it that fails now: judge it and
+    /// record what changed. A fault that still fails moved its last time and message, which
+    /// are written when due, as a pass is.
+    pub fn report(&self, state: &mut State, app: &str, failing: &[Failing], at: Stamp) {
+        let changes = state.faults.report(app, failing, at);
+        state.dirty |= state.faults.records().any(|record| record.app == app && record.active);
+        self.apply(state, changes, at);
+    }
+
+    /// Record `changes` as stream events, and write the memory now when one is urgent.
+    pub fn apply(&self, state: &mut State, changes: Vec<Change>, at: Stamp) {
+        if changes.is_empty() {
+            return;
+        }
+        let urgent = changes.iter().any(Change::is_urgent);
+        push_events(state, changes, at);
+        state.dirty = true;
+        if urgent {
+            self.save(state, at);
+        }
+        self.event.notify_all();
+    }
+
+    /// Write the memory when a pass waited [`SAVE_WITHIN`], or at once with `now`.
+    pub fn save_due(&self, state: &mut State, now: bool, at: Stamp) {
+        if state.dirty && (now || state.saved_at.elapsed() >= SAVE_WITHIN) {
+            self.save(state, at);
+        }
+    }
+
+    /// Write the memory. A write that fails is a fault of the server's own, which passes at
+    /// the next write that succeeds; that pass is written when due, as any other.
+    fn save(&self, state: &mut State, at: Stamp) {
+        state.header.generation += 1;
+        state.header.lost = state.faults.lost();
+        state.saved_at = Instant::now();
+        let Err(error) = state.memory.save(&state.header, state.faults.records()) else {
+            log(
+                Level::Debug,
+                format_args!(
+                    "the fault memory is written: generation {}, {} records",
+                    state.header.generation,
+                    state.faults.records().count()
+                ),
+            );
+            let passed = state.faults.report(OWN_APP, &[], at);
+            state.dirty = !passed.is_empty();
+            push_events(state, passed, at);
+            self.event.notify_all();
+            return;
+        };
+        log(Level::Error, format_args!("the fault memory cannot be written: {error}"));
+        let active =
+            state.faults.records().any(|r| r.app == OWN_APP && r.code == MEMORY && r.active);
+        if !active {
+            let changes = state.faults.confirm(
+                OWN_APP,
+                &memory_fault(format!("cannot be written: {error}")),
+                at,
+            );
+            push_events(state, changes, at);
+            self.event.notify_all();
+        }
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One line in the node's log.
+pub fn log(level: Level, line: std::fmt::Arguments<'_>) {
+    hypha_sdk::log::report(OWN_APP, level, line);
+}
+
+/// Record `changes` as stream events, keeping the last [`KEPT_EVENTS`].
+fn push_events(state: &mut State, changes: Vec<Change>, at: Stamp) {
+    for change in changes {
+        let (kind, level, record) = match &change {
+            Change::Confirmed(record) => ("fault_confirmed", Level::Warn, record),
+            Change::Passed(record) => ("fault_updated", Level::Info, record),
+            Change::Cleared(record) => ("fault_cleared", Level::Info, record),
+        };
+        let Record { app, code, message, .. } = record;
+        log(level, format_args!("{kind}: {app} {code}: {message}"));
+        let event = obj([
+            ("event_type", s(kind)),
+            ("fault", api::fault_item(record)),
+            ("timestamp", Json::Seconds(at.utc_nanos)),
+        ]);
+        let id = state.next_event;
+        state.next_event += 1;
+        state.events.push_back((id, format!("id: {id}\nevent: {kind}\ndata: {event}\n\n")));
+        if state.events.len() > KEPT_EVENTS {
+            state.events.pop_front();
+        }
+    }
+}
+
+fn memory_fault(message: String) -> Failing {
+    let name = "The fault memory is read and written".to_owned();
+    Failing { code: MEMORY.into(), name, severity: Severity::Error, message }
+}
+
+/// Answer requests on `server` until it is unblocked; `stamp` reads the time of a clear.
+pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) -> Stamp) {
+    for request in server.incoming_requests() {
+        let method = request.method().as_str().to_owned();
+        let url = request.url().to_owned();
+        let action = {
+            let state = shared.lock();
+            let view = View { host: &state.host, apps: &state.apps, faults: &state.faults };
+            api::route(&method, &url, &view)
+        };
+        // A clear and a topic read change or use the bus: they show without being asked for.
+        let acts = matches!(action, Action::Clear { .. } | Action::Read(_));
+        let (status, body) = match action {
+            Action::Reply(status, body) => (status, body),
+            Action::Clear { app, code } => {
+                let mut state = shared.lock();
+                let at = stamp(state.header.boot);
+                let changes = state.faults.clear(app.as_deref(), code.as_deref());
+                shared.apply(&mut state, changes, at);
+                (204, None)
+            }
+            Action::Stream => {
+                open_stream(request, shared);
+                continue;
+            }
+            Action::Read(topic) => {
+                let (status, body) = shared.ask_read(topic);
+                (status, Some(body))
+            }
+        };
+        log(reply_level(status, acts), format_args!("{method} {url}: {status}"));
+        let body = body.map(|json| json.to_string()).unwrap_or_default();
+        let json = tiny_http::Header::from_bytes("Content-Type", "application/json").ok();
+        let mut response = tiny_http::Response::from_string(body).with_status_code(status);
+        if let Some(header) = json {
+            response.add_header(header);
+        }
+        if let Err(error) = request.respond(response) {
+            log(Level::Debug, format_args!("a reply was not sent: {error}"));
+        }
+    }
+}
+
+/// The level of a reply's line: a failure of the server warns, a request it refused and one
+/// that `acts` show by default, and a plain read shows at `trace` only, for a screen polls.
+fn reply_level(status: u16, acts: bool) -> Level {
+    match status {
+        400..=499 | 501 => Level::Debug,
+        500.. => Level::Warn,
+        _ if acts => Level::Info,
+        _ => Level::Trace,
+    }
+}
+
+/// Start a stream on a thread of its own, or answer 503 when [`MAX_STREAMS`] are open.
+fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
+    let open = shared.streams.fetch_add(1, Ordering::AcqRel) + 1;
+    if open > MAX_STREAMS {
+        shared.streams.fetch_sub(1, Ordering::AcqRel);
+        log(Level::Warn, format_args!("a fault stream is refused: {MAX_STREAMS} are open"));
+        let body = obj([
+            ("error_code", s("service-unavailable")),
+            ("message", s("too many fault streams")),
+        ]);
+        let _ = request
+            .respond(tiny_http::Response::from_string(body.to_string()).with_status_code(503));
+        return;
+    }
+    let after = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Last-Event-ID"))
+        .and_then(|h| h.value.as_str().trim().parse::<u64>().ok());
+    let spawned = std::thread::Builder::new().name("sovd-stream".into()).spawn({
+        let shared = Arc::clone(shared);
+        move || {
+            let mut writer = request.into_writer();
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                        Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\
+                        Connection: close\r\n\r\n";
+            log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
+            if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
+                stream(&mut writer, &shared, after);
+            }
+            let open = shared.streams.fetch_sub(1, Ordering::AcqRel) - 1;
+            log(Level::Info, format_args!("a fault stream closed: {open} of {MAX_STREAMS} open"));
+        }
+    });
+    if let Err(error) = spawned {
+        shared.streams.fetch_sub(1, Ordering::AcqRel);
+        log(Level::Warn, format_args!("no thread for a fault stream: {error}"));
+    }
+}
+
+/// Write each event after `after` (the next new one when `None`) until the client is gone.
+/// An id this start has not given yet is of an earlier start of the server, whose events
+/// are gone: that client gets every kept event.
+fn stream(writer: &mut dyn Write, shared: &Shared, after: Option<u64>) {
+    let newest = shared.lock().next_event.saturating_sub(1);
+    let mut last = after.map_or(newest, |after| if after > newest { 0 } else { after });
+    loop {
+        let frames: Vec<(u64, String)> = {
+            let state = shared.lock();
+            let (state, _) = shared
+                .event
+                .wait_timeout_while(state, KEEP_ALIVE, |state| state.next_event <= last + 1)
+                .unwrap_or_else(PoisonError::into_inner);
+            state.events.iter().filter(|(id, _)| *id > last).cloned().collect()
+        };
+        let text: String = if frames.is_empty() {
+            ": keep-alive\n\n".to_owned()
+        } else {
+            frames.iter().map(|(_, frame)| frame.as_str()).collect()
+        };
+        if let Some((id, _)) = frames.last() {
+            last = *id;
+        }
+        if writer.write_all(text.as_bytes()).and_then(|()| writer.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

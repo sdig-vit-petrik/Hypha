@@ -1,6 +1,7 @@
 //! Safe, transport-independent cycle policy, scheduling, replay, and schema state.
 //!
 //! # Module map
+//! - `check_freshness`: when a declared application check is fresh, stale or not set
 //! - `history`: bounded per-source sample ring buffer
 //! - `capture`: step image capture, `Latest`/`Arrivals` cursors, verdicts, overflow drops
 //! - `supervision`: `silence_ms` staleness and `stagnation_ms` alive-counter rules
@@ -15,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+pub mod check_freshness;
 mod history;
 mod judgement;
 pub mod port_limits;
