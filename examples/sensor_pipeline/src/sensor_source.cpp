@@ -69,9 +69,8 @@ SourceSettings readSettings()
     }
     settings.cloudRings = requiredTicks("cloud_rings");
     settings.cloudColumns = requiredTicks("cloud_columns");
-    settings.speedMps = hypha::config().required<double>("speed_mps", hypha::constraints::finite());
-    settings.yawRateRadps =
-        hypha::config().required<double>("yaw_rate_radps", hypha::constraints::finite());
+    settings.speedMps = hypha::config().required<double>("speed_mps");
+    settings.yawRateRadps = hypha::config().required<double>("yaw_rate_radps");
     const std::optional<double> stopAfterSeconds =
         hypha::config().optional<double>("stop_after_s", hypha::constraints::positive());
     if (stopAfterSeconds.has_value()) {

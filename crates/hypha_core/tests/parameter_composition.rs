@@ -367,6 +367,7 @@ fn a_relative_value_of_an_included_file_keeps_its_directory() {
     let params = load(&root);
     let sub = fixture.dir.join("sub");
     assert_eq!(params.origin_of("file"), Some(sub.as_path()));
+    assert_eq!(params.file_of("root_file"), Some(root.as_path()));
     assert_eq!(params.origin_of("sensors"), Some(sub.as_path()));
     assert_eq!(params.origin_of("sensors[0].file"), Some(sub.as_path()));
     assert_eq!(params.origin_of("root_file"), Some(fixture.dir.as_path()));

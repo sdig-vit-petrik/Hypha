@@ -32,6 +32,20 @@ fn malformed_toml_and_non_scalars_are_rejected() {
 }
 
 #[test]
+fn a_number_that_is_not_finite_is_refused_naming_its_key() {
+    let refused = [
+        ("gain = nan\n", "gain"),
+        ("[limits]\nmax = inf\n", "limits.max"),
+        ("weights = [1.0, -inf]\n", "weights[1]"),
+        ("[[sensors]]\nrate = nan\n", "sensors[0].rate"),
+    ];
+    for (source, key) in refused {
+        let error = common::from_text(source, "finite.toml").unwrap_err();
+        assert_eq!((error.key.as_str(), error.reason.as_str()), (key, "the number must be finite"));
+    }
+}
+
+#[test]
 fn environment_references_are_substituted_in_string_values() {
     let params =
         common::from_text("home = '${PATH}/hypha'\nunchanged = '$PATH'\n", "environment.toml")
@@ -179,15 +193,54 @@ fn is_read_reports_a_read_without_making_one() {
     assert_eq!(params.unread_keys(), vec!["ki"]);
 }
 
+/// `ignore` keeps a key, a table or a list entry out of the unread keys (#119).
+#[test]
+fn an_ignored_name_covers_what_is_under_it_and_may_be_absent() {
+    let source =
+        "typo = 1\nposes = 2\n[pose]\nstale = 0.1\n[[sensors]]\ntopic = '/imu'\nrate = 10\n";
+    let params = common::from_text(source, "ignore.toml").unwrap();
+    assert!(params.ignore("pose"));
+    assert!(params.ignore("sensors[0].rate"));
+    assert!(params.ignore("not_in_the_file"));
+    assert!(!params.ignore("pose"), "a name is ignored once");
+    assert_eq!(params.unread_keys(), vec!["poses", "sensors[0].topic", "typo"]);
+    assert_eq!(params.unread_keys_under("pose"), Vec::<String>::new());
+}
+
+/// An unread key stands for the name that a read asked for and did not find (#969).
+#[test]
+fn an_unread_key_is_matched_to_the_missing_name_it_most_likely_stands_for() {
+    let source = "max_sped = 3.0\nrate_hz = 50\nretired = 1\nmax_range = 9\nweigths = [1]\n\
+                  [[sensors]]\ntopik = '/imu'\n";
+    let params = common::from_text(source, "meant.toml").unwrap();
+    assert_eq!(params.meant_by("max_sped"), None, "nothing was asked for yet");
+    for asked in ["max_speed", "max_spread", "cycle.rate_hz", "max_range", "sensors[0].topic"] {
+        // `max_range` is set, so it is found and suggests nothing.
+        assert_eq!(params.value(asked).is_some(), asked == "max_range", "{asked}");
+    }
+    assert!(params.list_len("weights").is_none(), "a missing list is noted too");
+    let meant = [
+        ("max_sped", Some("max_speed"), "the nearest spelling in its table"),
+        ("rate_hz", Some("cycle.rate_hz"), "the same name in another table"),
+        ("weigths", Some("weights"), "two edits in seven characters"),
+        ("retired", None, "no missing name is near"),
+        ("sensors[0].topik", Some("sensors[0].topic"), "a field of a list entry"),
+        ("max_range", None, "it is not a name for itself"),
+    ];
+    for (unread, expected, case) in meant {
+        assert_eq!(params.meant_by(unread).as_deref(), expected, "{case}");
+    }
+}
+
 /// The debug form of a parameter set shows the keys it read and ignored (#193).
 #[test]
 fn the_debug_form_lists_the_read_and_the_ignored_keys() {
     let params = common::from_text(VALID, "test.toml").unwrap();
     assert!(params.value("count").is_some());
-    assert!(params.ignore("drive", "set for a later release"));
+    assert!(params.ignore("drive"));
     let debug = format!("{params:?}");
-    assert!(debug.contains("\"count\""), "{debug}");
-    assert!(debug.contains("set for a later release"), "{debug}");
+    assert!(debug.contains("read_values: {\"count\"}"), "{debug}");
+    assert!(debug.contains("ignored: {\"drive\"}"), "{debug}");
 }
 
 /// An on/off environment variable: unset is off, a switch word is its value, and any other

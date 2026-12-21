@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use hypha_core::parameters::Parameters;
+use hypha_core::parameters::{ParamValue, Parameters};
 use libfuzzer_sys::fuzz_target;
 
 fn root() -> &'static PathBuf {
@@ -23,8 +23,15 @@ fuzz_target!(|input: &[u8]| {
     let Ok(params) = loaded else {
         return;
     };
+    for key in params.unread_keys().iter().take(8) {
+        let _ = params.value(&format!("{key}_"));
+        let _ = params.meant_by(key);
+    }
     for name in params.names() {
-        assert!(params.value(name).is_some(), "{name} is named but has no value");
+        let value = params.value(name);
+        assert!(value.is_some(), "{name} is named but has no value");
+        let is_finite = !matches!(value, Some(ParamValue::Float(number)) if !number.is_finite());
+        assert!(is_finite, "{name} is not finite");
     }
     for name in params.list_names() {
         let len = params.list_len(name).expect("a listed name has a length");

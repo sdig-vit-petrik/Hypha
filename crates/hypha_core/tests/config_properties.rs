@@ -60,12 +60,12 @@ impl Drop for Fixture {
     }
 }
 
-/// A scalar TOML value the loader keeps: no date-time, no NaN, no `${` in text.
+/// A scalar TOML value the loader keeps: no date-time, a finite number, no `${` in text.
 fn scalar() -> impl Strategy<Value = Value> {
     prop_oneof![
         any::<bool>().prop_map(Value::Boolean),
         any::<i64>().prop_map(Value::Integer),
-        any::<f64>().prop_filter("NaN", |value| !value.is_nan()).prop_map(Value::Float),
+        any::<f64>().prop_filter("finite", |value| value.is_finite()).prop_map(Value::Float),
         "\\PC{0,12}"
             .prop_filter("a reference", |text| !text.contains("${"))
             .prop_map(Value::String),
@@ -283,6 +283,7 @@ fn toml_soup() -> impl Strategy<Value = String> {
         Just("1"),
         Just("1.5"),
         Just("nan"),
+        Just("inf"),
         Just("true"),
         Just("1979-05-27T07:32:00Z"),
         Just("[1, 2]"),

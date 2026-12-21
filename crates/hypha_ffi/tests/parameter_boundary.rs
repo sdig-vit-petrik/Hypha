@@ -164,14 +164,20 @@ fn check_unread_names_every_unread_key_until_each_is_read_or_ignored() {
     assert_eq!(status, HyphaStatus::Ok);
     assert_eq!(unsafe { hypha_config_check_unread(ptr::null()) }, HyphaStatus::InvalidArgument);
     assert_eq!(unsafe { hypha_config_check_unread(config) }, HyphaStatus::InvalidArgument);
-    assert_eq!(common::last_error(), "unread parameter(s): ctrl.kp, ctrl.unused, rate");
+    let refusal = |keys: &str| {
+        format!(
+            "unread parameter(s) in {path_str}: {keys}; \
+             delete or comment out a key the node does not need"
+        )
+    };
+    assert_eq!(common::last_error(), refusal("ctrl.kp, ctrl.unused, rate"));
     assert_eq!(config_value(config, "rate").0, HyphaStatus::Ok);
     let ignore = |key: &str| unsafe {
         hypha_config_ignore(config, key.as_ptr().cast(), key.len(), c"set in code".as_ptr(), 11)
     };
     assert_eq!(ignore("ctrl.unused"), HyphaStatus::Ok);
     assert_eq!(unsafe { hypha_config_check_unread(config) }, HyphaStatus::InvalidArgument);
-    assert_eq!(common::last_error(), "unread parameter(s): ctrl.kp");
+    assert_eq!(common::last_error(), refusal("ctrl.kp"));
     assert_eq!(ignore("ctrl"), HyphaStatus::Ok);
     assert_eq!(unsafe { hypha_config_check_unread(config) }, HyphaStatus::Ok);
     assert_eq!(common::last_error(), "");

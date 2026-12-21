@@ -11,7 +11,7 @@ const cpp = `<span class="c">// A cycle node: each step reads the newest input a
     <span class="t">Output</span>&lt;<span class="t">std_msgs::Float64</span>&gt; output{*<span class="k">this</span>, <span class="s">"output"</span>};
 
     <span class="t">HelloCycle</span>()
-        : gain_(hypha::config().required&lt;<span class="k">double</span>&gt;(<span class="s">"gain"</span>, hypha::constraints::finite())) {}
+        : gain_(hypha::config().required&lt;<span class="k">double</span>&gt;(<span class="s">"gain"</span>)) {}
 
     <span class="k">void</span> step(<span class="k">const</span> <span class="t">hypha::CycleTime</span>&amp;) <span class="k">override</span> {
         <span class="k">if</span> (!input.usable()) <span class="k">return</span>;   <span class="c">// stale or silent: no output</span>

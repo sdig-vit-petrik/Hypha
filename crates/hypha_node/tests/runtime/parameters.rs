@@ -90,9 +90,12 @@ fn a_read_finds_the_stored_value_or_says_absent_or_of_another_shape() {
 }
 
 #[test]
-fn keys_ignored_by_the_file_and_by_code_before_and_after_the_node_leave_none_unread() {
-    let table = "unused = ['vendor.stale']\n[vendor]\nstale = 1\n[model_params]\nprecision = 'fp32'\n\
-                 [diagnostic_updater]\nperiod = 0.5\n";
+fn unread_keys_are_named_with_their_file_and_their_likely_name_until_each_is_ignored() {
+    let included = std::env::temp_dir()
+        .join(format!("{}.toml", hypha_testkit::unique_name("ignore_included")));
+    std::fs::write(&included, "[diagnostic_updater]\nperiod = 0.5\n").expect("the included file");
+    let table =
+        format!("include = ['{}']\n[model_params]\nprecison = 'fp32'\n", included.display());
     let path = std::env::temp_dir().join(format!("{}.toml", hypha_testkit::unique_name("ignore")));
     std::fs::write(&path, table).expect("the parameter file");
     let path = path.to_str().expect("a UTF-8 path");
@@ -102,11 +105,17 @@ fn keys_ignored_by_the_file_and_by_code_before_and_after_the_node_leave_none_unr
     assert_eq!(safe::config_ignore(&config, "model_params", ""), Err(Error::InvalidArgument));
     assert_eq!(
         safe::config_unread_keys(&config, ""),
-        "diagnostic_updater.period\nmodel_params.precision"
+        "diagnostic_updater.period\nmodel_params.precison"
     );
+    assert_eq!(safe::config_value(&config, "model_params.precision"), ParamRead::Absent);
     assert_eq!(
         safe::config_check_unread(&config),
-        Err("unread parameter(s): diagnostic_updater.period, model_params.precision".to_owned())
+        Err(format!(
+            "unread parameter(s) in {path}: diagnostic_updater.period (set in {}), \
+             model_params.precison (did you mean `model_params.precision`?); \
+             delete or comment out a key the node does not need",
+            included.display()
+        ))
     );
     safe::config_ignore(&config, "model_params", "no TensorRT in this build").expect("an ignore");
     let name = hypha_testkit::unique_name("ignore");
@@ -119,6 +128,7 @@ fn keys_ignored_by_the_file_and_by_code_before_and_after_the_node_leave_none_unr
     assert_eq!(safe::config_check_unread(shared), Ok(()));
     safe::node_destroy(&node);
     std::fs::remove_file(path).unwrap_or_default();
+    std::fs::remove_file(included).unwrap_or_default();
 }
 
 #[test]
@@ -132,7 +142,7 @@ fn a_node_takes_its_name_from_an_included_file_and_refuses_a_file_it_cannot_load
     std::fs::remove_file(directory.join(included)).unwrap_or_default();
     let refused = [
         ("broken = [\n", "a file that is not TOML"),
-        ("unused = ['never_set']\nrate = 1\n", "a listed unused key the file does not set"),
+        ("rate = nan\n", "a number that is not finite"),
     ];
     for (table, case) in refused {
         let path = directory.join(format!("{}.toml", hypha_testkit::unique_name("refused")));
@@ -180,7 +190,7 @@ fn a_file_name_key_resolves_against_its_file_and_a_key_that_holds_none_is_refuse
 }
 
 #[test]
-fn a_key_ignored_twice_or_never_set_is_accepted_and_keeps_its_first_reason() {
+fn a_key_ignored_twice_or_never_set_is_accepted() {
     let path =
         std::env::temp_dir().join(format!("{}.toml", hypha_testkit::unique_name("ignore_twice")));
     std::fs::write(&path, "[model_params]\nprecision = 'fp32'\n").expect("the parameter file");
@@ -191,8 +201,4 @@ fn a_key_ignored_twice_or_never_set_is_accepted_and_keeps_its_first_reason() {
     assert_eq!(safe::config_ignore(&config, "model_params", "second reason"), Ok(()));
     assert_eq!(safe::config_ignore(&config, "never_set", "a key no file sets"), Ok(()));
     assert_eq!(safe::config_unread_keys(&config, ""), "");
-    let reasons: Vec<_> =
-        config.ignored().into_iter().map(|ignored| (ignored.key, ignored.reason)).collect();
-    let expected = [("model_params", "first reason"), ("never_set", "a key no file sets")];
-    assert_eq!(reasons, expected.map(|(key, reason)| (key.to_owned(), reason.to_owned())));
 }

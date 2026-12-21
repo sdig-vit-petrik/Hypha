@@ -69,8 +69,8 @@ pub(crate) fn load_config(parameter_file: Option<&str>) -> Result<HyphaConfig, E
 }
 
 /// Marks `key_or_prefix`, a key, a table or a list entry, as set on purpose and not read,
-/// for `reason`: it and every key under it leave the unread keys, logged once at info. A key `config` does not set
-/// is accepted; a second call for the same key keeps the first reason.
+/// for `reason`: it and every key under it leave the unread keys. The first call for a key is
+/// logged at info. A key `config` does not set is accepted.
 ///
 /// # Errors
 /// `InvalidArgument` for an empty key or an empty reason.
@@ -78,7 +78,7 @@ pub fn config_ignore(config: &HyphaConfig, key_or_prefix: &str, reason: &str) ->
     if key_or_prefix.is_empty() || reason.is_empty() {
         return Err(Error::InvalidArgument);
     }
-    if !config.parameters.ignore(key_or_prefix, reason) {
+    if !config.parameters.ignore(key_or_prefix) {
         return Ok(());
     }
     log::info!(target: "hypha", "hypha: parameter '{key_or_prefix}' is not read on purpose: {reason}");
@@ -96,14 +96,34 @@ pub fn config_unread_keys(config: &HyphaConfig, prefix: &str) -> String {
 /// that is misspelt or in the wrong table stops the node instead of being ignored.
 ///
 /// # Errors
-/// The text `unread parameter(s): a, b`, the unread keys in sorted order, when any key is
-/// unread. `node.name` and ignored keys are not unread.
+/// A text that begins with `unread parameter(s) in <file>:` and names the unread keys in sorted
+/// order, when any key is unread. A key carries the name the node most likely asked for
+/// ([`Parameters::meant_by`]) and, when an included file set it, that file. `node.name` and
+/// ignored keys are not unread.
 pub fn config_check_unread(config: &HyphaConfig) -> Result<(), String> {
-    let unread = config_unread_keys(config, "");
+    let parameters = &*config.parameters;
+    let unread = parameters.unread_keys();
     if unread.is_empty() {
         return Ok(());
     }
-    Err(format!("unread parameter(s): {}", unread.replace('\n', ", ")))
+    let root = config.parameter_file.as_deref();
+    let named: Vec<String> = unread
+        .iter()
+        .map(|key| {
+            let included = parameters
+                .file_of(key)
+                .filter(|file| Some(*file) != root)
+                .map(|file| format!("set in {}", file.display()));
+            let meant = parameters.meant_by(key).map(|name| format!("did you mean `{name}`?"));
+            let notes: Vec<String> = included.into_iter().chain(meant).collect();
+            if notes.is_empty() { key.clone() } else { format!("{key} ({})", notes.join("; ")) }
+        })
+        .collect();
+    let file = root.map_or_else(String::new, |file| format!(" in {}", file.display()));
+    Err(format!(
+        "unread parameter(s){file}: {}; delete or comment out a key the node does not need",
+        named.join(", ")
+    ))
 }
 
 /// Where `key`, which `config` does not set, is set instead: `found in [height_filter]`,

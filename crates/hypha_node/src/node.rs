@@ -309,11 +309,6 @@ pub fn node_create(
             replaced.overridden.display()
         );
     }
-    // A key ignored in code is logged where it is ignored; one the file lists is logged
-    // here, after the log commit.
-    for listed in parameters.ignored().iter().filter(|entry| entry.listed_in_file) {
-        log::info!(target: "hypha", "hypha: parameter '{}' is not read on purpose: {}", listed.key, listed.reason);
-    }
     let node = HyphaNode {
         kind: NodeKind::of_name(&node_name),
         id: NodeId::next(),

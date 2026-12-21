@@ -33,11 +33,6 @@ struct Number
     }
 };
 
-inline Number finite()
-{
-    return {::HyphaNumberConstraint::HYPHA_NUMBER_CONSTRAINT_FINITE, 0, 0, "must be finite"};
-}
-
 inline Number positive()
 {
     return {

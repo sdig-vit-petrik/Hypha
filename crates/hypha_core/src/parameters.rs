@@ -11,87 +11,39 @@ use crate::parameters_load::load_from_toml_file;
 
 const RESERVED_SCALARS: [&str; 1] = ["node.name"];
 
+/// Names noted while the parameters are read. Two parameter sets are equal whatever was read.
 #[derive(Default)]
-struct ReadSet(Mutex<BTreeSet<String>>);
+struct NameSet(Mutex<BTreeSet<String>>);
 
-impl ReadSet {
-    fn insert(&self, name: &str) {
-        crate::locked(&self.0).insert(name.to_string());
+impl NameSet {
+    /// True when `name` was not in the set before.
+    fn insert(&self, name: &str) -> bool {
+        crate::locked(&self.0).insert(name.to_string())
     }
 
     fn contains(&self, name: &str) -> bool {
         crate::locked(&self.0).contains(name)
     }
+
+    fn covers(&self, key: &str) -> bool {
+        crate::locked(&self.0).iter().any(|prefix| key_is_under(key, prefix))
+    }
 }
 
-impl Clone for ReadSet {
+impl Clone for NameSet {
     fn clone(&self) -> Self {
         let cloned = crate::locked(&self.0).clone();
         Self(Mutex::new(cloned))
     }
 }
 
-impl PartialEq for ReadSet {
+impl PartialEq for NameSet {
     fn eq(&self, _other: &Self) -> bool {
         true
     }
 }
 
-impl Eq for ReadSet {}
-
-/// A key or table that is set on purpose and not read, with the reason.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IgnoredKey {
-    /// The dotted key, a table prefix, or a list entry (`sensors[0].rate`).
-    pub key: String,
-    /// Why nothing reads it.
-    pub reason: String,
-    /// True when a file's `unused` list named it; false when code ignored it.
-    pub listed_in_file: bool,
-}
-
-/// The ignored keys, in the order they were first ignored. Shared like [`ReadSet`].
-#[derive(Default)]
-struct IgnoreSet(Mutex<Vec<IgnoredKey>>);
-
-impl IgnoreSet {
-    /// Adds `entry` unless its key is already ignored; true when it was added.
-    fn insert(&self, entry: IgnoredKey) -> bool {
-        let mut entries = crate::locked(&self.0);
-        if entries.iter().any(|known| known.key == entry.key) {
-            return false;
-        }
-        entries.push(entry);
-        true
-    }
-
-    fn snapshot(&self) -> Vec<IgnoredKey> {
-        crate::locked(&self.0).clone()
-    }
-
-    fn covers(&self, key: &str) -> bool {
-        let entries = crate::locked(&self.0);
-        entries.iter().any(|entry| key_is_under(key, &entry.key))
-    }
-}
-
-impl Clone for IgnoreSet {
-    fn clone(&self) -> Self {
-        Self(Mutex::new(self.snapshot()))
-    }
-}
-
-impl PartialEq for IgnoreSet {
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
-impl fmt::Debug for IgnoreSet {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.snapshot(), out)
-    }
-}
+impl Eq for NameSet {}
 
 /// `list[index]` or `list[index].inner` as the list, the index and what follows the dot.
 fn split_element_name(name: &str) -> Option<(&str, usize, &str)> {
@@ -106,15 +58,37 @@ fn split_element_name(name: &str) -> Option<(&str, usize, &str)> {
     Some((list, index_text.parse().ok()?, inner))
 }
 
+/// The table and the last name of a dotted key; the table is empty at the top level.
+fn split_table(key: &str) -> (&str, &str) {
+    key.rsplit_once('.').unwrap_or(("", key))
+}
+
+/// How many characters to add, remove or replace to turn `from` into `to`.
+fn edit_distance(from: &str, to: &str) -> usize {
+    let mut above: Vec<usize> = (0..=to.chars().count()).collect();
+    let mut edits = to.chars().count();
+    for (row, have) in (1_usize..).zip(from.chars()) {
+        edits = row;
+        let mut current = vec![row];
+        for ((corner, up), want) in above.iter().zip(above.iter().skip(1)).zip(to.chars()) {
+            let replaced = corner.saturating_add(usize::from(have != want));
+            edits = replaced.min(up.saturating_add(1)).min(edits.saturating_add(1));
+            current.push(edits);
+        }
+        above = current;
+    }
+    edits
+}
+
 /// True when `key` is `prefix` or a dotted or indexed name under it.
-pub(crate) fn key_is_under(key: &str, prefix: &str) -> bool {
+fn key_is_under(key: &str, prefix: &str) -> bool {
     key == prefix
         || key
             .strip_prefix(prefix)
             .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))
 }
 
-impl fmt::Debug for ReadSet {
+impl fmt::Debug for NameSet {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let set = crate::locked(&self.0);
         fmt::Debug::fmt(&*set, out)
@@ -226,10 +200,13 @@ pub struct Parameters {
     origins: BTreeMap<String, PathBuf>,
     /// The keys of included files that an including file replaced, in file order.
     overrides: Vec<ParameterOverride>,
-    read_values: ReadSet,
-    read_lists: ReadSet,
-    /// Boxed: a table list element holds a `Parameters`, and the set is empty there.
-    ignored: Box<IgnoreSet>,
+    read_values: NameSet,
+    read_lists: NameSet,
+    /// The names a read asked for and did not find. Boxed, like `ignored`, to keep a table
+    /// list element small.
+    missing: Box<NameSet>,
+    /// The keys and tables that code skips on purpose.
+    ignored: Box<NameSet>,
 }
 
 impl Parameters {
@@ -253,16 +230,19 @@ impl Parameters {
         &self.overrides
     }
 
-    /// The directory of the file that wrote the value `name`, against which a relative
-    /// file name in it resolves. `name` is a scalar, a list, or a list element or field
+    /// The file that wrote the value `name`: a scalar, a list, or a list element or field
     /// (`sensors[0].file`). Nothing when not from a file. Does not mark `name` as read.
     #[must_use]
+    pub fn file_of(&self, name: &str) -> Option<&Path> {
+        let owner = name.split_once('[').map_or(name, |(list, _)| list);
+        self.origins.get(owner).map(PathBuf::as_path)
+    }
+
+    /// The directory of [`Parameters::file_of`], against which a relative file name in the
+    /// value resolves.
+    #[must_use]
     pub fn origin_of(&self, name: &str) -> Option<&Path> {
-        let owner = match name.find('[') {
-            Some(bracket) => name.get(..bracket)?,
-            None => name,
-        };
-        self.origins.get(owner).and_then(|file| file.parent())
+        self.file_of(name)?.parent()
     }
 
     pub(crate) fn insert_scalar(&mut self, key: String, value: ParamValue) -> Option<ParamValue> {
@@ -313,16 +293,24 @@ impl Parameters {
     }
 
     /// The table element that `name` starts in, and the rest of `name` inside it:
-    /// `sensors[1].gains` is element 1 of `sensors` and `gains`. Marks the element as
-    /// read when `mark` is set.
+    /// `sensors[1].gains` is element 1 of `sensors` and `gains`. A read sets `reads`: the
+    /// element counts as read, and a name in no element is noted as missing.
     fn element_of<'s, 'n>(
         &'s self,
         name: &'n str,
-        mark: bool,
+        reads: bool,
     ) -> Option<(&'s Parameters, &'n str)> {
-        let (list, index, inner) = split_element_name(name)?;
-        let element = self.lists.get(list)?.get(index)?.table()?;
-        if mark {
+        let found = split_element_name(name).and_then(|(list, index, inner)| {
+            let element = self.lists.get(list)?.get(index)?.table()?;
+            Some((element, list, index, inner))
+        });
+        let Some((element, list, index, inner)) = found else {
+            if reads {
+                self.missing.insert(name);
+            }
+            return None;
+        };
+        if reads {
             self.read_lists.insert(list);
             self.read_values.insert(&format!("{list}[{index}]"));
         }
@@ -446,30 +434,36 @@ impl Parameters {
         self.lists.keys().map(String::as_str).collect()
     }
 
-    /// Marks `key_or_prefix`, a key, a table or a list entry, as set on purpose and not
-    /// read, for `reason`: it and every key under it leave the unread keys. A key the
-    /// configuration does not set is accepted. True when it was not ignored before; a
-    /// second call for the same key keeps the first reason.
-    pub fn ignore(&self, key_or_prefix: &str, reason: &str) -> bool {
-        self.ignored.insert(IgnoredKey {
-            key: key_or_prefix.to_string(),
-            reason: reason.to_string(),
-            listed_in_file: false,
-        })
+    /// Marks `key_or_prefix`, a key, a table or a list entry, as skipped on purpose: it and
+    /// every key under it leave the unread keys. A key the configuration does not set is
+    /// accepted. True when it was not ignored before.
+    pub fn ignore(&self, key_or_prefix: &str) -> bool {
+        self.ignored.insert(key_or_prefix)
     }
 
-    pub(crate) fn ignore_listed(&self, key_or_prefix: &str, file: &Path) -> bool {
-        self.ignored.insert(IgnoredKey {
-            key: key_or_prefix.to_string(),
-            reason: format!("listed in `unused` of {}", file.display()),
-            listed_in_file: true,
-        })
-    }
-
-    /// The ignored keys, file-listed ones first, then in the order code ignored them.
+    /// The name a read asked for and did not find that the unread `key` most likely stands
+    /// for: a near spelling in the same table, or the same name in another table.
     #[must_use]
-    pub fn ignored(&self) -> Vec<IgnoredKey> {
-        self.ignored.snapshot()
+    pub fn meant_by(&self, key: &str) -> Option<String> {
+        if let Some((element, inner)) = self.element_of(key, false) {
+            let entry = key.strip_suffix(inner)?;
+            return element.meant_by(inner).map(|meant| format!("{entry}{meant}"));
+        }
+        let (table, name) = split_table(key);
+        let longest = name.chars().count();
+        crate::locked(&self.missing.0)
+            .iter()
+            .filter(|asked| !self.has(asked) && !self.has_list(asked))
+            .filter_map(|asked| {
+                let (asked_table, asked_name) = split_table(asked);
+                let edits = edit_distance(name, asked_name);
+                // One edit in three characters is a typing error; more is another word.
+                let is_near = edits.saturating_mul(3) <= longest;
+                let is_meant = if asked_table == table { is_near } else { edits == 0 };
+                is_meant.then_some((edits, asked))
+            })
+            .min()
+            .map(|(_, asked)| asked.clone())
     }
 
     /// Every configured key that has not been read yet and is not ignored, sorted.
@@ -480,12 +474,6 @@ impl Parameters {
         let mut unread = self.unread_keys_inner(false);
         unread.retain(|key| !self.ignored.covers(key));
         unread
-    }
-
-    /// Every configured key while the loader builds the set, before anything reads it;
-    /// `node.name` is excluded.
-    pub(crate) fn configured_keys_at_load(&self) -> Vec<String> {
-        self.unread_keys_inner(false)
     }
 
     /// Every unread key under `prefix`, sorted.
