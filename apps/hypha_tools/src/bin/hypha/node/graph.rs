@@ -4,11 +4,6 @@
 
 use hypha_sdk::msgs::hypha_msgs::NodeState;
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
-
-/// A node whose `~/state` was silent this long is shown as silent. The state goes out
-/// every second.
-pub(crate) const STATE_SILENCE: Duration = Duration::from_secs(3);
 
 /// The health of a node, worst last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,22 +23,19 @@ pub(crate) enum Health {
 }
 
 impl Health {
-    /// The health of one node. `alive` is `None` for a node the registry no longer lists.
-    pub(crate) fn of(
-        alive: Option<bool>,
-        state: Option<&(NodeState, Instant)>,
-        now: Instant,
-    ) -> Self {
+    /// The health of one node. `alive` is `None` for a node the registry no longer lists;
+    /// `reports` tells whether the node publishes a `~/state`, and `state` is the one read, if
+    /// one came.
+    pub(crate) fn of(alive: Option<bool>, reports: bool, state: Option<&NodeState>) -> Self {
         if alive != Some(true) {
             return Self::Dead;
         }
-        let Some((state, received)) = state else {
+        if !reports {
             return Self::NoState;
-        };
-        let silent = now.saturating_duration_since(*received) > STATE_SILENCE;
-        if silent {
-            return Self::Silent;
         }
+        let Some(state) = state else {
+            return Self::Silent;
+        };
         match state.state {
             NodeState::INPUTS_USABLE => Self::Ok,
             NodeState::WAITING => Self::Waiting,
@@ -60,18 +52,6 @@ impl Health {
             Self::Silent => "silent",
             Self::Degraded => "degraded",
             Self::Dead => "dead",
-        }
-    }
-
-    /// The one-character marker shown before a node name.
-    pub(crate) fn marker(self) -> char {
-        match self {
-            Self::Ok => '\u{25cf}',
-            Self::NoState => '?',
-            Self::Waiting => '\u{25b2}',
-            Self::Silent => '\u{25cc}',
-            Self::Degraded => '\u{2716}',
-            Self::Dead => '\u{25cb}',
         }
     }
 }
@@ -113,16 +93,6 @@ pub(crate) struct Vertex {
     pub level: LoopLevel,
     /// A node that subscribes a topic it publishes itself (nodes view only).
     pub self_loop: bool,
-}
-
-impl Vertex {
-    /// A key that stays the same while the graph is rebuilt.
-    pub(crate) fn key(&self) -> String {
-        match self.kind {
-            VertexKind::Node { .. } => format!("n:{}", self.name),
-            VertexKind::Topic { .. } => format!("t:{}", self.name),
-        }
-    }
 }
 
 /// One drawn edge between two different vertices.
@@ -229,7 +199,7 @@ pub(crate) use dot::to_dot;
 use loops::{collect_loops, grade_links};
 
 /// Writes `value` at `index` when the index is in range.
-pub(crate) fn set<T>(slice: &mut [T], index: usize, value: T) {
+fn set<T>(slice: &mut [T], index: usize, value: T) {
     if let Some(slot) = slice.get_mut(index) {
         *slot = value;
     }

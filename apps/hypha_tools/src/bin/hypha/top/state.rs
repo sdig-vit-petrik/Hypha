@@ -109,7 +109,6 @@ pub(crate) enum Tab {
     TopicsBus,
     NodeRegistry,
     Intercept,
-    Graph,
     Help,
 }
 
@@ -119,8 +118,7 @@ impl Tab {
             Self::TopicsBus => 0,
             Self::NodeRegistry => 1,
             Self::Intercept => 2,
-            Self::Graph => 3,
-            Self::Help => 4,
+            Self::Help => 3,
         }
     }
 
@@ -129,8 +127,7 @@ impl Tab {
             '1' => Some(Self::TopicsBus),
             '2' => Some(Self::NodeRegistry),
             '3' => Some(Self::Intercept),
-            '4' => Some(Self::Graph),
-            '5' => Some(Self::Help),
+            '4' => Some(Self::Help),
             _ => None,
         }
     }
@@ -225,8 +222,6 @@ pub(crate) struct AppState {
     pub nodes_table: ratatui::widgets::TableState,
     /// CPU and memory of the node processes.
     pub proc_usage: hypha_tools::proc_usage::ProcSampler,
-    /// The Graph tab.
-    pub graph: crate::top::graph_ui::GraphView,
     /// Every node seen in the registry since start, by name. A node that left the
     /// registry, as one that exits on Ctrl+C does, stays shown as dead.
     seen_nodes: BTreeMap<String, hypha_sdk::NodeInfo>,
@@ -259,7 +254,6 @@ impl AppState {
             topics_table: ratatui::widgets::TableState::default(),
             nodes_table: ratatui::widgets::TableState::default(),
             proc_usage: hypha_tools::proc_usage::ProcSampler::default(),
-            graph: crate::top::graph_ui::GraphView::default(),
             seen_nodes: BTreeMap::new(),
         }
     }
@@ -629,11 +623,11 @@ mod tests {
 mod tab_tests {
     use super::*;
 
-    const DIGITS: [char; 5] = ['1', '2', '3', '4', '5'];
+    const DIGITS: [char; 4] = ['1', '2', '3', '4'];
 
     #[test]
     fn the_tabs_are_numbered_one_to_five() {
-        let expected = [Tab::TopicsBus, Tab::NodeRegistry, Tab::Intercept, Tab::Graph, Tab::Help];
+        let expected = [Tab::TopicsBus, Tab::NodeRegistry, Tab::Intercept, Tab::Help];
         for (digit, tab) in DIGITS.iter().zip(expected) {
             assert_eq!(Tab::from_digit(*digit), Some(tab), "digit {digit}");
         }
@@ -650,7 +644,7 @@ mod tab_tests {
             indexes.push(index);
         }
         indexes.sort_unstable();
-        assert_eq!(indexes, vec![0, 1, 2, 3, 4]);
+        assert_eq!(indexes, vec![0, 1, 2, 3]);
     }
 
     #[test]

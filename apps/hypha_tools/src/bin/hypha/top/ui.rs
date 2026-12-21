@@ -21,8 +21,7 @@ use ratatui::widgets::{
 };
 use std::time::Instant;
 
-const TAB_TITLES: [&str; 5] =
-    [" 1.Topics&Bus ", " 2.Nodes ", " 3.Intercept ", " 4.Graph ", " 5.Help "];
+const TAB_TITLES: [&str; 4] = [" 1.Topics&Bus ", " 2.Nodes ", " 3.Intercept ", " 4.Help "];
 
 const THROUGHPUT_FULL_SCALE_BPS: f64 = 20_000.0 * 1024.0;
 const RATE_FULL_SCALE_HZ: f64 = 5_000.0;
@@ -94,7 +93,6 @@ pub(crate) fn draw(
     match state.active_tab {
         Tab::TopicsBus => draw_topics_tab(f, body, state),
         Tab::NodeRegistry => draw_nodes_tab(f, body, state, nodes),
-        Tab::Graph => crate::top::graph_ui::draw_graph_tab(f, body, state, nodes),
         Tab::Intercept | Tab::Help => draw_help_tab(f, body),
     }
 
@@ -843,7 +841,7 @@ fn draw_help_tab(f: &mut Frame<'_>, area: Rect) {
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ),
         Line::raw(""),
-        help_line("[1] .. [5]", "Switch between Topics, Nodes, Intercept, Graph, Help tabs"),
+        help_line("[1] .. [4]", "Switch between Topics, Nodes, Intercept, Help tabs"),
         help_line("[\u{2191}] / [\u{2193}] / [k] / [j]", "Navigate topic/node selection"),
         help_line("[Enter]", "Open live reflected Message Inspector for selected topic or node"),
         help_line("[/]", "Search / filter topics dynamically"),
@@ -868,17 +866,6 @@ fn draw_help_tab(f: &mut Frame<'_>, area: Rect) {
         help_line("[a]", "List or fields: arm / bypass the interception"),
         help_line("[n]", "List: new interception (topic hints: arrows, Enter picks)"),
         help_line("[d] / [Del] then [y]", "List or fields: delete the interception"),
-        Line::raw(""),
-        Line::styled(
-            " Graph tab (who publishes to whom, from the transport's listing): ",
-            Style::default().fg(FG).add_modifier(Modifier::BOLD),
-        ),
-        help_line("[\u{2191}/\u{2193}] / [j/k]", "Select a node or topic"),
-        help_line("[\u{2190}/\u{2192}] [PgUp/PgDn]", "Pan the graph"),
-        help_line("[g] / [i]", "Nodes or nodes+topics view; show infrastructure topics"),
-        help_line("[/]", "Show only matching vertices and their neighbours"),
-        help_line("[e]", "Write the graph to hypha_graph.dot (Graphviz)"),
-        help_line("[Enter]", "Open the selected node or topic in its tab"),
         Line::raw(""),
         Line::styled(
             " Zero-Copy Architecture: ",
@@ -937,7 +924,7 @@ fn draw_inspector_modal(
                 None
             }
         }
-        Tab::Intercept | Tab::Graph | Tab::Help => None,
+        Tab::Intercept | Tab::Help => None,
     };
 
     let Some((stream, stats)) = target else {

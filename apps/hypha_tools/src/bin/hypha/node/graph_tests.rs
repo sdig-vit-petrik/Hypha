@@ -64,16 +64,19 @@ fn the_filter_keeps_matches_and_their_neighbours() {
 
 #[test]
 fn health_follows_liveness_and_state() {
-    let now = Instant::now();
-    let usable = (NodeState { state: NodeState::INPUTS_USABLE, ..NodeState::default() }, now);
-    assert_eq!(Health::of(Some(false), Some(&usable), now), Health::Dead);
-    assert_eq!(Health::of(None, None, now), Health::Dead);
-    assert_eq!(Health::of(Some(true), None, now), Health::NoState);
-    assert_eq!(Health::of(Some(true), Some(&usable), now), Health::Ok);
-    let later = now.checked_add(Duration::from_secs(10)).unwrap();
-    assert_eq!(Health::of(Some(true), Some(&usable), later), Health::Silent);
-    let waiting = (NodeState { state: NodeState::WAITING, ..NodeState::default() }, now);
-    assert_eq!(Health::of(Some(true), Some(&waiting), now), Health::Waiting);
+    let usable = NodeState { state: NodeState::INPUTS_USABLE, ..NodeState::default() };
+    let waiting = NodeState { state: NodeState::WAITING, ..NodeState::default() };
+    let cases = [
+        (Some(false), true, Some(&usable), Health::Dead),
+        (None, false, None, Health::Dead),
+        (Some(true), false, None, Health::NoState),
+        (Some(true), true, None, Health::Silent),
+        (Some(true), true, Some(&usable), Health::Ok),
+        (Some(true), true, Some(&waiting), Health::Waiting),
+    ];
+    for (alive, reports, state, expected) in cases {
+        assert_eq!(Health::of(alive, reports, state), expected, "{alive:?} {reports} {state:?}");
+    }
 }
 
 #[test]
