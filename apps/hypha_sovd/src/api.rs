@@ -18,6 +18,40 @@ pub struct App {
     pub executable: String,
     /// Whether its process is alive now.
     pub online: bool,
+    /// Its process id, 0 when unknown.
+    pub pid: i32,
+    /// The GNU build id of its executable, empty when unknown.
+    pub build_id: String,
+    /// The topics it publishes.
+    pub topics: Vec<String>,
+}
+
+impl App {
+    /// An app of `id` known only from the fault memory.
+    #[must_use]
+    pub fn remembered(id: String) -> Self {
+        Self {
+            id,
+            executable: String::new(),
+            online: false,
+            pid: 0,
+            build_id: String::new(),
+            topics: Vec::new(),
+        }
+    }
+
+    /// The identification data of the app, by id: what software it runs.
+    fn ident(&self) -> Vec<(&'static str, String)> {
+        let mut ident = vec![
+            ("executable", self.executable.clone()),
+            ("pid", self.pid.to_string()),
+            ("build_id", self.build_id.clone()),
+            ("hypha_version", crate::version::HYPHA_VERSION.to_owned()),
+            ("abi_revision", crate::version::ABI_REVISION.trim().to_owned()),
+        ];
+        ident.retain(|(_, value)| !value.is_empty() && value != "0");
+        ident
+    }
 }
 
 /// What the routes read.
@@ -89,6 +123,8 @@ fn app_route(
     match (method, more) {
         ("GET", []) => ok(app_detail(app, view.host)),
         ("GET", ["faults"]) => ok(fault_list(view.faults, Some(&app.id), status)),
+        ("GET", ["data"]) => ok(data_list(app)),
+        ("GET", ["data", item]) => data_value(app, item),
         ("DELETE", ["faults"]) => Action::Clear { app: id, code: None },
         (_, ["faults", code]) => {
             let found = view.faults.records().find(|r| r.app == app.id && r.code == *code);
@@ -118,7 +154,7 @@ fn items(items: Vec<Json>) -> Json {
 fn root() -> Json {
     let endpoints =
         ["/health", "/version-info", "/components", "/apps", "/faults", "/faults/stream"];
-    let built = ["discovery", "faults"];
+    let built = ["discovery", "data_access", "faults"];
     let all = [
         "discovery",
         "data_access",
@@ -184,7 +220,13 @@ fn app_detail(app: &App, host: &str) -> Json {
         ("status", s(if app.online { "online" } else { "offline" })),
         ("description", s(&app.executable)),
         ("is-located-on", s(format!("{BASE}/components/{host}"))),
-        ("capabilities", Json::Arr(vec![obj([("name", s("faults")), ("href", at("faults"))])])),
+        (
+            "capabilities",
+            Json::Arr(vec![
+                obj([("name", s("data")), ("href", at("data"))]),
+                obj([("name", s("faults")), ("href", at("faults"))]),
+            ]),
+        ),
     ];
     let collections = [
         "data",
@@ -201,6 +243,25 @@ fn app_detail(app: &App, host: &str) -> Json {
     ];
     fields.extend(collections.iter().map(|c| (*c, at(c))));
     Json::Obj(fields)
+}
+
+/// The data of an app: its identification (`identData`) and its topics (`currentData`).
+fn data_list(app: &App) -> Json {
+    let item =
+        |id: &str, category: &str| obj([("id", s(id)), ("name", s(id)), ("category", s(category))]);
+    let ident = app.ident().into_iter().map(|(id, _)| item(id, "identData"));
+    items(ident.chain(app.topics.iter().map(|topic| item(topic, "currentData"))).collect())
+}
+
+/// One data item: an identification value now; a topic's value is not built yet.
+fn data_value(app: &App, item: &str) -> Action {
+    if let Some((id, value)) = app.ident().into_iter().find(|(id, _)| *id == item) {
+        return ok(obj([("id", s(id)), ("data", obj([("value", s(value))]))]));
+    }
+    if app.topics.iter().any(|topic| topic == item) {
+        return error(501, "not-implemented", "reading a topic's value is not built");
+    }
+    error(404, "resource-not-found", &format!("no data '{item}'"))
 }
 
 /// The list of stored faults, of `app` or of all, filtered by `status`: `confirmed` the active
