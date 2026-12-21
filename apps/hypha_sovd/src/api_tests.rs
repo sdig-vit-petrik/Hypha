@@ -144,3 +144,37 @@ fn an_app_lists_what_software_it_runs_and_its_topics() {
         ["hypha_version", "abi_revision"]
     );
 }
+
+#[test]
+fn the_host_and_its_apps_answer_the_routes_the_web_ui_polls() {
+    let faults = faults();
+    let offline = [App::remembered("gnss".into())];
+    let none = View { host: "car", apps: &offline, faults: &faults };
+    for (url, expected) in [
+        ("/api/v1/apps/gnss/status", r#"{"status":"ready"}"#),
+        ("/api/v1/components/car/status", r#"{"status":"ready"}"#),
+        ("/api/v1/components/car/subcomponents", r#"{"items":[]}"#),
+        (
+            "/api/v1/components/car/data",
+            r#"{"items":[{"id":"/gnss/fix","name":"/gnss/fix","category":"currentData"}]}"#,
+        ),
+    ] {
+        assert_eq!(body(get(url, &faults)), expected, "{url}");
+    }
+    assert_eq!(body(route("GET", "/api/v1/apps/gnss/status", &none)), r#"{"status":"notReady"}"#);
+    assert_eq!(
+        body(route("GET", "/api/v1/components/car/status", &none)),
+        r#"{"status":"notReady"}"#
+    );
+    let hosts = body(get("/api/v1/components/car/hosts", &faults));
+    assert!(hosts.contains(r#""id":"gnss""#), "{hosts}");
+    let host_faults = body(get("/api/v1/components/car/faults?status=confirmed", &faults));
+    assert!(host_faults.contains("CHECK:gnss/fix") && !host_faults.contains("CHECK:temp"));
+    // the web UI names a topic without its leading slash
+    for url in ["/api/v1/apps/gnss/data/gnss%2Ffix", "/api/v1/components/car/data/gnss%2Ffix"] {
+        assert_eq!(get(url, &faults), Action::Read("/gnss/fix".into()), "{url}");
+    }
+    assert!(matches!(get("/api/v1/components/car/data/none", &faults), Action::Reply(404, _)));
+    assert!(matches!(get("/api/v1/components/boat/status", &faults), Action::Reply(404, _)));
+    assert!(matches!(get("/api/v1/components/car/operations", &faults), Action::Reply(501, _)));
+}

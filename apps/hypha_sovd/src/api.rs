@@ -100,6 +100,12 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
         ("GET", ["version-info"]) => ok(version_info()),
         ("GET", ["areas" | "functions"]) => ok(items(Vec::new())),
         ("GET", ["components"]) => ok(items(vec![component(view.host)])),
+        (_, ["components", id, more @ ..]) if *id == view.host => {
+            component_route(method, more, status, view)
+        }
+        (_, ["components", id, ..]) => {
+            error(404, "entity-not-found", &format!("no component '{id}'"))
+        }
         ("GET", ["apps"]) => {
             ok(items(view.apps.iter().map(|app| app_item(app, view.host)).collect()))
         }
@@ -126,6 +132,7 @@ fn app_route(
     let id = Some(app.id.clone());
     match (method, more) {
         ("GET", []) => ok(app_detail(app, view.host)),
+        ("GET", ["status"]) => ok(lifecycle(app.online)),
         ("GET", ["faults"]) => ok(fault_list(view.faults, Some(&app.id), status)),
         ("GET", ["data"]) => ok(data_list(app)),
         ("GET", ["data", item]) => data_value(app, item),
@@ -141,6 +148,37 @@ fn app_route(
         }
         _ => error(501, "not-implemented", "this resource is not built"),
     }
+}
+
+/// The host, the one component: it hosts every app, so its faults and data are theirs.
+fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &View<'_>) -> Action {
+    match (method, more) {
+        ("GET", []) => ok(component(view.host)),
+        ("GET", ["status"]) => ok(lifecycle(view.apps.iter().any(|app| app.online))),
+        ("GET", ["hosts"]) => {
+            ok(items(view.apps.iter().map(|app| app_item(app, view.host)).collect()))
+        }
+        ("GET", ["subcomponents"]) => ok(items(Vec::new())),
+        ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
+        ("GET", ["data"]) => {
+            let mut topics: Vec<&String> = view.apps.iter().flat_map(|app| &app.topics).collect();
+            topics.sort();
+            topics.dedup();
+            ok(items(topics.into_iter().map(|topic| data_item(topic, "currentData")).collect()))
+        }
+        ("GET", ["data", item]) => {
+            match topic_of(view.apps.iter().flat_map(|app| &app.topics), item) {
+                Some(topic) => Action::Read(topic.clone()),
+                None => error(404, "resource-not-found", &format!("no data '{item}'")),
+            }
+        }
+        _ => error(501, "not-implemented", "this resource is not built"),
+    }
+}
+
+/// medkit's lifecycle status with no lifecycle provider: ready while it runs.
+fn lifecycle(ready: bool) -> Json {
+    obj([("status", s(if ready { "ready" } else { "notReady" }))])
 }
 
 fn ok(body: Json) -> Action {
@@ -249,12 +287,19 @@ fn app_detail(app: &App, host: &str) -> Json {
     Json::Obj(fields.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
+fn data_item(id: &str, category: &str) -> Json {
+    obj([("id", s(id)), ("name", s(id)), ("category", s(category))])
+}
+
 /// The data of an app: its identification (`identData`) and its topics (`currentData`).
 fn data_list(app: &App) -> Json {
-    let item =
-        |id: &str, category: &str| obj([("id", s(id)), ("name", s(id)), ("category", s(category))]);
-    let ident = app.ident().into_iter().map(|(id, _)| item(id, "identData"));
-    items(ident.chain(app.topics.iter().map(|topic| item(topic, "currentData"))).collect())
+    let ident = app.ident().into_iter().map(|(id, _)| data_item(id, "identData"));
+    items(ident.chain(app.topics.iter().map(|topic| data_item(topic, "currentData"))).collect())
+}
+
+/// The topic that a data item names: the web UI names `/a/b` as `a/b`, so either matches.
+fn topic_of<'a>(mut topics: impl Iterator<Item = &'a String>, item: &str) -> Option<&'a String> {
+    topics.find(|topic| *topic == item || topic.strip_prefix('/') == Some(item))
 }
 
 /// One data item: an identification value now, or a topic's next sample.
@@ -262,8 +307,8 @@ fn data_value(app: &App, item: &str) -> Action {
     if let Some((id, value)) = app.ident().into_iter().find(|(id, _)| *id == item) {
         return ok(obj([("id", s(id)), ("data", obj([("value", s(value))]))]));
     }
-    if app.topics.iter().any(|topic| topic == item) {
-        return Action::Read(item.to_owned());
+    if let Some(topic) = topic_of(app.topics.iter(), item) {
+        return Action::Read(topic.clone());
     }
     error(404, "resource-not-found", &format!("no data '{item}'"))
 }
