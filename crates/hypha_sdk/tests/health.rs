@@ -2,9 +2,9 @@
 //! and a node's `~/state`.
 #![cfg(test)]
 
+use hypha_sdk::health::{Finding, Severity, listing_findings, registry_findings, state_findings};
 use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 use hypha_sdk::{NodeInfo, TopicInfo};
-use hypha_tools::health::{Finding, Severity, listing_findings, registry_findings, state_findings};
 
 fn stream(name: &str, schema_hash: u64, publishers: &[&str], subscribers: &[&str]) -> TopicInfo {
     let names = |nodes: &[&str]| nodes.iter().map(|node| (*node).to_owned()).collect();

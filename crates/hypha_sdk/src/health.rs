@@ -10,10 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
-use hypha_sdk::{NodeInfo, TopicInfo};
-
-use crate::approx_f64;
+use crate::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
+use crate::{NodeInfo, TopicInfo, approx_f64};
 
 /// How much a finding weighs: an error makes the domain unhealthy, a warning only shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

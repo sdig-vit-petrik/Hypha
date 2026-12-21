@@ -29,7 +29,7 @@ use crate::load::report::{
 use crate::load::series::{MemoryPoint, Series, SeriesPoint, larger};
 use crate::load::workload::{RECORDER_PROCESS, Rate, Workload};
 use crate::load::{EXIT_LIMIT_FAILED, EXIT_PASS, EXIT_RUN_FAILED, limits};
-use crate::proc_usage::{self, SHARED_MEMORY_UNAVAILABLE};
+use hypha_sdk::proc_usage::{self, SHARED_MEMORY_UNAVAILABLE};
 
 /// The longest one start-up or end phase may take.
 const PHASE_BOUND_NANOS: i64 = 30_000_000_000;

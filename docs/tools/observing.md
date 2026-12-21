@@ -331,7 +331,7 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 | `SUBSCRIBER_WAITING` | warning | a publisher has not admitted a subscriber of the topic yet (`hypha topic list -v` shows `(n waiting)`) |
 
 The last line names the domain, its shared memory, the nodes checked and the verdict. The rules that make
-a finding are the ones `hypha top` shows on a node card (`apps/hypha_tools/src/health.rs`).
+a finding are the ones `hypha top` shows on a node card (`crates/hypha_sdk/src/health.rs`).
 
 ### Messages as TOML
 

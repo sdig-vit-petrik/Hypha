@@ -21,7 +21,6 @@ pub mod echo_args;
 pub mod figures;
 pub mod following;
 pub mod foxglove;
-pub mod health;
 pub mod intercept_doc;
 pub mod intercept_relay;
 pub mod launch_cli;
@@ -37,7 +36,6 @@ pub mod msg_toml;
 pub mod play_session;
 pub mod player;
 pub mod point_layout;
-pub mod proc_usage;
 pub mod record_session;
 pub mod record_sync;
 pub mod recorder;
@@ -50,13 +48,7 @@ pub mod terminal_ui;
 pub mod theme;
 pub mod utc_time;
 
-/// A count, size or time as `f64` for a displayed statistic. Above 2^53 the
-/// value rounds; no display needs it exact.
-#[must_use]
-#[expect(clippy::cast_precision_loss, reason = "a displayed statistic; above 2^53 it rounds")]
-pub fn approx_f64(value: u64) -> f64 {
-    value as f64
-}
+pub use hypha_sdk::approx_f64;
 
 /// [`approx_f64`] for a `usize` count.
 #[must_use]

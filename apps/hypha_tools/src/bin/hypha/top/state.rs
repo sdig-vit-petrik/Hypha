@@ -221,7 +221,7 @@ pub(crate) struct AppState {
     /// Scroll position of the node list.
     pub nodes_table: ratatui::widgets::TableState,
     /// CPU and memory of the node processes.
-    pub proc_usage: hypha_tools::proc_usage::ProcSampler,
+    pub proc_usage: hypha_sdk::proc_usage::ProcSampler,
     /// Every node seen in the registry since start, by name. A node that left the
     /// registry, as one that exits on Ctrl+C does, stays shown as dead.
     seen_nodes: BTreeMap<String, hypha_sdk::NodeInfo>,
@@ -253,7 +253,7 @@ impl AppState {
             intercept: crate::top::intercept::InterceptView::default(),
             topics_table: ratatui::widgets::TableState::default(),
             nodes_table: ratatui::widgets::TableState::default(),
-            proc_usage: hypha_tools::proc_usage::ProcSampler::default(),
+            proc_usage: hypha_sdk::proc_usage::ProcSampler::default(),
             seen_nodes: BTreeMap::new(),
         }
     }

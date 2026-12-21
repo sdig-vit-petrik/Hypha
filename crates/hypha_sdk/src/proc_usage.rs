@@ -7,6 +7,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use crate::sys::process_cpu_time;
+
 /// What one process uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Usage {
@@ -85,15 +88,6 @@ fn read_proc(pids: &[i32]) -> BTreeMap<i32, Reading> {
     readings
 }
 
-/// The CPU time all threads of `pid` have used, ended threads included, read from
-/// the process CPU clock in nanoseconds.
-#[cfg(target_os = "linux")]
-fn process_cpu_time(pid: i32) -> Option<Duration> {
-    let clock = nix::time::clock_getcpuclockid(nix::unistd::Pid::from_raw(pid)).ok()?;
-    let used = nix::time::clock_gettime(clock).ok()?;
-    Some(Duration::from(used))
-}
-
 /// Only Linux gives the CPU clock of another process; `read` runs `ps` elsewhere.
 #[cfg(not(target_os = "linux"))]
 fn process_cpu_time(_pid: i32) -> Option<Duration> {
@@ -110,7 +104,11 @@ fn read_ps(pids: &[i32]) -> BTreeMap<i32, Reading> {
         .args(["-o", "pid=,cputime=,rss=", "-p", &list.join(",")])
         .stderr(std::process::Stdio::null())
         .output();
-    output.map(|out| parse_ps(&String::from_utf8_lossy(&out.stdout))).unwrap_or_default()
+    // Without `ps` no PID has a reading, as for a PID that cannot be read.
+    let Ok(output) = output else {
+        return BTreeMap::new();
+    };
+    parse_ps(&String::from_utf8_lossy(&output.stdout))
 }
 
 /// The `VmRSS` of a `/proc/<pid>/status` text, in bytes.

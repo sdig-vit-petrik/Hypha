@@ -1,7 +1,7 @@
 //! The application checks of a node in `hypha top` (#121): their rows on the node card and
 //! the badge of a node they make `DEGRADED`.
 
-use hypha_tools::health::{check_blocks, check_level_word};
+use hypha_sdk::health::{check_blocks, check_level_word};
 use hypha_tools::theme::{ERR, MUTED, OK, WARN};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -54,7 +54,7 @@ pub(super) fn check_lines(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> Vec
 /// The badge of a `DEGRADED` node, with what degrades it: an input that is not usable, a
 /// check at `ERROR` or `STALE`.
 fn degraded_badge(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> String {
-    let input_not_ok = state.inputs.iter().any(hypha_tools::health::input_unusable);
+    let input_not_ok = state.inputs.iter().any(hypha_sdk::health::input_unusable);
     let mut reasons = Vec::new();
     if input_not_ok {
         reasons.push("STALE INPUTS");
