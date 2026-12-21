@@ -22,6 +22,13 @@ pub fn clock_steady_now_nanos() -> i64 {
     crate::timeline::SystemClock.steady().nanos()
 }
 
+/// The time timeouts are measured on, in nanoseconds: simulated time while it is enabled,
+/// else the monotonic clock, which no correction of the wall clock steps.
+#[must_use]
+pub fn clock_scheduling_now_nanos() -> i64 {
+    hypha_time::scheduling_now().nanos()
+}
+
 /// True when the active clock is simulated.
 #[must_use]
 pub fn clock_is_sim_time() -> bool {

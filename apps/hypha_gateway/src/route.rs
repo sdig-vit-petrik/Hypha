@@ -61,12 +61,12 @@ pub fn live_schema(node: &BusNode, route: &Route) -> Result<Option<RosSchema>, R
         .transpose()
 }
 
-/// Compile `route` of `manifest` against the schema of the topic's live stream on `node`.
+/// Compile `route` against the schema of the topic's live stream on `node`.
 ///
 /// # Errors
 /// [`Cause::NotReady`] when no live stream has opened the topic yet, [`Cause::Config`] for
 /// a route its schema refuses, and the refusals of [`live_schema`].
-pub fn compile_plan(node: &BusNode, manifest: &Manifest, route: &Route) -> Result<Plan, Refused> {
+pub fn compile_plan(node: &BusNode, route: &Route) -> Result<Plan, Refused> {
     let Some(schema) = live_schema(node, route)? else {
         return Err(Refused::of_route(
             route,
@@ -74,7 +74,6 @@ pub fn compile_plan(node: &BusNode, manifest: &Manifest, route: &Route) -> Resul
             &format!("no live stream on {} yet", route.shm_topic),
         ));
     };
-    let limits = manifest.supervision;
-    Plan::compile(route, schema, limits.silence_ms, limits.stagnation_ms)
+    Plan::compile(route, schema)
         .map_err(|error| Refused::new(Cause::Config, format!("fieldbus: {error}")))
 }

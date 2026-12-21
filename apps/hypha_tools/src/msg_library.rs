@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use hypha_sdk::msgdef::parse::parse_message;
-use hypha_sdk::msgdef::resolve::{SpecSet, definition_text, message_identity};
+use hypha_sdk::msgdef::resolve::{SpecSet, definition_text_with_padding, message_identity};
 use hypha_sdk::msgdef::spec::TypeName;
 
 /// What a recording needs of one type: its full ROS 1 definition and its MD5.
@@ -16,7 +16,8 @@ use hypha_sdk::msgdef::spec::TypeName;
 pub struct Resolved {
     /// `package/Name`.
     pub type_name: String,
-    /// The definition with every type it names, as `rosmsg` prints it.
+    /// The definition with every type it names, as `rosmsg` prints it, with the `##@Padding`
+    /// and `##@CRC` lines of the file: the text a generated message carries.
     pub definition: String,
     /// The ROS 1 MD5 of the type.
     pub md5: String,
@@ -84,8 +85,8 @@ impl MessageLibrary {
             pending.extend(spec.dependencies());
             self.specs.insert(spec);
         }
-        let definition =
-            definition_text(&self.specs, type_name).map_err(|error| format!("{full}: {error}"))?;
+        let definition = definition_text_with_padding(&self.specs, type_name)
+            .map_err(|error| format!("{full}: {error}"))?;
         let md5 =
             message_identity(&self.specs, type_name).map_err(|error| format!("{full}: {error}"))?;
         let resolved = Resolved { type_name: full.clone(), definition, md5 };
@@ -112,4 +113,31 @@ pub fn installed_message_path(executable: &Path) -> Option<PathBuf> {
     let prefix = executable.parent()?.parent()?;
     let path = prefix.join("share").join("hypha").join("msg");
     path.is_dir().then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MessageLibrary, TypeName};
+
+    /// A gateway route is compiled from the definition of its live stream. `hypha topic pub`
+    /// opens a stream with the definition resolved here: without the annotations, the route
+    /// ran with no padding and no checksum, and published a corrupted dataset.
+    #[test]
+    fn a_resolved_definition_keeps_the_wire_annotations() {
+        let root = std::env::temp_dir().join(format!("hypha_msg_library_{}", std::process::id()));
+        let package = root.join("crc_msgs");
+        std::fs::create_dir_all(&package).expect("a message path");
+        std::fs::write(
+            package.join("Sealed.msg"),
+            "uint8 id\n##@Padding uint8 reserve\n##@CRC fcs32\nuint32 crc\n",
+        )
+        .expect("a message file");
+        let resolved =
+            MessageLibrary::new(vec![root.clone()]).resolve(&TypeName::new("crc_msgs", "Sealed"));
+        std::fs::remove_dir_all(&root).expect("the message path goes");
+        let definition = resolved.expect("the type resolves").definition;
+        for annotation in ["##@Padding uint8 reserve", "##@CRC fcs32"] {
+            assert!(definition.contains(annotation), "{definition}");
+        }
+    }
 }

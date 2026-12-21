@@ -222,7 +222,7 @@ SLEEP_ALLOWLIST = frozenset({
 MAX_PROD_ALLOWS = 3
 # 7. Silent defaults in the tier A crates (#652, #692): a broken invariant read as zero, false,
 #    "" or a default value. Shrink-only: fail stop instead (docs/rust-style.md, House rules).
-MAX_KERNEL_DEFAULTS = 120
+MAX_KERNEL_DEFAULTS = 118
 TIER_B_CRATES = ("crates/hypha_testkit/", "crates/hypha_testing_mcap/")
 
 import re

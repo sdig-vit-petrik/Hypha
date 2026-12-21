@@ -148,7 +148,7 @@ fn serve_once(
         Err(error) => return Some(ended_by(Phase::NodeCreation, Failure::Exception, &error)),
     };
     let phase = Phase::Setup;
-    let mut endpoints = EndpointManager::new(&node, manifest);
+    let mut endpoints = EndpointManager::new(&node);
     let mut bridges = match build_bridges(factories) {
         Ok(bridges) => bridges,
         Err(refusal) => return Some(refused(phase, &refusal)),

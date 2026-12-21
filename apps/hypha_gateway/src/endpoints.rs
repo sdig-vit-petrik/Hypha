@@ -2,7 +2,7 @@
 //! uses it.
 
 use hypha_fieldbus::manifest::Direction;
-use hypha_fieldbus::{CrcMismatch, Health, InputVerdict, Manifest, Plan, Route, TranslateError};
+use hypha_fieldbus::{CrcMismatch, Health, InputVerdict, Plan, Route, TranslateError};
 use hypha_sdk::{BusNode, MAX_QUEUE, RawPublisher, RawSubscriber, SubscriberOptions};
 
 use crate::health::{Check, Level};
@@ -58,7 +58,7 @@ pub struct Refusals {
     pub bus: u64,
     /// Refusals the bridge counted on its fieldbus side.
     pub fieldbus: u64,
-    /// The newest refusal and the framework time of it, in nanoseconds.
+    /// The newest refusal and the time of it on the scheduling clock, in nanoseconds.
     pub last: Option<(Refusal, i64)>,
 }
 
@@ -78,7 +78,7 @@ impl Refusals {
             },
         };
         *counter = counter.saturating_add(1);
-        self.last = Some((refusal, hypha_sdk::clock::now_nanos()));
+        self.last = Some((refusal, hypha_sdk::clock::scheduling_now_nanos()));
     }
 }
 
@@ -140,7 +140,7 @@ impl Endpoint {
     /// The health of an outgoing route's bus input: waiting while it holds no valid dataset.
     fn health(&self) -> Health {
         if self.dataset_valid {
-            self.plan.health(hypha_sdk::clock::now_nanos())
+            self.plan.health(hypha_sdk::clock::scheduling_now_nanos())
         } else {
             Health::WAITING
         }
@@ -175,15 +175,14 @@ impl Endpoint {
 /// The routes of a bridge and their bus endpoints.
 pub struct EndpointManager<'bus> {
     node: &'bus BusNode,
-    manifest: &'bus Manifest,
     endpoints: Vec<Option<Endpoint>>,
 }
 
 impl<'bus> EndpointManager<'bus> {
-    /// A manager of the routes of `manifest` on `node`, with no route yet.
+    /// A manager of routes on `node`, with no route yet.
     #[must_use]
-    pub const fn new(node: &'bus BusNode, manifest: &'bus Manifest) -> Self {
-        Self { node, manifest, endpoints: Vec::new() }
+    pub const fn new(node: &'bus BusNode) -> Self {
+        Self { node, endpoints: Vec::new() }
     }
 
     /// Compile `route` and open its bus endpoint: a raw publisher for an incoming route, a
@@ -195,7 +194,7 @@ impl<'bus> EndpointManager<'bus> {
     /// for a route its schema refuses or a depth above the largest queue, and
     /// [`Cause::Backend`] when the bus refuses the endpoint.
     pub fn add(&mut self, route: &Route) -> Result<RouteId, Refused> {
-        let plan = compile_plan(self.node, self.manifest, route)?;
+        let plan = compile_plan(self.node, route)?;
         let schema = plan.schema();
         let topic = &route.shm_topic;
         let (port, scratch) = match route.direction {
@@ -330,7 +329,7 @@ impl<'bus> EndpointManager<'bus> {
             return Err(Health::WAITING);
         };
         if std::mem::take(fresh) {
-            let now = hypha_sdk::clock::now_nanos();
+            let now = hypha_sdk::clock::scheduling_now_nanos();
             match endpoint.plan.execute_tx(inbox, &mut endpoint.scratch, now) {
                 Ok(_) => {
                     std::mem::swap(&mut endpoint.dataset, &mut endpoint.scratch);

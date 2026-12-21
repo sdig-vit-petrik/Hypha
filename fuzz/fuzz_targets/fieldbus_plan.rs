@@ -2,12 +2,12 @@
 //!
 //! The first byte picks the surface; the rest is its input:
 //! - 0: the rest is a manifest text. A manifest that loads has each of its routes
-//!   compiled against each of the three schemas below, and a plan that compiles runs on
+//!   compiled against each of the four schemas below, and a plan that compiles runs on
 //!   the bytes of the input as well.
-//! - 1, 2, 3: the rest is a dataset for `execute_rx` and a ROS 1 message for
+//! - 1, 2, 3, 4: the rest is a dataset for `execute_rx` and a ROS 1 message for
 //!   `execute_tx`, on a fixed plan: a big-endian route with a bit field, a scale and a
-//!   CRC, a little-endian one with a supervised field, and a route over a message with a
-//!   string and a variable array.
+//!   CRC, a little-endian one with a supervised field, a route over a message with a
+//!   string and a variable array, and an auto-packed one with an inline `##@CRC`.
 //!
 //! Invariants: no panic; a translation that succeeds reports the size the plan names; a
 //! dataset the plan sealed is never refused for its size or its CRC.
@@ -21,12 +21,16 @@ use hypha_msgdef::resolve::{SpecSet, message_identity};
 use hypha_msgdef::spec::TypeName;
 use libfuzzer_sys::fuzz_target;
 
-/// The types of the plans: a fixed message, a second one, and one with a string and a
-/// variable array.
-const SCHEMAS: [(&str, &str); 3] = [
+/// The types of the plans: a fixed message, a second one, one with a string and a variable
+/// array, and one with padding and its own CRC.
+const SCHEMAS: [(&str, &str); 4] = [
     ("fuzz_msgs/Status", "uint16 door_id\nbool open\nfloat32 speed_kmh\nuint32 life_sign\n"),
     ("fuzz_msgs/Command", "uint16 door_id\nbool release\nuint32 life_sign\n"),
     ("fuzz_msgs/Tag", "string label\nuint16 id\nfloat64[] samples\nuint32 life_sign\n"),
+    (
+        "fuzz_msgs/Sealed",
+        "uint16 id\n##@Padding uint32 reserve\n##@CRC fcs32\nuint32 crc\nuint8 last\n",
+    ),
 ];
 
 const MANIFEST: &str = r#"
@@ -107,6 +111,14 @@ type = "u16"
 msg = "life_sign"
 offset = 2
 type = "u32"
+
+[[routes]]
+name = "sealed"
+direction = "in"
+shm_topic = "/sealed"
+msg_type = "fuzz_msgs/Sealed"
+endpoint = { kind = "udp", ip = "127.0.0.1", port = 5003 }
+endianness = "be"
 "#;
 
 fn schema(index: usize) -> Option<RosSchema> {
@@ -128,7 +140,7 @@ fn plans() -> Vec<Plan> {
         .enumerate()
         .map(|(index, route)| {
             let schema = schema(index).expect("the fixed schema loads");
-            Plan::compile(route, schema, 50, 200).expect("the fixed route compiles")
+            Plan::compile(route, schema).expect("the fixed route compiles")
         })
         .collect()
 }
@@ -175,7 +187,7 @@ fuzz_target!(|data: &[u8]| {
                 let Some(schema) = schema(index) else {
                     continue;
                 };
-                if let Ok(mut plan) = Plan::compile(&route, schema, 50, 200) {
+                if let Ok(mut plan) = Plan::compile(&route, schema) {
                     translate(&mut plan, rest);
                 }
             }
@@ -184,7 +196,7 @@ fuzz_target!(|data: &[u8]| {
     }
     PLANS.with(|plans| {
         let mut plans = plans.borrow_mut();
-        let index = usize::from(selector).wrapping_sub(1) % 3;
+        let index = usize::from(selector).wrapping_sub(1) % 4;
         if let Some(plan) = plans.get_mut(index) {
             translate(plan, rest);
         }
