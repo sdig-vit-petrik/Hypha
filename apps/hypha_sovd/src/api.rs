@@ -3,61 +3,18 @@
 //!
 //! Routing is pure: it reads a [`View`] and says what to answer or do; `server.rs` does the I/O.
 
+use crate::data::{Item, app_item, app_items, host_item, host_items, summary};
 use crate::fault::{Faults, Record};
 use crate::json::{Json, obj, s};
+use crate::system::{App, Host, host_ready};
 
 /// The base of every route.
 pub const BASE: &str = "/api/v1";
 
-/// One app: a node the server has seen.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct App {
-    /// The node's name, which is the app's id.
-    pub id: String,
-    /// Its executable, empty when the registry has none.
-    pub executable: String,
-    /// Whether its process is alive now.
-    pub online: bool,
-    /// Its process id, 0 when unknown.
-    pub pid: i32,
-    /// The GNU build id of its executable, empty when unknown.
-    pub build_id: String,
-    /// The topics it publishes.
-    pub topics: Vec<String>,
-}
-
-impl App {
-    /// An app of `id` known only from the fault memory.
-    #[must_use]
-    pub fn remembered(id: String) -> Self {
-        Self {
-            id,
-            executable: String::new(),
-            online: false,
-            pid: 0,
-            build_id: String::new(),
-            topics: Vec::new(),
-        }
-    }
-
-    /// The identification data of the app, by id: what software it runs.
-    fn ident(&self) -> Vec<(&'static str, String)> {
-        let mut ident = vec![
-            ("executable", self.executable.clone()),
-            ("pid", self.pid.to_string()),
-            ("build_id", self.build_id.clone()),
-            ("hypha_version", crate::version::HYPHA_VERSION.to_owned()),
-            ("abi_revision", crate::version::ABI_REVISION.trim().to_owned()),
-        ];
-        ident.retain(|(_, value)| !value.is_empty() && value != "0");
-        ident
-    }
-}
-
 /// What the routes read.
 pub struct View<'a> {
     /// The host, the one component.
-    pub host: &'a str,
+    pub host: &'a Host,
     /// Every app seen, by id.
     pub apps: &'a [App],
     /// The fault memory.
@@ -99,21 +56,25 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
         ])),
         ("GET", ["version-info"]) => ok(version_info()),
         ("GET", ["areas" | "functions"]) => ok(items(Vec::new())),
-        ("GET", ["components"]) => ok(items(vec![component(view.host)])),
-        (_, ["components", id, more @ ..]) if *id == view.host => {
+        // Foxglove shows the description of a listed component as its name, so none is here.
+        ("GET", ["components"]) => ok(items(vec![component(&view.host.name)])),
+        (_, ["components", id, more @ ..]) if *id == view.host.name => {
             component_route(method, more, status, view)
         }
         (_, ["components", id, ..]) => {
             error(404, "entity-not-found", &format!("no component '{id}'"))
         }
         ("GET", ["apps"]) => {
-            ok(items(view.apps.iter().map(|app| app_item(app, view.host)).collect()))
+            ok(items(view.apps.iter().map(|app| app_entry(app, &view.host.name)).collect()))
         }
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
         ("DELETE", ["faults"]) => Action::Clear { app: None, code: None },
         ("GET", ["faults", "stream"]) => Action::Stream,
         (_, ["apps", id, more @ ..]) => {
-            let Some(app) = view.apps.iter().find(|app| app.id == *id) else {
+            // The Foxglove extension writes `-` for the `_` of a node's name in the app of a
+            // fault. A node's name holds no `-`, so it can only stand for `_`.
+            let name = id.replace('-', "_");
+            let Some(app) = view.apps.iter().find(|app| app.id == name) else {
                 return error(404, "entity-not-found", &format!("no app '{id}'"));
             };
             app_route(method, app, more, status, view)
@@ -131,11 +92,11 @@ fn app_route(
 ) -> Action {
     let id = Some(app.id.clone());
     match (method, more) {
-        ("GET", []) => ok(app_detail(app, view.host)),
-        ("GET", ["status"]) => ok(lifecycle(app.online)),
+        ("GET", []) => ok(app_detail(app, &view.host.name)),
+        ("GET", ["status"]) => ok(lifecycle(app.ready())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, Some(&app.id), status)),
-        ("GET", ["data"]) => ok(data_list(app)),
-        ("GET", ["data", item]) => data_value(app, item),
+        ("GET", ["data"]) => ok(items(app_items(app))),
+        ("GET", ["data", item]) => data(app_item(app, item), item),
         ("DELETE", ["faults"]) => Action::Clear { app: id, code: None },
         (_, ["faults", code]) => {
             let found = view.faults.records().find(|r| r.app == app.id && r.code == *code);
@@ -146,6 +107,16 @@ fn app_route(
                 _ => error(501, "not-implemented", "this method is not built"),
             }
         }
+        _ => shared_route(method, more),
+    }
+}
+
+/// What an app and the host answer alike for what hypha does not offer. The web UI shows an
+/// error for a missing list of operations, and "not available" for a 503 of the logs.
+fn shared_route(method: &str, more: &[&str]) -> Action {
+    match (method, more) {
+        ("GET", ["operations"]) => ok(items(Vec::new())),
+        ("GET", ["logs", ..]) => error(503, "service-unavailable", "the logs are not served yet"),
         _ => error(501, "not-implemented", "this resource is not built"),
     }
 }
@@ -153,30 +124,20 @@ fn app_route(
 /// The host, the one component: it hosts every app, so its faults and data are theirs.
 fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &View<'_>) -> Action {
     match (method, more) {
-        ("GET", []) => ok(component(view.host)),
-        ("GET", ["status"]) => ok(lifecycle(view.apps.iter().any(|app| app.online))),
+        ("GET", []) => ok(component_detail(view)),
+        ("GET", ["status"]) => ok(lifecycle(host_ready(view.apps))),
         ("GET", ["hosts"]) => {
-            ok(items(view.apps.iter().map(|app| app_item(app, view.host)).collect()))
+            ok(items(view.apps.iter().map(|app| app_entry(app, &view.host.name)).collect()))
         }
         ("GET", ["subcomponents"]) => ok(items(Vec::new())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
-        ("GET", ["data"]) => {
-            let mut topics: Vec<&String> = view.apps.iter().flat_map(|app| &app.topics).collect();
-            topics.sort();
-            topics.dedup();
-            ok(items(topics.into_iter().map(|topic| data_item(topic, "currentData")).collect()))
-        }
-        ("GET", ["data", item]) => {
-            match topic_of(view.apps.iter().flat_map(|app| &app.topics), item) {
-                Some(topic) => Action::Read(topic.clone()),
-                None => error(404, "resource-not-found", &format!("no data '{item}'")),
-            }
-        }
-        _ => error(501, "not-implemented", "this resource is not built"),
+        ("GET", ["data"]) => ok(items(host_items(view.host, view.apps))),
+        ("GET", ["data", item]) => data(host_item(view.host, view.apps, item), item),
+        _ => shared_route(method, more),
     }
 }
 
-/// medkit's lifecycle status with no lifecycle provider: ready while it runs.
+/// medkit's lifecycle status with no lifecycle provider: whether it can do its work.
 fn lifecycle(ready: bool) -> Json {
     obj([("status", s(if ready { "ready" } else { "notReady" }))])
 }
@@ -243,7 +204,7 @@ fn component(host: &str) -> Json {
     ])
 }
 
-fn app_item(app: &App, host: &str) -> Json {
+fn app_entry(app: &App, host: &str) -> Json {
     obj([
         ("id", s(&app.id)),
         ("name", s(&app.id)),
@@ -254,69 +215,56 @@ fn app_item(app: &App, host: &str) -> Json {
 }
 
 fn app_detail(app: &App, host: &str) -> Json {
-    let at = |collection: &str| s(format!("{BASE}/apps/{}/{collection}", app.id));
-    let mut fields = vec![
-        ("id", s(&app.id)),
-        ("name", s(&app.id)),
+    let fields = vec![
         ("type", s("app")),
         ("status", s(if app.online { "online" } else { "offline" })),
         ("description", s(&app.executable)),
         ("is-located-on", s(format!("{BASE}/components/{host}"))),
-        (
-            "capabilities",
-            Json::Arr(vec![
-                obj([("name", s("data")), ("href", at("data"))]),
-                obj([("name", s("faults")), ("href", at("faults"))]),
-            ]),
-        ),
     ];
+    detail("apps", &app.id, fields, &["fault-triggers"])
+}
+
+/// The host's page: its `description` says in a line how the system is.
+fn component_detail(view: &View<'_>) -> Json {
+    let fields = vec![
+        ("type", s("component")),
+        ("status", s("online")),
+        ("description", s(summary(view.host, view.apps))),
+    ];
+    detail("components", &view.host.name, fields, &["subcomponents", "hosts"])
+}
+
+/// The page of an entity: `fields`, and the path of each collection medkit's detail requires,
+/// built or not, with those that only this kind of entity has.
+fn detail(kind: &str, id: &str, fields: Vec<(&'static str, Json)>, own: &[&'static str]) -> Json {
+    let at = |collection: &str| s(format!("{BASE}/{kind}/{id}/{collection}"));
+    let built = ["data", "faults"].map(|name| obj([("name", s(name)), ("href", at(name))]));
     let collections = [
         "data",
         "data-categories",
         "data-groups",
         "operations",
         "configurations",
-        "fault-triggers",
         "faults",
         "logs",
         "bulk-data",
         "cyclic-subscriptions",
         "triggers",
     ];
-    fields.extend(collections.iter().map(|c| (*c, at(c))));
-    Json::Obj(fields.into_iter().map(|(key, value)| (key.into(), value)).collect())
+    let mut all = vec![("id", s(id)), ("name", s(id))];
+    all.extend(fields);
+    all.push(("capabilities", Json::Arr(built.to_vec())));
+    all.extend(collections.iter().chain(own).map(|collection| (*collection, at(collection))));
+    Json::Obj(all.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
-fn data_item(id: &str, category: &str) -> Json {
-    obj([("id", s(id)), ("name", s(id)), ("category", s(category))])
-}
-
-/// The data of an app: its identification (`identData`) and its topics (`currentData`).
-fn data_list(app: &App) -> Json {
-    let ident = app.ident().into_iter().map(|(id, _)| data_item(id, "identData"));
-    items(ident.chain(app.topics.iter().map(|topic| data_item(topic, "currentData"))).collect())
-}
-
-/// The topic that a data item names: the web UI names `/a/b` as `a/b`, so either matches.
-fn topic_of<'a>(mut topics: impl Iterator<Item = &'a String>, item: &str) -> Option<&'a String> {
-    topics.find(|topic| *topic == item || topic.strip_prefix('/') == Some(item))
-}
-
-/// One data item: an identification value now, or a topic's next sample.
-fn data_value(app: &App, item: &str) -> Action {
-    if let Some((id, value)) = app.ident().into_iter().find(|(id, _)| *id == item) {
-        return ok(obj([("id", s(id)), ("data", obj([("value", s(value))]))]));
+/// The answer to a data item, or 404 when there is none of that name.
+fn data(item: Option<Item>, id: &str) -> Action {
+    match item {
+        Some(Item::Value(value)) => ok(value),
+        Some(Item::Read(topic)) => Action::Read(topic),
+        None => error(404, "resource-not-found", &format!("no data '{id}'")),
     }
-    if let Some(topic) = topic_of(app.topics.iter(), item) {
-        return Action::Read(topic.clone());
-    }
-    error(404, "resource-not-found", &format!("no data '{item}'"))
-}
-
-/// A topic's sample as SOVD data.
-#[must_use]
-pub fn data_reply(topic: &str, value: Json) -> Json {
-    obj([("id", s(topic)), ("data", value)])
 }
 
 /// An error answer, for the server's own replies.
@@ -437,3 +385,7 @@ fn decode(segment: &str) -> String {
 #[cfg(test)]
 #[path = "api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod contract;

@@ -175,3 +175,18 @@ fn a_page_of_any_origin_may_read_the_answers_and_send_its_preflight() {
     );
     assert!(preflight.contains("access-control-allow-headers: x-a"), "{preflight}");
 }
+
+#[test]
+fn a_reply_warns_when_the_server_failed_and_not_for_what_it_does_not_offer() {
+    for (status, acts, level) in [
+        (200, false, Level::Trace),
+        (204, true, Level::Info),
+        (404, false, Level::Debug),
+        (501, false, Level::Debug),
+        (503, false, Level::Debug),
+        (503, true, Level::Warn),
+        (500, false, Level::Warn),
+    ] {
+        assert_eq!(reply_level(status, acts), level, "{status} {acts}");
+    }
+}
