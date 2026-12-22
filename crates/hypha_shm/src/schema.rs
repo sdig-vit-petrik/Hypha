@@ -46,25 +46,20 @@ pub fn invalid_record_count() -> u64 {
     INVALID_RECORDS.load(Ordering::Relaxed)
 }
 
-/// Atomically writes `bytes` to `path` via a temp file in the same directory.
-pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Atomically writes `bytes` to `path` via a temp file in the same directory. The temp file is
+/// named by `node`: an id is never handed out twice in a domain, while the processes of two
+/// containers may have one pid.
+fn atomic_write_file(path: &Path, node: u64, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent directory")
     })?;
     DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
     let count = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
     let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("tmp");
-    let temp_path = parent.join(format!(".{file_name}.tmp.{pid}.{count}"));
+    let temp_path = parent.join(format!(".{file_name}.tmp.{node}.{count}"));
 
     let write_res = (|| -> std::io::Result<()> {
         use std::io::Write;
-        // A temporary of this name is the leftover of a dead process that had this pid.
-        crate::registry::step();
-        match std::fs::remove_file(&temp_path) {
-            Err(cause) if cause.kind() != std::io::ErrorKind::NotFound => return Err(cause),
-            _ => {}
-        }
         let mut file = create_private(&temp_path)?;
         file.write_all(bytes)?;
         crate::registry::step();
@@ -79,11 +74,9 @@ pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
     write_res
 }
 
-/// Remove the schema temporaries `.<record>.tmp.<pid>.<count>` that a process of `pid` left,
-/// unless a live node of the domain has that pid: the number was reused, and the temporary
-/// may be that node's.
-pub(crate) fn remove_temporaries_of(directory: &Path, pid: i32) -> Result<(), String> {
-    let marker = format!(".tmp.{pid}.");
+/// Remove the schema temporaries `.<record>.tmp.<node>.<count>` that the dead `node` left.
+pub(crate) fn remove_temporaries_of(directory: &Path, node: u64) -> Result<(), String> {
+    let marker = format!(".tmp.{node}.");
     for record in entries_of(&schema_dir_in(directory))? {
         let leftover = record
             .file_name()
@@ -301,13 +294,14 @@ pub(crate) fn prepare_schema_record(spec: &TopicSpec) -> Result<Option<(u64, Vec
     Ok(Some((schema_hash, frame)))
 }
 
-/// Write a previously prepared schema record for `topic` and `schema_hash`.
+/// Write a previously prepared schema record for `topic` and `schema_hash`, as `node`.
 pub(crate) fn write_prepared_schema(
+    node: u64,
     topic: &str,
     schema_hash: u64,
     frame: &[u8],
 ) -> Result<(), PortError> {
-    write_prepared_in(crate::domain::directory()?, topic, schema_hash, frame)
+    write_prepared_in(crate::domain::directory()?, node, topic, schema_hash, frame)
 }
 
 /// [`write_schema_file`] in the domain in `directory`.
@@ -316,11 +310,12 @@ fn write_schema_file_in(directory: &Path, spec: &TopicSpec) -> Result<(), PortEr
     let Some((schema_hash, frame)) = prepare_schema_record(spec)? else {
         return Ok(());
     };
-    write_prepared_in(directory, &spec.name, schema_hash, &frame)
+    write_prepared_in(directory, 1, &spec.name, schema_hash, &frame)
 }
 
 fn write_prepared_in(
     directory: &Path,
+    node: u64,
     topic: &str,
     schema_hash: u64,
     frame: &[u8],
@@ -351,7 +346,7 @@ fn write_prepared_in(
     if std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 0) {
         return Ok(());
     }
-    atomic_write_file(&path, frame).map_err(write_failed)
+    atomic_write_file(&path, node, frame).map_err(write_failed)
 }
 
 /// Synchronously look up a schema record for `topic` and `wanted`.
@@ -618,12 +613,13 @@ mod tests {
     #[test]
     fn a_record_file_is_written_whole_or_not_at_all() {
         let directory = domain_directory("atomic");
-        let refused = atomic_write_file(std::path::Path::new("/"), b"x").expect_err("no parent");
+        let refused = atomic_write_file(std::path::Path::new("/"), 1, b"x").expect_err("no parent");
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
 
         let target = directory.join("schemas").join("record");
         std::fs::create_dir_all(target.join("occupied")).expect("a directory in place of the file");
-        assert!(atomic_write_file(&target, b"x").is_err(), "a directory is not replaced by a file");
+        let refused = atomic_write_file(&target, 1, b"x");
+        assert!(refused.is_err(), "a directory is not replaced by a file");
         let left: Vec<_> = std::fs::read_dir(directory.join("schemas"))
             .expect("list")
             .flatten()
@@ -632,8 +628,22 @@ mod tests {
         assert_eq!(left, [std::ffi::OsString::from("record")], "no temporary file stays");
 
         std::fs::remove_dir_all(&target).expect("remove");
-        atomic_write_file(&target, b"whole").expect("write");
+        atomic_write_file(&target, 1, b"whole").expect("write");
         assert_eq!(std::fs::read(&target).expect("read"), b"whole");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// Two containers of a domain may each run a process of one pid. The temporary of one that
+    /// is writing a record is not touched by the other's write of the same record.
+    #[test]
+    fn a_write_leaves_the_temporary_of_another_node_of_the_same_pid() {
+        let directory = domain_directory("same_pid");
+        let target = directory.join("schemas/record");
+        super::WRITE_COUNTER.store(0, std::sync::atomic::Ordering::Relaxed);
+        let other = directory.join("schemas/.record.tmp.7.0");
+        std::fs::write(&other, b"half").expect("the other node's temporary");
+        atomic_write_file(&target, 8, b"whole").expect("write");
+        assert_eq!(std::fs::read(&other).expect("it stays"), b"half");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

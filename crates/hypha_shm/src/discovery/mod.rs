@@ -281,16 +281,9 @@ pub(crate) fn reclaim_dead_nodes(registry: &Registry, own_name: &str) -> Result<
 /// them, and its node file.
 fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     let directory = registry.directory();
-    // A pid a live node has now was reused: the temporaries named by it may be that node's.
-    let nodes = crate::registry::nodes(directory)
-        .map_err(|cause| format!("cannot list nodes: {cause:?}"))?;
-    let reused = nodes.iter().any(|node| node.liveness == Liveness::Alive && node.pid == dead.pid);
-    let pid = (!reused).then_some(dead.pid);
     reclaim_ports(registry, dead)?;
     crate::wake::remove_dead_bells(directory)?;
-    if let Some(pid) = pid {
-        crate::schema::remove_temporaries_of(directory, pid)?;
-    }
+    crate::schema::remove_temporaries_of(directory, dead.id)?;
     remove_unplaced_node_files(directory)?;
     remove_node_file(directory, dead.id)
 }

@@ -82,15 +82,19 @@ pub(crate) fn send(
 ) -> Result<(), PortError> {
     let mut loan = publisher.loan(8)?;
     loan.as_mut_bytes().copy_from_slice(&sequence.to_le_bytes());
-    let now = steady_nanos()?;
-    let metadata = FrameMetadata {
+    loan.send_frame(metadata(publisher_id, sequence), 0)
+}
+
+/// The metadata of frame `sequence` of publisher `publisher_id`, sent now.
+fn metadata(publisher_id: u64, sequence: u64) -> FrameMetadata {
+    let now = steady_nanos().expect("the steady clock");
+    FrameMetadata {
         schema_hash: SCHEMA_HASH,
         publisher_id,
         sequence,
         transport_sent_nanos: now,
         framework_sent_nanos: now,
-    };
-    loan.send_frame(metadata, 0)
+    }
 }
 
 /// The publisher and sequence of a sample whose frame verifies and whose payload is its

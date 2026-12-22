@@ -291,7 +291,8 @@ impl Subscriber {
     /// # Errors
     /// [`PortError::BorrowLimit`] when samples of a port with pending data are all held.
     /// [`PortError::ResourceLimit`] when the system refuses the mapping of a publisher's pool
-    /// (no memory, or `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`); the next call tries again.
+    /// (no memory, or `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`) and no other publisher has a
+    /// sample pending; a later call tries again.
     pub fn try_receive(&self) -> Result<Option<Sample>, PortError> {
         let mut streams = locked(&self.streams);
         let Streams { readers, follow } = &mut *streams;
@@ -304,6 +305,7 @@ impl Subscriber {
         }
         let start = self.current.load(Ordering::Relaxed).checked_rem(count).unwrap_or(0);
         let mut limited = false;
+        let mut failed = None;
         for step in 0..count {
             let index = start.wrapping_add(step).checked_rem(count).unwrap_or(0);
             let Some(stream) = readers.get(index) else { continue };
@@ -314,10 +316,14 @@ impl Subscriber {
                 }
                 Err(Missed::BorrowLimit) => limited = true,
                 Err(Missed::Empty) => {}
-                Err(Missed::Failed(cause)) => return Err(cause),
+                Err(Missed::Failed(cause)) => failed = Some(cause),
             }
         }
-        if limited { Err(PortError::BorrowLimit) } else { Ok(None) }
+        match failed {
+            Some(cause) => Err(cause),
+            None if limited => Err(PortError::BorrowLimit),
+            None => Ok(None),
+        }
     }
 
     /// True when the publisher that sent `sample` was not yet in the stream's table when this

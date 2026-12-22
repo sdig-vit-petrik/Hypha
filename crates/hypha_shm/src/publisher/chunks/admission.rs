@@ -110,7 +110,7 @@ fn admit(shared: &Shared, due: Due, now: u64) {
                 succeed(shared, &retry, &format!("admitted subscriber slot {}", due.slot));
             }
         }
-        Err(refused) => fail(shared, &mut locked(&shared.port), refused, now, Some(due.slot)),
+        Err(refused) => fail(shared, &mut locked(&shared.port), refused, now, Some(due)),
     }
 }
 
@@ -271,23 +271,22 @@ fn install_class(shared: &Shared, size: usize, payload: usize, made: ClassMade) 
         shared.topic);
 }
 
-/// Record a refused growth of waiting slot `slot`, or of the class with `None`: the next
+/// Record a refused admission of `due`, or a refused class growth with `None`: the next
 /// try's time, and a warning at the first refusal, then once a minute at most with the count
 /// held back.
-fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: u64, slot: Option<usize>) {
-    let Some(retry) = (match slot {
-        Some(slot) => port.retry_of(slot),
+fn fail(shared: &Shared, port: &mut Port, refused: Refused, now: u64, due: Option<Due>) {
+    let Some(retry) = (match due {
+        Some(due) => port.retry_of(due),
         None => Some(&mut port.class_retry),
     }) else {
-        // COVERAGE: the slot left while its unit was made, and another thread synced the port
-        // before this failure; one thread cannot stage that. Nobody is left to back off.
+        // The subscriber left while its unit was made: nobody is left to back off.
         return;
     };
     retry.failed(now, refused.error);
     let wait = retry.next_at.saturating_sub(retry.last_try) / SECOND;
     let Some(held_back) = shared.growth_warnings.due(now) else { return };
     retry.warned = true;
-    let Some(slot) = slot else {
+    let Some(Due { slot, .. }) = due else {
         log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{}': the publisher cannot grow its slot class: {}; loans above {} \
              bytes fail until it grows. It tries again in {wait} s ({held_back} warnings held back)",
