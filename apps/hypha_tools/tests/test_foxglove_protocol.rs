@@ -109,3 +109,72 @@ fn the_bridge_reads_only_tf_static_while_no_client_is_connected() {
         );
     }
 }
+
+/// A viewer is told of a topic that has sent nothing. The channel carries the first stream that
+/// sends on the name, so one made from the listing gives way to it, and to no later one (#977).
+#[test]
+fn a_listed_topic_has_a_channel_before_its_first_sample() {
+    use hypha_sdk::{BusNode, SampleIdentity};
+    use hypha_tools::foxglove::{BridgeConfig, FoxgloveBridge, ServerOptions};
+    use tungstenite::Message;
+
+    const DATA_TYPE: &str = "foxglove_test/Reading";
+    const QUIET: &str = "int32 value\n";
+    const SENDING: &str = "int32 value\nfloat64 weight\n";
+    let name = hypha_testkit::unique_name("foxglove_listed");
+    let topic = format!("/{name}/reading");
+    let source = BusNode::new(&name).expect("the source's node");
+    let bus = BusNode::new(&format!("{name}_bridge")).expect("the bridge's node");
+    let publishers = [QUIET, SENDING].map(|definition| {
+        let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, definition).expect("an MD5");
+        source.publish_raw(&topic, DATA_TYPE, &md5, definition).expect("a publisher")
+    });
+    let listing = bus.list_topics().expect("a listing");
+    let stream_of = |definition: &str| {
+        let is_it = |hash: u64| {
+            let schema = bus.resolve_schema_hash_now(&topic, hash).expect("a schema");
+            schema.is_some_and(|schema| schema.definition == definition)
+        };
+        let mut streams = listing.iter().filter(|stream| stream.name == topic);
+        streams.find(|stream| is_it(stream.schema_hash)).expect("a listed stream").clone()
+    };
+    let (quiet, sending) = (stream_of(QUIET), stream_of(SENDING));
+
+    let server_options =
+        ServerOptions { address: "127.0.0.1".to_owned(), port: 0, ..ServerOptions::default() };
+    let bridge = FoxgloveBridge::start(BridgeConfig { server_options, ..BridgeConfig::default() })
+        .expect("a bridge on a free port");
+    let url = format!("ws://127.0.0.1:{}", bridge.local_port());
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    let mut next = move || loop {
+        if let Message::Text(text) = client.read().expect("a frame") {
+            return serde_json::from_str::<serde_json::Value>(&text).expect("JSON");
+        }
+    };
+    assert_eq!(next()["op"], "serverInfo");
+
+    bridge.set_listing(&bus, std::slice::from_ref(&quiet));
+    let listed = next();
+    assert_eq!(listed["channels"][0]["topic"], topic.as_str(), "advertised with no sample");
+    assert_eq!(listed["channels"][0]["schema"], QUIET);
+
+    let send = |schema_hash: u64| {
+        let sample = SampleIdentity {
+            topic: &topic,
+            schema_hash,
+            transport_sent_nanos: 1,
+            framework_sent_nanos: 1,
+        };
+        bridge.on_bus_sample(&bus, &sample, &[0; 12]);
+    };
+    send(sending.schema_hash);
+    let removed = next();
+    assert_eq!(removed["op"], "unadvertise");
+    assert_eq!(removed["channelIds"][0], listed["channels"][0]["id"]);
+    assert_eq!(next()["channels"][0]["schema"], SENDING, "the stream that sent has the channel");
+
+    send(quiet.schema_hash);
+    bridge.set_listing(&bus, &listing);
+    assert_eq!(bridge.channel_count(), 1, "the channel stays with the stream that sent first");
+    drop(publishers);
+}

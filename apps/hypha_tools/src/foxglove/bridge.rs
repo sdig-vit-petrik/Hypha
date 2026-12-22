@@ -5,7 +5,7 @@ use super::protocol::ConnectionGraph;
 use super::server::{FoxgloveServer, ServerOptions, epoch_nanos_now};
 use crate::{CLOCK_TOPIC, lock};
 use hypha_sdk::SchemaIdentityCache;
-use hypha_sdk::{BusNode, SampleIdentity, TopicInfo};
+use hypha_sdk::{BusNode, ResolvedSchema, SampleIdentity, TopicInfo};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -103,15 +103,25 @@ impl ClientTime {
 }
 
 struct PendingSample {
+    schema_hash: u64,
     timestamp_ns: u64,
     payload: Arc<[u8]>,
 }
 
+/// The channel of a topic. A Foxglove channel is one topic of one schema, so it carries the
+/// first stream that sends on the name.
+struct TopicChannel {
+    id: u32,
+    /// The schema hash of its stream.
+    stream: u64,
+    /// A sample of the stream came. Until then the channel only stands for a listed stream, and
+    /// gives way to another one that sends first.
+    carried: bool,
+}
+
 #[derive(Default)]
 struct BridgeState {
-    /// The channel of each topic and the schema hash of the stream it carries: the first
-    /// stream seen on the name, since a Foxglove channel is one topic of one schema.
-    channel_by_topic: HashMap<String, (u32, u64)>,
+    channel_by_topic: HashMap<String, TopicChannel>,
     /// The one most recent sample seen on a topic whose schema has not yet
     /// resolved.
     pending_by_topic: HashMap<String, PendingSample>,
@@ -280,11 +290,14 @@ impl FoxgloveBridge {
         timestamp_ns: u64,
         payload: &Arc<[u8]>,
     ) -> Option<u32> {
-        let known = self.lock_state().channel_by_topic.get(topic).copied();
-        if let Some((id, stream)) = known {
-            if stream == schema_hash {
-                return Some(id);
+        let mut state = self.lock_state();
+        let known = state.channel_by_topic.get_mut(topic);
+        if let Some(channel) = known.filter(|known| known.carried || known.stream == schema_hash) {
+            if channel.stream == schema_hash {
+                channel.carried = true;
+                return Some(channel.id);
             }
+            drop(state);
             self.warn_unresolved(
                 topic,
                 &format!(
@@ -293,8 +306,9 @@ impl FoxgloveBridge {
             );
             return None;
         }
+        // A report takes this lock itself.
+        drop(state);
 
-        // The state is not locked here: a report takes that lock itself.
         let identity =
             match self.identities.resolve(bus, topic, schema_hash, std::time::Instant::now()) {
                 Ok(identity) => identity,
@@ -304,19 +318,71 @@ impl FoxgloveBridge {
                 }
             };
         let Some(identity) = identity else {
-            let pending = PendingSample { timestamp_ns, payload: Arc::clone(payload) };
+            let pending = PendingSample { schema_hash, timestamp_ns, payload: Arc::clone(payload) };
             self.lock_state().pending_by_topic.insert(topic.to_owned(), pending);
             return None;
         };
 
-        let new_id = self.server.add_channel(topic, &identity.data_type, &identity.definition);
-        let mut state = self.lock_state();
-        state.channel_by_topic.insert(topic.to_owned(), (new_id, schema_hash));
-        if let Some(pending) = state.pending_by_topic.remove(topic) {
-            drop(state);
-            self.latch(topic, new_id, pending.timestamp_ns, pending.payload);
+        Some(self.open_channel(topic, schema_hash, &identity, true))
+    }
+
+    /// Publishes the channel of `topic` for the stream of `schema_hash`, in the place of one that
+    /// carried nothing, and serves the sample that waited for the schema. `carried` tells whether
+    /// a sample of the stream came.
+    fn open_channel(
+        &self,
+        topic: &str,
+        schema_hash: u64,
+        identity: &ResolvedSchema,
+        carried: bool,
+    ) -> u32 {
+        let (replaced, pending) = {
+            let mut state = self.lock_state();
+            (state.channel_by_topic.remove(topic), state.pending_by_topic.remove(topic))
+        };
+        if let Some(replaced) = replaced {
+            self.server.remove_channel(replaced.id);
         }
-        Some(new_id)
+        let id = self.server.add_channel(topic, &identity.data_type, &identity.definition);
+        let pending = pending.filter(|pending| pending.schema_hash == schema_hash);
+        let channel =
+            TopicChannel { id, stream: schema_hash, carried: carried || pending.is_some() };
+        self.lock_state().channel_by_topic.insert(topic.to_owned(), channel);
+        if let Some(pending) = pending {
+            self.serve(topic, id, pending.timestamp_ns, pending.payload);
+        }
+        id
+    }
+
+    /// Publishes a channel for each published stream of `listing` whose topic has none, so a
+    /// client sees a topic that has sent nothing yet. A schema that does not resolve is tried
+    /// again with the next listing.
+    fn open_listed_channels(&self, bus: &BusNode, listing: &[TopicInfo]) {
+        for stream in listing {
+            let served = stream.published
+                && stream.schema_hash != 0
+                && self.is_topic_allowed(&stream.name)
+                && !self.lock_state().channel_by_topic.contains_key(&stream.name);
+            if !served {
+                continue;
+            }
+            match bus.resolve_schema_hash_now(&stream.name, stream.schema_hash) {
+                Ok(Some(identity)) => {
+                    self.open_channel(&stream.name, stream.schema_hash, &identity, false);
+                }
+                Ok(None) => {}
+                Err(cause) => {
+                    self.warn_unresolved(&stream.name, &format!("schema lookup failed: {cause}"));
+                }
+            }
+        }
+    }
+
+    /// Keeps a sample for later clients, then sends it to the subscribed ones. In this order a
+    /// client that subscribes in between gets it, twice at worst, and no older one after it.
+    fn serve(&self, topic: &str, channel_id: u32, timestamp_ns: u64, payload: Arc<[u8]>) {
+        self.latch(topic, channel_id, timestamp_ns, Arc::clone(&payload));
+        self.server.broadcast_sample(channel_id, timestamp_ns, &payload);
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, BridgeState> {
@@ -362,14 +428,14 @@ impl FoxgloveBridge {
             return;
         };
 
-        self.server.broadcast_sample(channel_id, timestamp_ns, &payload);
-        self.latch(sample.topic, channel_id, timestamp_ns, payload);
+        self.serve(sample.topic, channel_id, timestamp_ns, payload);
     }
 
-    /// Sets the connection graph the clients see from a bus listing; a client subscribed to it
-    /// is sent what changed, and nothing when nothing did. The listing also tells whether a
-    /// process publishes `/clock`.
-    pub fn set_listing(&self, listing: &[TopicInfo]) {
+    /// Takes a bus listing: publishes a channel for each stream that has none, and sets the
+    /// connection graph. A client subscribed to the graph is sent what changed, and nothing when
+    /// nothing did. The listing also tells whether a process publishes `/clock`.
+    pub fn set_listing(&self, bus: &BusNode, listing: &[TopicInfo]) {
+        self.open_listed_channels(bus, listing);
         self.lock_state().client_time.clock_published =
             listing.iter().any(|stream| stream.published && stream.name == CLOCK_TOPIC);
         self.server.set_connection_graph(connection_graph(listing));

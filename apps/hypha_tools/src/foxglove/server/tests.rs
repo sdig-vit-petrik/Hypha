@@ -200,3 +200,65 @@ fn a_graph_subscriber_gets_the_graph_then_changes_until_it_unsubscribes() {
     let _ = server.add_channel("/after", "std_msgs/Bool", "bool data\n");
     assert!(read_text(&mut client).contains("/after"), "no graph update after unsubscribing");
 }
+
+fn local_server() -> FoxgloveServer {
+    FoxgloveServer::bind(ServerOptions {
+        address: "127.0.0.1".to_owned(),
+        port: 0,
+        max_frame_age: Duration::from_secs(60),
+    })
+    .expect("a server on a free port")
+}
+
+/// A channel added while a client connects reaches it once: with the channels there are at its
+/// registration, or on its own after it (#977).
+#[test]
+fn a_client_that_connects_while_channels_come_gets_each_once() {
+    let server = Arc::new(local_server());
+    let url = format!("ws://127.0.0.1:{}", server.local_port());
+    // Channels come from before the connection until the client is registered.
+    let adder = {
+        let server = Arc::clone(&server);
+        thread::spawn(move || {
+            let mut added = 0_usize;
+            while server.client_count() == 0 {
+                let _ = server.add_channel(&format!("/topic{added}"), "std_msgs/Bool", "");
+                added += 1;
+                thread::yield_now();
+            }
+            let _ = server.add_channel("/last", "std_msgs/Bool", "");
+            added + 1
+        })
+    };
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    let _server_info = read_text(&mut client);
+    let added = adder.join().expect("every channel added");
+
+    let mut topics: Vec<String> = Vec::new();
+    while !topics.iter().any(|topic| topic == "/last") {
+        let advertise: serde_json::Value =
+            serde_json::from_str(&read_text(&mut client)).expect("JSON");
+        let channels = advertise["channels"].as_array().expect("channels");
+        topics.extend(channels.iter().filter_map(|ch| Some(ch["topic"].as_str()?.to_owned())));
+    }
+    let advertised = topics.len();
+    topics.sort_unstable();
+    topics.dedup();
+    assert_eq!((topics.len(), advertised), (added, added), "each channel, and each once");
+}
+
+/// A peer that has connected and says nothing holds up nobody, and its own request is still
+/// answered when it comes (#977).
+#[test]
+fn a_late_request_is_answered_and_holds_up_no_other_client() {
+    let server = local_server();
+    let address = format!("127.0.0.1:{}", server.local_port());
+    let late = TcpStream::connect(&address).expect("a connection");
+    // The listener takes connections in their order, so it has accepted the late one here.
+    let (mut prompt, _) = tungstenite::connect(format!("ws://{address}")).expect("a client");
+    assert!(read_text(&mut prompt).contains("serverInfo"));
+
+    let (mut client, _) =
+        tungstenite::client(format!("ws://{address}"), late).expect("the late handshake");
+    assert!(client.read().expect("a frame").is_text(), "the server info of the late client");
+}

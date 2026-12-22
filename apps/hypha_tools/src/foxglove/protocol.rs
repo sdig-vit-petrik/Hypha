@@ -105,6 +105,20 @@ pub fn serialize_advertise(channels: &[Channel]) -> String {
     serde_json::to_string(&msg).unwrap_or_default()
 }
 
+#[derive(Debug, Serialize)]
+struct UnadvertiseMsg<'a> {
+    op: &'static str,
+    #[serde(rename = "channelIds")]
+    channel_ids: &'a [u32],
+}
+
+/// Serialize `unadvertise` JSON message.
+#[must_use]
+pub fn serialize_unadvertise(channel_ids: &[u32]) -> String {
+    let msg = UnadvertiseMsg { op: "unadvertise", channel_ids };
+    serde_json::to_string(&msg).unwrap_or_default()
+}
+
 /// Inbound client message from Foxglove Studio.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ClientMessage {
