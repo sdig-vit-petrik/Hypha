@@ -24,7 +24,7 @@ at one commit. The version is the commit and the C ABI revision; the report name
 | Dynamic analysis | Tables A.5 and A.9, dynamic analysis and testing (B.2) | Miri (`scripts/miri.sh`). AddressSanitizer with LeakSanitizer, ThreadSanitizer and UndefinedBehaviorSanitizer (`scripts/sanitize.sh`, §2.1) | No finding |
 | Model checking | Table A.9, formal verification | The loom models of the lock-free words of `hypha_shm` (`scripts/loom.sh`, [architecture/shm-transport.md](architecture/shm-transport.md) §6.6): every interleaving of each model, with no preemption bound | Every model passes. It covers the model's size and loom's memory model only: a load never reads a later store, and the paths §6.6 lists are not modelled |
 | Bounded proof | Table A.9, formal verification | The Kani proofs of `scripts/kani.sh`: parts of `hypha_wire` and `hypha_time`, for every input up to the size of each proof (§2.1) | Every proof passes: no panic, overflow or out-of-bounds access, and each stated property holds |
-| Fault injection | 7.4.2.8 and 7.4.2.9, independence of a faulty peer (TR-11) | The fault tests of `hypha_shm` (`crates/hypha_shm/src/fault_tests`, [failure-analysis.md](failure-analysis.md)): a peer killed at each step, chosen and seeded values in every shared word, endpoints that join and leave | Every test passes |
+| Fault injection | 7.4.2.8 and 7.4.2.9, independence of a faulty peer (TR-11) | The fault tests of `hypha_shm` (`crates/hypha_shm/src/fault_tests`, [failure-analysis.md](failure-analysis.md)): a peer killed at each step, chosen and seeded values in shared words (which ones: §5.1 there), endpoints that join and leave | Every test passes |
 | Model-based testing | Table A.5, model based testing | `hypha_shm/delivery_model`: drawn sequences of open, close, loan, send, receive, hold and release on one topic, run on the transport and on a reference model of its delivery rules ([architecture/shm-transport.md](architecture/shm-transport.md) §6.6) | Every case agrees with the model. It covers one process and one thread; what two processes do at once is left to the fault tests and the loom models |
 | Fuzzing | Table B.2, error guessing | `scripts/fuzz.sh`: each fuzz target of a parser or decoder, 60 s by default | No crash |
 | Mutation testing | Table B.2, error seeding | `scripts/mutants.sh` over the pure core crates, and with `--shm` over the lock-free files of `hypha_shm`. It takes hours, so it runs by hand before a release, not in `scripts/qualify.sh` | Each surviving mutant is killed by a new test or has a written reason at the code it changes: an equivalent mutant, or one that only a loom model reaches |
@@ -59,8 +59,8 @@ Structural coverage:
 
 Miri:
 
-- Miri does not run `hypha_ffi`, because it cannot run a node: a node calls `getrlimit`, opens
-  shared memory and starts peer processes.
+- Miri does not run `hypha_ffi`, because it cannot run a node. A node maps shared files, which
+  Miri does not support, and many tests start a second process.
 - Of `hypha_shm`, Miri runs only the ring, mask and layout modules.
 
 Sanitizers:
@@ -105,3 +105,4 @@ both. A release attaches the report and names the requirements it did not verify
 | Item | Issue |
 |---|---|
 | Independent verification | #855 |
+| The functional tests run on the default build, not on the vehicle build, which is the item (§2.1) | None yet |

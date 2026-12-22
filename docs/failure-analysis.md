@@ -58,23 +58,27 @@ means that the node, the port or the `WaitSet` is not created.
 A row states the failure mode in short. Where a row says "details below", the text after the
 table gives the rest under the same ID.
 
+"The run fails" means that the run of the node's `WaitSet` ends and returns a failure status.
+No callback, timer or cycle of the node runs until the application starts a run again. A cycle
+step that fails always fails the run ([execution-model/cycles.md](execution-model/cycles.md) §6.3).
+
 ### 3.1 Sending
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
 | FM-01 | No free sample for a publish | The callers of the publisher hold all its loans. Readers cannot cause it (FM-126). | The call returns `PoolExhausted` at once and never blocks. A full ring evicts its oldest entry (`SHM-R5`). In a cycle the run fails. | FSR-06, SHM-R5; `hypha_ffi/publisher_payload_capacity`, `hypha_ffi/cycle_emission`, §3.10 | R | AoU-05 |
-| FM-02 | Message larger than the topic's limit | Wrong sizing | The publish is refused. In a cycle the iteration fails and sends nothing. | FSR-06, NFR-12; `hypha_shm/payload_capacity` | R | AoU-05 |
+| FM-02 | Message larger than the topic's limit | Wrong sizing | The publish is refused. In a cycle the run fails and the step sends nothing. | FSR-06, NFR-12; `hypha_shm/payload_capacity` | R | AoU-05 |
 | FM-03 | Memory of a topic grows | A publisher of a variable-size message without a payload limit | The slots grow in powers of two, one chunk for each size class. Nothing compares the size with the volume. The growth ends when the volume is full (FM-50). | NFR-05 holds for bounded topics only | U | AoU-06 |
 | FM-04 | Wrong content is sent with a valid checksum | The application filled the loan wrongly, or a second thread of the publisher changed it before the send | The checksum is computed at the send over what the loan holds. | `architecture.md` §3.4 | U | AoU-10 |
 | FM-05 | Part of the outputs of one step is sent | The transport fails between two sends of a cycle step | The run fails. The outputs already sent are not withdrawn. | FSR-38; `hypha_node/runtime` | R | AoU-11 |
-| FM-06 | A step produces no valid output | The step throws, or an output fails validation | No output of that step is sent: every staged message is checked before the first send. The iteration fails. | FSR-38; `cxx:test_cycle_step_faults` | C | AoU-01 |
+| FM-06 | A step produces no valid output | The step throws, or an output fails validation | No output of that step is sent: every staged message is checked before the first send. The run fails. | FSR-38; `cxx:test_cycle_step_faults` | C | AoU-01 |
 
 ### 3.2 The channel
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
 | FM-10 | Corruption | Memory fault, a stray write into shared memory | The CRC-32C over header and payload fails. The frame is refused and counted (`corrupt_payload`). Random corruption passes with a probability of about 2^-32. | FSR-09, FSR-10; `hypha_core/frame_validation`, §3.10 | C | AoU-09 |
-| FM-11 | Truncated or unknown frame | A peer of another version; a damaged header | Refused and counted (`invalid_frame`). | FSR-10; `hypha_core/frame_validation`, §3.10 | C | |
+| FM-11 | Truncated or unknown frame | A peer of another version; a damaged header | Refused and counted: an unknown `magic` as `invalid_frame`, a payload shorter than the header says as `corrupt_payload`. | FSR-10; `hypha_core/frame_validation`, §3.10 | C | |
 | FM-12 | Wrong message definition | Publisher and subscriber built from different definitions | No frame of another definition reaches the subscriber. A frame that names another definition than its stream is refused and counted (`schema_mismatch`). The details below give the input's verdict and the log line. | FSR-05; `cxx:test_typed_schema_identity`, `cxx:test_topic_overloading`, `hypha_ffi/subscriber_no_publisher_warning` | C | AoU-02 |
 | FM-13 | Repetition | Transport fault | A sequence equal to the last accepted one of that publisher is refused and counted. A ring entry is taken once (`SHM-R1`). | FSR-10, SHM-R1; `hypha_wire/sequence_validator`, `run:loom`, §3.10 | C | |
 | FM-14 | Wrong order | Transport fault | A sequence older than the last accepted one is refused and counted. One FIFO ring serves each publisher and subscriber pair for the whole life of the port. Growth adds chunks and moves no ring. | FSR-10; `hypha_wire/sequence_validator`, `run:loom`, §3.10 | C | |
@@ -85,10 +89,10 @@ table gives the rest under the same ID.
 | FM-19 | A relay sends, its source is dead | A driver, bridge or gateway repeats its last value | Not visible in the frame. With a life sign declared (`setAlive`, `stagnation_ms`) the input turns stagnant. | FSR-39; `cxx:test_input_supervision` | R when declared, else U | AoU-08 |
 | FM-20 | Insertion, masquerade | Another process of the domain publishes the same message type on the topic; a tool; a misconfigured topic name | Accepted. Nothing binds a frame to its sender. | `communication-integrity.md` §5 | U | AoU-12, AoU-13 |
 | FM-20a | Wrong address: a frame reaches a subscriber of another topic | Transport fault, damaged connection state | Refused and counted (`corrupt_payload`): the CRC starts from the code of the topic. Two topic names share a code with a probability of 2^-32. | FSR-10; `hypha_wire/frame`, `hypha_core/frame_validation` | C | |
-| FM-21 | Change after the check | A write into the publisher's segment while the reader uses the sample (delivery is zero-copy) | Not detected. A cycle input copies the payload right after the check. | `architecture.md` §3.4 | U | AoU-12, AoU-10 |
-| FM-22 | Loss or error before the first frame of a publisher | Start-up, restart of a publisher | The first frame of a publisher is accepted as it is. A restarted publisher is a new publisher with a new sequence. Unlatched samples sent before a subscriber was created are dropped by `FLAG_LATCHED` and send time (`is_unlatched_history` in `hypha_core::port::stream`; `hypha_shm/latch_history`). | `communication-integrity.md` §3 | U | AoU-14 |
+| FM-21 | Change after the check | A write into the publisher's segment while the reader uses the sample (delivery is zero-copy) | Not detected. A cycle input copies a payload below 64 KiB right after the check. It reads a larger one in place for as long as it holds the sample. | `architecture.md` §3.4 | U | AoU-12, AoU-10 |
+| FM-22 | Loss or error before the first frame of a publisher | Start-up, restart of a publisher | The first frame of a publisher is accepted as it is. A publisher that restarts counts as a new one, with a new sequence. A subscriber drops a sample that was sent before it was created, unless the topic is latched. | `communication-integrity.md` §3; `hypha_shm/latch_history` | U | AoU-14 |
 | FM-23 | Damage to the transport's own shared state | A stray write into the control part of a segment, which every participant can write | The write can lose samples or refuse a send or a subscribe. It cannot corrupt the node's own memory, panic or hang (details below). | SHM-R5; §3.10 | U | AoU-28, O-1 |
-| FM-24 | A sample's wake-up fails or is lost | The wake call fails; a kernel defect; a transport fault | The sample stays in the reader's queue. FM-100 and FM-101 say when it is read. A failed wake-up is logged; one lost silently is not. A cycle at a fixed rate reads its inputs at each step and needs no wake-up. | FSR-13; `hypha_shm/waitset_wake_cadence` | R (failed wake-up), U (silent loss) | AoU-21 |
+| FM-24 | A sample's wake-up fails or is lost | The wake call fails; a kernel defect; a transport fault | The sample stays in the reader's queue. FM-100 and FM-101 say when it is read. A wake-up that the kernel refuses is logged; any other loss is silent. A cycle at a fixed rate reads its inputs at each step and needs no wake-up. | FSR-13; `hypha_shm/waitset_wake_cadence` | R (refused call), U (silent loss) | AoU-21 |
 
 #### FM-12: details
 
@@ -125,7 +129,7 @@ table gives the rest under the same ID.
 |---|---|---|---|---|---|---|
 | FM-30 | A callback throws | Application defect | The C++ SDK catches it, logs it and fails the run with `Panic` (7). A caller of the pull ABI chooses with the status it gives `hypha_waitset_done` whether the run goes on or fails. A cycle step's failure counts in `Cycle::health()`. | NFR-09; `hypha_node/runtime` (`waitset_runs`), `cxx:test_callback_failure` | R | AoU-04 |
 | FM-31 | A callback never returns | Application defect, a blocking call | Every callback, timer and cycle of that `WaitSet` stops, and so does the node's `~/state`. Nothing inside the process notices: hypha creates no thread. Other nodes see FM-17. | FSR-14; `execution-model.md` §6.3 | U in the process | AoU-01 |
-| FM-32 | A callback is late | Another callback of the same `WaitSet` runs long; a burst on another topic | Dispatch is bounded per turn, so one busy topic cannot starve the rest; a slow callback is counted and logged. No deadline is guaranteed. | `hypha_core/dispatch_batch_turn`; `execution-model.md` §5, §6.2 | R | AoU-01, AoU-15 |
+| FM-32 | A callback is late | Another callback of the same `WaitSet` runs long; a burst on another topic | Dispatch is bounded per turn, so one busy topic cannot starve the rest. The slow callback is counted and logged. The callback that starts late because of it is not. No deadline is guaranteed. | `hypha_core/dispatch_batch_turn`, `hypha_ffi/slow_callback_budget`; `execution-model.md` §5, §6.2 | R (slow callback), U (late callback) | AoU-01, AoU-15 |
 | FM-33 | A timer or cycle period is missed | Overload, scheduling | The miss is counted (`Timer::missedCount()`, `CycleTime::missed`). The period is not made up. | FSR-15; `hypha_time/cadence_policies` | R | AoU-01, AoU-04 |
 | FM-34 | More input than a step takes | A publisher faster than the cycle | The oldest pending samples are discarded and counted; the newest are examined. | FSR-38, NFR-05; `hypha_cycle/cycle_history` | R | AoU-07 |
 | FM-35 | Internal fault of the library | A defect in hypha or a dependency | The process aborts. No status is returned; destructors and log flushes do not run. Other nodes see FM-17. | NFR-09; `architecture.md` §3.3 | F | AoU-01 |
@@ -143,7 +147,7 @@ table gives the rest under the same ID.
 | FM-50 | The shared-memory volume is full | Volume too small; FM-03 | Every file of a domain is reserved whole before its first use (`SHM-D1`), so no write fails. What needs new memory is refused or waits: a new publisher (FM-93), a new subscriber or a larger slot class (FM-113). Open ports go on. | FSR-06; `hypha_shm/shm_capacity`, §3.10 | R | AoU-06 |
 | FM-51 | Too many publishers or subscribers on a topic | Deployment error; tools attached | The 65th publisher or the 65th subscriber is refused at its open (`ResourceLimit`). A log line names the topic and the limit. Tools and bridges are ordinary subscribers and count against it. | FSR-45; `hypha_shm/resource_qos`, §3.10 | C at start | AoU-13 |
 | FM-52 | Two nodes need different limits for one topic | Build or configuration mismatch | No node can declare limits for a topic. Every topic admits 64 publishers and 64 subscribers, whatever the start order. A queue deeper than 256 is refused at creation (`InvalidArgument`). | FSR-45; `hypha_shm/stream_shape` | C at start | |
-| FM-53 | The process runs out of heap | Leak, growth | An allocation that fails inside the library aborts the process. One that fails in a C++ step fails the iteration with `ResourceLimit`. The details below say which calls allocate. | NFR-09, SHM-D3; `hypha_ffi/allocation_failure`, `cxx:test_cycle_step_faults`, `hypha_ffi/cycle_emission` | F (library), R (C++ step) | AoU-29 |
+| FM-53 | The process runs out of heap | Leak, growth | An allocation that fails inside the library aborts the process. One that fails in a C++ step fails the run with `ResourceLimit`. The details below say which calls allocate. | NFR-09, SHM-D3; `hypha_ffi/allocation_failure`, `cxx:test_cycle_step_faults`, `hypha_ffi/cycle_emission` | F (library), R (C++ step) | AoU-29 |
 | FM-113 | A publisher cannot grow its port | `/dev/shm` full, a mapping refused (`ENOMEM`, `EAGAIN` under `RLIMIT_MEMLOCK`), `EMFILE`, no free index range, a full chunk table | The new subscriber waits, and the publisher logs the cause and tries again. No frame to an admitted subscriber is refused or lost. A loan that needs a larger slot class fails (`ResourceLimit`). | FSR-11; §3.10 | R (cycle input), U (plain subscriber) | AoU-24, AoU-27 |
 | FM-114 | A subscriber waits for a publisher's admission | FM-113 at its join | The subscriber gets nothing from that publisher and counts no gap for the frames before its admission. It warns once after 2 s and logs one line when it is admitted (details below). | FSR-11; §3.10 | R | AoU-24 |
 | FM-115 | A subscriber cannot map a chunk | `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`, a 32-bit address space | Its receive fails with `ResourceLimit` and one error line. It tries the mapping again after 1 s. Its ring evicts meanwhile, and the loss shows in `loss.sequence`. Other subscribers are not affected. | FSR-10; §3.10 | R | AoU-24 |
@@ -174,12 +178,23 @@ These frames of the dead node are lost:
 
 #### FM-53: details
 
-- On an open port, a loan, a send and a receive allocate no heap memory (`SHM-D3`).
-- Four operations allocate: a growth, a graph change, the first mapping of a chunk, and the
-  housekeeping. A loan or a receive runs the housekeeping at most once a second, and only
-  when a release or a probe is due.
-- An allocation that fails inside the library calls the Rust default handler, which aborts.
-  Nothing unwinds.
+These operations allocate heap memory in operation:
+
+- A loan through the C interface. `hypha_publisher_loan_frame` and
+  `hypha_publisher_reserve_frame` allocate one handle for each loan.
+- A cycle input. It reads a payload of 64 KiB or more in place and allocates a holder for each
+  such sample. It copies a smaller payload into a buffer that it uses again, and allocates when
+  that buffer is too small.
+- A growth, a graph change and the first mapping of a chunk.
+- The housekeeping. A loan or a receive runs it at most once a second, and only when a release
+  or a probe is due.
+
+The transport itself allocates nothing for a loan, a send or a receive on an open port
+(`SHM-D3`). `hypha_ffi/cycle_emission` checks that a send through the C interface adds at most
+two allocations. The rest of the list comes from reading the code.
+
+An allocation that fails inside the library calls the Rust default handler, which aborts.
+Nothing unwinds.
 
 #### FM-113: details
 
@@ -278,16 +293,18 @@ read-only map of a recording. The tools are outside the item.
 
 | Service | Calls | Use | When |
 |---|---|---|---|
-| Domain files | `mkdir`, `open`, `ftruncate`, `unlink`, `readdir`, `stat` | The domain directory (mode 0700); segments, node files, schema records (mode 0600); the owner check of the directory | Start-up, graph change |
+| Domain files | `mkdir`, `open`, `ftruncate`, `rename`, `unlink`, `readdir`, `stat` | The domain directory (mode 0700); segments, node files, schema records (mode 0600); the owner check of the directory. A file gets its final name by `rename` once it is complete | Start-up, graph change, growth |
 | Reservation | `posix_fallocate` | The control segment at creation; each chunk and region, whole, when it is made | Start-up, graph change, growth |
 | Shared mappings | `mmap` (`MAP_SHARED`), `munmap` | A publisher maps its port read-write. A subscriber maps its own region read-write and the slot chunks `PROT_READ` | Start-up, growth; each data access is a memory access |
 | File locks | `flock` | `registry.lock` for every change of a domain's tables, waited for at most 2 s; `nodes/<id>.node`, held for a node's life, shows that it lives | Start-up, graph change |
 | Wake-ups | `futex` (`FUTEX_WAKE`, shared) | One wait word in the bell table for each `WaitSet`. One call wakes an idle subscriber; a subscriber with a wake-up pending costs none | Each send to an idle event-driven subscriber |
 | Timed wait | `futex` (`FUTEX_WAIT`, shared, relative timeout) | The wait of a `WaitSet` until its earliest deadline or its next tick; with none due, until a wake-up | Each turn |
 | Monotonic clock | `clock_gettime(CLOCK_MONOTONIC)` | Send times, ages, deadlines, periods | Each send, receive and turn |
+| Wall clock | `clock_gettime(CLOCK_REALTIME)` | The framework stamp of a message, the time of a log line, a generated node name. No age, deadline or period uses it | Each send and log line |
 | Free space | `statvfs` | A warning at open when a full pool does not fit in `/dev/shm` | Start-up |
 | Signals | `sigaction` | SIGINT and SIGTERM stop the nodes; SIGBUS writes a line that names a full `/dev/shm` | Start-up; delivery at any time |
 | Console | `fstat`, `send` (`MSG_DONTWAIT`), `open` (`O_NONBLOCK`), `write` | Log lines to standard error without waiting | Each log line |
+| Log files | `mkdir`, `open` (`O_APPEND`), `write`, `flock`, `rename` | The file sinks that a node's parameter file names. A write that fails is counted (`log_write_failures` of `~/state`) | Start-up; each log line |
 | Memory locking | `mlockall(MCL_CURRENT \| MCL_FUTURE \| MCL_ONFAULT)` | With `HYPHA_MLOCK=1`, node creation locks the pages of the process (AoU-24). A refusal (`EPERM`, `ENOMEM`) fails the creation with `InvalidArgument` and a log line | Start-up |
 | Scheduling and memory | No other call: the scheduler, page faults and the heap | The CPU time of each thread; the memory of the process | Always |
 
@@ -301,20 +318,20 @@ read-only map of a recording. The tools are outside the item.
 | FM-95 | An access to a mapping waits for a page | A swapped-out page; the first touch of a slot | The thread waits for the kernel. The delay shows as FM-16, FM-32 or FM-33. | — | R (cycle input, period), U (plain subscriber) | AoU-24 |
 | FM-96 | A mapping shows wrong bytes | Memory fault; kernel defect; a stray write | In a frame, the CRC refuses it (FM-10). In the slot masks, rings and tables, nothing detects it (FM-23). | `hypha_core/frame_validation` | C (frame), U (control part) | AoU-09, AoU-28, O-1 |
 | FM-97 | A subscriber writes into a payload or another subscriber's region | A defect in the subscriber's process | The write faults and ends that subscriber (FM-40). The publisher and the other subscribers keep working. A process that maps the file writable on its own is not stopped (details below). | FSR-27, SHM-D2; `hypha_ffi/payload_write_isolation`, §3.10 | F (subscriber) | AoU-12 |
-| FM-98 | The registry lock is not granted | Its holder is stopped, hangs or is traced | The waiter gives up after 2 s. The open or the graph change fails with backend code 20 and a log line. The data path takes no lock. | §3.10 | R | AoU-16 |
+| FM-98 | The registry lock is not granted | Its holder is stopped, hangs or is traced | The waiter gives up after 2 s. The open or the graph change fails with backend code 20 and a log line. Of loans, sends and receives, only the receive of a wildcard subscription can wait for this lock (details below). | §3.10 | R | AoU-16 |
 | FM-99 | A node's file lock outlives it, or is lost while it lives | Kernel defect; `/dev/shm` is not local | A dead node seen as alive keeps its ports and slots until a node of its name starts. A live node seen as dead can lose its ports to another node, and a second node can take its name (FM-42 fails). | §3.10 | U | AoU-23 |
-| FM-100 | A wake-up fails | The `WaitSet`'s bell file cannot be opened or mapped, or the wake call fails | A log line at debug level reports it; no counter of the C interface does. A callback or a triggered cycle gets the sample at the next send to it. A cycle at a fixed rate is not affected. | §3.10 | R | AoU-21 |
+| FM-100 | A wake-up fails | The kernel refuses the wake call; or the bell is gone, because its `WaitSet` ended or its handle is damaged | A callback or a triggered cycle gets the sample late (details below). A cycle at a fixed rate is not affected. | §3.10 | R (refused call), U (bell gone) | AoU-21 |
 | FM-101 | A wake-up is lost silently or arrives late | Kernel defect; load | The subscriber's pending flag stays raised. The reader takes the sample when its `WaitSet` next wakes, at the latest at the housekeeping tick (1 s). A cycle input is `Stale` past its `silence_ms`. | — | R (cycle input), U (callback, until the next wake-up) | AoU-21 |
-| FM-102 | The `WaitSet`'s bell cannot be created | `/dev/shm` full or not writable | The `WaitSet` is not created (backend code 32). | §3.10 | C at start | |
+| FM-102 | The `WaitSet`'s bell cannot be created | `/dev/shm` full or not writable; 512 bells in the domain or 256 in the process | The `WaitSet` is not created (backend code 32). | §3.10 | C at start | |
 | FM-103 | The wait fails | `FUTEX_WAIT` returns an error other than `EINTR`, `EAGAIN` or `ETIMEDOUT` | The run ends with backend code 34 and a log line, and returns the failure. A signal (`EINTR`) only starts the next turn. | — | R | AoU-04 |
 | FM-104 | The wait ends late | Scheduling; interrupts; timer slack, 50 µs by default for a thread that is not real-time | A missed tick is counted (FM-33). A late input is judged by its age (FM-16). | `hypha_shm/waitset_timed_wake` | R | AoU-25 |
 | FM-105 | The wait never ends | Kernel defect; the thread is stopped | As FM-31. | — | U | AoU-01 |
-| FM-106 | The monotonic clock jumps forward or runs fast | Clock-source defect; NTP slew (at most 0.05 %) | Ages grow early: inputs turn `Stale`, and periods are counted as missed. | — | R | AoU-26 |
-| FM-107 | The monotonic clock stops or runs slow | Clock-source defect; the host suspends (`CLOCK_MONOTONIC` stops in suspend) | Ages do not grow: an old input stays `Usable`. Timers run late without a count. | — | U | AoU-01, AoU-26 |
+| FM-106 | The monotonic clock jumps forward or runs fast | Clock-source defect; a time daemon that speeds the clock up (slew) | Ages grow early: inputs turn `Stale`, and periods are counted as missed. | — | R | AoU-26 |
+| FM-107 | The monotonic clock stops or runs slow | Clock-source defect; a time daemon that slows the clock down (slew); the host suspends (`CLOCK_MONOTONIC` stops in suspend) | Ages do not grow: an old input stays `Usable`. Timers run late without a count. | — | U | AoU-01, AoU-26 |
 | FM-108 | SIGINT or SIGTERM does not stop a node | The application blocks the signal or replaces the handler | The node runs on until a supervisor ends it (FM-40). | — | U | AoU-16 |
 | FM-109 | Another process signals or traces a node | A process of the domain's UID, or root | SIGSTOP or a tracer acts as FM-31; SIGKILL as FM-40. | — | U | AoU-12 |
 | FM-110 | Standard error is not read | A full pipe or socket | The line is dropped and counted. The next line written says how many were lost. The thread does not wait. | `hypha_log/console_nonblocking` | R | |
-| FM-111 | A thread gets no CPU in time | Priority; other work on the CPU; real-time throttling; interrupts | As FM-32 and FM-33: counted, no deadline guaranteed. | — | R | AoU-01, AoU-25 |
+| FM-111 | A thread gets no CPU in time | Priority; other work on the CPU; real-time throttling; interrupts | A timer or a cycle counts the periods it missed (FM-33). A callback that starts late is not counted (FM-32). No deadline is guaranteed. | — | R (period), U (callback) | AoU-01, AoU-25 |
 | FM-112 | The kernel ends a process for want of memory | The host runs out of memory; the OOM killer | As FM-40. The process it ends can be the safety-related one. | — | F | AoU-27, AoU-29 |
 
 #### FM-97: details
@@ -322,6 +339,23 @@ read-only map of a recording. The tools are outside the item.
 A subscriber maps the slot chunks `PROT_READ` and only its own region writable (`SHM-D2`).
 A stray write therefore faults when it hits a payload, a slot header, the publisher's masks
 or the region of another subscriber.
+
+#### FM-98: details
+
+- A loan and a receive look for dead nodes every 5 s, and need the lock to remove one. They try
+  the lock once. When another holder has it, they go on and try again a second later.
+- A receive of a wildcard subscription joins each new topic that matches. It waits for the lock
+  then, at most 2 s. When it does not get the lock, it goes on and tries again at the next
+  receive.
+
+#### FM-100: details
+
+| | The kernel refuses the call | The bell is gone |
+|---|---|---|
+| Seen as | A log line at debug level | Nothing. An internal counter grows that the C interface does not give |
+| Pending flag of the subscriber | Lowered | Stays raised |
+| The next send | Tries the wake-up again | Makes no wake-up |
+| The sample is read | At the next send to that subscriber | When a `WaitSet` that has the subscriber next wakes, at the latest at the housekeeping tick (1 s) |
 
 ### 3.8 Freedom from interference between processes
 
@@ -455,10 +489,22 @@ The assumptions of use (AoU-01 to AoU-31) are in [safety-manual.md](safety-manua
 The control state is the slot masks, the rings and the tables of `hypha_shm`.
 
 Shown: such damage cannot reach the private memory of a node, and no loop runs without a
-bound ([safety-manual.md](safety-manual.md) §2). The fault tests write values into
-every shared word. A second process repeats the writes that go through a file, and the survivor
-behaves the same way. A write into a subscriber's own region costs that subscriber alone
-(FM-126).
+bound ([safety-manual.md](safety-manual.md) §2). A write into a subscriber's own region costs
+that subscriber alone (FM-126). The fault tests write these words:
+
+- In a subscriber's region: every ring entry, every hold bit, and the generation, head and
+  tail of the ring.
+- In the control segment: chosen words of the header, of a publisher entry and of a
+  subscriber entry.
+- In a slot chunk: the slot count of its header.
+- In the region and the control segment: about 1,000 more words that a fixed seed picks. They
+  reach less than half of the words of the control segment.
+
+A second process repeats the writes that go through a file, and the survivor behaves the same
+way.
+
+Not shown: the tests do not write every word of the control segment. They write no word of the
+bell table or of the registry table while a node uses it.
 
 Open: hypha does not repair damaged control state while it runs. AoU-28 tells the system to
 restart the domain. A system that must keep running through a transport fault needs more, and

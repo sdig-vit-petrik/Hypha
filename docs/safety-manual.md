@@ -42,7 +42,7 @@ No such assessment exists.
 | In scope: the checks | `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision) |
 | In scope: the crates that carry them | `hypha_node`, `hypha_shm`, `hypha_sys` and `hypha_ffi` |
 | In scope: linked beside them | `hypha_log`, `hypha_msgdef`, `hypha_msgs`, and the parameter-file parser (`toml` and the crates it pulls in). `hypha_replay` is linked only outside the vehicle build |
-| In scope: the C++ SDK | The headers of §1 and the static library `libhypha.a` |
+| In scope: the C++ SDK | The headers of §1 and the static library `libhypha_cxx.a` |
 | Pre-existing, not assessed by this project | The Linux kernel ([failure-analysis.md](failure-analysis.md) §3.7, AoU-23); the Rust `std` and the compiler; the `libc` crate; the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4) |
 
 The first two rows are the safety kernel
@@ -73,10 +73,11 @@ tested by fault injection (`crates/hypha_shm/src/fault_tests`,
   record which slot is free, and expels a subscriber that holds more than it may (`SHM-P5`,
   FM-126).
 - After such a write, no loop over those words runs longer than its ring or pool (`SHM-R5`).
-  A peer that keeps writing a ring's `head` keeps a receive retrying while it writes (TR-12).
-- The fault tests write chosen and seeded values into every shared word. A second process
-  repeats the writes that go through a file: words of a region, a slot chunk and the control
-  segment. The tests also kill a peer at each step of a loan, a send, a receive and a release.
+  When a peer keeps writing a ring's `head`, a receive gives up after as many tries as the ring
+  has entries, and returns nothing.
+- The fault tests write chosen and seeded values into the shared words, also from a second
+  process. They do not reach every word ([failure-analysis.md](failure-analysis.md) §5.1). The
+  tests also kill a peer at each step of a loan, a send, a receive and a release.
 - The frame checks refuse a wrong frame that this delivers (FM-96). A lost frame shows as a
   gap, a `Stale` input or silence.
 
@@ -85,6 +86,9 @@ The argument does not cover:
 - The `unsafe` code of the item, which no second person has reviewed. It is in `hypha_sys`, in
   `hypha_ffi`, and in the hardware CRC-32C kernels of `hypha_wire` (`crc32c/aarch64.rs`,
   `crc32c/x86_64.rs`). [rust-style.md](rust-style.md) lists these places.
+- A payload that another process changes while it is read. `hypha_sys` gives the payload as a
+  Rust byte slice, and the Rust language does not define a read of a slice whose bytes change.
+  A publisher does not write a slot that a reader holds, so this needs a faulty peer.
 - A bounded time for every call (TR-12), which rests on AoU-01 alone.
 
 The limit: the checks run in the same process and address space as the transport, the
@@ -148,7 +152,7 @@ What the subset does not show:
 - It limits what the application calls, not what the library runs. A subset call still
   runs code of the areas marked `not needed`: `hypha_node_create` installs the log
   engine and reads the simulated-time setting. That code stays in scope (§2).
-- It is a list of C functions. The C++ SDK is not inside it: `libhypha.a` calls
+- It is a list of C functions. The C++ SDK is not inside it: `libhypha_cxx.a` calls
   `hypha_config_create` at start, and its logging headers call the `hypha_log_*`
   functions.
 - `not needed` says a safety function can do without a function, not that applications
@@ -163,11 +167,14 @@ What the subset does not show:
   largest message. A fixed-size message needs no limit.
 - Every topic admits 64 publishers and 64 subscribers, and no node declares other limits. A
   65th endpoint is refused with `ResourceLimit`. Tools and bridges count.
+- A domain holds at most 512 `WaitSet`s and graph watches, and one process at most 256. A node
+  has one `WaitSet`. One more is refused with backend code 32 (FM-102). Tools and bridges count.
 - Choose the queue depth of each subscriber from 1 to 256 (default 32, AoU-07). A deeper queue
   is refused with `InvalidArgument`.
 - A node refuses to start on a missing, malformed or unknown parameter. Treat that as a
   deployment fault, not a case to retry.
-- Give each system on a host its own domain and its own UID.
+- Give each system on a host its own domain and its own UID. The environment variable
+  `HYPHA_DOMAIN` sets the domain of a process.
 - Create every node of a safety function with a null `config` and no parameter file
   (§4).
 - Set up the kernel and the host as AoU-23 to AoU-27 state.
@@ -179,10 +186,10 @@ effect and the measure of each fault are in [failure-analysis.md](failure-analys
 
 | Fault | Failure modes | The application sees | The application or the system must |
 |---|---|---|---|
-| A send cannot be accepted | FM-01, FM-02, FM-120 | The call returns at once with `PoolExhausted` or `TooLarge`; in a cycle the iteration fails | Treat it as a defined case (AoU-05) |
+| A send cannot be accepted | FM-01, FM-02, FM-120 | The call returns at once with `PoolExhausted` or `TooLarge`; in a cycle the run fails | Treat it as a defined case (AoU-05) |
 | The shared-memory volume is full | FM-50, FM-93, FM-113 | A new publisher is refused with `ResourceLimit`. A new subscriber waits. A loan of a larger size class fails with `ResourceLimit`. Open ports go on | Size the volume (AoU-06, AoU-24) and treat a refused loan as a defined case (AoU-05) |
 | A loan or a publisher is misused | FM-121, FM-125 | The publish is refused with `InvalidArgument`, `LoanLimit` or `InvalidState` | Treat it as a defect of the application |
-| A step or its outputs fail | FM-05, FM-06, FM-53 | The iteration or the run fails. A failed step sends no output. Outputs sent before a failed send are not withdrawn | Send values that must be consistent in one message (AoU-11) |
+| A step or its outputs fail | FM-05, FM-06, FM-53 | The run fails. A failed step sends no output. Outputs sent before a failed send are not withdrawn | Send values that must be consistent in one message (AoU-11) |
 | A frame is wrong | FM-10 to FM-14, FM-18, FM-20a, FM-96, FM-119, FM-122 | Nothing: the frame is refused and counted in the integrity counters of the subscriber. A payload that does not decode is counted for a cycle input and logged for a plain subscriber | Read the counters and treat growth as a finding (AoU-04) |
 | A frame is lost | FM-15, FM-34 | The next frame; `loss.sequence` of `hypha_subscriber_state` and the cycle's discard counts grow | Size queues and budgets so that a loss is a fault (AoU-07) |
 | A subscriber waits for a publisher | FM-114 | `waiting_publishers` of `hypha_subscriber_state` is above 0, and a warning is logged after 2 s | Check it before operation begins (AoU-24) |
@@ -191,7 +198,8 @@ effect and the measure of each fault are in [failure-analysis.md](failure-analys
 | An input is late or silent | FM-16, FM-17, FM-19, FM-36, FM-73, FM-95, FM-101, FM-104, FM-106 | The verdict `Stale` or `NeverArrived`, or a stagnant input; a read reports the value unavailable | Read the verdict before the value (AoU-02, AoU-03) |
 | A period is missed | FM-33, FM-104, FM-111 | The missed count of the timer or cycle | Watch the counts (AoU-04); a watchdog outside covers lateness (AoU-01) |
 | A callback fails | FM-30 | The C++ SDK logs a throwing callback and fails the run with `Panic`; a cycle step counts its failure in `Cycle::health()` | Watch the run's status, the log and the cycle's count (AoU-04) |
-| A wake-up fails, or one topic is busy | FM-24, FM-32, FM-100 | A failed wake-up is logged at debug level; a slow callback is logged and counted | A supervised input or a watchdog for data a safety function needs (AoU-21) |
+| A wake-up fails | FM-24, FM-100 | A line at debug level when the kernel refuses the call; else nothing | A supervised input or a watchdog for data a safety function needs (AoU-21) |
+| A callback is slow | FM-32 | The slow callback is logged and counted. A callback that starts late because of it is not | Keep other work out of the process (AoU-15); a watchdog outside covers lateness (AoU-01) |
 | The wait fails | FM-103 | The run returns a failure | Treat it as a fault of the node |
 | A `WaitSet` is used by two threads | FM-37 | `InvalidState`, and nothing changes | Treat it as a fault of the application's threading (AoU-22) |
 | Creation is refused | FM-42, FM-51, FM-52, FM-70, FM-71, FM-72, FM-90, FM-91, FM-98, FM-102, FM-117, FM-123 | The creation of a node, an endpoint or a `WaitSet` fails with an explicit status and a log line, for example `InvalidArgument`, `ResourceLimit` or `Backend`. A parameter read throws `ParameterError` | Treat it as a deployment fault, not a case to retry (§5) |

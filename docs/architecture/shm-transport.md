@@ -182,17 +182,21 @@ on 4 KiB pages, one page on 16 and 64 KiB pages), `ceil_P` a round-up to `P`:
 | A subscriber maps, per publisher, at most | slot chunks + `G`, plus `ceil_P(7296)` once per stream |
 | `/dev/shm` of a port | slot chunks + `R·G` |
 
-These hold in steady state. A unit whose subscriber left counts until the publisher's next
-housekeeping releases it (§6.5 Release). A container's memory limit must hold these figures
-(§6.5 Sizing a container). A growable publisher's class growth holds the old class and the new
-one until the old drains: `hypha topic pool` prints both figures for a growable port. A
-subscriber maps the chunks its entries name, so it maps every subscriber's queue at most: a heavy
-topic can exceed a 32-bit address space in a subscriber that wants one sample. A port is at most
-`1 + 2R` files and mappings in its publisher, `R ≤ 64`, plus the old class during a growth; a host
-with many topics and endpoints can reach `vm.max_map_count` (65530 by default). Nothing is
-allocated on the heap on a loan, a send or a receive of an open port (`SHM-D3`), except by the
-housekeeping a loan or a receive runs (§6.5): at most once a second of steady time, and only when a
-file waits for its release or a probe is due.
+These hold in steady state. Note:
+
+- A unit whose subscriber left counts until the publisher's next housekeeping releases it (§6.5
+  Release).
+- The growth of a slot class holds the old class and the new one until the old one drains.
+  `hypha topic pool` prints both figures for a growable port.
+- A container's memory limit must hold these figures (§6.5 Sizing a container).
+- A subscriber maps the chunks that its entries name, so at most every subscriber's queue. A
+  heavy topic can exceed a 32-bit address space in a subscriber that wants one sample.
+- A port is at most `1 + 2R` files and mappings in its publisher, `R ≤ 64`, plus the old class
+  during a growth. A host with many topics and endpoints can reach `vm.max_map_count` (65530 by
+  default).
+- `hypha_shm` allocates nothing on the heap on a loan, a send or a receive of an open port
+  (`SHM-D3`). The exception is the housekeeping that a loan or a receive runs (§6.5): at most
+  once a second of steady time, and only when a file waits for its release or a probe is due.
 
 ### 6.2 Slot ownership
 

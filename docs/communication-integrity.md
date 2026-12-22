@@ -28,11 +28,13 @@ its check.
 | Field | Set by | Purpose |
 |---|---|---|
 | `magic` | library | Frame format version. Another value is refused. |
+| `flags` | library | Whether the topic is latched. |
 | `schema_hash` | library, from the message MD5 | The message definition the sender used. It also names the frame's stream (section 3). |
 | `publisher_id` | library, per publisher instance | Which sender the sequence belongs to. |
 | `sequence` | library, at each send | Order of the sender's frames. Wraps to zero. |
 | `transport_sent_nanos` | library, host monotonic clock | When the frame was sent. |
 | `framework_sent_nanos` | library | The step's time: simulated time, wall time, or a replayer's stamp. |
+| `payload_len` | library | The length of the message in bytes. |
 | `crc` | library | CRC-32C over every field above and the payload, started from the code of the topic. The topic name is not sent. |
 
 The payload is the ROS 1 serialized message. The library never decodes it.
@@ -66,7 +68,8 @@ application and a counter of the subscriber grows. The counters are
 | Fault | Check | Receiver | Seen as |
 |---|---|---|---|
 | Corruption | CRC-32C over header and payload | Refused | `corrupt_payload` |
-| Unknown or truncated frame | `magic`, sizes | Refused | `invalid_frame` |
+| Unknown frame | `magic` | Refused | `invalid_frame` |
+| Truncated frame | `payload_len` against the bytes that arrived | Refused | `corrupt_payload` |
 | Wrong message definition: a frame whose `schema_hash` is not its stream's | `schema_hash` against the subscription | Refused | `schema_mismatch` |
 | Repetition | `sequence` equal to the last accepted of that publisher | Refused | `not_newer` |
 | Re-sequencing | `sequence` older than the last accepted | Refused | `not_newer` |
@@ -98,45 +101,66 @@ Notes:
 - The sequence is tracked for each publisher. The first frame of a publisher is
   accepted as it is. A publisher that restarts is a new publisher. A sequence half the
   range or more ahead is refused as not newer.
-- A publisher's first frame has sequence 1. What a subscriber may count before it depends on
-  whether the publisher existed when the subscriber was created:
-  - Right after its port on a stream exists, the subscriber lists the stream's publisher ports.
-  - A port that is not on that list and is still registered at its first frame registered after
-    the subscriber. Publishers update their connections before each send, so none of its frames
-    predates the subscriber: it owed the subscriber every frame, and a first frame of `n` counts
-    `n - 1` lost frames, on host and on simulated time.
-  - A port that was listed may have sent before the subscriber existed. A loss before its first
-    frame is not counted; those frames are what a late joiner missed (`sent_before_first`). A port
-    that is not listed and no longer registered may have left before the listing, and counts as one
-    that may have sent before (engineering-traps.md, the creation order). In the queue the two cases
-    look alike; only the list tells them apart.
-  - A subscriber tracks at most `MAX_TRACKED_PUBLISHERS` (4096) publishers. Past that it forgets one
-    and, for the rest of its life, counts no first frame as lost, since the publisher of one may be
-    the forgotten one. A subscription that outlives 4096 publishers (a node restarting 4096 times on
-    its topic) loses this count and keeps every other.
+- The first frame of a publisher has sequence 1. When the first frame that arrives has a higher
+  sequence, the earlier ones are counted as lost or not (section 3.1).
 - Under simulated time (development only) a cycle input that loses a sample fails the
   run: a transport gap, or a history eviction of a sample the input still needed; for a
   `Latest` input, an evicted sample that a newer one supersedes is no loss. A
   replay that lost data is not faithful. A queued input's `perStep` drops the oldest
   samples of a step on purpose: counted in `work_limit_drops_total`, no failure.
-- In the replay lockstep a participant drains its cycle inputs before it acknowledges each
-  `/clock` ([replay-flow-control.md](replay-flow-control.md) §4.2, §6.7).
-  - A queue of a topic only the player publishes does not overflow at an input of a participant the
-    player waits for: the player splits its chunks to fit the queue. A topic only a clock driver
-    publishes holds the outputs of one driver step, which nothing bounds; it does not overflow while
-    they fit. On these paths the loss of a publisher's first frames cannot happen.
-  - Elsewhere such a loss is counted when the publisher came after the subscriber (above), and fails
-    the replay as any loss does.
-  - For a publisher that existed before the subscriber it stays undetectable: on a topic with another
-    publisher, for that publisher's frames; at a participant the sender does not wait for (a node with
-    only plain callbacks, a node not yet heard in the first chunk without `--nodes`, a `WaitSet` that
-    has not reported yet, the open loop); at any node's plain callback subscriptions, which are not
-    drained before its report; for frames sent before the participant's first turn; and on host time.
-  - The player opens its publishers at start, before the start barrier: a participant that subscribed
-    before the player started has the player's first frames counted, one that started after has not.
+- A replay in the lockstep adds rules of its own (section 3.2).
 - A frame is bound to its topic, not to its sender: a trusted process that publishes
   the right message type on a topic is accepted. The deployment's access control is
   the measure against that.
+
+### 3.1 Frames lost before the first one
+
+Right after its port exists, a subscriber lists the publishers of its stream
+([engineering-traps.md](engineering-traps.md), the creation order). The list decides what a first
+frame with sequence `n` means:
+
+| The publisher | Meaning | Counted |
+|---|---|---|
+| Is not on the list, and is registered when its first frame arrives | It came after the subscriber, so the subscriber should have received every frame | `n - 1` lost frames, on host time and on simulated time |
+| Is on the list | It may have sent before the subscriber existed | Nothing |
+| Is not on the list, and is no longer registered | It may have left before the list was made | Nothing |
+
+- A publisher connects to new subscribers before each send. A publisher that came after the
+  subscriber has therefore sent it every frame.
+- The frames before the first one of a listed publisher are those that a late joiner missed
+  (`sent_before_first`).
+- A subscriber remembers at most 4096 publishers (`MAX_TRACKED_PUBLISHERS`). Past that it forgets
+  one, and from then on it counts no frame lost before a first one. It still counts every other
+  loss. This happens, for example, when a node on the topic restarts 4096 times.
+
+### 3.2 Frames lost in a replay
+
+This section is about development. Simulated time is not used in operation (AoU-17).
+
+A participant drains its cycle inputs before it acknowledges each `/clock`
+([replay-flow-control.md](replay-flow-control.md) §4.2, §6.7). On two kinds of topic no frame is
+lost to a full queue, and no first frame is lost:
+
+- A topic that only the player publishes, at a participant that the player waits for. The player
+  splits its data to fit the queue.
+- A topic that only a clock driver publishes, as long as the outputs of one driver step fit the
+  queue. Nothing limits these outputs.
+
+On other topics a frame lost before the first one is counted when the publisher came after the
+subscriber (section 3.1). It then fails the replay, as any loss does. When the publisher existed
+before the subscriber, the loss is not detected in these cases:
+
+- The topic has another publisher, and the frame is from that one.
+- The sender does not wait for the participant. This holds for a node with only plain callbacks,
+  a node not yet heard in the first chunk without `--nodes`, a `WaitSet` that has not reported
+  yet, and the open loop.
+- The subscription is a plain callback, which is not drained before the node reports.
+- The frame was sent before the first turn of the participant.
+- The run is on host time.
+
+The player creates its publishers when it starts, before the start barrier. A participant that
+subscribed before the player started counts the first frames of the player that it lost. One that
+subscribed later does not.
 
 ## 4. What the application must do
 
@@ -168,25 +192,31 @@ The library detects; the application decides what a detected fault means.
   a counted loss, not an error.
 - The first frame of a publisher that existed when the subscriber was created is
   trusted, and a loss before it is not counted: the subscriber cannot tell it from the
-  frames a late joiner missed (section 3). A publisher that came after the subscriber
-  has its first frames counted. The replay lockstep prevents the loss on the paths of
-  section 3.
+  frames a late joiner missed (section 3.1). A publisher that came after the subscriber
+  has its first frames counted. A replay in the lockstep prevents the loss on some topics
+  (section 3.2).
 - A 32-bit CRC does not detect every corruption. Random corruption of a frame
   passes with a probability of about 2^-32.
-- The Hamming distance of CRC-32C (polynomial 0x1EDC6F41) depends on the length the
-  code covers: the header fields and the payload. It detects every error of up to 5 bits
-  in at most 5,243 bits (655 bytes), every error of up to 7 bits in at most 177 bits, and
-  every error of up to 3 bits up to 2,147,483,615 bits (about 256 MiB). A payload may be
-  longer (`hypha_wire::MAX_PAYLOAD_LEN` is 4 GiB); above that length only errors of an
-  odd number of bits are certain to be detected. Every error of an odd number of bits is detected,
-  because the polynomial has the factor x+1. Source: P. Koopman, CRC polynomial zoo,
-  `0x8f6e37a0` (users.ece.cmu.edu/~koopman/crc/c32/0x8f6e37a0_len.txt). The residual
-  error rate of a given bit error rate and frame length follows from these figures and
-  is the integrator's (AoU-09).
+- Which bit errors the checksum is certain to detect depends on the length it covers: the header
+  fields and the payload (the table below).
 - A plain subscriber is not supervised: silence and the life sign exist for cycle
   inputs only.
 - The checks cover the path between hypha endpoints on one host. Data that leaves
   through a bridge or a gateway is covered by that component's own protocol.
+
+What CRC-32C (polynomial 0x1EDC6F41) is certain to detect:
+
+| Length covered | Errors detected for certain |
+|---|---|
+| Up to 177 bits | Up to 7 wrong bits |
+| Up to 5,243 bits (655 bytes) | Up to 5 wrong bits |
+| Up to 2,147,483,615 bits (about 256 MiB) | Up to 3 wrong bits |
+| Any length | Every odd number of wrong bits, because the polynomial has the factor x+1 |
+
+A payload can be longer than 256 MiB: `hypha_wire::MAX_PAYLOAD_LEN` is 4 GiB minus 1 byte. The
+source is P. Koopman, CRC polynomial zoo, `0x8f6e37a0`
+(users.ece.cmu.edu/~koopman/crc/c32/0x8f6e37a0_len.txt). The integrator calculates the residual
+error rate from these figures, the bit error rate and the frame length (AoU-09).
 
 ## 6. References
 

@@ -29,7 +29,7 @@ Readers: an assessor, and anyone who changes how hypha is built, checked or rele
 | Merge | The owner merges a pull request into `develop`. `main` takes merges from `develop` only | the ruleset on `main` and the CI job `source-branch` ([release-policy.md](release-policy.md) §7) |
 | Coding standard | Rust follows [rust-style.md](rust-style.md), the C++ SDK [cpp-style.md](cpp-style.md). A deviation carries its reason in the code | clippy with `-D warnings` in `test.sh`; `scripts/clang-tidy.sh`, which `scripts/affected.py` names for a change to shipped C++ and `scripts/qualify.sh` runs for a release |
 | Verification | The techniques and pass criteria of [verification-plan.md](verification-plan.md) | `scripts/qualify.sh` and its report |
-| Release | The gates of [release-policy.md](release-policy.md) §4: the full gate, the qualification report, the release notes | `scripts/qualify.sh` exit status 0, attached to the GitHub release |
+| Release | The gates of [release-policy.md](release-policy.md) §4: the full gate, the qualification report, the release notes | `scripts/qualify.sh` exit status 0 or 3 ([verification-plan.md](verification-plan.md) §3); its report is attached to the GitHub release |
 
 ## 3. Roles and independence
 
