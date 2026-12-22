@@ -61,7 +61,7 @@ fn a_latched_sample_carries_the_flag_in_its_verified_header() {
 
     let latched_sub = transport.subscribe(&latched).expect("latched subscriber");
     let plain_sub = transport.subscribe(&plain).expect("plain subscriber");
-    transport.replay_latched();
+    transport.housekeep();
     let sample = latched_sub.try_receive().expect("receive").expect("the latched sample");
     assert!(verified_latch(&sample), "the latched sample carries the flag");
 
@@ -87,10 +87,10 @@ fn a_late_subscriber_of_a_latched_topic_receives_the_last_sample_once() {
     send(&mut publisher, 2, 2);
 
     let mut subscriber = transport.subscribe(&spec).expect("subscribe");
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(drain(&mut subscriber), vec![2]);
     for _ in 0..3 {
-        transport.replay_latched();
+        transport.housekeep();
     }
     assert!(drain(&mut subscriber).is_empty(), "a later check repeated the latched sample");
 }
@@ -105,7 +105,7 @@ fn a_subscriber_that_exists_first_receives_each_latched_sample_once() {
     let mut subscriber = transport.subscribe(&declared).expect("subscribe");
     let mut publisher = transport.publish(&spec).expect("publish");
     send(&mut publisher, 1, 1);
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(drain(&mut subscriber), vec![1]);
 }
 
@@ -118,12 +118,12 @@ fn a_subscriber_that_replaces_a_leaving_one_between_checks_receives_the_latched_
     send(&mut publisher, 1, 1);
 
     let mut first = transport.subscribe(&spec).expect("first subscriber");
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(drain(&mut first), vec![1]);
     drop(first);
 
     let mut second = transport.subscribe(&spec).expect("second subscriber");
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(drain(&mut second), vec![1]);
 }
 
@@ -135,7 +135,7 @@ fn a_late_subscriber_of_an_unlatched_topic_receives_nothing_old() {
     send(&mut publisher, 1, 1);
 
     let mut subscriber = transport.subscribe(&spec).expect("subscribe");
-    transport.replay_latched();
+    transport.housekeep();
     assert!(drain(&mut subscriber).is_empty(), "an old sample reached a late subscriber");
 
     // The next send brings the old sample along as history; only the new one is kept.
@@ -155,7 +155,7 @@ fn an_unlatched_publisher_beside_a_latched_one_stays_unlatched() {
     send(&mut plain_publisher, 1, 2);
 
     let mut subscriber = transport.subscribe(&plain).expect("subscribe");
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(drain(&mut subscriber), vec![1], "only the latched sample is old news");
 }
 
@@ -196,7 +196,7 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     assert_eq!(drain(&mut subscriber), vec![3]);
 
     let mut late = transport.subscribe(&spec).expect("late");
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(drain(&mut late), vec![3], "late subscriber gets the latest latched frame");
 }
 
@@ -233,11 +233,11 @@ fn a_growable_latched_publisher_preserves_latched_sample_across_growth() {
     drop(publisher.loan(512).expect("grow 1"));
     drop(publisher.loan(4_096).expect("grow 2"));
 
-    transport.replay_latched();
+    transport.housekeep();
     assert!(drain(&mut existing).is_empty(), "existing subscriber gets no duplicate on growth");
 
     let late = transport.subscribe(&spec).expect("late");
-    transport.replay_latched();
+    transport.housekeep();
     let sample = late.try_receive().expect("receive").expect("late gets carried latched sample");
     assert_eq!(sample.payload(), [42_u8; 16]);
 }

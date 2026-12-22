@@ -14,7 +14,8 @@
 //! - SHM-P2: a subscriber clears only its own hold bit in its own region, with `Release`.
 //! - SHM-P3: the publisher reuses a slot only after an `Acquire` read of zero across its own
 //!   loan/latch bits and the hold bit of every subscriber it handed the slot to.
-//! - SHM-P4: a dead or replaced subscriber `j` is reclaimed by clearing its entire hold bitset.
+//! - SHM-P4: a subscriber that left or died is reclaimed by taking its region out of the holds
+//!   the publisher reads; a new subscriber of the slot gets a region of its own.
 //! - SHM-P5: a hold bit counts only for a slot of the publisher's record, and a subscriber
 //!   holds at most its queue and the samples it may borrow ([`Hold::exceeds`]).
 

@@ -2,8 +2,9 @@
 //!
 //! A listing reads the node files and the control segment of each stream without the
 //! registry lock, again when the registry's epoch says a change overlapped it
-//! (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the exclusive lock, when
-//! a node starts.
+//! (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the exclusive lock when a
+//! node starts. The ports a dead node has on a session's streams go sooner, at its probe
+//! (`SHM-K7`).
 
 use std::collections::BTreeMap;
 use std::path::Path;

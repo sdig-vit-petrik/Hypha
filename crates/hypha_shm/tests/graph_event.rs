@@ -61,7 +61,7 @@ fn a_late_subscriber_receives_the_latched_sample_once_the_graph_event_fires() {
 
     let mut subscriber = transport.subscribe(&spec).expect("subscribe");
     assert!(watch.wait(Duration::from_secs(1)).expect("the graph event"));
-    transport.replay_latched();
+    transport.housekeep();
 
     assert_eq!(drain(&mut subscriber), vec![2]);
 }

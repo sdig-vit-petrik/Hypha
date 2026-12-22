@@ -452,11 +452,10 @@ impl Ports {
     }
 }
 
-/// A listed port: its id, its node and its entry in the publisher table.
+/// A listed port: its id and its node.
 type Listed = (u64, u64);
 
-/// The active ports of the publisher table, each with its node and its entry, and the
-/// epoch they were read at.
+/// The active ports of the publisher table and the epoch they were read at.
 ///
 /// The table is read with no lock, one entry after another, while writers add and free
 /// entries. A listing during which the epoch moved is made again, up to [`MAX_LISTINGS`]

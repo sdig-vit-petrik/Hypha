@@ -204,7 +204,7 @@ fn a_loan_releases_at_most_once_a_second() {
     drop(held);
 }
 
-/// `Transport::replay_latched` lets go of the session's list of publishers before it grows
+/// `Transport::housekeep` lets go of the session's list of publishers before it grows
 /// one: a growth that waits (here for another thread's) never keeps a new publisher of the
 /// session from being made.
 #[test]
@@ -217,7 +217,7 @@ fn a_growth_at_the_graph_event_does_not_hold_the_session_s_publishers() {
     let held = publisher.hold_growth();
     let before = crate::publisher::GROWTH_WAITS.load(Ordering::Relaxed);
     std::thread::scope(|scope| {
-        let replay = scope.spawn(|| transport.replay_latched());
+        let replay = scope.spawn(|| transport.housekeep());
         let mut looks = 0_u64;
         while crate::publisher::GROWTH_WAITS.load(Ordering::Relaxed) == before {
             looks += 1;
@@ -346,7 +346,7 @@ fn a_dead_publisher_is_not_counted_as_waiting() {
 }
 
 /// §5: the publisher's tries go by steady time even when it sends nothing: the session's
-/// housekeeping tick (`replay_latched`, which a node's `WaitSet` calls each second) admits a
+/// housekeeping tick (`housekeep`, which a node's `WaitSet` calls each second) admits a
 /// subscriber refused earlier once its try is due, and releases what a subscriber that left
 /// held (review 3: an idle publisher still refused after 600 s).
 #[test]
@@ -358,15 +358,15 @@ fn an_idle_publisher_admits_a_refused_subscriber_and_shrinks_at_the_housekeeping
     let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
     drop(refuse_makes(0, u32::MAX));
     let late = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(late.waiting_publishers(), 1, "refused");
     hook_steps(None);
     advance(&clock, SECOND);
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(late.waiting_publishers(), 0, "admitted with no send");
     drop(late);
     advance(&clock, SECOND);
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(publisher.chunks().len(), 1, "the departed subscriber's chunk went");
     assert!(publisher.regions().is_empty(), "and its region");
 }

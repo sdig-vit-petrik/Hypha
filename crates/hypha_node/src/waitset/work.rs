@@ -252,14 +252,15 @@ impl CallbackDispatcher<'_> {
             // The application reads these subscribers itself: the run ends and the sample
             // stays in the queue.
             Target::DataWake => return Err(EventOutcome::Stop),
-            Target::LatchReplay => {
-                // An endpoint came or went: replay latched topics to a new subscriber.
+            Target::Housekeeping => {
+                // An endpoint came or went, or a second passed: admit the new subscribers, which
+                // get the latched samples.
                 // Every run starts with this wake ready: only a moved epoch is an event.
                 let epoch = node.transport.graph_epoch();
                 if node.graph_seen.swap(epoch, std::sync::atomic::Ordering::Relaxed) != epoch {
                     self.core.acted = true;
                 }
-                node.transport.replay_latched();
+                node.transport.housekeep();
                 return Err(EventOutcome::Drained);
             }
             // These are time-driven. A wake-only listener only wakes the turn.

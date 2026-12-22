@@ -362,8 +362,9 @@ enum Target {
     /// The registration shares the subscriber until the detach or the destruction of the
     /// `WaitSet`.
     Subscription { subscriber: Arc<HyphaSubscriber> },
-    /// Replays latched topics to subscribers that joined late.
-    LatchReplay,
+    /// The housekeeping of the node's ports: it admits the subscribers that joined, which get the
+    /// latched samples, and lets go of what left.
+    Housekeeping,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
