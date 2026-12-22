@@ -236,7 +236,7 @@ fn t5_four_sender_threads_with_joins_and_leaves_keep_a_child_reader_gap_free() {
                 scope.spawn(|| {
                     for _ in 0..6 {
                         let joined = transport.subscribe(&spec(&topic, 2)).expect("a join");
-                        transport.replay_latched();
+                        transport.housekeep();
                         drop(joined);
                     }
                 });
@@ -389,7 +389,7 @@ fn publisher_child() {
 fn k7_a_killed_publisher_s_port_is_reclaimed_by_its_subscriber() {
     type Tend = fn(&Transport, &crate::Subscriber);
     let rows: [(&str, Tend); 2] = [
-        ("the tick", |transport, _| transport.replay_latched()),
+        ("the tick", |transport, _| transport.housekeep()),
         ("a receive", |_, subscriber| {
             assert!(subscriber.try_receive().expect("a receive").is_none());
         }),

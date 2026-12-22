@@ -358,8 +358,8 @@ impl Port {
         }
     }
 
-    /// The shape of a new chunk of `slots` slots in the current class, beside the chunks
-    /// and the `taken` ranges.
+    /// The shape of a new chunk of `slots` slots of `slot_size` bytes, at an index range beside
+    /// those of the port's chunks and the `taken` ones.
     ///
     /// # Errors
     /// A resource limit when the table or the serials are full, or when no range of the
@@ -391,10 +391,10 @@ impl Port {
     }
 
     /// Admit subscriber slot `slot` of `generation` with its `region` and `chunk`
-    /// (`SHM-K3`), when it still waits at `generation`. Its ring is reset to its generation,
-    /// the latched slot pushed, `ADMITTED` and its hint set and it is woken: the tries it
-    /// waited with. `None`, and the files go to the release, when the slot left or was taken
-    /// again meanwhile.
+    /// (`SHM-K3`), when it still waits at `generation`: reset its ring to its generation, push
+    /// the latched slot, set `ADMITTED` and its hint, and wake it. Returns the refused tries it
+    /// waited through. `None` when the subscriber left or its slot was taken again meanwhile:
+    /// the files then go to the release.
     fn admit(
         &mut self,
         shared: &Shared,

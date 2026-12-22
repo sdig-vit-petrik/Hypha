@@ -70,8 +70,8 @@ impl Follow {
     }
 
     /// Join the streams that match and were not tried, if the epoch moved since the last
-    /// match. A failed enumeration, or a registry that cannot be locked, keeps the streams
-    /// read so far and is tried again when the epoch moves next.
+    /// match. A failed enumeration keeps the streams read so far and is tried again when the
+    /// epoch moves next; a registry that cannot be locked, at the next poll.
     pub(super) fn join_new(&mut self, readers: &mut Vec<Arc<StreamReader>>) {
         let Some(epoch) = self.epoch.settled() else { return };
         if self.seen == Some(epoch) {

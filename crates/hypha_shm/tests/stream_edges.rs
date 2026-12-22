@@ -118,7 +118,7 @@ fn latching_is_per_stream() {
     let every = transport
         .subscribe(&TopicSpec::new(&topic).keeping(4).reading_every_schema())
         .expect("late reader of every schema");
-    transport.replay_latched();
+    transport.housekeep();
     let (same, other, every) = (received(&same), received(&other), received(&every));
     println!("late v1 {same:?}, late v2 {other:?}, late every {every:?}");
     assert_eq!(same, [7]);

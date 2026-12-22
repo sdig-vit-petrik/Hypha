@@ -283,7 +283,7 @@ impl Publisher {
         &self.shared.topic
     }
 
-    /// The state the graph event reaches: it admits the subscribers that joined.
+    /// The state that the housekeeping of the session reaches.
     pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.shared
     }
@@ -291,7 +291,7 @@ impl Publisher {
 
 /// The housekeeping of the port at the graph event and the housekeeping tick of the session:
 /// release what is free, then admit the subscribers whose try is due.
-pub(crate) fn on_graph_event(shared: &Shared) {
+pub(crate) fn housekeep(shared: &Shared) {
     chunks::housekeep(shared);
 }
 

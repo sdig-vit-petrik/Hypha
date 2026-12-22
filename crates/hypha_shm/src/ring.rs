@@ -119,9 +119,8 @@ impl<'a> Ring<'a> {
         held != 0 && held <= self.capacity()
     }
 
-    /// Publisher: set the ring up, empty, for subscriber `generation`. The caller has
-    /// released every entry the ring held (SHM-P4) and no subscriber of an older
-    /// generation pops it.
+    /// Publisher: set the ring up, empty, for subscriber `generation`; 0 once its subscriber
+    /// left, so that a peer that still maps the ring pops nothing from it.
     pub(crate) fn reset(&self, generation: u64) {
         let tail = self.tail.load(Ordering::Relaxed);
         self.head.store(tail, Ordering::Relaxed);

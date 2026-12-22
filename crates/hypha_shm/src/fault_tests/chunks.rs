@@ -258,7 +258,7 @@ fn t6_a_latched_sample_survives_growth_and_shrink_and_reaches_each_late_reader_o
     let mut readers: Vec<Subscriber> = Vec::new();
     for round in 0..10 {
         let reader = transport.subscribe(&spec(&topic, 4)).expect("a late subscriber");
-        transport.replay_latched();
+        transport.housekeep();
         assert_eq!(super::drain(&reader), [7], "round {round}: the latched sample, once");
         for earlier in &readers {
             assert!(super::drain(earlier).is_empty(), "round {round}: no second copy");
@@ -267,11 +267,11 @@ fn t6_a_latched_sample_survives_growth_and_shrink_and_reaches_each_late_reader_o
     }
     drop(publisher.loan(1000).expect("a class growth, nothing sent"));
     readers.clear();
-    transport.replay_latched();
+    transport.housekeep();
     advance(&clock, 20 * SECOND);
     publisher.housekeep();
     let late = transport.subscribe(&spec(&topic, 4)).expect("a subscriber after the shrink");
-    transport.replay_latched();
+    transport.housekeep();
     let samples: Vec<_> = std::iter::from_fn(|| late.try_receive().expect("a receive")).collect();
     assert_eq!(samples.len(), 1, "the latched sample, once");
     assert_eq!(whole_frame(&samples[0]), (1, 7), "the same bytes");
@@ -445,7 +445,7 @@ fn t5_sender_threads_with_joins_and_leaves_keep_one_sequence_with_no_gap() {
                     for _ in 0..8 {
                         let joined = transport.subscribe(&spec(&topic, 2)).expect("a join");
                         drop(joined.try_receive());
-                        transport.replay_latched();
+                        transport.housekeep();
                     }
                 });
             }

@@ -51,6 +51,6 @@ fn latch_replay_progresses_only_when_the_owner_drives_it() {
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").latched().keeping(1);
     let _publisher = transport.publish(&spec).expect("publish latched");
 
-    transport.replay_latched();
-    transport.replay_latched();
+    transport.housekeep();
+    transport.housekeep();
 }

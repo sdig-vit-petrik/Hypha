@@ -335,7 +335,7 @@ own.
 #### When each runs
 
 The housekeeping of a port runs at a loan, at the graph event and at the housekeeping tick (each
-second while the node's `WaitSet` runs; `Transport::replay_latched`). It runs when a waiting
+second while the node's `WaitSet` runs; `Transport::housekeep`). It runs when a waiting
 slot's try is due, and otherwise at most once a second of steady time when a file waits for its
 release or the probe is due. It takes the table (`sync`), runs the probe when due (`SHM-K7`),
 releases (§Release), then admits each due slot, smallest unit first (`SHM-K3`). A housekeeping

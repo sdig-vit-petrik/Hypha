@@ -358,8 +358,8 @@ impl Control {
             .map_or(0, |word| word.load(Ordering::Acquire))
     }
 
-    /// Publisher: store `bits` in the `ADMITTED` word of its entry `index`, without the
-    /// registry lock: it changes no entry that exists (SHM-C2).
+    /// Publisher: store `bits` in the `ADMITTED` word of its own entry `index`, without the
+    /// registry lock: no other process writes that word while the port lives.
     pub(crate) fn set_admitted(&self, index: usize, bits: u64) {
         if let Some(word) = self.publisher_word(index, publisher_entry::ADMITTED) {
             word.store(bits, Ordering::Release);

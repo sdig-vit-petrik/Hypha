@@ -281,7 +281,7 @@ impl Transport {
     }
 
     /// A listener of the domain graph event, for a caller-owned `WaitSet` that calls
-    /// [`Self::replay_latched`] when an endpoint comes or goes.
+    /// [`Self::housekeep`] when an endpoint comes or goes.
     ///
     /// # Errors
     /// Never, in this transport; kept for the backends' common surface.
@@ -314,11 +314,11 @@ impl Transport {
     /// then the admissions that are due) and of each stream a subscriber reads (let go of the
     /// ports of publishers that left, once read out). The graph event of a session calls it,
     /// and the node's `WaitSet` each second, so an idle endpoint tends its ports too.
-    pub fn replay_latched(&self) {
+    pub fn housekeep(&self) {
         if let Ok(now) = self.session.steady_nanos() {
             self.session.probe(now);
         }
-        each(&self.session.publishers, |shared| crate::publisher::on_graph_event(shared));
+        each(&self.session.publishers, |shared| crate::publisher::housekeep(shared));
         each(&self.session.readers, |reader| reader.housekeep());
     }
 
@@ -453,8 +453,9 @@ impl Transport {
 
     /// Create a subscriber for `spec`.
     ///
-    /// A subscriber reads the stream of its own schema. A name with `*`, or a spec that reads
-    /// every schema, follows every matching stream that exists now, not later ones.
+    /// A subscriber reads the stream of its own schema. A spec that reads every schema reads each
+    /// stream of the topic that exists now. A name with `*` also joins the matching streams
+    /// created later.
     ///
     /// # Errors
     /// [`PortError::InvalidTopic`] when the name is empty or refused,
@@ -499,7 +500,6 @@ impl Transport {
     }
 }
 
-/// Refuses, and logs, a topic name of `spec` too long for its stream.
 /// Keep `member` in `list` while it lives. The list stays as long as the live members in a
 /// session that runs no tick.
 fn watch<T>(list: &Mutex<Vec<Weak<T>>>, member: &Arc<T>) {
@@ -523,6 +523,7 @@ fn each<T>(list: &Mutex<Vec<Weak<T>>>, mut tend: impl FnMut(&Arc<T>)) {
     locked(list).retain(|weak| weak.strong_count() > 0);
 }
 
+/// Refuses, and logs, a topic name of `spec` too long for its stream.
 fn refuse_overlong(spec: &TopicSpec) -> Result<(), PortError> {
     match hypha_core::port::stream::overlong_reason(spec) {
         None => Ok(()),
