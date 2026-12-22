@@ -181,13 +181,10 @@ impl PortReader {
         }
     }
 
-    /// True while the table still holds this port, active: a chunk of a port that left is
+    /// True while the table still holds port `id`, active: a chunk of a port that left is
     /// gone with it, which is no peer's fault.
-    fn in_table(&self, entry: &StreamEntry) -> bool {
-        entry
-            .control
-            .publishers()
-            .any(|port| port.port == self.id && port.state == PortState::Active)
+    fn in_table(entry: &StreamEntry, id: u64) -> bool {
+        entry.control.publishers().any(|port| port.port == id && port.state == PortState::Active)
     }
 
     /// True while a refused mapping waits for its next try.
@@ -207,6 +204,9 @@ impl PortReader {
         self.chunks.retain(|chunk| {
             Arc::strong_count(chunk) > 1
                 || slot_chunk_path(directory, id, chunk.shape.serial).exists()
+                // The publisher may have left since the table was read. It frees its entry
+                // before its files go, so this look, after a missing file, tells the two apart.
+                || !Self::in_table(entry, id)
         });
     }
 
@@ -286,7 +286,9 @@ impl PortReader {
                     match not_taken {
                         // The chunk of a publisher that left before this subscriber mapped
                         // it: the frame went with it.
-                        Ok(None) if !self.listed || !self.in_table(entry) => self.listed = false,
+                        Ok(None) if !self.listed || !Self::in_table(entry, self.id) => {
+                            self.listed = false;
+                        }
                         // An eviction took the head meanwhile and the next entry's chunk
                         // cannot be opened now: the frame is lost, as an eviction, and seen
                         // as a missing sequence.

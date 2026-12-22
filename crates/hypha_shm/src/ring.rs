@@ -199,42 +199,41 @@ impl<'a> Ring<'a> {
 
     /// [`Self::peek`] with `between` run after the entry is read and before the head is read
     /// again: the interleaving tests put an eviction and a push there.
-    fn peek_interleaved(&self, between: impl FnOnce()) -> Option<u64> {
-        let (head, _) = self.counters(|| {})?;
-        let entry = self.entry(head)?.load(Ordering::Relaxed);
-        between();
-        // The entry is the head's only while the head stood: an eviction may have taken
-        // it and a push written a newer one into its place.
-        (self.head.load(Ordering::Acquire) == head).then_some(entry)
+    fn peek_interleaved(&self, between: impl FnMut()) -> Option<u64> {
+        self.oldest(|| {}, between, |head| self.head.load(Ordering::Acquire) == head)
     }
 
     /// [`Self::pop`] with `between_reads` run between the reads of the two counters, and
     /// `between` run after the entry is read and before it is taken: the interleaving tests
     /// put a push there.
-    fn pop_interleaved(
+    fn pop_interleaved(&self, between_reads: impl FnMut(), between: impl FnMut()) -> Option<u64> {
+        self.oldest(between_reads, between, |head| {
+            self.head
+                .compare_exchange(head, head.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        })
+    }
+
+    /// The oldest entry, once `stood` says that the head it was read at still stands: until
+    /// then an eviction may have taken it and a push written a newer one into its place, and
+    /// the ring still holds an entry.
+    fn oldest(
         &self,
         mut between_reads: impl FnMut(),
         mut between: impl FnMut(),
+        stood: impl Fn(u64) -> bool,
     ) -> Option<u64> {
-        // SHM-R5 (#758): a ring of intact words lets at most `capacity` swaps fail; a peer
-        // that keeps mutating `head` must not spin the subscriber indefinitely.
-        let mut lost_swaps = 0_u64;
-        loop {
+        // SHM-R5 (#758): a ring of intact words moves the head at most `capacity` times under
+        // a read; a peer that keeps mutating `head` must not spin the subscriber indefinitely.
+        for _ in 0..=self.capacity() {
             let (head, _) = self.counters(&mut between_reads)?;
             let entry = self.entry(head)?.load(Ordering::Relaxed);
             between();
-            let taken = self
-                .head
-                .compare_exchange(head, head.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire)
-                .is_ok();
-            if taken {
+            if stood(head) {
                 return Some(entry);
             }
-            if lost_swaps >= self.capacity() {
-                return None;
-            }
-            lost_swaps = lost_swaps.saturating_add(1);
         }
+        None
     }
 }
 
@@ -419,19 +418,22 @@ mod tests {
         assert_eq!((ring.generation(), ring.pop(), ring.drops()), (5, None, 0));
     }
 
-    /// SHM-K5: a peek whose head an eviction moved after the entry was read gives nothing: the
-    /// entry it read may already be overwritten by a newer push.
+    /// SHM-K5: a peek whose head an eviction moved after the entry was read looks again: the
+    /// entry it read may already be overwritten by a newer push, and the ring still holds one.
     #[test]
-    fn a_peek_whose_head_moved_gives_nothing() {
+    fn a_peek_whose_head_moved_gives_the_entry_that_is_the_oldest_now() {
         let words = words(2);
         let ring = Ring::new(&words).expect("ring");
         ring.reset(1);
         ring.push(2, 1, |_| {});
         ring.push(2, 2, |_| {});
+        let mut newer = Some(3);
         let peeked = ring.peek_interleaved(|| {
-            ring.push(2, 3, |_| {});
+            if let Some(slot) = newer.take() {
+                ring.push(2, slot, |_| {});
+            }
         });
-        assert_eq!(peeked, None, "entry 1 was evicted and its place rewritten");
+        assert_eq!(peeked, Some(2), "entry 1 was evicted and its place rewritten");
         assert_eq!(ring.peek(), Some(2));
     }
 

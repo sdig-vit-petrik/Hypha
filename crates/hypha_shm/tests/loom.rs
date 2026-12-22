@@ -88,7 +88,7 @@ fn ring_every_entry_is_taken_once() {
 
 /// A push into a full ring of two entries evicts one and appends one: the ring holds an
 /// entry at every moment. A pop that reads `head` before the push and `tail` after it must
-/// not take the ring for an empty or a corrupt one, and `is_empty` must say no (#743). A
+/// not take the ring for an empty or a corrupt one, nor may a peek; `is_empty` must say no (#743). A
 /// ring of one entry is no model of this: it is empty between the eviction and the append.
 #[test]
 fn ring_a_full_ring_is_never_seen_empty_while_a_push_evicts() {
@@ -100,11 +100,12 @@ fn ring_a_full_ring_is_never_seen_empty_while_a_push_evicts() {
         let consumer_words = Arc::clone(&shared);
         let consumer = thread::spawn(move || {
             let ring = Ring::new(&consumer_words).expect("ring");
-            (ring.is_empty(), ring.pop())
+            (ring.is_empty(), ring.peek(), ring.pop())
         });
         ring.push(2, 2, |_| {});
-        let (empty, popped) = consumer.join().expect("consumer");
+        let (empty, peeked, popped) = consumer.join().expect("consumer");
         assert!(!empty, "the ring held an entry at every moment");
+        assert!(peeked.is_some(), "a peek sees one");
         assert!(popped.is_some(), "and the pop took one");
     });
 }
@@ -280,6 +281,39 @@ fn wake_a_push_is_seen_by_the_scan_or_changes_the_word_after_the_read() {
             ring.is_empty() || rung,
             "entries left with no ring to end the next wait (popped {popped:?})"
         );
+    });
+}
+
+/// SHM-W1, SHM-W2 while a subscriber moves from one `WaitSet` (bell 1) to another (bell 2): the
+/// push is found by the scan of the second, or it rings the second one's bell after the read of
+/// its word. The steps are those of `Waker::wake_entry` and of an attach to an open run.
+#[test]
+fn wake_a_push_during_a_move_to_another_waitset_is_scanned_or_rings_the_new_one() {
+    model(|| {
+        let ring_words_ = words(ring_words(2));
+        // The waker, the pending flag, and the wait word of each bell.
+        let state = words(4);
+        state[0].store(1, Ordering::Relaxed);
+        let (publisher_words, publisher_state) = (Arc::clone(&ring_words_), Arc::clone(&state));
+        let publisher = thread::spawn(move || {
+            let ring = Ring::new(&publisher_words).expect("ring");
+            ring.push(2, 0, |_| {});
+            if publisher_state[0].load(Ordering::Acquire) != 0
+                && publisher_state[1].swap(1, Ordering::AcqRel) == 0
+            {
+                let bell = if publisher_state[0].load(Ordering::Acquire) == 1 { 2 } else { 3 };
+                publisher_state[bell].fetch_add(1, Ordering::AcqRel);
+            }
+        });
+        let ring = Ring::new(&ring_words_).expect("ring");
+        let seen = state[3].load(Ordering::Acquire);
+        state[0].store(2, Ordering::Release);
+        if state[1].swap(0, Ordering::AcqRel) != 0 {
+            assert!(ring.pop().is_some(), "a raised flag shows its push");
+        }
+        publisher.join().expect("publisher");
+        let rung = state[3].load(Ordering::Acquire) != seen;
+        assert!(ring.is_empty() || rung, "the second WaitSet sleeps over an entry");
     });
 }
 

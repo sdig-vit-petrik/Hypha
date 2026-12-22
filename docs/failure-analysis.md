@@ -415,6 +415,7 @@ The tables cite this section where a unit test shows the row.
   - `unit:hypha_shm::fault_tests::chunks_process::t5_four_sender_threads_with_joins_and_leaves_keep_a_child_reader_gap_free`
 - FM-15
   - `unit:hypha_shm::fault_tests::churn::churn_on_one_thread_accounts_for_every_frame_and_holds_no_slot_at_the_end`
+  - `unit:hypha_shm::fault_tests::chunks_pressure::queued_frames_of_a_publisher_that_leaves_inside_a_refresh_are_received`
 - FM-23
   - `unit:hypha_shm::fault_tests::corruption::any_value_in_any_shared_word_gives_a_documented_result`
   - `unit:hypha_shm::fault_tests::corruption_process::control_words_written_from_another_process_cost_samples_never_the_survivor`
@@ -422,6 +423,7 @@ The tables cite this section where a unit test shows the row.
   - `unit:hypha_shm::fault_tests::kill::a_subscriber_killed_at_any_step_leaves_no_slot_held`
   - `unit:hypha_shm::fault_tests::storm::peers_killed_at_any_moment_cost_the_survivors_nothing`
   - `unit:hypha_shm::fault_tests::crash::a_node_that_dies_at_any_step_is_reclaimed_whole`
+  - `unit:hypha_shm::subscriber::tests::a_wildcard_joins_a_later_stream_after_a_registry_writer_died`
 - FM-50
   - `unit:hypha_shm::fault_tests::chunks_process::t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send` (by hand, O-10)
 - FM-51
@@ -446,6 +448,8 @@ The tables cite this section where a unit test shows the row.
 - FM-100
   - `unit:hypha_shm::wake::tests::a_wake_that_finds_no_bell_is_counted_as_failed`
   - `unit:hypha_shm::wake::tests::a_bell_table_that_cannot_be_opened_or_sized_is_refused`
+- FM-101
+  - `unit:hypha_shm::wake::tests::a_wake_during_a_move_to_another_waitset_rings_the_new_bell`
 - FM-102
   - `unit:hypha_shm::wake::tests::a_waitset_is_refused_when_the_bell_table_is_full_and_leaves_no_slot`
 - FM-113

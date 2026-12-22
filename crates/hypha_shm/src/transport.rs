@@ -237,7 +237,7 @@ impl Transport {
         let node = NodeFile::register(&registry, name)?;
         let bell_table = open_bell_table(directory)?;
         drop(registry);
-        let graph = Graph::new(directory, Arc::clone(&bell_table));
+        let graph = Graph::new(Arc::clone(&bell_table));
         let waker = Waker::new(Arc::clone(&bell_table));
         let session = Session {
             directory: directory.to_path_buf(),

@@ -430,8 +430,9 @@ publisher entry, a listing during an add and a free or across two adds, the repl
 slot, a popped entry that names a placed chunk (`SHM-K1`), a chunk release against a pop that holds
 its bit (`SHM-K2`), a reader unit whose region and chunk are both placed before its hint or an
 entry names them (`SHM-K3`), the release of a departed generation's region beside the read of the
-next generation's, commit-time sequencing across concurrent senders, and `SHM-W1`, `W2` with one
-and two senders (the flag steps of `wake_entry` and the `WaitSet` scan). No preemption bound is set (two minutes). Loom
+next generation's, commit-time sequencing across concurrent senders, and `SHM-W1` and `W2` with
+one and two senders and with a subscriber that moves to another `WaitSet` (the flag steps of
+`wake_entry` and the `WaitSet` scan). No preemption bound is set (two minutes). Loom
 orders a store against the last access of its atomic only, so a model pops on a spawned thread
 and pushes on the main one (`loom.rs`). A payload is a `Relaxed` word (a missing edge shows as a
 stale read) and a loom `UnsafeCell` (a write not ordered after the last read fails the model).
@@ -474,15 +475,19 @@ different words, past 62 subscriber slots). The rest are kept:
   the table magic (`HYBEL001`) and the domain graph epoch; each slot holds a 32-bit wait word,
   flags (open, graph-watching), a 48-bit monotonic generation, and the owning node id. Every
   node maps `bells` once at session start, so waking a peer allocates nothing and opens no
-  file (`SHM-D3`, #771). A `WaitSet` frees its slot on drop; a dead node's slots are cleared
-  by reclaim (and dead graph watchers immediately on `Graph::notify`).
+  file (`SHM-D3`, #771). A `WaitSet` frees its slot on drop. Any other
+  clear of a slot is a reclaim's, of a dead node's slots, under the registry write lock that a
+  bind holds too: no clear can meet a slot that a live node has just taken.
 - A subscriber entry holds the packed `(slot, generation)` handle of its `WaitSet` and a
   pending flag. A publisher, after a push:
   `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS `os_sync_wait_on_address`
-  and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag raised
+  and `os_sync_wake_by_address_all`, which need macOS 14.4). It reads the handle after it raised the
+  flag, so a subscriber that moves to another `WaitSet` meanwhile is woken there. A subscriber with the flag raised
   costs no call; an idle one costs one (`SHM-W1`). A failed wake lowers the flag.
 - The `WaitSet` reads the word, then `pending.swap(0)` on each attached entry, dispatches,
   then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (`SHM-W2`).
+  A run that starts, or that finds a new registration, takes the flags first: one that is up already
+  rings no bell.
   The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
   next ticks, or at a ring; with none due it has no limit. A stop signal's handler and a
   node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
