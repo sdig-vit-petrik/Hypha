@@ -25,7 +25,7 @@ impl Process {
         self
     }
 
-    fn read(&self) -> Result<NodeParameters, String> {
+    fn read(&self) -> Result<NodeParameters, NoParameters> {
         NodeParameters::read(&self.0, Duration::ZERO)
     }
 }
@@ -63,11 +63,12 @@ fn parameters_that_are_not_known_give_the_reason() {
         ("bytes", "node.toml\0", "a = '${HYPHA_TEST_SOVD_BYTES}'\n", "not readable text"),
     ] {
         let process = Process::new(label, arguments, b"HYPHA_TEST_SOVD_BYTES=caf\xe9\0");
-        let error = process.write("node.toml", text).read().unwrap_err();
+        let error = process.write("node.toml", text).read().unwrap_err().to_string();
         assert!(error.contains(reason), "{label}: {error}");
     }
     let gone = NodeParameters::read(Path::new("/nonexistent"), Duration::ZERO).unwrap_err();
-    assert!(gone.contains("cannot read /nonexistent/cmdline"), "{gone}");
+    let cmdline = PathBuf::from("/nonexistent/cmdline");
+    assert_eq!(gone, NoParameters::Unreadable(cmdline, io::ErrorKind::NotFound));
 }
 
 /// A node in a container has a root of its own, where the same name is another file or none.
@@ -81,7 +82,7 @@ fn a_file_that_the_node_sees_otherwise_is_not_shown() {
     std::os::unix::fs::symlink(&other, process.0.join("root")).unwrap();
     let refused = |what: &str| {
         let error = process.read().unwrap_err();
-        assert!(error.contains("may see another file"), "{what}: {error}");
+        assert_eq!(error, NoParameters::AnotherFile(process.0.join("work/node.toml")), "{what}");
     };
     refused("no such file");
     let inside = other.join(file.strip_prefix("/").unwrap());

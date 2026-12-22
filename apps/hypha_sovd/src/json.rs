@@ -29,13 +29,13 @@ pub enum Json {
 
 /// A string value.
 #[must_use]
-pub fn s(text: impl Into<String>) -> Json {
+pub(crate) fn s(text: impl Into<String>) -> Json {
     Json::Str(text.into())
 }
 
 /// An object of `pairs`.
 #[must_use]
-pub fn obj<const N: usize>(pairs: [(&'static str, Json); N]) -> Json {
+pub(crate) fn obj(pairs: impl IntoIterator<Item = (&'static str, Json)>) -> Json {
     Json::Obj(pairs.into_iter().map(|(key, value)| (Cow::Borrowed(key), value)).collect())
 }
 
@@ -120,15 +120,13 @@ fn from_scalar(scalar: &ScalarValue) -> Json {
         }
         ScalarValue::Float(value) => Json::Number(*value),
         ScalarValue::Text(bytes) => s(String::from_utf8_lossy(bytes)),
-        ScalarValue::Time(sec, nsec) => Json::Obj(vec![
-            ("sec".into(), Json::Int(i64::from(*sec))),
-            ("nsec".into(), Json::Int(i64::from(*nsec))),
-        ]),
-        ScalarValue::Duration(sec, nsec) => Json::Obj(vec![
-            ("sec".into(), Json::Int(i64::from(*sec))),
-            ("nsec".into(), Json::Int(i64::from(*nsec))),
-        ]),
+        ScalarValue::Time(sec, nsec) => sec_nsec(i64::from(*sec), i64::from(*nsec)),
+        ScalarValue::Duration(sec, nsec) => sec_nsec(i64::from(*sec), i64::from(*nsec)),
     }
+}
+
+fn sec_nsec(sec: i64, nsec: i64) -> Json {
+    obj([("sec", Json::Int(sec)), ("nsec", Json::Int(nsec))])
 }
 
 #[cfg(test)]

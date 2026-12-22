@@ -69,8 +69,8 @@ fn full() -> App {
     App {
         executable: "/usr/bin/gnss".into(),
         online: true,
-        pid: 42,
-        build_id: "ab01".into(),
+        pid: Some(42),
+        build_id: Some("ab01".into()),
         topics: vec![
             topic("/gnss/fix", 1, true, false),
             Topic { data_type: None, ..topic("/late", 2, false, true) },

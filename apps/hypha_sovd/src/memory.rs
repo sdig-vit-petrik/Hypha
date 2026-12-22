@@ -5,6 +5,7 @@
 //! verifies, by its generation; a crash between the two renames leaves `faults.tmp` as the
 //! newest. The memory never guesses a record: a file that does not verify is kept as it is.
 
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -17,9 +18,46 @@ const CURRENT: &str = "faults";
 const PREVIOUS: &str = "faults.prev";
 const TEMPORARY: &str = "faults.tmp";
 
+/// Why the bytes of a file are not a fault memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodeError {
+    /// It ends before its last field.
+    CutShort,
+    /// Its bytes are not those that were written.
+    Crc,
+    /// It is a file of something else.
+    Magic,
+    /// This server does not read the format.
+    Version(u16),
+    /// A record has a severity that is none.
+    Severity(u8),
+    /// A text is not UTF-8.
+    Text,
+    /// Bytes follow the last record.
+    Trailing,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CutShort => out.write_str("cut short"),
+            Self::Crc => out.write_str("CRC does not match"),
+            Self::Magic => out.write_str("not a fault memory"),
+            Self::Version(found) => {
+                write!(out, "format version {found}, this server reads {VERSION}")
+            }
+            Self::Severity(found) => write!(out, "severity {found}"),
+            Self::Text => out.write_str("text is not UTF-8"),
+            Self::Trailing => out.write_str("bytes after the last record"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
 /// What the memory holds besides the records.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Header {
+pub(crate) struct Header {
     /// Counts the writes; the newest file that verifies wins.
     pub generation: u64,
     /// The boot number of the last start.
@@ -32,7 +70,7 @@ pub struct Header {
 
 /// The memory as read at start.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Loaded {
+pub(crate) struct Loaded {
     /// The header and records of the file taken; empty when none verifies.
     pub header: Header,
     /// The records.
@@ -57,7 +95,7 @@ impl Memory {
 
     /// Read the newest file that verifies.
     #[must_use]
-    pub fn load(&self) -> Loaded {
+    pub(crate) fn load(&self) -> Loaded {
         let mut best: Option<(Header, Vec<Record>)> = None;
         let mut problem = None;
         for name in [CURRENT, TEMPORARY, PREVIOUS] {
@@ -85,7 +123,7 @@ impl Memory {
     ///
     /// # Errors
     /// The file could not be written, synced or renamed.
-    pub fn save<'a>(
+    pub(crate) fn save<'a>(
         &self,
         header: &Header,
         records: impl Iterator<Item = &'a Record>,
@@ -104,8 +142,7 @@ impl Memory {
 }
 
 /// The bytes of a file: magic, version, header, records, then the CRC-32C of all before it.
-#[must_use]
-pub fn encode<'a>(header: &Header, records: impl Iterator<Item = &'a Record>) -> Vec<u8> {
+fn encode<'a>(header: &Header, records: impl Iterator<Item = &'a Record>) -> Vec<u8> {
     let records: Vec<_> = records.collect();
     let mut out = Vec::with_capacity(64 + records.len() * 128);
     out.extend_from_slice(MAGIC);
@@ -137,19 +174,18 @@ pub fn encode<'a>(header: &Header, records: impl Iterator<Item = &'a Record>) ->
 ///
 /// # Errors
 /// A short file, a wrong CRC, magic or version, or a field that does not decode.
-pub fn decode(bytes: &[u8]) -> Result<(Header, Vec<Record>), String> {
-    let (body, crc) = bytes.split_at_checked(bytes.len().saturating_sub(4)).ok_or("empty")?;
-    let crc = u32::from_le_bytes(crc.try_into().map_err(|_| "shorter than its CRC")?);
-    if hypha_sdk::crc32c(body) != crc {
-        return Err("CRC does not match".into());
+fn decode(bytes: &[u8]) -> Result<(Header, Vec<Record>), DecodeError> {
+    let (body, crc) = bytes.split_last_chunk().ok_or(DecodeError::CutShort)?;
+    if hypha_sdk::crc32c(body) != u32::from_le_bytes(*crc) {
+        return Err(DecodeError::Crc);
     }
     let mut read = Reader(body);
-    if read.take(4)? != MAGIC {
-        return Err("not a fault memory".into());
+    if read.array()? != *MAGIC {
+        return Err(DecodeError::Magic);
     }
     let version = u16::from_le_bytes(read.array()?);
     if version != VERSION {
-        return Err(format!("format version {version}, this server reads {VERSION}"));
+        return Err(DecodeError::Version(version));
     }
     let header = Header {
         generation: u64::from_le_bytes(read.array()?),
@@ -161,10 +197,10 @@ pub fn decode(bytes: &[u8]) -> Result<(Header, Vec<Record>), String> {
     let mut records = Vec::new();
     for _ in 0..count {
         let (app, code, name) = (read.text()?, read.text()?, read.text()?);
-        let severity = match read.take(1)?[0] {
-            1 => Severity::Warn,
-            2 => Severity::Error,
-            other => return Err(format!("severity {other}")),
+        let severity = match read.array()? {
+            [1] => Severity::Warn,
+            [2] => Severity::Error,
+            [other] => return Err(DecodeError::Severity(other)),
         };
         let count = u32::from_le_bytes(read.array()?);
         let mut stamps = [Stamp::default(); 2];
@@ -179,7 +215,7 @@ pub fn decode(bytes: &[u8]) -> Result<(Header, Vec<Record>), String> {
         records.push(Record { app, code, name, severity, active, count, first, last, message });
     }
     if !read.0.is_empty() {
-        return Err("bytes after the last record".into());
+        return Err(DecodeError::Trailing);
     }
     Ok((header, records))
 }
@@ -195,21 +231,18 @@ fn put_text(out: &mut Vec<u8>, text: &str) {
 
 struct Reader<'a>(&'a [u8]);
 
-impl<'a> Reader<'a> {
-    fn take(&mut self, len: usize) -> Result<&'a [u8], String> {
-        let (head, rest) = self.0.split_at_checked(len).ok_or("cut short")?;
+impl Reader<'_> {
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], DecodeError> {
+        let (head, rest) = self.0.split_first_chunk().ok_or(DecodeError::CutShort)?;
         self.0 = rest;
-        Ok(head)
+        Ok(*head)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], String> {
-        self.take(N)?.try_into().map_err(|_| "cut short".into())
-    }
-
-    fn text(&mut self) -> Result<String, String> {
-        let len = u16::from_le_bytes(self.array()?);
-        let bytes = self.take(usize::from(len))?;
-        String::from_utf8(bytes.to_vec()).map_err(|_| "text is not UTF-8".into())
+    fn text(&mut self) -> Result<String, DecodeError> {
+        let len = usize::from(u16::from_le_bytes(self.array()?));
+        let (text, rest) = self.0.split_at_checked(len).ok_or(DecodeError::CutShort)?;
+        self.0 = rest;
+        std::str::from_utf8(text).map(str::to_owned).map_err(|_| DecodeError::Text)
     }
 }
 

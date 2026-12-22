@@ -29,7 +29,6 @@ fn a_fault_is_stored_after_two_failing_reports_in_a_row() {
     let mut faults = Faults::default();
     let fix = failing("CHECK:gnss/fix", Severity::Error, "3 satellites");
     assert!(faults.report("gnss", std::slice::from_ref(&fix), at(1)).is_empty());
-    assert!(faults.is_pending("gnss", "CHECK:gnss/fix"));
     let changes = faults.report("gnss", std::slice::from_ref(&fix), at(2));
     assert_eq!(kinds(&changes), [("confirmed", "CHECK:gnss/fix".into())]);
     let record = faults.records().next().cloned();

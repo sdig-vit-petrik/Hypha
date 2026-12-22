@@ -16,10 +16,11 @@ use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
 use crate::json::{Json, obj, s};
 use crate::system::{App, Counts, Health, Host, Topic, counts};
+use crate::version::{ABI_REVISION, HYPHA_VERSION};
 
 /// What a data item answers with.
 #[derive(Debug, PartialEq)]
-pub enum Item {
+pub(crate) enum Item {
     /// This answer.
     Value(Json),
     /// The next sample of this topic.
@@ -56,8 +57,7 @@ impl Row {
     }
 
     fn json(&self, key: &'static str, value: Json) -> Json {
-        let medkit = vec![("type", s(self.kind))];
-        item(&self.id, self.category, medkit, Some((key, value)))
+        item(&self.id, self.category, [("type", s(self.kind))], Some((key, value)))
     }
 }
 
@@ -66,40 +66,35 @@ impl Row {
 fn item(
     id: &str,
     category: &str,
-    medkit: Vec<(&'static str, Json)>,
+    medkit: impl IntoIterator<Item = (&'static str, Json)>,
     value: Option<(&'static str, Json)>,
 ) -> Json {
-    let pairs = |pairs: Vec<(&'static str, Json)>| {
-        Json::Obj(pairs.into_iter().map(|(key, value)| (key.into(), value)).collect())
-    };
-    let medkit = [("access", s("read"))].into_iter().chain(medkit).collect();
-    let mut fields = vec![("id", s(id)), ("name", s(id)), ("category", s(category))];
-    fields.extend(value);
-    fields.push(("x-medkit", pairs(medkit)));
-    pairs(fields)
+    let medkit = obj([("access", s("read"))].into_iter().chain(medkit));
+    let fields = [("id", s(id)), ("name", s(id)), ("category", s(category))];
+    obj(fields.into_iter().chain(value).chain([("x-medkit", medkit)]))
 }
 
 /// The data of an app: health, load, identity, then its topics.
 #[must_use]
-pub fn app_items(app: &App) -> Vec<Json> {
+pub(crate) fn app_items(app: &App) -> Vec<Json> {
     listed(&app_rows(app), app.topics.iter())
 }
 
 /// The data item `id` of an app.
 #[must_use]
-pub fn app_item(app: &App, id: &str) -> Option<Item> {
+pub(crate) fn app_item(app: &App, id: &str) -> Option<Item> {
     opened(&app_rows(app), app.topics.iter(), id)
 }
 
 /// The data of the host: its load, its nodes, then every topic of its apps.
 #[must_use]
-pub fn host_items(host: &Host, apps: &[App]) -> Vec<Json> {
+pub(crate) fn host_items(host: &Host, apps: &[App]) -> Vec<Json> {
     listed(&host_rows(host, apps), apps.iter().flat_map(|app| &app.topics))
 }
 
 /// The data item `id` of the host.
 #[must_use]
-pub fn host_item(host: &Host, apps: &[App], id: &str) -> Option<Item> {
+pub(crate) fn host_item(host: &Host, apps: &[App], id: &str) -> Option<Item> {
     opened(&host_rows(host, apps), apps.iter().flat_map(|app| &app.topics), id)
 }
 
@@ -122,7 +117,7 @@ fn opened<'a>(rows: &[Row], mut topics: impl Iterator<Item = &'a Topic>, id: &st
 #[must_use]
 pub fn data_reply(topic: &str, data_type: &str, value: Json) -> Json {
     let ros2 = obj([("topic", s(topic)), ("type", s(data_type))]);
-    item(topic, TOPIC, vec![("ros2", ros2)], Some(("data", value)))
+    item(topic, TOPIC, [("ros2", ros2)], Some(("data", value)))
 }
 
 /// One item per topic name: the streams of a topic that carries several schemas are one row
@@ -146,13 +141,10 @@ fn topic_items<'a>(topics: impl Iterator<Item = &'a Topic>) -> Vec<Json> {
             streams.iter().map(|t| (t.schema_hash, (t.publishers, t.subscribers))).collect();
         let sum =
             |count: fn(&(usize, usize)) -> usize| int(ports.values().map(count).sum::<usize>());
-        let mut ros2 = vec![("topic", s(name)), ("direction", s(direction))];
-        if let (1, Some(data_type)) = (ports.len(), &streams[0].data_type) {
-            ros2.push(("type", s(data_type)));
-        }
-        let ros2 = Json::Obj(ros2.into_iter().map(|(key, value)| (key.into(), value)).collect());
-        let medkit = vec![
-            ("ros2", ros2),
+        let data_type = streams[0].data_type.as_ref().filter(|_| ports.len() == 1);
+        let ros2 = [("topic", s(name)), ("direction", s(direction))];
+        let medkit = [
+            ("ros2", obj(ros2.into_iter().chain(data_type.map(|name| ("type", s(name)))))),
             ("publisher_count", sum(|ports| ports.0)),
             ("subscriber_count", sum(|ports| ports.1)),
         ];
@@ -171,15 +163,16 @@ fn app_rows(app: &App) -> Vec<Row> {
     }
     rows.extend(app.uptime.map(uptime_row));
     let identity = [
-        ("executable", app.executable.clone()),
-        ("pid", if app.pid == 0 { String::new() } else { app.pid.to_string() }),
+        ("executable", Some(app.executable.clone()).filter(|name| !name.is_empty())),
+        ("pid", app.pid.map(|pid| pid.to_string())),
         ("build_id", app.build_id.clone()),
-        ("hypha_version", crate::version::HYPHA_VERSION.to_owned()),
-        ("abi_revision", crate::version::ABI_REVISION.trim().to_owned()),
+        ("hypha_version", Some(HYPHA_VERSION.to_owned())),
+        ("abi_revision", Some(ABI_REVISION.trim().to_owned())),
     ];
-    rows.extend(identity.into_iter().filter(|(_, value)| !value.is_empty()).map(|(id, value)| {
+    rows.extend(identity.into_iter().filter_map(|(id, value)| {
+        let value = value?;
         let data = obj([("value", s(&value))]);
-        Row::new(id, IDENTITY, value, data)
+        Some(Row::new(id, IDENTITY, value, data))
     }));
     rows
 }
@@ -216,7 +209,7 @@ fn host_rows(host: &Host, apps: &[App]) -> Vec<Row> {
 
 /// The host in one line: `26 nodes: 24 ready, 2 waiting. CPU 34 %, memory 5.1 of 16.0 GiB`.
 #[must_use]
-pub fn summary(host: &Host, apps: &[App]) -> String {
+pub(crate) fn summary(host: &Host, apps: &[App]) -> String {
     let cpu = host.usage.cpu_percent.map(|percent| format!("CPU {percent:.0} %"));
     let memory = host.usage.memory.map(|space| format!("memory {}", used_of(space)));
     let load: Vec<String> = cpu.into_iter().chain(memory).collect();
@@ -269,13 +262,11 @@ fn health_rows(health: &Health, silent: bool) -> Vec<Row> {
         .filter(|topic| !topics.insert(*topic))
         .collect();
     rows.extend(state.inputs.iter().map(|input| {
-        let md5: String = input.md5.chars().take(8).collect();
-        let several = repeated.contains(input.topic.as_str());
-        let id = format!(
-            "input:{}{}",
-            input.topic,
-            if several { format!(":{md5}") } else { String::new() }
-        );
+        let mut id = format!("input:{}", input.topic);
+        if repeated.contains(input.topic.as_str()) {
+            id.push(':');
+            id.extend(input.md5.chars().take(8));
+        }
         input_row(id, input, silent, reported())
     }));
     if silent {

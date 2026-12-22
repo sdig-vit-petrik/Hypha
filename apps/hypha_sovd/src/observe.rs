@@ -5,10 +5,10 @@ use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState};
 use crate::fault::{Failing, Severity};
 
 /// A node whose `~/state` stayed away this long is silent, a fault: three missed reports.
-pub const SILENT_AFTER_NANOS: i64 = 3_000_000_000;
+pub(crate) const SILENT_AFTER_NANOS: i64 = 3_000_000_000;
 
 /// The code of a node that is dead or silent.
-pub const NODE_DEAD: &str = "NODE_DEAD";
+pub(crate) const NODE_DEAD: &str = "NODE_DEAD";
 
 /// The sources that fail in `state`: each check that is `ERROR` or `STALE` (an error) or
 /// `WARN` (a warning). A check never set holds the node waiting and is no fault.
