@@ -88,6 +88,26 @@ fn an_answer_to_a_read_given_up_does_not_answer_the_next_read() {
 }
 
 #[test]
+fn reads_asked_at_once_wait_for_their_turn() {
+    let dir = scratch("reads");
+    let shared = server(&dir, 0);
+    let topics = ["/a", "/b", "/c", "/d"];
+    let asking = topics.map(|topic| {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || shared.ask_read(topic.into()))
+    });
+    while !asking.iter().all(std::thread::JoinHandle::is_finished) {
+        match shared.take_read() {
+            Some((ticket, topic)) => shared.answer_read(ticket, Ok(s(&topic))),
+            None => std::thread::yield_now(),
+        }
+    }
+    let answers = asking.map(|reader| reader.join().ok());
+    assert_eq!(answers, topics.map(|topic| Some(Ok(s(topic)))));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_memory_that_cannot_be_written_is_a_fault_until_a_write_succeeds() {
     let dir = scratch("unwritable");
     let shared = Shared::open("car".into(), Memory::new(&dir), "boot", at(0));
@@ -135,25 +155,107 @@ fn the_last_time_and_message_of_a_fault_that_still_fails_are_written_when_due() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One request to `serve` on a port of its own, and the answer: its head in lower case, its body.
+/// `serve` on a port of its own, until it is stopped.
+struct Served {
+    http: Arc<tiny_http::Server>,
+    serving: std::thread::JoinHandle<()>,
+}
+
+impl Served {
+    fn start(shared: &Arc<Shared>) -> Self {
+        let http = Arc::new(tiny_http::Server::http("127.0.0.1:0").expect("a port"));
+        let serving = {
+            let (http, shared) = (Arc::clone(&http), Arc::clone(shared));
+            std::thread::spawn(move || serve(&http, &shared, |_| at(0)))
+        };
+        Self { http, serving }
+    }
+
+    /// A client that sent `request` and reads no answer yet.
+    fn send(&self, request: &str) -> std::net::TcpStream {
+        let port = self.http.server_addr().to_ip().expect("an IP address").port();
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("a connection");
+        client.write_all(request.as_bytes()).expect("the request is sent");
+        client
+    }
+
+    /// The answer to `request`: its head in lower case, its body.
+    fn exchange(&self, request: &str) -> (String, String) {
+        use std::io::Read as _;
+        let mut answer = String::new();
+        self.send(request).read_to_string(&mut answer).expect("an answer");
+        let (head, body) = answer.split_once("\r\n\r\n").expect("a head and a body");
+        (head.to_lowercase(), body.to_owned())
+    }
+
+    fn stop(self) {
+        self.http.unblock();
+        self.serving.join().expect("the server thread ends");
+    }
+}
+
+/// One request to a server of its own, and the answer.
 fn exchange(request: &str) -> (String, String) {
-    use std::io::Read as _;
-    let dir = scratch(&format!("cors_{}", request.len()));
+    let served = Served::start(&server(&scratch(&format!("cors_{}", request.len())), 0));
+    let answer = served.exchange(request);
+    served.stop();
+    answer
+}
+
+/// The clear a stalled client asks for shows that the server took its request.
+#[test]
+fn a_client_that_stalls_holds_neither_the_others_nor_the_stop() {
+    for (name, stall) in [
+        (
+            "a body that is announced and not sent",
+            "DELETE /api/v1/faults HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n\r\n",
+        ),
+        (
+            "a request behind an open stream",
+            "GET /api/v1/faults/stream HTTP/1.1\r\nHost: x\r\n\r\n\
+             DELETE /api/v1/faults HTTP/1.1\r\nHost: x\r\n\r\n",
+        ),
+    ] {
+        let dir = scratch("stall");
+        let shared = server(&dir, 1);
+        let served = Served::start(&shared);
+        let stalled = served.send(stall);
+        while shared.lock().faults.records().next().is_some() {
+            std::thread::yield_now();
+        }
+        let (head, _) =
+            served.exchange("GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assert!(head.starts_with("http/1.1 200 ok\r\n"), "{name}: {head}");
+        served.stop();
+        drop(stalled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_request_over_the_limit_is_answered_once_another_ends() {
+    let dir = scratch("limit");
     let shared = server(&dir, 0);
-    let http = Arc::new(tiny_http::Server::http("127.0.0.1:0").expect("a port"));
-    let port = http.server_addr().to_ip().expect("an IP address").port();
-    let serving = {
-        let (http, shared) = (Arc::clone(&http), Arc::clone(&shared));
-        std::thread::spawn(move || serve(&http, &shared, |_| at(0)))
-    };
-    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("a connection");
-    client.write_all(request.as_bytes()).expect("the request is sent");
-    let mut answer = String::new();
-    client.read_to_string(&mut answer).expect("an answer");
-    http.unblock();
-    serving.join().expect("the server thread ends");
-    let (head, body) = answer.split_once("\r\n\r\n").expect("a head and a body");
-    (head.to_lowercase(), body.to_owned())
+    let served = Served::start(&shared);
+    let stall = "PUT /api/v1/x HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n\r\n";
+    // One after the other: of several that connect at once, `tiny_http` can leave one to wait
+    // until another is gone.
+    let mut stalled = Vec::new();
+    for taken in 1..=MAX_ANSWERS {
+        stalled.push(served.send(stall));
+        while *locked(&shared.answers) < taken {
+            std::thread::yield_now();
+        }
+    }
+    let mut over =
+        served.send("GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    stalled.pop();
+    let mut head = [0; 12];
+    std::io::Read::read_exact(&mut over, &mut head).expect("an answer");
+    assert_eq!(&head, b"HTTP/1.1 200");
+    drop(stalled);
+    served.stop();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `tiny_http` keeps a thread on an open connection and can leave a new one without any (#987).

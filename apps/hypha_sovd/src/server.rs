@@ -1,5 +1,5 @@
-//! The server's shared state and its HTTP side: one `tiny_http` thread that answers requests,
-//! and one thread per open fault stream, at most [`MAX_STREAMS`].
+//! The server's shared state and its HTTP side: one thread that takes the requests, and one
+//! per request until it is answered, at most [`MAX_ANSWERS`].
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -15,6 +15,8 @@ use crate::json::{Json, obj, s};
 use crate::memory::{Header, Memory};
 use crate::system::{App, Host};
 
+/// Requests answered at once, fault streams included; one more waits until one of them ends.
+const MAX_ANSWERS: usize = 64;
 /// Fault streams open at once; one more is answered 503.
 const MAX_STREAMS: usize = 4;
 /// Events kept for a stream that resumes with `Last-Event-ID`.
@@ -48,7 +50,12 @@ pub struct State {
 pub struct Shared {
     state: Mutex<State>,
     event: Condvar,
+    /// How many requests are being answered.
+    answers: Mutex<usize>,
+    answered: Condvar,
     streams: AtomicUsize,
+    /// Held by the request that reads a topic; the next one waits for it.
+    reading: Mutex<()>,
     read: Mutex<ReadSlot>,
     read_done: Condvar,
 }
@@ -94,7 +101,10 @@ impl Shared {
         let shared = Arc::new(Self {
             state: Mutex::new(state),
             event: Condvar::new(),
+            answers: Mutex::new(0),
+            answered: Condvar::new(),
             streams: AtomicUsize::new(0),
+            reading: Mutex::new(()),
             read: Mutex::new(ReadSlot::default()),
             read_done: Condvar::new(),
         });
@@ -128,9 +138,10 @@ impl Shared {
         }
     }
 
-    /// Ask the bus side for the next sample of `topic` and wait for it; the HTTP thread
-    /// asks one at a time.
+    /// Ask the bus side for the next sample of `topic` and wait for it, after the reads
+    /// asked before.
     fn ask_read(&self, topic: String) -> ReadAnswer {
+        let _turn = locked(&self.reading);
         let mut slot = locked(&self.read);
         slot.ticket += 1;
         slot.answer = None;
@@ -302,46 +313,80 @@ fn preflight(request: tiny_http::Request) {
     respond(request, 204, "", &headers);
 }
 
+/// Leave to answer one request, one of [`MAX_ANSWERS`], given back once dropped.
+struct Leave(Arc<Shared>);
+
+impl Leave {
+    /// Wait until fewer than [`MAX_ANSWERS`] requests are being answered.
+    fn wait(shared: &Arc<Shared>) -> Self {
+        let mut answers = shared
+            .answered
+            .wait_while(locked(&shared.answers), |answers| *answers >= MAX_ANSWERS)
+            .unwrap_or_else(PoisonError::into_inner);
+        *answers += 1;
+        Self(Arc::clone(shared))
+    }
+}
+
+impl Drop for Leave {
+    fn drop(&mut self) {
+        *locked(&self.0.answers) -= 1;
+        self.0.answered.notify_one();
+    }
+}
+
 /// Answer requests on `server` until it is unblocked; `stamp` reads the time of a clear.
+///
+/// Each request gets a thread of its own, because an answer can wait for its client without
+/// end: `tiny_http` reads the rest of an announced body first, sends an answer only after the
+/// earlier ones of its connection, and has no timeout. So a client that stalls holds only
+/// itself (#991).
 pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) -> Stamp) {
     for request in server.incoming_requests() {
-        let method = request.method().as_str().to_owned();
-        let url = request.url().to_owned();
-        if method == "OPTIONS" {
-            log(Level::Trace, format_args!("{method} {url}: 204"));
-            preflight(request);
-            continue;
+        let leave = Leave::wait(shared);
+        let answering = std::thread::Builder::new()
+            .name("sovd-request".into())
+            .spawn(move || answer(request, &leave.0, stamp));
+        if let Err(error) = answering {
+            log(Level::Warn, format_args!("no thread for a request: {error}"));
         }
-        let action = {
-            let state = shared.lock();
-            let view = View { host: &state.host, apps: &state.apps, faults: &state.faults };
-            api::route(&method, &url, &view)
-        };
-        // A clear and a topic read change or use the bus: they show without being asked for.
-        let acts = matches!(action, Action::Clear { .. } | Action::Read(_));
-        let (status, body) = match action {
-            Action::Reply(status, body) => (status, body),
-            Action::Clear { app, code } => {
-                let mut state = shared.lock();
-                let at = stamp(state.header.boot);
-                let changes = state.faults.clear(app.as_deref(), code.as_deref());
-                shared.apply(&mut state, changes, at);
-                (204, None)
-            }
-            Action::Stream => {
-                open_stream(request, shared);
-                continue;
-            }
-            Action::Read(topic) => {
-                let (status, body) =
-                    shared.ask_read(topic).map_or_else(RequestError::answer, |body| (200, body));
-                (status, Some(body))
-            }
-        };
-        log(reply_level(status, acts), format_args!("{method} {url}: {status}"));
-        let body = body.map(|json| json.to_string()).unwrap_or_default();
-        respond(request, status, &body, &[("Content-Type", "application/json")]);
     }
+}
+
+/// Answer one request; a fault stream returns once its client is gone.
+fn answer(request: tiny_http::Request, shared: &Shared, stamp: fn(u32) -> Stamp) {
+    let method = request.method().as_str().to_owned();
+    let url = request.url().to_owned();
+    if method == "OPTIONS" {
+        log(Level::Trace, format_args!("{method} {url}: 204"));
+        return preflight(request);
+    }
+    let action = {
+        let state = shared.lock();
+        let view = View { host: &state.host, apps: &state.apps, faults: &state.faults };
+        api::route(&method, &url, &view)
+    };
+    // A clear and a topic read change or use the bus: they show without being asked for.
+    let acts = matches!(action, Action::Clear { .. } | Action::Read(_));
+    let (status, body) = match action {
+        Action::Reply(status, body) => (status, body),
+        Action::Clear { app, code } => {
+            let mut state = shared.lock();
+            let at = stamp(state.header.boot);
+            let changes = state.faults.clear(app.as_deref(), code.as_deref());
+            shared.apply(&mut state, changes, at);
+            (204, None)
+        }
+        Action::Stream => return open_stream(request, shared),
+        Action::Read(topic) => {
+            let (status, body) =
+                shared.ask_read(topic).map_or_else(RequestError::answer, |body| (200, body));
+            (status, Some(body))
+        }
+    };
+    log(reply_level(status, acts), format_args!("{method} {url}: {status}"));
+    let body = body.map(|json| json.to_string()).unwrap_or_default();
+    respond(request, status, &body, &[("Content-Type", "application/json")]);
 }
 
 /// The level of a reply's line: a failure of the server warns, a request it refused and one
@@ -358,60 +403,57 @@ fn reply_level(status: u16, acts: bool) -> Level {
 }
 
 /// One of the [`MAX_STREAMS`] places for a fault stream, free again once dropped.
-struct Place(Arc<Shared>);
+struct Place<'a>(&'a AtomicUsize);
 
-impl Place {
-    /// A free place, and how many are taken with it.
-    fn take(shared: &Arc<Shared>) -> Option<(Self, usize)> {
+impl<'a> Place<'a> {
+    /// A free place among `streams`, and how many are taken with it.
+    fn take(streams: &'a AtomicUsize) -> Option<(Self, usize)> {
         let one_more = |open: usize| (open < MAX_STREAMS).then_some(open + 1);
-        let before =
-            shared.streams.fetch_update(Ordering::AcqRel, Ordering::Acquire, one_more).ok()?;
-        Some((Self(Arc::clone(shared)), before + 1))
+        let before = streams.fetch_update(Ordering::AcqRel, Ordering::Acquire, one_more).ok()?;
+        Some((Self(streams), before + 1))
     }
 }
 
-impl Drop for Place {
+impl Drop for Place<'_> {
     fn drop(&mut self) {
-        self.0.streams.fetch_sub(1, Ordering::AcqRel);
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
-/// Start a stream on a thread of its own, or answer 503 when [`MAX_STREAMS`] are open.
-fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
-    let Some((place, open)) = Place::take(shared) else {
+/// Stream the faults until the client is gone, or answer 503 when [`MAX_STREAMS`] are open.
+fn open_stream(request: tiny_http::Request, shared: &Shared) {
+    let Some((place, open)) = Place::take(&shared.streams) else {
         log(Level::Warn, format_args!("a fault stream is refused: {MAX_STREAMS} are open"));
         let error = RequestError::Unavailable("too many fault streams".to_owned());
         let (status, body) = error.answer();
-        respond(request, status, &body.to_string(), &[("Content-Type", "application/json")]);
-        return;
+        return respond(
+            request,
+            status,
+            &body.to_string(),
+            &[("Content-Type", "application/json")],
+        );
     };
     let after = request
         .headers()
         .iter()
         .find(|h| h.field.equiv("Last-Event-ID"))
         .and_then(|h| h.value.as_str().trim().parse::<u64>().ok());
-    let shared = Arc::clone(shared);
-    let spawned = std::thread::Builder::new().name("sovd-stream".into()).spawn(move || {
-        let mut writer = request.into_writer();
-        let head = head(
-            200,
-            &[
-                ("Content-Type", "text/event-stream"),
-                ("Cache-Control", "no-cache"),
-                ("X-Accel-Buffering", "no"),
-            ],
-        );
-        log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
-        if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
-            stream(&mut writer, &shared, after);
-        }
-        drop(place);
-        let open = shared.streams.load(Ordering::Acquire);
-        log(Level::Info, format_args!("a fault stream closed: {open} of {MAX_STREAMS} open"));
-    });
-    if let Err(error) = spawned {
-        log(Level::Warn, format_args!("no thread for a fault stream: {error}"));
+    let mut writer = request.into_writer();
+    let head = head(
+        200,
+        &[
+            ("Content-Type", "text/event-stream"),
+            ("Cache-Control", "no-cache"),
+            ("X-Accel-Buffering", "no"),
+        ],
+    );
+    log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
+    if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
+        stream(&mut writer, shared, after);
     }
+    drop(place);
+    let open = shared.streams.load(Ordering::Acquire);
+    log(Level::Info, format_args!("a fault stream closed: {open} of {MAX_STREAMS} open"));
 }
 
 /// Write each event after `after` (the next new one when `None`) until the client is gone.

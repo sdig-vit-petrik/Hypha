@@ -1,7 +1,7 @@
 //! `hypha_sovd`: the SOVD diagnostics server of one host and domain (#822).
 //!
 //! The main thread reads the `~/state` of every node from the bus and judges its faults once
-//! per report; a `tiny_http` thread answers technicians. Usage:
+//! per report; [`server::serve`] answers technicians on threads of its own. Usage:
 //! `hypha_sovd --state-dir DIR [--address 127.0.0.1:8080]`.
 
 use std::collections::BTreeMap;
@@ -90,14 +90,15 @@ fn run(address: &str, state_dir: PathBuf) -> Result<(), String> {
     let boot_id = read_line("/proc/sys/kernel/random/boot_id");
     let shared = Shared::open(host, Memory::new(&state_dir), &boot_id, stamp(0));
     let boot = shared.boot();
-    let http = Arc::new(tiny_http::Server::http(address).map_err(|e| format!("{address}: {e}"))?);
-    let serving = {
-        let (http, shared) = (Arc::clone(&http), Arc::clone(&shared));
+    let http = tiny_http::Server::http(address).map_err(|e| format!("{address}: {e}"))?;
+    {
+        // It ends with the process: a client may hold an answer for as long as it likes.
+        let shared = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("sovd-http".into())
             .spawn(move || server::serve(&http, &shared, stamp))
-            .map_err(|e| format!("no HTTP thread: {e}"))?
-    };
+            .map_err(|e| format!("no HTTP thread: {e}"))?;
+    }
     {
         let state = shared.lock();
         server::log(
@@ -112,8 +113,6 @@ fn run(address: &str, state_dir: PathBuf) -> Result<(), String> {
         );
     }
     let result = follow(&shared, boot, state_dir);
-    http.unblock();
-    let _ = serving.join();
     let mut state = shared.lock();
     shared.save_due(&mut state, true, stamp(boot));
     server::log(Level::Info, format_args!("stopped"));
