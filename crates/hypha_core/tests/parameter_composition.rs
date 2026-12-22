@@ -359,6 +359,25 @@ fn an_include_path_with_an_unset_variable_is_refused_at_include() {
     assert_eq!(error.reason, "environment variable `HYPHA_TEST_UNSET_K2_PATH` is unset");
 }
 
+/// A tool reads the file of another process: with its variables, and with every file named.
+#[test]
+fn a_file_is_read_with_the_environment_given() {
+    let fixture = Fixture::new("env_given");
+    let sub = fixture.write("sub/a.toml", "topic = '/${HYPHA_TEST_UNSET_K2_GIVEN}/scan'\n");
+    let empty = fixture.write("empty.toml", "");
+    let root = fixture
+        .write("root.toml", "include = ['${HYPHA_TEST_UNSET_K2_GIVEN}/a.toml', 'empty.toml']\n");
+    let environment = |name: &str| match name {
+        "HYPHA_TEST_UNSET_K2_GIVEN" => Ok("sub".to_owned()),
+        _ => Err(std::env::VarError::NotPresent),
+    };
+    let params = Parameters::from_toml_file_with(&root, environment).expect("load");
+    assert_eq!(params.value("topic"), Some(&ParamValue::Text("/sub/scan".into())));
+    assert_eq!(params.files(), [root.clone(), sub, empty]);
+    assert_eq!(refused(&root).reason, "environment variable `HYPHA_TEST_UNSET_K2_GIVEN` is unset");
+    assert!(Parameters::new().files().is_empty());
+}
+
 #[test]
 fn a_relative_value_of_an_included_file_keeps_its_directory() {
     let fixture = Fixture::new("origin_of_include");

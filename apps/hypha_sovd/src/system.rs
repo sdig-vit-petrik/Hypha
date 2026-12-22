@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use hypha_sdk::TopicInfo;
@@ -11,6 +12,7 @@ use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::proc_usage::Usage;
 
 use crate::observe::SILENT_AFTER_NANOS;
+use crate::parameters::NodeParameters;
 
 /// The most unresolved types asked for in one tick, so that streams whose schema never comes
 /// do not slow it.
@@ -67,6 +69,8 @@ pub struct App {
     pub usage: Option<Usage>,
     /// How long its process runs, `None` when it cannot be read.
     pub uptime: Option<Duration>,
+    /// Its parameters, or why they are not known.
+    pub parameters: Result<Arc<NodeParameters>, String>,
 }
 
 impl App {
@@ -84,6 +88,7 @@ impl App {
             health: None,
             usage: None,
             uptime: None,
+            parameters: Err("the node does not run".to_owned()),
         }
     }
 

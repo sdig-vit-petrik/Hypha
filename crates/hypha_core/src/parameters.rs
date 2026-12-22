@@ -1,6 +1,7 @@
 //! Configuration a node reads at start-up.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::env::VarError;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -155,6 +156,19 @@ pub struct ParameterOverride {
     pub overridden: PathBuf,
 }
 
+/// The file that wrote each scalar and list, by dotted name, `[log]` keys included.
+pub(crate) type Origins = BTreeMap<String, PathBuf>;
+
+/// Where the values of a composed file set came from.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Sources {
+    pub(crate) origins: Origins,
+    /// The keys of included files that an including file replaced, in file order.
+    pub(crate) overrides: Vec<ParameterOverride>,
+    /// The files read, the root first, a file included twice listed twice.
+    pub(crate) files: Vec<PathBuf>,
+}
+
 /// One element of a TOML array. An array holds one kind of element.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ListElement {
@@ -196,14 +210,11 @@ pub struct Parameters {
     values: BTreeMap<String, ParamValue>,
     lists: BTreeMap<String, Vec<ListElement>>,
     log: Option<Table>,
-    /// The file that wrote each scalar and each list.
-    origins: BTreeMap<String, PathBuf>,
-    /// The keys of included files that an including file replaced, in file order.
-    overrides: Vec<ParameterOverride>,
+    /// Boxed, like `missing` and `ignored`, to keep a table list element small.
+    sources: Box<Sources>,
     read_values: NameSet,
     read_lists: NameSet,
-    /// The names a read asked for and did not find. Boxed, like `ignored`, to keep a table
-    /// list element small.
+    /// The names a read asked for and did not find.
     missing: Box<NameSet>,
     /// The keys and tables that code skips on purpose.
     ignored: Box<NameSet>,
@@ -216,18 +227,21 @@ impl Parameters {
         Self::default()
     }
 
-    pub(crate) fn with_sources(
-        log: Option<Table>,
-        origins: BTreeMap<String, PathBuf>,
-        overrides: Vec<ParameterOverride>,
-    ) -> Self {
-        Self { log, origins, overrides, ..Self::default() }
+    pub(crate) fn with_sources(log: Option<Table>, sources: Sources) -> Self {
+        Self { log, sources: Box::new(sources), ..Self::default() }
     }
 
     /// The keys of included files that an including file replaced, in file order.
     #[must_use]
     pub fn overrides(&self) -> &[ParameterOverride] {
-        &self.overrides
+        &self.sources.overrides
+    }
+
+    /// Every file the parameters were read from, the root first; a file included twice is
+    /// listed twice. Empty for parameters that are not from a file.
+    #[must_use]
+    pub fn files(&self) -> &[PathBuf] {
+        &self.sources.files
     }
 
     /// The file that wrote the value `name`: a scalar, a list, or a list element or field
@@ -235,7 +249,7 @@ impl Parameters {
     #[must_use]
     pub fn file_of(&self, name: &str) -> Option<&Path> {
         let owner = name.split_once('[').map_or(name, |(list, _)| list);
-        self.origins.get(owner).map(PathBuf::as_path)
+        self.sources.origins.get(owner).map(PathBuf::as_path)
     }
 
     /// The directory of [`Parameters::file_of`], against which a relative file name in the
@@ -267,7 +281,20 @@ impl Parameters {
     /// Returns an error when a file, an include, a value, or an environment
     /// reference is invalid, and when a referenced variable is unset or empty.
     pub fn from_toml_file(path: &Path) -> Result<Self, ParameterLoadError> {
-        load_from_toml_file(path)
+        load_from_toml_file(path, &|name| std::env::var(name))
+    }
+
+    /// As [`Parameters::from_toml_file`], but a `${NAME}` reference takes the value that
+    /// `environment` gives: a tool reads the parameters of another process with that process's
+    /// variables, not its own.
+    ///
+    /// # Errors
+    /// Those of [`Parameters::from_toml_file`].
+    pub fn from_toml_file_with(
+        path: &Path,
+        environment: impl Fn(&str) -> Result<String, VarError>,
+    ) -> Result<Self, ParameterLoadError> {
+        load_from_toml_file(path, &environment)
     }
 
     /// The `log` table of the parameter file, unchanged.
@@ -555,7 +582,7 @@ pub fn parse_switch(variable: &str, text: &str) -> Result<bool, String> {
 pub fn switch_from_env(variable: &str) -> Result<bool, String> {
     match std::env::var(variable) {
         Ok(text) => parse_switch(variable, &text),
-        Err(std::env::VarError::NotPresent) => Ok(false),
-        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{variable} is not readable text")),
+        Err(VarError::NotPresent) => Ok(false),
+        Err(VarError::NotUnicode(_)) => Err(format!("{variable} is not readable text")),
     }
 }

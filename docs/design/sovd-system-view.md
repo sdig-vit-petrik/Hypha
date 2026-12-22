@@ -1,9 +1,9 @@
 # System data for the medkit clients
 
-Status: approved by the owner on 2026-12-21. Step 1 is
-built (#822); steps 2 and 3, parameters and logs, are not. It continues [sovd.md](sovd.md): it replaces the order of its §5 for logs and parameters and the
-wire rule of its §6. Fold it into [tools/diagnostics.md](../tools/diagnostics.md) and delete it once the
-work lands.
+Status: approved by the owner on 2026-12-21. Steps 1 and 2, system data and parameters, are built
+(#822, #984); step 3, logs, is not. It continues [sovd.md](sovd.md): it replaces the order of its §5
+for logs and parameters and the wire rule of its §6. Fold it into
+[tools/diagnostics.md](../tools/diagnostics.md) and delete it once the work lands.
 
 ## 1. Intent
 
@@ -68,28 +68,9 @@ system is in `system.rs`, its form for medkit in `data.rs`.
 
 ## 6. Step 2: parameters, read-only
 
-`GET /apps/{id}/configurations` and `/configurations/{name}` answer the parameters of the node's
-file, each with `read_only: true` and medkit's type name.
-
-- The file is the one argument of the process. `runNode` accepts zero or one argument, the file.
-  The server reads `/proc/<pid>/cmdline` and resolves a relative path against `/proc/<pid>/cwd`.
-  A process with other arguments, or an argument that is no `.toml` file, has no known file.
-- It loads the file with the loader the node uses, so includes and duplicate keys behave the same.
-  `${NAME}` must take the node's value, from `/proc/<pid>/environ`, not the server's. The loader in
-  `hypha_core` reads the process environment today; it gets a variant that takes the lookup.
-- The file is read once, when the server first sees the process, and kept while it lives. So a later
-  edit does not show. When the file or one it includes was changed after the process started, the
-  server cannot know the used values: every parameter's `description` then says "the file changed
-  after the node started; the node may use another value".
-- The tab shows what the file says. The server does not know the default in the code of a key the
-  file leaves out. A key in the file's `unused` list is described as "listed as unused"; one that
-  only the code ignores cannot be told apart. The docs say so.
-- A node with no known file, or a file that does not load, answers 200 with an empty list and
-  `x-hypha.reason`. The viewer does not show the reason; the server logs it once. Tables in a list are flattened as
-  `sensors[0].rate`. The `log` table is left out.
-- Linux only. Elsewhere the reason is that the platform has no `/proc`.
-- A parameter file holds no secret today by convention only. `docs/tools/diagnostics.md` says that
-  whoever reaches the server reads every parameter.
+Built (#984): [tools/diagnostics.md](../tools/diagnostics.md#parameters) holds what the server
+answers. `parameters.rs` reads the file of a process, and `configurations.rs` is its form for medkit.
+The owner decided on 2026-12-22 that parameters stay read-only for now.
 
 ## 7. Step 3: logs
 
@@ -127,8 +108,6 @@ The extension reads the same routes. It differs from the web UI in these points,
 
 - Table tests on the pure mappings: state to rows, state to lamp, log line to entry, host figures.
 - The contract test of §4.
-- Parameters and logs: a test starts a node with a file that uses an include and a `${NAME}` the
-  server does not have.
 - By hand at the end of each step: both clients against the Autoware stack of the playground. A
   screenshot goes in the pull request.
 - Cost: `hypha top` of the server with 26 nodes, before and after, in the pull request.

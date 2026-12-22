@@ -1,8 +1,9 @@
-//! The SOVD routes of step 1, in the shape of `ros2_medkit` 0.7 under `/api/v1`, so that its web
+//! The SOVD routes, in the shape of `ros2_medkit` 0.7 under `/api/v1`, so that its web
 //! UI and Foxglove panel show a hypha system. A resource that is not built answers 501.
 //!
 //! Routing is pure: it reads a [`View`] and says what to answer or do; `server.rs` does the I/O.
 
+use crate::configurations;
 use crate::data::{Item, app_item, app_items, host_item, host_items, summary};
 use crate::fault::{Faults, Record};
 use crate::json::{Json, obj, s};
@@ -97,6 +98,17 @@ fn app_route(
         ("GET", ["faults"]) => ok(fault_list(view.faults, Some(&app.id), status)),
         ("GET", ["data"]) => ok(items(app_items(app))),
         ("GET", ["data", item]) => data(app_item(app, item), item),
+        ("GET", ["configurations"]) => {
+            let parameters = app.parameters.as_deref().map_err(String::as_str);
+            ok(configurations::list(&app.id, parameters))
+        }
+        ("GET", ["configurations", name]) => match &app.parameters {
+            Err(reason) => error(404, "resource-not-found", reason),
+            Ok(parameters) => configurations::one(&app.id, parameters, name).map_or_else(
+                || error(404, "resource-not-found", &format!("no parameter '{name}'")),
+                ok,
+            ),
+        },
         ("DELETE", ["faults"]) => Action::Clear { app: id, code: None },
         (_, ["faults", code]) => {
             let found = view.faults.records().find(|r| r.app == app.id && r.code == *code);
@@ -117,6 +129,12 @@ fn shared_route(method: &str, more: &[&str]) -> Action {
     match (method, more) {
         ("GET", ["operations"]) => ok(items(Vec::new())),
         ("GET", ["logs", ..]) => error(503, "service-unavailable", "the logs are not served yet"),
+        // The web UI offers "Reset All" also when every parameter is read-only.
+        ("PUT" | "DELETE", ["configurations", ..]) => error(
+            403,
+            "forbidden",
+            "parameters are read-only: a node reads its file when it starts",
+        ),
         _ => error(501, "not-implemented", "this resource is not built"),
     }
 }
@@ -133,6 +151,9 @@ fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &Vie
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
         ("GET", ["data"]) => ok(items(host_items(view.host, view.apps))),
         ("GET", ["data", item]) => data(host_item(view.host, view.apps, item), item),
+        ("GET", ["configurations"]) => {
+            ok(configurations::list(&view.host.name, Err("only a node has parameters")))
+        }
         _ => shared_route(method, more),
     }
 }
@@ -157,7 +178,7 @@ fn items(items: Vec<Json>) -> Json {
 fn root() -> Json {
     let endpoints =
         ["/health", "/version-info", "/components", "/apps", "/faults", "/faults/stream"];
-    let built = ["discovery", "data_access", "faults"];
+    let built = ["discovery", "data_access", "configurations", "faults"];
     let all = [
         "discovery",
         "data_access",
@@ -238,7 +259,8 @@ fn component_detail(view: &View<'_>) -> Json {
 /// built or not, with those that only this kind of entity has.
 fn detail(kind: &str, id: &str, fields: Vec<(&'static str, Json)>, own: &[&'static str]) -> Json {
     let at = |collection: &str| s(format!("{BASE}/{kind}/{id}/{collection}"));
-    let built = ["data", "faults"].map(|name| obj([("name", s(name)), ("href", at(name))]));
+    let built = ["data", "configurations", "faults"]
+        .map(|name| obj([("name", s(name)), ("href", at(name))]));
     let collections = [
         "data",
         "data-categories",
