@@ -483,6 +483,7 @@ impl FoxgloveServer {
             handle.subscriptions.retain(|_, subscribed| *subscribed != channel_id);
             try_enqueue(handle, QueuedFrame::lasting_text(message.clone()));
         }
+        println!("[Server] Took back channel {channel_id}");
     }
 
     /// Broadcasts a binary sample to all clients subscribed to `channel_id`.

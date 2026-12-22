@@ -111,34 +111,36 @@ fn the_bridge_reads_only_tf_static_while_no_client_is_connected() {
 }
 
 /// A viewer is told of a topic that has sent nothing. The channel carries the first stream that
-/// sends on the name, so one made from the listing gives way to it, and to no later one (#977).
+/// sends on the name while that stream has a publisher; then one of another definition takes its
+/// place (#977).
 #[test]
-fn a_listed_topic_has_a_channel_before_its_first_sample() {
-    use hypha_sdk::{BusNode, SampleIdentity};
+fn a_channel_follows_the_stream_that_is_published_on_its_topic() {
+    use hypha_sdk::{BusNode, SampleIdentity, TopicInfo};
     use hypha_tools::foxglove::{BridgeConfig, FoxgloveBridge, ServerOptions};
     use tungstenite::Message;
 
     const DATA_TYPE: &str = "foxglove_test/Reading";
-    const QUIET: &str = "int32 value\n";
-    const SENDING: &str = "int32 value\nfloat64 weight\n";
+    const OLD: &str = "int32 value\n";
+    const NEW: &str = "int32 value\nfloat64 weight\n";
     let name = hypha_testkit::unique_name("foxglove_listed");
     let topic = format!("/{name}/reading");
     let source = BusNode::new(&name).expect("the source's node");
     let bus = BusNode::new(&format!("{name}_bridge")).expect("the bridge's node");
-    let publishers = [QUIET, SENDING].map(|definition| {
+    let _publishers = [OLD, NEW].map(|definition| {
         let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, definition).expect("an MD5");
         source.publish_raw(&topic, DATA_TYPE, &md5, definition).expect("a publisher")
     });
-    let listing = bus.list_topics().expect("a listing");
+    let streams = bus.list_topics().expect("a listing");
     let stream_of = |definition: &str| {
-        let is_it = |hash: u64| {
-            let schema = bus.resolve_schema_hash_now(&topic, hash).expect("a schema");
-            schema.is_some_and(|schema| schema.definition == definition)
+        let is_it = |stream: &&TopicInfo| {
+            let schema = bus.resolve_schema_hash_now(&topic, stream.schema_hash);
+            stream.name == topic
+                && schema.expect("a schema").is_some_and(|schema| schema.definition == definition)
         };
-        let mut streams = listing.iter().filter(|stream| stream.name == topic);
-        streams.find(|stream| is_it(stream.schema_hash)).expect("a listed stream").clone()
+        streams.iter().find(is_it).expect("a listed stream").clone()
     };
-    let (quiet, sending) = (stream_of(QUIET), stream_of(SENDING));
+    let (old, new) = (stream_of(OLD), stream_of(NEW));
+    let both = [old.clone(), new.clone()];
 
     let server_options =
         ServerOptions { address: "127.0.0.1".to_owned(), port: 0, ..ServerOptions::default() };
@@ -146,35 +148,67 @@ fn a_listed_topic_has_a_channel_before_its_first_sample() {
         .expect("a bridge on a free port");
     let url = format!("ws://127.0.0.1:{}", bridge.local_port());
     let (mut client, _) = tungstenite::connect(url).expect("a client");
-    let mut next = move || loop {
-        if let Message::Text(text) = client.read().expect("a frame") {
-            return serde_json::from_str::<serde_json::Value>(&text).expect("JSON");
-        }
-    };
-    assert_eq!(next()["op"], "serverInfo");
-
-    bridge.set_listing(&bus, std::slice::from_ref(&quiet));
-    let listed = next();
-    assert_eq!(listed["channels"][0]["topic"], topic.as_str(), "advertised with no sample");
-    assert_eq!(listed["channels"][0]["schema"], QUIET);
-
-    let send = |schema_hash: u64| {
+    let send = |stream: &TopicInfo, payload: &[u8]| {
         let sample = SampleIdentity {
             topic: &topic,
-            schema_hash,
+            schema_hash: stream.schema_hash,
             transport_sent_nanos: 1,
             framework_sent_nanos: 1,
         };
-        bridge.on_bus_sample(&bus, &sample, &[0; 12]);
+        bridge.on_bus_sample(&bus, &sample, payload);
     };
-    send(sending.schema_hash);
-    let removed = next();
-    assert_eq!(removed["op"], "unadvertise");
-    assert_eq!(removed["channelIds"][0], listed["channels"][0]["id"]);
-    assert_eq!(next()["channels"][0]["schema"], SENDING, "the stream that sent has the channel");
+    // The next operation the client is sent; a sample is an error, as it has no subscription.
+    let next = |client: &mut tungstenite::WebSocket<_>| match client.read().expect("a frame") {
+        Message::Text(text) => serde_json::from_str::<serde_json::Value>(&text).expect("JSON"),
+        other => panic!("expected an operation, got {other:?}"),
+    };
+    // Reads the change of the channel `from` to one of `definition`, and gives the new id.
+    let changed = |client: &mut tungstenite::WebSocket<_>, from: &serde_json::Value, definition| {
+        let removed = next(client);
+        assert_eq!(removed["op"], "unadvertise", "{removed}");
+        assert_eq!(removed["channelIds"][0], *from);
+        let added = next(client)["channels"][0].clone();
+        assert_eq!(added["schema"], definition);
+        added["id"].clone()
+    };
+    // Subscribes to a channel and gives the sample kept for it.
+    let kept = |client: &mut tungstenite::WebSocket<_>, id: &serde_json::Value| {
+        let subscriptions = serde_json::json!([{"id": 1, "channelId": id}]);
+        let request = serde_json::json!({"op": "subscribe", "subscriptions": subscriptions});
+        client.send(Message::Text(request.to_string())).expect("a subscription");
+        match client.read().expect("a frame") {
+            Message::Binary(sample) => sample[BINARY_HEADER_SIZE..].to_vec(),
+            other => panic!("expected a sample, got {other:?}"),
+        }
+    };
+    assert_eq!(next(&mut client)["op"], "serverInfo");
 
-    send(quiet.schema_hash);
-    bridge.set_listing(&bus, &listing);
-    assert_eq!(bridge.channel_count(), 1, "the channel stays with the stream that sent first");
-    drop(publishers);
+    bridge.set_listing(&bus, std::slice::from_ref(&old));
+    let listed = next(&mut client)["channels"][0].clone();
+    assert_eq!(listed["topic"], topic.as_str(), "advertised with no sample");
+    assert_eq!(listed["schema"], OLD);
+
+    // A sample ahead of its stream's listing waits for it, and then takes the unused channel.
+    send(&new, &[1; 12]);
+    bridge.set_listing(&bus, &both);
+    let id = changed(&mut client, &listed["id"], NEW);
+
+    // Its publisher leaves: the other stream has the channel. A sample of the gone publisher that
+    // was still queued does not take the channel back, though it carried nothing yet.
+    bridge.set_listing(&bus, std::slice::from_ref(&old));
+    let id = changed(&mut client, &id, OLD);
+    send(&new, &[2; 12]);
+    send(&old, &[3; 4]);
+    assert_eq!(kept(&mut client, &id), [3; 4]);
+
+    // Both are published: the channel stays with the stream that sent first, and the other one
+    // has it once that stream has no publisher, with the sample it sent before.
+    bridge.set_listing(&bus, &both);
+    send(&new, &[4; 12]);
+    bridge.set_listing(&bus, &both);
+    bridge.set_listing(&bus, std::slice::from_ref(&new));
+    let id = changed(&mut client, &id, NEW);
+
+    assert_eq!(kept(&mut client, &id), [4; 12], "the sample that waited");
+    assert_eq!(bridge.channel_count(), 1);
 }

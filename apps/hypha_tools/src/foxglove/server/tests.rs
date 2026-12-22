@@ -217,7 +217,7 @@ fn a_client_that_connects_while_channels_come_gets_each_once() {
     let server = Arc::new(local_server());
     let url = format!("ws://127.0.0.1:{}", server.local_port());
     // Channels come from before the connection until the client is registered.
-    let adder = {
+    let producer = {
         let server = Arc::clone(&server);
         thread::spawn(move || {
             let mut added = 0_usize;
@@ -232,7 +232,7 @@ fn a_client_that_connects_while_channels_come_gets_each_once() {
     };
     let (mut client, _) = tungstenite::connect(url).expect("a client");
     let _server_info = read_text(&mut client);
-    let added = adder.join().expect("every channel added");
+    let added = producer.join().expect("every channel added");
 
     let mut topics: Vec<String> = Vec::new();
     while !topics.iter().any(|topic| topic == "/last") {
