@@ -15,8 +15,11 @@ Readers: an integrator who judges the item's parts, and the engineer who updates
   targets `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, at the commit
   the evidence report names. Both targets give the same list. `Cargo.lock` pins every version;
   `cargo deny` checks advisories and licences on every change.
-- `cargo tree -e build` adds nothing: the item has no build script and no procedural
-  macro outside hypha.
+- Outside hypha, the item has no build dependency and no procedural macro.
+- Two linked crates have a build script: `libc` and `serde_core`. Each asks the compiler for its
+  version and sets compile-time switches. The script of `serde_core` also writes a small Rust
+  file that is compiled into the item. `cargo tree` does not show build scripts; the
+  `build.rs` files of the crates in the table of §2 were read.
 - A dependency update updates this document in the same change.
 
 ## 2. The parts
@@ -65,16 +68,38 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 | TR-06 | establishes the same connections whatever the start order | `hypha_shm/start_order_matrix` | |
 | TR-07 | keeps two domains apart | `hypha_shm/domain_isolation` | |
 | TR-08 | creates no thread | `hypha_shm/housekeeping_creates_no_thread` | |
-| TR-09 | wakes a waiting reader on every send | `hypha_shm/waitset_wake_cadence`. A wake-up to a bell that is gone is counted as failed, and the next send tries again (the tests of FM-23 and FM-100, [failure-analysis.md](failure-analysis.md) §3.10) | No test makes the `FUTEX_WAKE` call itself fail, so the retry after a failed call is not tested |
+| TR-09 | wakes a waiting reader after a send, unless a wake-up is already pending | `hypha_shm/waitset_wake_cadence`. What follows a wake-up that fails is in [failure-analysis.md](failure-analysis.md) §3.7 (FM-100) | No test makes the `FUTEX_WAKE` call itself fail, so the retry after a failed call is not tested |
 | TR-10 | maps a publisher's payload read-only in its readers | `hypha_ffi/payload_write_isolation`: a subscriber that writes into a payload ends, and another subscriber reads the frame whole. The test of FM-97 ([failure-analysis.md](failure-analysis.md) §3.10) checks the mapping permissions | A process that maps the file writable on its own is not stopped (AoU-12) |
-| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | [safety-manual.md](safety-manual.md) §2 gives the argument; loom and Miri as above. The tests of FM-10, FM-23 and FM-40 ([failure-analysis.md](failure-analysis.md) §3.10) damage every shared word, repeat the writes through a file from another process, and kill a peer at each step | The values are chosen or come from a fixed seed. No second person has reviewed the `unsafe` code of `hypha_sys` |
-| TR-12 | returns from every call in bounded time | Inspection: no lock on the data path; each loop on it is bounded by the ring depth or the pool size; the registry lock waits at most 2 s, off the data path ([failure-analysis.md](failure-analysis.md) FM-98, [architecture/shm-transport.md](architecture/shm-transport.md) §6.3) | No worst-case analysis; the kernel calls are not bounded by hypha. The argument rests on AoU-01 |
+| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | The argument of [safety-manual.md](safety-manual.md) §2; loom and Miri as above; the tests of FM-10, FM-23 and FM-40 ([failure-analysis.md](failure-analysis.md) §3.10) | The tests do not write every shared word ([failure-analysis.md](failure-analysis.md) §5.1). No second person has reviewed the `unsafe` code of `hypha_sys` |
+| TR-12 | returns from every call in bounded time | Inspection (details below) | No worst-case analysis; the kernel calls are not bounded by hypha. The argument rests on AoU-01 |
+
+### TR-12: details
+
+What an inspection of a loan, a send and a receive on an open port found:
+
+- Each loop is bounded by the ring depth or the pool size.
+- Each call takes mutexes of its own process: a loan and a send take the mutex of the
+  publisher's port, a receive those of the subscriber. Only another thread of the process that
+  uses the same endpoint can hold them. No other process can.
+- The look for dead nodes also takes the lists of endpoints of the node, which the threads of
+  the process share.
+- A loan can wait for the growth mutex of its publisher. It does so when a subscriber waits for
+  its admission, or when the message needs a larger slot class. Another thread may hold that
+  mutex while it creates and reserves files.
+- A loan can create, reserve and remove files itself: for an admission, for a larger slot class,
+  and, at most once a second, for the housekeeping.
+- A loan and a receive look for dead nodes every 5 s. They open the node files, and try the
+  registry lock without waiting for it ([failure-analysis.md](failure-analysis.md) FM-98).
+- The receive of a wildcard subscription can wait for the registry lock, at most 2 s (FM-98).
+
+Otherwise a call waits for the registry lock only when it creates or destroys a node, an
+endpoint or a `WaitSet`, or reads the list of nodes and topics.
 
 ## 4. The other parts
 
 | Part | hypha requires | Phase | Shown by | Not shown |
 |---|---|---|---|---|
-| `toml` and the crates it pulls in | A parameter file parses to its values or to an error; no input aborts the process | Start-up only: a node parses its file at creation and reads the parsed values after | `hypha_core/parameters`, the fuzz target `config_load`; a refusal fails node creation (FSR-18) | hypha writes no TOML; `toml_writer` is linked by `toml` and not called |
+| `toml` and the crates it pulls in | A parameter file parses to its values or to an error; no input aborts the process | Start-up only: a node parses its file at creation and reads the parsed values after | `hypha_core/parameters`, the fuzz target `config_load`; a refusal fails node creation (FSR-18) | hypha writes no TOML, and the writer of `toml` is not linked |
 | `log` | A record reaches the logger that `hypha_log` installs, or nothing | Both, on a fault | `hypha_log/*` | |
 | `libc` | Each call `hypha_sys` makes behaves as the Linux manual states | Both | The tests that exercise the calls; the failure modes of each kernel service ([failure-analysis.md](failure-analysis.md) §3.7) | The `libc` bindings are not reviewed against the kernel headers |
 | Rust `std` | — | Both | — | Not assessed, like the compiler that ships it |

@@ -26,9 +26,8 @@ A feature that does not serve one of these goals is not in scope.
 
 `hypha` targets safety, not security. It detects faults and contains a faulty
 or crashed process; it does not defend against a deliberate attacker. Every
-process that can reach a system's shared memory is trusted, and the deployment's
-access control keeps all other processes out (a closed system: the
-transport is a black channel that only trusted processes reach). A protection against a hostile process inside
+process that can reach a system's shared memory is trusted. The deployment's access control
+keeps all other processes out (a closed system). A protection against a hostile process inside
 that boundary is not in scope when it costs complexity or data-path performance.
 
 The following standards are background references only. They do not define project compliance:
@@ -136,7 +135,8 @@ serialization, MCAP, the Foxglove protocol.
 
 1. The application **shall** select polling or event-driven delivery per endpoint.
 2. Every publisher **shall** wake the event-driven subscribers of its topic on each send, so a
-   subscriber never has to fall back to polling.
+   subscriber never has to fall back to polling. A subscriber that has not yet taken an earlier
+   wake-up needs no second one.
 3. A wake-up that cannot be sent **shall** be counted.
 4. A dispatch turn **shall** take a bounded number of samples from each subscription, so that
    one busy topic cannot hold back the others.
@@ -366,3 +366,4 @@ An ID is not used again.
 | 2026-12-19 | FSR-27: what a subscriber writes into its own shared memory refuses no loan of its publisher and costs no other subscriber a message (#949). |
 | 2026-12-22 | The long requirements were split into a row and numbered clauses, and FSR-02, 03, 04, 06, 22, NFR-01 and NFR-08 were worded again (#981). Their meaning did not change. |
 | 2026-12-22 | FSR-26 clause 3: an endpoint of the same stream also frees a dead node's ports, within about 5 s (#981). The software has done this since the probe of `SHM-K7`. |
+| 2026-12-22 | FSR-13 clause 2: a subscriber with a wake-up pending needs no second one (#981). The software has always done this. |

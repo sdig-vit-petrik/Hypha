@@ -10,7 +10,7 @@
 #              cxx:<file>         a gtest source file of crates/hypha-cxx, without .cpp
 #              run:<name>         a whole run of the qualification, passed to the report
 #                                 as --run <name>=pass|fail: check, clang_tidy,
-#                                 coverage, miri, loom, fuzz, asan, tsan
+#                                 coverage, miri, loom, kani, fuzz, asan, tsan, vehicle
 #   evidence Evidence no test result can show: analysis, inspection, a run by hand.
 #   gap      What the stated verification method still lacks. Empty: nothing known.
 #   failure_modes  The failure modes of docs/failure-analysis.md that a requirement of
@@ -60,6 +60,7 @@ tests = [
   "hypha_ffi/subscriber_no_publisher_warning",
 ]
 evidence = "a harness, by hand (wrong schema hash: all rejected and counted)"
+gap = "Clauses 2 and 3: the C interface and the node state have no field for the other definitions of a topic, nor for `not checked`. [interface-specification/runtime.md](interface-specification/runtime.md) says that a node does not watch them. `hypha topic list -v` and `hypha top`, outside the item, show them."
 
 [[requirement]]
 id = "FSR-06"
@@ -123,7 +124,7 @@ tests = [
 [[requirement]]
 id = "FSR-12"
 tests = ["hypha_node/runtime", "cxx:test_subscriber"]
-evidence = "Inspection: `hypha_shm` `try_receive` pops the ring without a system call"
+evidence = "Inspection: a receive pops the ring and reads the clock, and every 5 s looks for dead nodes. It waits for no other process, but for a wildcard subscription ([dependency-assessment.md](dependency-assessment.md) §3, TR-12)"
 
 [[requirement]]
 id = "FSR-13"
@@ -135,7 +136,7 @@ tests = [
   "unit:hypha_shm::wake::tests::a_wake_that_finds_no_bell_is_counted_as_failed",
   "unit:hypha_shm::wake::tests::a_bell_table_that_cannot_be_opened_or_sized_is_refused",
 ]
-gap = "No test makes the bell file fail to map (FM-100)."
+gap = "No test makes the kernel refuse a wait (clause 5, FM-103) or a wake-up (FM-100): with a mapped word it refuses neither."
 
 [[requirement]]
 id = "FSR-14"
@@ -147,7 +148,12 @@ tests = [
 [[requirement]]
 id = "FSR-15"
 failure_modes = ["FM-33", "FM-95", "FM-104", "FM-106", "FM-111"]
-tests = ["hypha_time/cadence_policies"]
+tests = [
+  "hypha_time/cadence_policies",
+  "hypha_node/runtime",
+  "hypha_ffi/timer_missed_delta",
+]
+evidence = "`waitset_runs`: each call of a timer reports the periods it missed"
 
 [[requirement]]
 id = "FSR-16"
@@ -386,6 +392,7 @@ tests = [
   "cxx:test_cycle_step_faults",
 ]
 evidence = "`waitset_runs`: a failure the caller reports for a work item ends the run with its status, `Panic` (7) among them; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
+gap = "No test shows that a panic in the release library ends the process, and the inspection has no recorded result."
 
 [[requirement]]
 id = "NFR-10"
