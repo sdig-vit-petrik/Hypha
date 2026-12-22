@@ -22,9 +22,12 @@ hypha_sovd --state-dir /var/lib/hypha_sovd [--address 127.0.0.1:8080]
 - It has no configuration file. It finds the nodes in the registry and their checks in `~/state`.
 - It is one more subscriber: it reads `~/state` and adds no work to the data path (FSR-22). It
   subscribes to another topic only while a technician reads it, one read at a time.
-- It uses little: the bus thread, the HTTP thread, and one thread per request until it is answered.
-  So a client that stalls does not hold the others. At most 64 requests are answered at once; the
-  next one waits. At most 4 of them are fault streams; a fifth is answered 503. Its memory is bounded by 256 records and 64 kept stream events.
+- It uses little: the bus thread, the HTTP thread, and one thread per connection, at most 64. The
+  next connection waits. At most 4 of them are fault streams; a fifth is answered 503. Its memory is
+  bounded by 256 records and 64 kept stream events.
+- A client that stalls does not hold the others. It has 10 s to send the head of its request, at most
+  16 KiB, and 10 s to receive the answer. A stream ends when its client makes no room for 10 s.
+- The body of a request is not read before the answer: no route takes one.
 
 ## Routes
 

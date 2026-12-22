@@ -149,9 +149,8 @@ the vehicle's service port. Whoever reaches it may read, clear and, from step 3,
 
 1. Placement. Recommended: `apps/hypha_sovd` in this repository, a crate of its own as
    `hypha_ros_bridge` is, so its HTTP crate stays out of `hypha_tools`. The other way: Hypha-playground.
-2. The HTTP server crate. Recommended: `tiny_http` (blocking, as the tools are; needs a yes). The
-   other ways: `hyper` with `tokio`, which `Cargo.lock` already has through the ROS bridge; or a
-   hand-written HTTP/1.1 server.
+2. The HTTP server crate. Settled: `std::net` with `httparse` and no async runtime (#993). `tiny_http`
+   came first and had no timeouts.
 3. Which of the four questions of §1 hurts most today. If it is the setting, step 3 comes first and
    the supervisor work with it.
 
