@@ -6,7 +6,8 @@
 //! setting is `STALE`, the framework's verdict; a check never set is `NOT_SET`.
 //!
 //! The rules count and compare; they read no clock. Steps are counted, so a live run and a
-//! lockstep replay judge the same. Times are the node clock's, simulated time in a replay.
+//! lockstep replay judge the same. Times are the node clock's: monotonic on host time, simulated
+//! time in a replay.
 
 /// How often a check must be set to stay fresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

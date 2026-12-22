@@ -153,3 +153,14 @@ fn a_wait_has_no_limit_unless_work_or_a_deadline_bounds_it() {
         "the first turn still happens"
     );
 }
+
+/// FSR-13: a run may end after one turn, so a turn calls every ready registration once, also
+/// when there are more of them than its budget.
+#[test]
+fn a_turn_reaches_every_ready_registration_whatever_its_budget() {
+    let ids = [10, 20, 30];
+    let mut state = TurnState::new(ids.len());
+    let mut recorder = Recorder::default();
+    assert_eq!(state.dispatch_turn(&ids, 2, &mut recorder), None);
+    assert_eq!(recorder.events, ids);
+}

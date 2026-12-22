@@ -20,7 +20,7 @@ use super::{
     SampleDelivery, Target, host_now_nanos,
 };
 use crate::cycle::{Cycle, CycleId, StepCall, StepStart};
-use crate::status::CallbackAction;
+use crate::status::{CallbackAction, Error};
 use crate::subscriber::BackendSample;
 use crate::timeline::{ClockTurn, StepRequest};
 
@@ -199,6 +199,15 @@ fn triggered_state(target: &mut Target) -> Option<&mut TriggeredCycle> {
         Target::Triggered(state) => Some(&mut **state),
         // COVERAGE: a `Due::Triggered` entry is built from a triggered target in the same
         // turn; another kind would end the run with InvalidState.
+        _ => None,
+    }
+}
+
+/// Take the call that is due of the timer `registration`: the periods it missed.
+fn take_due_timer(registration: &mut Registration) -> Option<u64> {
+    match &mut registration.target {
+        Target::Timer { due, .. } => due.take(),
+        // COVERAGE: see the one caller, which names a timer.
         _ => None,
     }
 }
@@ -426,7 +435,12 @@ impl CallbackDispatcher<'_> {
                 continue;
             }
             match entry {
-                Due::Timer { attachment, missed } => {
+                Due::Timer(attachment) => {
+                    let Some(missed) = self.find(attachment).and_then(take_due_timer) else {
+                        // COVERAGE: a `Due::Timer` entry is built from a timer with a call due
+                        // in the same turn; another would end the run with InvalidState.
+                        return Err(fail_with(attachment, Error::InvalidState));
+                    };
                     let started = self.node.host_clock().instant();
                     return Ok(Some(WorkItem::Timer(TimerWork { attachment, missed, started })));
                 }

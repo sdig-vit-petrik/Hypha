@@ -255,7 +255,7 @@ effect: the descriptors are close-on-exec, and `exec` drops the mappings.
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
-| FM-60 | The wall clock steps | NTP, operator | No effect on timers, ages or timeouts: they use the host monotonic clock. | FSR-16, FSR-37; `hypha_time/clock` | C | |
+| FM-60 | The wall clock steps | NTP, operator | No effect on timers, ages or timeouts: they use the host monotonic clock. | FSR-16, FSR-37; `hypha_time/clock`, `hypha_node/runtime` (`waitset_runs`) | C | |
 | FM-61 | A node runs on simulated time in the field | The simulated-time setting left on | In the vehicle build, node creation is refused with `NotAvailable`. In a build with the replay crate, which is outside the item, the node waits for `/clock`. Without a clock driver its timers and cycles never run, and it reports no fault. | FSR-17; `run:vehicle`, `hypha_node/runtime` | U (default build) | AoU-17 |
 | FM-62 | Send time and receive time are on different clocks | Processes on different hosts or kernels | Outside the assumed system. On one host the monotonic clock is one. | `hypha_time/cross_process_monotonic` | C by assumption | AoU-18 |
 

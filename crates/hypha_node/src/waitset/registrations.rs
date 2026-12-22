@@ -212,7 +212,8 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 }
             };
             let id = set.native_attach(Vec::new(), wake)?;
-            let target = target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored });
+            let target =
+                target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored, due: None });
             Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest } => {

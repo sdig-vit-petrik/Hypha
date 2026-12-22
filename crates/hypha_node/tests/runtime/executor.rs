@@ -8,7 +8,7 @@ use std::time::Duration;
 use hypha_node::safe::{self, CallbackAction};
 use hypha_replay::executor::Executor;
 
-use crate::common::step::{attach_subscription, push, serve};
+use crate::common::step::{attach_subscription, attach_timer, push, serve};
 use crate::common::{Bus, Log, MD5, MS, TYPE, log, send, stepping, turn};
 
 const START: i64 = 1_000_000_000;
@@ -248,4 +248,28 @@ fn one_executor_lives_in_a_process_and_its_drop_ends_simulated_time() {
     drop(executor);
     assert!(!hypha_time::is_sim_time());
     drop(Executor::new(0).expect("a new executor after the drop"));
+}
+
+/// FSR-13: the pass of the executor is a run of one turn, so more registrations than a turn
+/// has calls are served over several passes.
+#[test]
+fn a_subscription_behind_more_timers_than_a_turn_has_calls_gets_its_sample() {
+    let _turn = turn();
+    let executor = Executor::new(START).expect("an executor");
+    let bus = Bus::of(executor.node(&hypha_testkit::unique_name("exec_many")).expect("node"));
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, publisher, subscriber) = producer_and_reader(&bus, &bus);
+    for _ in 0..64 {
+        attach_timer(set, 3_600_000 * MS, |_| CallbackAction::Continue);
+    }
+    let delivered: Log<u8> = Log::default();
+    let kept = std::sync::Arc::clone(&delivered);
+    attach_subscription(set, subscriber, move |sample| {
+        push(&kept, sample.payload[0]);
+        CallbackAction::Continue
+    });
+    send(&publisher, &[42]);
+    executor.run_until_idle(&[set], serve).expect("a settled set");
+    assert_eq!(log(&delivered), [42]);
 }
