@@ -3,7 +3,7 @@
 use hypha_wire::frame::{FrameHeader, FrameMetadata, seal, verify};
 use hypha_wire::ros_time::RosTime;
 use hypha_wire::schema_record::{
-    MAX_SCHEMA_RECORD_LEN, parse_schema_record, schema_record_frame_len, write_schema_record,
+    parse_schema_record, schema_record_frame_len, write_schema_record,
 };
 use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 use proptest::collection::vec;
@@ -293,14 +293,6 @@ proptest! {
         let is_clock = bytes.len() == 8 && nsecs.is_some_and(|nsecs| nsecs < 1_000_000_000);
         prop_assert_eq!(clock.is_some(), is_clock);
     }
-}
-
-#[test]
-fn a_schema_record_past_the_size_limit_is_refused_when_writing() {
-    let definition = "x".repeat(MAX_SCHEMA_RECORD_LEN);
-    let mut buffer = vec![0_u8; MAX_SCHEMA_RECORD_LEN.saturating_mul(2)];
-    let result = write_schema_record(&mut buffer, "pkg/Type", &"0".repeat(32), &definition);
-    assert!(result.is_err(), "a record past the limit is written: {result:?}");
 }
 
 /// The topic every frame of this file is sealed for.

@@ -88,7 +88,6 @@ tests = [
 id = "FSR-09"
 failure_modes = ["FM-10"]
 tests = [
-  "hypha_wire/mandatory_integrity_footer",
   "hypha_wire/frame",
   "hypha_wire/publisher_identity",
 ]

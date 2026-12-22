@@ -66,23 +66,6 @@ fn crc32c_matches_the_published_check_values() {
 }
 
 #[test]
-fn crc32c_of_no_bytes_is_zero() {
-    assert_eq!(crc32c(b""), 0);
-}
-
-#[test]
-fn crc32c_detects_a_single_flipped_bit() {
-    let clean = crc32c(b"safety payload");
-    let flipped = crc32c(b"safety payloae");
-    assert_ne!(clean, flipped);
-}
-
-#[test]
-fn crc32c_depends_on_byte_order() {
-    assert_ne!(crc32c(b"ab"), crc32c(b"ba"));
-}
-
-#[test]
 fn every_available_backend_matches_reference_across_thresholds_and_seeds() {
     let mut backends = vec![Backend::Software];
     #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]

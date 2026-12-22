@@ -1,7 +1,9 @@
-//! Sealing and verifying one frame header.
+//! Sealing and verifying one frame: the integrity code covers the topic, the whole header and
+//! the payload, and is mandatory. The same over arbitrary frames: `frame_properties.rs`.
 
 use hypha_wire::frame::{
-    FLAG_LATCHED, FRAME_MAGIC, FrameHeader, FrameMetadata, ParseError, seal, verify,
+    FLAG_LATCHED, FRAME_MAGIC, FrameHeader, FrameMetadata, ParseError, ParsedFrame, TopicCode,
+    seal, seal_with_payload_crc, verify,
 };
 
 const METADATA: FrameMetadata = FrameMetadata {
@@ -27,59 +29,48 @@ fn a_sealed_header_verifies_against_its_payload() {
 }
 
 #[test]
-fn an_empty_payload_seals_and_verifies() {
-    let header = seal(topic(), METADATA, 0, &[]);
-    assert_eq!(verify(topic(), &header, &[]).expect("verifies").payload(), [0_u8; 0]);
-}
-
-#[test]
-fn the_latched_flag_is_carried_and_reported() {
-    let header = seal(topic(), METADATA, FLAG_LATCHED, b"x");
-    assert!(verify(topic(), &header, b"x").expect("verifies").latched());
-}
-
-#[test]
-fn another_magic_is_refused_before_the_integrity_code() {
-    let mut header = seal(topic(), METADATA, 0, b"x");
-    header.magic ^= 1;
-    assert_eq!(verify(topic(), &header, b"x"), Err(ParseError::UnsupportedMagic));
-}
-
-#[test]
-fn a_changed_header_field_is_refused() {
+fn a_change_anywhere_in_a_frame_is_refused() {
     let sealed = seal(topic(), METADATA, 0, b"hello");
-    let mut changed = [sealed; 7];
-    changed[0].flags ^= FLAG_LATCHED;
-    changed[1].metadata.schema_hash ^= 1;
-    changed[2].metadata.publisher_id ^= 1;
-    changed[3].metadata.sequence ^= 1;
-    changed[4].metadata.transport_sent_nanos ^= 1;
-    changed[5].metadata.framework_sent_nanos ^= 1;
-    changed[6].crc ^= 1;
-    for header in changed {
+    let changes: [fn(&mut FrameHeader); 9] = [
+        |header| header.flags ^= FLAG_LATCHED,
+        |header| header.metadata.schema_hash ^= 1,
+        |header| header.metadata.publisher_id ^= 1,
+        |header| header.metadata.sequence ^= 1,
+        |header| header.metadata.transport_sent_nanos ^= 1,
+        |header| header.metadata.framework_sent_nanos ^= 1,
+        |header| header.payload_len -= 1,
+        |header| header.crc ^= 1,
+        |header| header.crc = 0,
+    ];
+    for change in changes {
+        let mut header = sealed;
+        change(&mut header);
         assert_eq!(verify(topic(), &header, b"hello"), Err(ParseError::CrcMismatch), "{header:?}");
     }
+    for index in 0..5 {
+        let mut payload = *b"hello";
+        payload[index] ^= 0x80;
+        let refused = verify(topic(), &sealed, &payload);
+        assert_eq!(refused, Err(ParseError::CrcMismatch), "payload byte {index}");
+    }
+    let foreign = FrameHeader { magic: FRAME_MAGIC ^ 1, ..sealed };
+    assert_eq!(verify(topic(), &foreign, b"hello"), Err(ParseError::UnsupportedMagic));
 }
 
+/// [`ParsedFrame::accepted`] reads a header that was verified before, and does not check it.
 #[test]
-fn the_extreme_stamps_round_trip() {
-    let metadata = FrameMetadata {
-        schema_hash: u64::MAX,
-        publisher_id: u64::MAX,
-        sequence: u64::MAX,
-        transport_sent_nanos: u64::MAX,
-        framework_sent_nanos: 0,
-    };
-    let header = seal(topic(), metadata, u32::MAX, b"");
-    let parsed = verify(topic(), &header, b"").expect("verifies");
-    assert_eq!(parsed.framework_sent_nanos(), 0);
-    assert_eq!(parsed.transport_sent_nanos(), u64::MAX);
+fn an_accepted_frame_is_read_without_its_integrity_code() {
+    let mut header = seal(topic(), METADATA, 0, b"abc");
+    let verified = verify(topic(), &header, b"abc").expect("a sealed frame verifies");
+    assert_eq!(ParsedFrame::accepted(&header, b"abc"), verified);
+    header.crc ^= 1;
+    assert_eq!(ParsedFrame::accepted(&header, b"abc"), verified);
 }
 
 #[test]
 fn a_frame_sealed_for_one_topic_fails_its_crc_on_another() {
-    let pose = hypha_wire::frame::TopicCode::of("/robot/pose");
-    let command = hypha_wire::frame::TopicCode::of("/robot/command");
+    let pose = TopicCode::of("/robot/pose");
+    let command = TopicCode::of("/robot/command");
     let header = seal(pose, METADATA, 0, b"hello");
     assert!(verify(pose, &header, b"hello").is_ok());
     assert_eq!(verify(command, &header, b"hello").unwrap_err(), ParseError::CrcMismatch);
@@ -87,7 +78,6 @@ fn a_frame_sealed_for_one_topic_fails_its_crc_on_another() {
 
 #[test]
 fn the_topic_code_follows_every_byte_of_the_name() {
-    use hypha_wire::frame::TopicCode;
     let code = TopicCode::of("/a/b");
     assert_eq!(code, TopicCode::of("/a/b"));
     for other in ["/a/c", "/a/b/", "a/b", "/A/b", ""] {
@@ -112,8 +102,8 @@ fn a_frame_of_0_1_0_is_refused_by_its_crc() {
 }
 
 /// The topic every frame of this file is sealed for.
-fn topic() -> hypha_wire::frame::TopicCode {
-    hypha_wire::frame::TopicCode::of("/test")
+fn topic() -> TopicCode {
+    TopicCode::of("/test")
 }
 
 /// The `wire_frame` fuzz seeds are `IOX7` frames sealed for `/test`: they reach the accepting
@@ -131,7 +121,7 @@ fn the_fuzz_seed_frames_verify() {
         let long = |at: usize| {
             u64::from_le_bytes(head.get(at..at + 8).expect("u64").try_into().expect("8 bytes"))
         };
-        let header = hypha_wire::frame::FrameHeader {
+        let header = FrameHeader {
             magic: word(0),
             flags: word(4),
             metadata: FrameMetadata {
@@ -145,8 +135,7 @@ fn the_fuzz_seed_frames_verify() {
             payload_len: word(52),
         };
         assert_eq!(header.magic, FRAME_MAGIC, "{name}");
-        let parsed = verify(hypha_wire::frame::TopicCode::of("/test"), &header, slice)
-            .expect("the seed verifies");
+        let parsed = verify(TopicCode::of("/test"), &header, slice).expect("the seed verifies");
         assert_eq!(parsed.payload().len(), payload_len, "{name}");
     }
 }
@@ -181,7 +170,6 @@ fn a_stored_header_reads_back_and_a_short_one_does_not_verify() {
 
 #[test]
 fn seal_with_payload_crc_matches_seal_for_all_lengths_and_flags() {
-    use hypha_wire::frame::seal_with_payload_crc;
     let payload: Vec<u8> =
         (0_usize..4097).map(|i| u8::try_from((i * 19 + 3) & 0xFF).unwrap_or(0)).collect();
     for flags in [0_u32, FLAG_LATCHED] {

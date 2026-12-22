@@ -1,88 +1,37 @@
 //! An untrusted element count is checked before it reserves memory.
 
-use hypha_wire::codec::{CodecError, MAX_UNBOUNDED_ARRAY_ELEMENTS, Reader};
-
-fn count_only(count: u32) -> Vec<u8> {
-    count.to_le_bytes().to_vec()
-}
+use hypha_wire::codec::CodecError::{LengthOutOfRange, Truncated};
+use hypha_wire::codec::{MAX_UNBOUNDED_ARRAY_ELEMENTS, Reader};
 
 #[test]
-fn a_fixed_width_count_larger_than_the_buffer_is_refused() {
-    let bytes = count_only(1_000_000);
-    let mut reader = Reader::new(&bytes);
-
-    assert_eq!(
-        reader.read_array_len_bounded(8),
-        Err(CodecError::LengthOutOfRange { claimed: 1_000_000 })
-    );
-}
-
-#[test]
-fn a_fixed_width_count_the_buffer_can_hold_is_accepted() {
-    let mut bytes = count_only(2);
-    bytes.extend_from_slice(&[0_u8; 16]);
-    let mut reader = Reader::new(&bytes);
-
-    assert_eq!(reader.read_array_len_bounded(8), Ok(2));
-}
-
-#[test]
-fn a_count_exactly_filling_the_buffer_is_accepted() {
-    let mut bytes = count_only(4);
-    bytes.extend_from_slice(&[0_u8; 4]);
-    let mut reader = Reader::new(&bytes);
-
-    assert_eq!(reader.read_array_len_bounded(1), Ok(4));
-}
-
-#[test]
-fn one_element_past_the_buffer_is_refused() {
-    let mut bytes = count_only(5);
-    bytes.extend_from_slice(&[0_u8; 4]);
-    let mut reader = Reader::new(&bytes);
-
-    assert_eq!(reader.read_array_len_bounded(1), Err(CodecError::LengthOutOfRange { claimed: 5 }));
-}
-
-#[test]
-fn an_unknown_width_count_is_held_against_the_element_budget() {
-    let over_budget = u32::try_from(MAX_UNBOUNDED_ARRAY_ELEMENTS).unwrap_or(u32::MAX);
-    let bytes = count_only(over_budget.saturating_add(1));
-    let mut reader = Reader::new(&bytes);
-
-    assert!(matches!(reader.read_array_len_bounded(0), Err(CodecError::LengthOutOfRange { .. })));
-}
-
-#[test]
-fn an_unknown_width_count_inside_the_budget_is_accepted() {
-    let bytes = count_only(16);
-    let mut reader = Reader::new(&bytes);
-
-    assert_eq!(reader.read_array_len_bounded(0), Ok(16));
-}
-
-#[test]
-fn a_zero_count_is_accepted_for_every_width() {
-    for width in [0_usize, 1, 4, 8] {
-        let bytes = count_only(0);
+fn a_count_is_held_against_the_bytes_left_or_without_a_width_against_a_budget() {
+    let budget = u32::try_from(MAX_UNBOUNDED_ARRAY_ELEMENTS).expect("the budget fits a count");
+    let accepted = |count: u32| Ok(usize::try_from(count).expect("a u32 fits in a usize"));
+    let refused = |claimed| Err(LengthOutOfRange { claimed });
+    let cases = [
+        // (count, bytes after it, width of an element or 0, read)
+        (1_000_000, 0, 8, refused(1_000_000)),
+        (2, 16, 8, accepted(2)),
+        (3, 23, 8, refused(3)),
+        (4, 4, 1, accepted(4)),
+        (5, 4, 1, refused(5)),
+        (0, 0, 8, accepted(0)),
+        (0, 0, 0, accepted(0)),
+        (budget, 0, 0, accepted(budget)),
+        (budget + 1, 0, 0, refused(budget + 1)),
+    ];
+    for (count, after, width, read) in cases {
+        let mut bytes = count.to_le_bytes().to_vec();
+        bytes.resize(4 + after, 0);
         let mut reader = Reader::new(&bytes);
-        assert_eq!(reader.read_array_len_bounded(width), Ok(0), "width {width}");
+        assert_eq!(reader.read_array_len_bounded(width), read, "{count} of {width} in {after}");
+        let left = if read.is_ok() { after } else { bytes.len() };
+        assert_eq!(reader.remaining(), left, "a refused count is not consumed");
     }
 }
 
 #[test]
 fn a_truncated_count_field_is_refused() {
-    let bytes = [1_u8, 2, 3];
-    let mut reader = Reader::new(&bytes);
-
-    assert!(matches!(reader.read_array_len_bounded(1), Err(CodecError::Truncated { .. })));
-}
-
-#[test]
-fn a_refused_count_leaves_the_cursor_before_the_count_field() {
-    let bytes = count_only(1_000_000);
-    let mut reader = Reader::new(&bytes);
-
-    let _ = reader.read_array_len_bounded(8);
-    assert_eq!(reader.remaining(), bytes.len());
+    let read = Reader::new(&[1, 2, 3]).read_array_len_bounded(1);
+    assert_eq!(read, Err(Truncated { needed: 4, available: 3 }));
 }
