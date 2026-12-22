@@ -543,7 +543,8 @@ wait out.
   - Two publishers that stamp the same instant order by publisher id. The id is the same for the
     whole life of a process, so every lap of a looped replay gives the same order; two processes
     can differ.
-  - A node on host time, and an input on another clock, keep arrival order.
+  - An input on another clock keeps arrival order. A node on host time keeps the send order of
+    what one drain takes.
 
   What a regression test of such a node compares (#365):
   - Replay against replay, in one process, to the bit. Two replays of one recording in separate

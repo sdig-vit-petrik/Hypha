@@ -159,6 +159,28 @@ fn discarding_from_a_cursor_that_was_evicted_drops_every_retained_sample() {
     assert_eq!(history.stats().accepted, 1, "the two dropped samples are not counted");
 }
 
+/// A source that only `Latest` bindings read stores the newest sample of each drain, which
+/// leaves gaps in the sequences. A queued binding added later takes each new sample once.
+#[test]
+fn a_queued_binding_added_behind_a_gap_takes_each_new_sample_once() {
+    let mut history = CycleHistory::new(8).expect("history");
+    for stamp in [3, 6, 9] {
+        history.count_unstored(2);
+        history.push(&[1], 0, stamp);
+    }
+    let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 1).expect("capture");
+    let options =
+        BindingOptions { max_samples_per_iteration: 8, ..queued(QueueOverflowPolicy::Carry) };
+    let mut read = Vec::new();
+    for stamp in [10, 11, 12] {
+        history.push(&[1], 0, stamp);
+        capture.capture(&history, options, 100);
+        read.extend(capture.samples.iter().map(|sample| sample.framework_sent_nanos));
+    }
+    assert_eq!(read.split_off(read.len() - 3), [10, 11, 12], "after {read:?}");
+    assert_eq!(capture.counters.overrun_total, 0);
+}
+
 /// A sample read in place that is evicted gives its slot in the history to a copied one;
 /// the pin keeps the bytes for whoever else holds it.
 #[test]

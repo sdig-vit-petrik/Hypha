@@ -37,7 +37,8 @@ system clock. A forward gap shows in `dt` and `missed`, with no catch-up burst. 
 time a clock that goes back ends the run with `ClockRewound` (section 11.1). A paused
 simulation stops cycles while ingress and housekeeping go on.
 
-Capture: a `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
+Capture: a step first drains the queue of every publisher of its inputs; on host time the
+samples of one drain are kept in send order. A `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
 input has its own cursor, examines up to its share per step (section 6.5) and keeps the
 rest for a later step. A step can see no new sample while its input is healthy: test
 `samples().empty()` for "nothing new", and the verdict for health (`Usable` within the

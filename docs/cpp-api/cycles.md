@@ -94,7 +94,8 @@ or on its triggers from `CycleNode`.
   (execution-model.md §11). `CycleTime::now` is the wall time at the step's start, not the deadline.
 - Queues: a `Latest` subscriber queues its `queueSize` (32 without it), an `Arrivals` its
   `perStep` (section 7). The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
-  `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes.
+  `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes. On host time it grows to
+  what the publishers of the topic have queued at one drain, plus `perStep`.
 
 #### Ports on one topic
 

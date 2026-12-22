@@ -134,19 +134,22 @@ impl HyphaSubscriber {
     /// The status of a frame that validation refused. It was taken from the queue and
     /// counted, and the drain may continue.
     pub(crate) fn receive_validated(&self) -> Result<Option<BackendSample>, Error> {
-        self.receive_validated_with(|_| ()).map(|received| received.map(|(sample, ())| sample))
+        self.receive_validated_with(|_| (), || false)
+            .map(|received| received.map(|(sample, ())| sample))
     }
 
     /// [`HyphaSubscriber::receive_validated`], processing the authenticated frame while its
-    /// sample is borrowed.
+    /// sample is borrowed. `free_a_slot` is asked to give back a borrowed sample when one is
+    /// queued and the borrow budget is spent; it says whether it did.
     ///
     /// # Errors
     /// As [`HyphaSubscriber::receive_validated`].
     pub(crate) fn receive_validated_with<T>(
         &self,
         consume: impl FnOnce(hypha_wire::frame::ParsedFrame<'_>) -> T,
+        free_a_slot: impl FnMut() -> bool,
     ) -> Result<Option<(BackendSample, T)>, Error> {
-        let received = self.receive_checked_with(consume);
+        let received = self.receive_checked_with(consume, free_a_slot);
         let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
         let (result, starts) =
             end_drain_on_failure(received, self.transport_failing.swap(failed, Ordering::Relaxed));
@@ -168,8 +171,14 @@ impl HyphaSubscriber {
     fn receive_checked_with<T>(
         &self,
         consume: impl FnOnce(hypha_wire::frame::ParsedFrame<'_>) -> T,
+        mut free_a_slot: impl FnMut() -> bool,
     ) -> Result<Option<(BackendSample, T)>, ReceiveFailure> {
-        let received = self.port.try_receive();
+        let received = loop {
+            match self.port.try_receive() {
+                Err(hypha_core::port::PortError::BorrowLimit) if free_a_slot() => {}
+                received => break received,
+            }
+        };
         match received {
             Ok(Some(sample)) => match validate_integrity(self, &sample) {
                 Ok(frame) => {
@@ -474,7 +483,9 @@ pub fn subscriber_receive(
         endpoint.budget.refused.fetch_add(1, Ordering::Relaxed);
         return Err(Error::BorrowLimit);
     }
-    match endpoint.receive_checked_with(|_| ()).map(|received| received.map(|(sample, ())| sample))
+    match endpoint
+        .receive_checked_with(|_| (), || false)
+        .map(|received| received.map(|(sample, ())| sample))
     {
         Ok(Some(sample)) => Ok(Some(HyphaReceivedSample {
             sample: Some(sample),

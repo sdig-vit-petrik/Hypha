@@ -132,6 +132,10 @@ pub struct BindingCapture {
     /// The age the verdict compared with the silence limit, on the capture clock.
     pub age_nanos: u64,
     held: Option<Arc<HistorySample>>,
+    /// Keeps the bytes of the value of a latest binding readable ([`SamplePayload::hold`]).
+    ///
+    /// [`SamplePayload::hold`]: crate::SamplePayload::hold
+    hold: Option<Arc<()>>,
     /// The held sample before the last one, restored when a reader rejects the last.
     previous_held: Option<Arc<HistorySample>>,
     /// The clock and silence limit of the last judgement, for a re-judgement.
@@ -154,16 +158,15 @@ pub struct BindingCapture {
 }
 
 impl BindingCapture {
-    /// Start a binding at the oldest currently retained sample.
+    /// Start a binding at the oldest retained sample it can read on from
+    /// ([`CycleHistory::first_unbroken`]).
     #[must_use]
     pub fn new(
         history: &CycleHistory,
         mode: CaptureMode,
         max_samples_per_iteration: usize,
     ) -> Option<Self> {
-        let cursor =
-            history.samples().front().map_or(history.high_water_next(), |sample| sample.sequence);
-        Self::with_cursor(mode, max_samples_per_iteration, cursor)
+        Self::with_cursor(mode, max_samples_per_iteration, history.first_unbroken())
     }
 
     /// Start a binding with no source. It never receives a sample.
@@ -190,6 +193,7 @@ impl BindingCapture {
             counters: BindingCounters::default(),
             age_nanos: 0,
             held: None,
+            hold: None,
             previous_held: None,
             last_judged: None,
             mode,
@@ -276,7 +280,8 @@ impl BindingCapture {
         let held_rejected = self.held.as_ref().is_some_and(|held| held.sequence == sequence);
         let latest_delivery = self.mode == CaptureMode::Latest && held_rejected;
         if latest_delivery {
-            self.held = self.previous_held.take();
+            let previous = self.previous_held.take();
+            self.replace_value(previous);
         }
         let Some((clock, silence_nanos)) = self.last_judged else {
             return;
@@ -648,7 +653,14 @@ impl BindingCapture {
         if already_held {
             return;
         }
-        self.previous_held = self.held.replace(Arc::clone(sample));
+        self.previous_held = self.replace_value(Some(Arc::clone(sample)));
+    }
+
+    /// Make `value` the held sample of a latest binding, whose bytes stay readable while it
+    /// is; returns the one before.
+    fn replace_value(&mut self, value: Option<Arc<HistorySample>>) -> Option<Arc<HistorySample>> {
+        self.hold = value.as_ref().and_then(|sample| sample.payload.hold());
+        std::mem::replace(&mut self.held, value)
     }
 }
 

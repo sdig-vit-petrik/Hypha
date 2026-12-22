@@ -253,6 +253,14 @@ impl Model {
         }
     }
 
+    /// The frames queued for the subscriber of `slot`; `None` when a publisher left, whose
+    /// frames may be lost.
+    fn queued(&self, slot: usize) -> Option<usize> {
+        let queues = &self.subscribers[slot].as_ref()?.queues;
+        let all_here = queues.values().all(|queue| !queue.departed);
+        all_here.then(|| queues.values().map(|queue| queue.frames.len()).sum())
+    }
+
     fn release(&mut self, slot: usize, publisher: u64) {
         let subscriber = self.subscribers[slot].as_mut().expect("an open subscriber");
         let queue = subscriber.queues.get_mut(&publisher).expect("the queue of a held sample");
@@ -356,6 +364,10 @@ impl Case {
     /// Receive on `slot` and check the result against the model.
     fn receive(&mut self, slot: usize, keep: bool) -> Result<bool, String> {
         let Some(real) = self.subscribers[slot].as_mut() else { return Ok(false) };
+        let queued = real.subscriber.queued();
+        if self.model.queued(slot).is_some_and(|expected| expected != queued) {
+            return Err(format!("{queued} queued, not {:?}", self.model.queued(slot)));
+        }
         let (got, sample) = match real.subscriber.try_receive() {
             Ok(Some(sample)) => (Expect::Frame(frame_of(&sample)?), Some(sample)),
             Ok(None) => (Expect::Nothing, None),
