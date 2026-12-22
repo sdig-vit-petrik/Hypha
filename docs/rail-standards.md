@@ -8,8 +8,9 @@ Readers: an integrator who uses hypha in a rail system, and their assessor.
 
 ## 1. Status
 
-- hypha is SIL 0 and claims compliance with neither standard ([safety-manual.md](safety-manual.md)
-  §1). This document is a map, not a claim.
+- hypha is SIL 0: it claims no safety integrity, and compliance with neither standard. It does not
+  claim the basic integrity of EN 50716 ([safety-manual.md](safety-manual.md) §1). This document is a
+  map, not a claim.
 - One author made the mapping, from secondary sources and not from the text of the standards. Check
   each clause number and each threat against the edition your contract names.
 - EN 50716:2023 replaces EN 50128 and EN 50657. The standards bodies list an amendment to it

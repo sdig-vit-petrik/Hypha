@@ -1,86 +1,82 @@
 # The safety kernel
 
-Status: draft, awaiting the owner's approval (#646).
+The part of hypha that a future claim of SIL 1 would rest on, its size budget, and the tier of
+every crate. The owner approved this boundary on 2026-12-12 (#646). hypha makes no such claim
+today ([safety-manual.md](../safety-manual.md) §1).
 
-This document draws the line between the kernel, which carries the SIL 1 claim (milestone 18), and the code around it. It gives a verdict for every crate and every C function. It replaces the milestone-16 census ([usage-evidence.md](../usage-evidence.md)). Later issues cite it instead of arguing scope again: #647 to #656.
+Readers: an engineer who decides where new code belongs, and an assessor.
 
-The counts are snapshots of 2026-12-07 and approximate. A line is a production line of Rust under `src/`: not blank, not a comment, and not in a test module. Count again before you rely on a figure.
+## 1. Tiers
 
-The tiers follow the keep rule proposed in #657:
+| Tier | Rule |
+|---|---|
+| Kernel | Kept only if a safety requirement needs it. It has a line budget |
+| SDK | One way to do each thing. A second way is merged or deleted |
+| Tool | Kept if an operator or a verification activity uses it. It carries no claim |
 
-- Kernel: kept only if a SIL 1 safety requirement needs it. It has a line budget.
-- SDK: exactly one way to do each thing. A second way is merged or deleted.
-- Tool: kept if an operator or a verification activity uses it. It uses the SDK and carries no claim.
+Code that fits no tier is deleted, or moved to the repository Hypha-playground.
 
-Code that fits no tier is deleted or moved to Hypha-playground.
+## 2. What the kernel holds
 
-## The kernel and its budget
+| Part | Crates |
+|---|---|
+| Transport | `hypha_shm` |
+| Frame integrity | `hypha_wire`, and the frame checks of `hypha_core` |
+| Time | `hypha_time` |
+| Execution | `hypha_cycle`, `hypha_node` |
+| The `unsafe` boundary to the operating system | `hypha_sys` |
+| The C interface that reaches these parts | `hypha_ffi` |
 
-The kernel is the transport (`hypha_shm`), frame integrity (`hypha_wire`, the frame checks of `hypha_core`), time (`hypha_time`), the executor (`hypha_cycle`, `hypha_node`), the `unsafe` boundary (`hypha_sys`) and the C ABI that reaches them (`hypha_ffi`). Today it holds about 21,400 lines. The budget in #646 is under 15,000.
+The kernel is not the whole library. `hypha_log`, `hypha_msgdef`, `hypha_msgs` and the parser of
+the parameter file are linked into `libhypha_ffi` and run in the same process. Nothing shows that
+they are independent of the kernel. An assessment therefore covers them too
+([safety-manual.md](../safety-manual.md) §2). The library is not split to separate them (owner,
+2026-12-12, #646).
 
-The verdicts below do not reach it. Two files leave the kernel by verdict: `hypha_node/src/cycle/step_cycle.rs` (495 lines, #663) and `hypha_node/src/fieldbus.rs` (356 lines, a tool, deleted by #847). That gives about 20,600. The rest of the gap has to come from code that #647, #649, #655 and #659 delete. Each of those issues reports its net production lines against this budget.
+## 3. Budget
 
-A module-level cut may also move code out. These are candidates, not verdicts: the parameter-file reader of `hypha_core` (`parameters.rs`, `parameters_load.rs`, about 860 lines) and the replay-fidelity and schema-cache modules of `hypha_cycle` (about 280 lines). Stagnation detection (`stagnation_ms`, `setAlive()`) stays whatever its tier: `ports/autoware_gnss_poser` and `ports/safety_watchdog` use it. It lives in `hypha_cycle` today.
+The target is under 15,000 production lines. About 20,000 is acceptable on the way (owner,
+2026-12-12, #646). The kernel is over both figures, and it has grown since the first count.
 
-## Crates
+A production line is a line of Rust under `src/` that is not blank, not a comment and not in a
+test module. The counts are approximate. Count again before you rely on one.
 
-| Crate | Tier | Lines | Verdict | Reason |
-|---|---|---:|---|---|
-| `hypha_wire` | kernel | 1,639 | change | Frame and CRC. Header CRC always, payload CRC by topic profile (#651). The shared codec goes beside it (#658). |
-| `hypha_time` | kernel | 644 | keep | Time types, pacing and clocks. Every read goes through one injected clock (#647). |
-| `hypha_core` | kernel | 2,180 | change | Frame validation loses its lock and the `Future` check (#651). Port rules shrink when one transport is left (#654). |
-| `hypha_cycle` | kernel | 2,882 | change | Timer and trigger schedules merge (#647). The `unwrap_or(0)` of `runtime.rs` goes (#652). Counters move to the state record (#659). |
-| `hypha_shm` | kernel | 3,317 | change | Shared-memory registry, futex wake-ups, dynamic endpoints (#655). A macOS port (#654). `Sample::payload` stops returning an empty payload (#652). |
-| `hypha_sys` | kernel | 685 | keep | The one `unsafe` boundary stays. It gains `fail_stop` (#652) and the macOS wake-up (#654). |
-| `hypha_node` | kernel | 7,817 | change | Run loop as owned state (#665). No C types and no reentrancy machinery (#670). A `Context` in place of globals (#656). The step-cycle driver leaves (#663). The fieldbus binding is gone (#847). |
-| `hypha_ffi` | kernel | 2,210 | change | The pull-based C ABI (#649, #665 to #670). One state record (#659). |
-| `hypha_log` | SDK | 1,083 | keep | The log engine. `hypha_node`, `hypha_shm` and `hypha_ffi` link it. |
-| `hypha_msgdef` | SDK | 1,378 | keep | The only `.msg` parser and the MD5 identity rule. The round-constant fallback of `md5.rs` goes (#652). |
-| `hypha_msgs` | SDK | 7 | keep | The canonical ROS 1 messages. |
-| `hypha_msggen` | SDK | 1,314 | keep | Build-time codegen. #653 may change what it emits; the owner has not decided. |
-| `hypha_replay` | SDK | 1,396 | change | Lockstep playback stays (owner decision on #647). The timeline becomes a value owned by the node (#647, #656). |
-| `hypha_sdk` | SDK | 1,257 | change | Calls the same functions as `hypha_ffi`, which closes #523 (#649, #666). |
-| `hypha-cxx` | SDK | C++ | change | The C++ SDK owns its callback loop (#649). One component type and one way to read and send (#661, #662). |
-| `hypha_fieldbus` | tool | 1,790 | keep | Gateway core. Outside the kernel and outside `libhypha_ffi`: the Rust gateway `apps/hypha_gateway` uses it directly (#847). |
-| `hypha_testing_mcap` | tool | 583 | change | Test only. One MCAP reader for the harness and the tools (#663). |
-| `hypha_testkit` | tool | 42 | keep | Test helpers. |
-| `hypha_tools` | tool | 17,785 | change | `foxglove` and `convert` move out, the tmux mode and the `hy` aliases go (#664, owner question open). Scalar rules move to the shared codec (#658). |
-| `hypha_ros_bridge` | tool | 1,855 | change | Uses the shared codec (#658). |
-| `hypha_gateway` | tool | Rust | change | Rust over `hypha_sdk` and `hypha_fieldbus`, with a C plugin interface for adapters (#847). Uses the shared codec (#658, #631, #633). |
+| Crate | 2026-12-07 | 2026-12-22 |
+|---|---:|---:|
+| `hypha_wire` | 1,639 | 1,876 |
+| `hypha_time` | 644 | 606 |
+| `hypha_core` | 2,180 | 1,837 |
+| `hypha_cycle` | 2,882 | 2,927 |
+| `hypha_shm` | 3,317 | 5,849 |
+| `hypha_sys` | 685 | 956 |
+| `hypha_node` | 7,817 | 7,905 |
+| `hypha_ffi` | 2,210 | 3,117 |
+| Kernel | 21,374 | 25,073 |
 
-## C functions
+Most of the growth is in `hypha_shm`: slot chunks, admission of subscribers and the reclaim of
+dead nodes ([shm-transport.md](shm-transport.md) §6.5).
 
-`hypha_ffi.h` declares 106 functions at `abi.revision` 42. `scripts/check-features.sh` already marks each as `subset` or `not needed` for a safety function ([safety-manual.md](../safety-manual.md) §4). That mark says what a safety function may call. The verdict here says what happens to the function. The families below add up to 106.
+## 4. The other crates
 
-| Family | Count | Tier | Verdict | Issue |
-|---|---:|---|---|---|
-| `hypha_abi_revision`, `hypha_last_error` | 2 | kernel | keep | |
-| `hypha_clock_now_nanos`, `_steady_now_nanos`, `_is_sim_time` | 3 | kernel | keep | #647 injects the clock behind them |
-| `hypha_clock_enable_sim_time`, `_disable_`, `_set_`, `_advance_` | 4 | SDK | keep | owner decision on #647; #656 may move them onto a `Context`; not in the vehicle build (#905) |
-| `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, one exception | #660 closed, not planned |
-| `hypha_cycle_create`, `_bind_*`, `_set_trigger`, `_commit`, `_destroy` | 7 | kernel | keep | #661 may reshape the registration |
-| `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647; the first two are not in the vehicle build (#905) |
-| `hypha_cycle_image_*` | 5 | kernel | keep | #659 step 2b-2: `_binding` and `_reject_sample` fill a `HyphaInputState` |
-| `hypha_cycle_emission_*` | 6 | kernel | keep | #662 may merge `reserve` and `commit` with `lend`, `send` and `return`; undecided |
-| `hypha_cycle_state` | 1 | kernel | keep | #659 step 2b-1: it replaced the health and binding reads |
-| `hypha_input_source_*` | 2 | kernel | keep | |
-| `hypha_fieldbus_*` | 12 | tool | remove | #847: the Rust gateway uses `hypha_fieldbus` directly |
-| `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
-| `hypha_log_*` | 3 | SDK | keep | |
-| `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_check_declare`, `_check_set`, `_check_release`, `_checks_tick`, `_state`, `hypha_publish`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 14 | kernel | keep | #650 replaced `hypha_publish_with_qos` and its QoS options |
-| `hypha_graph_*` | 5 | SDK | keep | #668 replaced `hypha_list_nodes` and `hypha_list_topics`; not in the vehicle build (#905) |
-| `hypha_step_cycle_*` | 12 | test | remove | #663, #669; not in the vehicle build (#905) |
-| `hypha_subscribe_typed`, `hypha_subscriber_*` | 4 | kernel | keep | #659 step 2a: `hypha_subscriber_state` replaced the counters and the missing-sequences read |
-| `hypha_node_default_waitset`, `hypha_waitset_*` | 8 | kernel | keep | #666 replaced `hypha_waitset_attach` and `hypha_waitset_run` |
-
-The exceptions, one by one:
-
-| Function | Verdict | Why |
+| Crate | Tier | Role |
 |---|---|---|
-| `hypha_param_topic` | change | Where topics are bound is an open owner question (#650) |
+| `hypha_log` | SDK | The log engine |
+| `hypha_msgdef` | SDK | The parser of `.msg` and `.srv` files, and the MD5 identity rule |
+| `hypha_msgs` | SDK | The standard ROS 1 messages |
+| `hypha_msggen` | SDK | Code generation at build time |
+| `hypha_replay` | SDK | Simulated time and lockstep playback. Not in the vehicle build |
+| `hypha_sdk` | SDK | The Rust SDK of the tools |
+| `hypha-cxx` | SDK | The C++ SDK |
+| `hypha_fieldbus` | Tool | The core of the fieldbus gateway |
+| `hypha_testkit`, `hypha_testing_mcap` | Tool | Test helpers |
+| `hypha_tools`, `hypha_ros_bridge`, `hypha_gateway`, `hypha_sovd` | Tool | The command-line tools, the ROS 1 bridge, the gateway and the SOVD diagnostics server |
 
-`hypha_config_ignore` and `hypha_config_create` stay: the owner kept `ignore()` for keys a run-time choice skips, and closed #660 (2026-12-12).
+The C++ SDK is part of the item, although it is not part of the kernel
+([safety-manual.md](../safety-manual.md) §1).
 
-No function of `hypha_ffi.h` takes a callback, and the header has no function-pointer type.
+## 5. The C functions
 
-The verdicts leave 82 of today's 106 functions: they remove the 12 `hypha_step_cycle_*` functions and the 12 `hypha_fieldbus_*` functions. That is against the target of #649 of under 40. The kernel-tier functions are 54 of them, and the cycle calls (19) are the largest group. #661 and #662 decide how far that group shrinks. This section does not judge the public C++ headers.
+The C interface has no tiers of its own. [safety-manual.md](../safety-manual.md) §4 marks each
+function `subset` or `not needed` for a safety function, and `scripts/check-features.sh` keeps
+that list complete. The vehicle build exports the functions of
+`crates/hypha_ffi/vehicle-symbols.txt` only.

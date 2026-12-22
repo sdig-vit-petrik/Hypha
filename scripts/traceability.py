@@ -19,6 +19,11 @@ failure mode that docs/failure-analysis.md does not list, and a failure mode of 
 C, R or F there that no safety requirement names, and a failure mode of class U there
 whose Covered by cell cites no assumption of use (`AoU-nn`).
 
+They also check the documents an assessor reads (SAFETY_DOCUMENTS). Section 6 of
+docs/safety-manual.md names every failure mode of class C, R or F and no other. Each test
+reference in backticks names a test in the tree, and so does a bare name of five or more
+words. No table cell is longer than MAX_CELL_WORDS words.
+
 report writes the result of every requirement from the test results it is given: the
 JUnit files of cargo nextest, the directory of gtest XML files that ctest fills
 (build/gtest-xml), and the outcome of each whole run. A requirement counts as verified
@@ -69,6 +74,21 @@ SOURCE = REPO / "docs" / "traceability.toml"
 RENDERED = REPO / "docs" / "traceability.md"
 SPECIFICATION = REPO / "docs" / "requirements-specification.md"
 FAILURE_ANALYSIS = REPO / "docs" / "failure-analysis.md"
+SAFETY_MANUAL = REPO / "docs" / "safety-manual.md"
+SAFETY_DOCUMENTS = (
+    "architecture/safety-kernel.md",
+    "communication-integrity.md",
+    "dependency-assessment.md",
+    "failure-analysis.md",
+    "isa-checklist.md",
+    "rail-standards.md",
+    "requirements-specification.md",
+    "safety-manual.md",
+    "safety-plan.md",
+    "tool-qualification.md",
+    "verification-plan.md",
+)
+MAX_CELL_WORDS = 60
 RUST_ROOTS = ("crates", "apps")
 CXX_TEST_DIRS = ("crates/hypha-cxx/test", "crates/hypha-cxx/base/test")
 RUN_NAMES = (
@@ -112,6 +132,11 @@ RELIED_CLASS = re.compile(r"\b[CRF]\b")
 # A failure mode that hypha does not detect, also in part; the integrator covers it.
 UNDETECTED_CLASS = re.compile(r"\bU\b")
 ASSUMPTION_OF_USE = re.compile(r"\bAoU-\d+")
+REACTION_SECTION = re.compile(r"^## 6\. .*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+MODE_RANGE = re.compile(r"\bFM-(\d+) to FM-(\d+)")
+CELL_BREAK = re.compile(r"(?<!\\)\|")
+DOCUMENT_REFERENCE = re.compile(r"`((?:unit|cxx|run):[^`\s]+|hypha_\w+/[\w*]+)`")
+LONG_NAME = re.compile(r"`([a-z0-9]+(?:_[a-z0-9]+){4,})`")
 GTEST_SUITE = re.compile(r"^\s*TEST(?:_F)?\(\s*(\w+)\s*,", re.MULTILINE)
 
 STATUS_OK = "pass"
@@ -414,6 +439,68 @@ def check_references(repo: Path, requirements: list[Requirement]) -> None:
             error = reference_error(repo, reference)
             if error is not None:
                 errors.append(f"{requirement.id}: '{reference}': {error}")
+    if errors:
+        raise InputError("\n".join(errors))
+
+
+# --- the documents an assessor reads --------------------------------------------
+
+
+def reaction_errors(manual: str, modes: dict[str, tuple[str, str]]) -> list[str]:
+    """The failure modes that section 6 of the safety manual misses, or names wrongly."""
+    section = REACTION_SECTION.search(manual)
+    if section is None:
+        return [f"{SAFETY_MANUAL.name}: no section 6"]
+    named = set(re.findall(r"\bFM-\w+", section[0]))
+    for first, last in MODE_RANGE.findall(section[0]):
+        named.update(f"FM-{number:02d}" for number in range(int(first), int(last) + 1))
+    relied = {
+        mode for mode, (safety_class, _) in modes.items() if RELIED_CLASS.search(safety_class)
+    }
+    return [
+        *(f"{SAFETY_MANUAL.name} §6 does not name {mode}" for mode in sorted(relied - named)),
+        *(
+            f"{SAFETY_MANUAL.name} §6 names {mode}, which is not of class C, R or F"
+            for mode in sorted(named - relied)
+        ),
+    ]
+
+
+def long_cell_errors(name: str, text: str) -> list[str]:
+    errors: list[str] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.startswith("|"):
+            continue
+        for cell in CELL_BREAK.split(line):
+            words = len(cell.split())
+            if words > MAX_CELL_WORDS:
+                errors.append(
+                    f"docs/{name}:{number}: a table cell of {words} words (at most "
+                    f"{MAX_CELL_WORDS}); move the detail below the table"
+                )
+    return errors
+
+
+def check_documents(repo: Path, modes: dict[str, tuple[str, str]]) -> None:
+    functions: set[str] = set()
+    for root in RUST_ROOTS:
+        for source in (repo / root).rglob("*.rs"):
+            functions.update(re.findall(r"\bfn\s+(\w+)", source.read_text(encoding="utf-8")))
+    errors: list[str] = []
+    for name in SAFETY_DOCUMENTS:
+        try:
+            text = (repo / "docs" / name).read_text(encoding="utf-8")
+        except OSError as error:
+            raise InputError(f"{name}: {error}") from error
+        errors += long_cell_errors(name, text)
+        for reference in sorted(set(DOCUMENT_REFERENCE.findall(text))):
+            cause = reference_error(repo, reference)
+            if cause is not None:
+                errors.append(f"docs/{name}: '{reference}': {cause}")
+        for function in sorted(set(LONG_NAME.findall(text)) - functions):
+            errors.append(f"docs/{name}: no function '{function}' in the tree")
+        if name == SAFETY_MANUAL.name:
+            errors += reaction_errors(text, modes)
     if errors:
         raise InputError("\n".join(errors))
 
@@ -961,12 +1048,17 @@ def load_checked(repo: Path) -> list[Requirement]:
     methods = load_methods(repo / SPECIFICATION.relative_to(REPO))
     requirements = load_requirements(repo / SOURCE.relative_to(REPO), methods)
     check_references(repo, requirements)
-    check_failure_modes(requirements, load_failure_modes(repo / FAILURE_ANALYSIS.relative_to(REPO)))
+    modes = load_failure_modes(repo / FAILURE_ANALYSIS.relative_to(REPO))
+    check_failure_modes(requirements, modes)
+    check_documents(repo, modes)
     return requirements
 
 
 def command_render(arguments: argparse.Namespace) -> int:
     text = render(load_checked(REPO))
+    long_cells = long_cell_errors(RENDERED.name, text)
+    if long_cells:
+        raise InputError("\n".join(long_cells))
     if not arguments.verify:
         RENDERED.write_text(text, encoding="utf-8")
         return 0

@@ -61,13 +61,13 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 | TR-02 | refuses a loan at once when the pool is empty, and a growth `/dev/shm` refuses waits without stopping a send | `hypha_shm/payload_capacity`, `hypha_shm/shm_capacity`, `hypha_ffi/publisher_payload_capacity` | |
 | TR-03 | uses no more shared memory than the declared limits of a bounded topic | `hypha_shm/shm_capacity`, `hypha_shm/resource_qos` | Memory over time under sustained overload is not measured on Linux (NFR-05) |
 | TR-04 | lets survivors continue, without loss or refusal, when a participant is killed at any point | `hypha_sdk/peer_kill_isolation`, `hypha_shm/dead_publisher_not_counted` | |
-| TR-05 | reclaims the resources of a dead participant when a node of the same name starts | `hypha_shm/stream_probe`; the unit tests of reclaim in `hypha_shm` (`discovery.rs`, `masks.rs`) | |
+| TR-05 | reclaims the resources of a dead participant when a node of the same name starts, or when an endpoint of its stream finds it dead | `hypha_shm/stream_probe`; the unit tests of reclaim in `hypha_shm` (`discovery.rs`, `masks.rs`); the tests of FM-118 ([failure-analysis.md](failure-analysis.md) §3.10) | |
 | TR-06 | establishes the same connections whatever the start order | `hypha_shm/start_order_matrix` | |
 | TR-07 | keeps two domains apart | `hypha_shm/domain_isolation` | |
 | TR-08 | creates no thread | `hypha_shm/housekeeping_creates_no_thread` | |
-| TR-09 | wakes a waiting reader on every send | `hypha_shm/waitset_wake_cadence`; a wake-up to a bell that is gone is counted as failed (`wake.rs`, `a_wake_that_finds_no_bell_is_counted_as_failed`; the `subscriber waker` row of the `hypha_shm` fault test `any_value_in_any_shared_word_gives_a_documented_result`). A failed wake-up is retried by the next send (FM-100, FM-101) | No test makes the `FUTEX_WAKE` call itself fail, so the retry after a failed call is not tested |
-| TR-10 | maps a publisher's payload read-only in its readers | A subscriber maps payloads with `hypha_sys::shm::ReadMapping` (SHM-D2). The `hypha_shm` fault test `a_subscriber_maps_only_its_own_control_page_writable_and_slots_read_only` reads `/proc/self/maps` and checks that the payload slots are `r--s` | The test runs on Linux only. It checks the mapping permissions, not a write into a payload |
-| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | `hypha_shm` forbids `unsafe`; `hypha_sys` hands out only checked atomic and byte views ([safety-manual.md](safety-manual.md) §2); loom and Miri as above. The fault tests of `hypha_shm` (`crates/hypha_shm/src/fault_tests`) write chosen and seeded values into every shared word and kill a peer at each step of a loan, a send, a receive and a release | The values come from one process and a fixed seed, not from a stray write in a real peer. No second person has reviewed the `unsafe` code of `hypha_sys` |
+| TR-09 | wakes a waiting reader on every send | `hypha_shm/waitset_wake_cadence`. A wake-up to a bell that is gone is counted as failed, and the next send tries again (the tests of FM-23 and FM-100, [failure-analysis.md](failure-analysis.md) §3.10) | No test makes the `FUTEX_WAKE` call itself fail, so the retry after a failed call is not tested |
+| TR-10 | maps a publisher's payload read-only in its readers | `hypha_ffi/payload_write_isolation`: a subscriber that writes into a payload ends, and another subscriber reads the frame whole. The test of FM-97 ([failure-analysis.md](failure-analysis.md) §3.10) checks the mapping permissions | A process that maps the file writable on its own is not stopped (AoU-12) |
+| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | [safety-manual.md](safety-manual.md) §2 gives the argument; loom and Miri as above. The tests of FM-10, FM-23 and FM-40 ([failure-analysis.md](failure-analysis.md) §3.10) damage every shared word, repeat the writes through a file from another process, and kill a peer at each step | The values are chosen or come from a fixed seed. No second person has reviewed the `unsafe` code of `hypha_sys` |
 | TR-12 | returns from every call in bounded time | Inspection: no lock on the data path; each loop on it is bounded by the ring depth or the pool size; the registry lock waits at most 2 s, off the data path ([failure-analysis.md](failure-analysis.md) FM-98, [architecture/shm-transport.md](architecture/shm-transport.md) §6.3) | No worst-case analysis; the kernel calls are not bounded by hypha. The argument rests on AoU-01 |
 
 ## 4. The other parts
@@ -95,8 +95,7 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 
 In order of cost:
 
-1. A test that makes a wake-up fail (TR-09) and one that writes into a received payload
-   from a subscriber's process (TR-10).
+1. A test that makes a wake-up call fail (TR-09).
 2. A second person's review of the `unsafe` code of `hypha_sys` (TR-11).
 3. A worst-case analysis of the data path and its kernel calls (TR-12), or the
    system-level argument (watchdog and safe state, AoU-01) accepted in the integrator's

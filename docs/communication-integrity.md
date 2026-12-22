@@ -18,7 +18,7 @@ detects, and an engineer who changes the frame checks.
 - The normative requirements are FSR-09, FSR-10 and FSR-39 of
   [requirements-specification.md](requirements-specification.md). The frame layout
   is in [interface-specification.md](interface-specification/runtime.md#wire-frame), the
-  supervision rules in [execution-model.md](execution-model.md) §6.4.
+  supervision rules in [execution-model/cycles.md](execution-model/cycles.md) §6.4.
 
 ## 2. What every frame carries
 
@@ -37,8 +37,8 @@ its check.
 
 The payload is the ROS 1 serialized message. The library never decodes it.
 
-The CRC-32C is computed in-tree by `hypha_wire::crc32c` (#568, zero runtime
-dependencies): the CPU's CRC-32C instructions fused with carry-less multiplication (PMULL
+The CRC-32C is computed in-tree by `hypha_wire::crc32c` (no runtime
+dependency): the CPU's CRC-32C instructions fused with carry-less multiplication (PMULL
 and optional SHA3 EOR3 on aarch64, PCLMULQDQ on x86_64), chosen at run time, with a
 CRC-only fallback and a safe-Rust slice-by-8 table fallback generated at compile time.
 Every selectable path gives the standard CRC-32C: `hypha_wire/crc32c_check_value` pins

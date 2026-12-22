@@ -31,7 +31,7 @@ evidence = "`framework_stamp_cross_language` runs a C++ and a Rust process"
 [[requirement]]
 id = "FSR-02"
 tests = ["hypha_shm/publish_cost_per_subscriber"]
-evidence = "`publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: `hypha_shm` appends one index to the ring of each subscriber, so the publish is O(s). No test measures time: a test does not depend on the speed of its host"
+evidence = "The test shows one shared sample and no copy for 1, 2, 4 and 8 subscribers (on Linux from `/proc/self/maps`). Analysis: a publish appends one index to the ring of each subscriber, so it is O(s). No test measures time"
 
 [[requirement]]
 id = "FSR-03"
@@ -63,9 +63,10 @@ evidence = "a harness, by hand (wrong schema hash: all rejected and counted)"
 
 [[requirement]]
 id = "FSR-06"
-failure_modes = ["FM-01", "FM-02", "FM-93", "FM-120", "FM-121"]
+failure_modes = ["FM-01", "FM-02", "FM-50", "FM-93", "FM-120", "FM-121"]
 tests = [
   "hypha_shm/payload_capacity",
+  "hypha_shm/shm_capacity",
   "hypha_ffi/publisher_payload_capacity",
   "cxx:test_publish_receive_status",
   "cxx:test_typed_loan",
@@ -93,7 +94,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-10"
-failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-96", "FM-115", "FM-116", "FM-117", "FM-72", "FM-119", "FM-122"]
+failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-72", "FM-96", "FM-115", "FM-117", "FM-119", "FM-122"]
 tests = [
   "hypha_core/frame_validation",
   "hypha_wire/sequence_validator",
@@ -107,12 +108,12 @@ tests = [
   "cxx:test_ros_serialization_bounds",
   "cxx:test_typed_loan_contract",
 ]
-evidence = "`frames_damaged_from_another_process_are_refused_and_counted`: another process damages queued frames, and each is refused and counted by its kind; a harness, by hand (reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_cycle::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`)."
+evidence = "Another process damages queued frames, and each is refused and counted by its kind (`corruption_process`). Reordered frames from a peer process: a harness, by hand. A triggered cycle judges the age of its trigger sample once, when it is drained (execution-model/cycles.md §6.6)"
 gap = "The zero-copy window after the check is accepted (architecture §3.4)."
 
 [[requirement]]
 id = "FSR-11"
-failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113", "FM-114", "FM-118", "FM-119"]
+failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106", "FM-113", "FM-114", "FM-119"]
 tests = [
   "hypha_cycle/input_supervision",
   "cxx:test_input_supervision",
@@ -169,7 +170,6 @@ tests = [
   "hypha_core/parameter_constraints",
   "hypha_node/runtime",
   "hypha_ffi/parameter_boundary",
-  "cxx:test_parameters",
   "cxx:test_parameters",
   "cxx:test_config_views",
   "cxx:test_parameter_lists",
@@ -239,7 +239,7 @@ evidence = "`schema_retention`: a closed topic leaves no record, and a node that
 
 [[requirement]]
 id = "FSR-27"
-failure_modes = ["FM-35", "FM-40", "FM-50", "FM-94", "FM-97", "FM-112", "FM-126"]
+failure_modes = ["FM-35", "FM-40", "FM-94", "FM-97", "FM-112", "FM-116", "FM-118", "FM-126"]
 tests = [
   "hypha_sdk/peer_kill_isolation",
   "hypha_ffi/payload_write_isolation",
@@ -247,8 +247,11 @@ tests = [
   "unit:hypha_shm::fault_tests::corruption_process::control_words_written_from_another_process_cost_samples_never_the_survivor",
   "unit:hypha_shm::fault_tests::corruption::a_subscriber_that_never_lets_go_is_expelled_and_costs_nobody_else",
   "unit:hypha_shm::fault_tests::corruption::a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process",
+  "unit:hypha_shm::fault_tests::chunks::a_reader_that_holds_samples_forever_stops_alone",
+  "unit:hypha_shm::fault_tests::chunks_process::k7_a_killed_reader_s_unit_is_reclaimed_by_the_tick_with_no_other_join",
+  "unit:hypha_shm::fault_tests::chunks_process::k7_a_killed_publisher_s_port_is_reclaimed_by_its_subscriber",
 ]
-evidence = "`peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand. `payload_write_isolation`: a subscriber's process writes into a received message and ends on SIGSEGV or SIGBUS, and another subscriber reads the same frame whole. `corruption_process`: another process rewrites bytes of queued frames and words of a region, a slot chunk and the control segment through the files; the survivor refuses and counts the frames, loses samples and never panics or waits. `corruption`: with every hold bit of a subscriber's region set, and with a subscriber that takes every ring entry and releases none, every loan succeeds and another subscriber receives every frame; the subscriber that releases none is expelled (`SHM-P5`)"
+evidence = "`peer_kill_isolation` kills a publisher, a reader and a peer between two sends of one step: the survivors lose nothing. `payload_write_isolation`: a subscriber that writes into a message ends alone. `corruption_process` damages frames and control words from another process. [failure-analysis.md](failure-analysis.md) §3.10 lists the tests of each failure mode"
 
 [[requirement]]
 id = "FSR-40"
@@ -330,7 +333,7 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 [[requirement]]
 id = "NFR-02"
 tests = ["run:miri", "run:loom", "run:asan", "run:tsan"]
-evidence = "Rust core; `unsafe` forbidden by lint level outside the modules `docs/rust-style.md` lists (House rules); sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport, the node-free `hypha_node` and `hypha_sdk` tests, and the `hypha_shm` ring and masks, those under 32 seeds); `scripts/loom.sh` (loom models of the `hypha_shm` ring, masks and wake-up flag, `docs/architecture/shm-transport.md` §6.6); `scripts/sanitize.sh` (C++ tests)"
+evidence = "`unsafe` is forbidden by lint outside the modules that `docs/rust-style.md` lists. `scripts/miri.sh`, `scripts/loom.sh` and `scripts/sanitize.sh`; [verification-plan.md](verification-plan.md) §2.1 gives what each one covers"
 gap = "Miri cannot run a node, `hypha_ffi`, or a test that maps a file or spawns a process; those parts have the sanitizer runs only. Miri, loom and the sanitizers run weekly in `.github/workflows/memory-models.yml`, not on a pull request."
 
 [[requirement]]
@@ -370,13 +373,18 @@ tests = [
   "run:fuzz",
   "run:kani",
 ]
-evidence = "Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder); `scripts/kani.sh` (Kani proofs that the frame header, the wire reader, the span conversion and the first deadline, rewind and idle paths of the period kernel never panic or overflow, for every input up to each proof's size)"
+evidence = "Workspace lints (panic, indexing, arithmetic). The tests are the property tests of every input parser and decoder. `scripts/fuzz.sh` has a target for each of them. `scripts/kani.sh` proves parts of `hypha_wire` and `hypha_time` ([verification-plan.md](verification-plan.md) §2.1)"
 gap = "Each fuzz target runs one minute a week in `.github/workflows/memory-models.yml`, not on a pull request."
 
 [[requirement]]
 id = "NFR-09"
-failure_modes = ["FM-30", "FM-35"]
-tests = ["hypha_node/runtime", "cxx:cycle_step_exception_is_logged"]
+failure_modes = ["FM-30", "FM-35", "FM-53"]
+tests = [
+  "hypha_node/runtime",
+  "hypha_ffi/allocation_failure",
+  "cxx:cycle_step_exception_is_logged",
+  "cxx:test_cycle_step_faults",
+]
 evidence = "`waitset_runs`: a failure the caller reports for a work item ends the run with its status, `Panic` (7) among them; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
 
 [[requirement]]
