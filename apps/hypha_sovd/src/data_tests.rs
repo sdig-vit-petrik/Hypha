@@ -138,11 +138,27 @@ fn an_app_lists_its_health_load_identity_and_topics_in_this_order() {
 }
 
 #[test]
-fn a_silent_node_says_since_when() {
+fn every_health_row_of_a_silent_node_says_since_when() {
     let mut app = full();
     app.silent = true;
-    let state = rows(&app_items(&app))[0].1.clone();
-    assert_eq!(state.as_deref(), Some("DEGRADED, silent since 2026-12-21 14:32:05 UTC"));
+    let expected = [
+        ("state", "DEGRADED"),
+        ("check:gnss/fix", "ERROR: only 3 satellites in view"),
+        ("check:temp", "NOT_SET: what temp is"),
+        ("check:lidar", "OK"),
+        ("input:/points", "STALE, 1.80 s old, 3 dropped"),
+        ("input:/map", "NEVER_ARRIVED"),
+        ("input:/odom", "USABLE, 0.05 s old, the data stopped changing"),
+    ];
+    let listed = rows(&app_items(&app));
+    for ((id, value), (expected_id, last)) in listed.iter().zip(expected) {
+        assert_eq!(id, expected_id);
+        let expected = format!("{last}, silent since 2026-12-21 14:32:05 UTC");
+        assert_eq!(value.as_ref(), Some(&expected), "{id}");
+        let Some(Item::Value(item)) = app_item(&app, id) else { panic!("{id} does not open") };
+        assert_eq!(field(&item, &["data", "silent"]), Some(&Json::Bool(true)), "{id}");
+    }
+    assert_eq!(listed[expected.len()].1.as_deref(), Some("34.2 %"), "no other row says it");
 }
 
 #[test]
@@ -243,11 +259,11 @@ fn a_single_item_gives_the_facts_apart() {
         ),
         (
             "check:gnss/fix",
-            r#"{"level":"ERROR","description":"what gnss/fix is","message":"only 3 satellites in view","freshness":"every step","reported":"2026-12-21T14:32:05Z"}"#,
+            r#"{"level":"ERROR","description":"what gnss/fix is","message":"only 3 satellites in view","freshness":"every step","reported":"2026-12-21T14:32:05Z","silent":false}"#,
         ),
         (
             "input:/points",
-            r#"{"type":"a/B","md5":"abcdef0123456789","verdict":"STALE","age_seconds":1.8,"stagnant":false,"dropped":3,"rejected":0,"undecodable":0,"reported":"2026-12-21T14:32:05Z"}"#,
+            r#"{"type":"a/B","md5":"abcdef0123456789","verdict":"STALE","age_seconds":1.8,"stagnant":false,"dropped":3,"rejected":0,"undecodable":0,"reported":"2026-12-21T14:32:05Z","silent":false}"#,
         ),
         ("cpu", r#"{"value":34.21,"unit":"%"}"#),
         ("memory", r#"{"value":222298112,"unit":"bytes"}"#),
