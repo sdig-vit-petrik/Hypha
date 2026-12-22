@@ -13,6 +13,7 @@ use crate::api::{self, Action, RequestError, View};
 use crate::fault::{Change, Failing, Faults, Record, Severity, Stamp};
 use crate::http::{self, Request};
 use crate::json::{Json, obj, s};
+use crate::logs;
 use crate::memory::{Header, Memory};
 use crate::system::{App, Host};
 
@@ -302,15 +303,18 @@ fn answer(request: Request, shared: &Shared, stamp: fn(u32) -> Stamp) {
             (204, None)
         }
         Action::Stream => return open_stream(request, shared),
-        Action::Read(topic) => {
-            let (status, body) =
-                shared.ask_read(topic).map_or_else(RequestError::answer, |body| (200, body));
-            (status, Some(body))
-        }
+        Action::Read(topic) => replied(shared.ask_read(topic)),
+        Action::Logs { app, files, query } => replied(logs::list(&app, &files, &query)),
     };
     log(reply_level(status, acts), format_args!("{method} {url}: {status}"));
     let body = body.map(|json| json.to_string()).unwrap_or_default();
     request.respond(status, &body, &[("Content-Type", "application/json")]);
+}
+
+/// The status and body of what was read for a request.
+fn replied(read: ReadAnswer) -> (u16, Option<Json>) {
+    let (status, body) = read.map_or_else(RequestError::answer, |body| (200, body));
+    (status, Some(body))
 }
 
 /// The level of a reply's line: a failure of the server warns, a request it refused and one
@@ -318,8 +322,6 @@ fn answer(request: Request, shared: &Shared, stamp: fn(u32) -> Stamp) {
 fn reply_level(status: u16, acts: bool) -> Level {
     match status {
         400..=499 | 501 => Level::Debug,
-        // Only a read of a topic can fail so; else it is a resource not offered yet.
-        503 if !acts => Level::Debug,
         500.. => Level::Warn,
         _ if acts => Level::Info,
         _ => Level::Trace,

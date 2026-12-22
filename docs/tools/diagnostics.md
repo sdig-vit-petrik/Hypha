@@ -1,7 +1,7 @@
 # Diagnostics for technicians
 
 `hypha_sovd` shows a technician how a hypha system is now and what went wrong in it (#822): the
-health and load of every node, its topics and parameters, and a fault memory that survives power-off. It answers in
+health and load of every node, its topics, parameters and log, and a fault memory that survives power-off. It answers in
 the shape of ros2_medkit 0.7, which is based on SOVD (ISO 17978), so the medkit web UI and the medkit
 extension of Foxglove are its screens. It does not claim to conform to SOVD.
 
@@ -36,7 +36,7 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 
 | Route | Answer |
 |---|---|
-| `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `data_access`, `configurations`, `faults`) and the SOVD version |
+| `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `data_access`, `configurations`, `faults`, `logs`) and the SOVD version |
 | `GET /components` | The host, the one component |
 | `GET /components/{host}` | The host, with a `description` such as `26 nodes: 24 ready, 1 waiting, 1 degraded. CPU 34 %, memory 5.1 of 16.0 GiB` |
 | `GET /components/{host}/status`, `/apps/{id}/status` | `{"status": "ready"}` or `notReady`: see [Ready](#ready) |
@@ -50,7 +50,8 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 | `GET /apps/{id}/configurations`, `/configurations/{name}` | The parameters of the node, or one: see [Parameters](#parameters). The host has none and answers an empty list |
 | `PUT`, `DELETE .../configurations`, `/configurations/{name}` | 403: parameters are read-only |
 | `GET .../operations` | An empty list, for an app and the host: hypha has none to offer |
-| `GET .../logs` | 503, for an app and the host: not served yet. The web UI says "not available" |
+| `GET /apps/{id}/logs` | The newest entries of the node's log file: see [Logs](#logs). The host answers 404 |
+| `GET /apps/{id}/logs/configuration` | The bounds of that list. A `PUT` answers 501: they are fixed |
 | `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
 | `GET /apps/{id}/faults/{code}` | One fault, with its SOVD status and last message. Escape the `/` of a code as `%2F` |
 | `DELETE /faults`, `/apps/{id}/faults`, `/apps/{id}/faults/{code}` | Clear; answers 204 |
@@ -127,6 +128,31 @@ the node for `${NAME}`.
   the node has another file under that name, as in a container. Neither client shows the reason, so the
   server logs it.
 
+## Logs
+
+An app shows the log file that the node's `[log]` table names ([logging](../cpp-api/logging.md)). The
+node does nothing for it.
+
+- Only a file is read, never the console: where that goes depends on what started the node. A node
+  without a `[log.sink]` answers 404, with the reason in `message`, and the web UI says "Logs not
+  available for this entity". To show its log, give it a sink:
+
+  ```toml
+  [log.sink.main]
+  path = "log/gnss_driver.log"   # its own path: a second process cannot open the same file
+  ```
+
+- Of several sinks, the one with the lowest level is read, with its rotated files.
+- An answer holds the newest 200 entries, oldest first. `severity` (`debug`, `info`, `warning`,
+  `error`, `fatal`) leaves out the lower ones, and `context` those whose module and node do not hold it.
+- It looks at the last MiB of the files. A filter finds no entry that is older, so an empty list of
+  errors does not say that there never was one.
+- `context.function` is the module. `trace` is sent as `debug`. The simulated time is left out.
+- Nodes that share a process share its log, so each of them shows the lines of all.
+- The server learns the path as it learns the parameters, when it first sees the process, with the same
+  limits. It keeps the path when the node dies, until the server stops.
+- Whoever reaches the server reads the log. Write no secret to it.
+
 ## Ready
 
 A node is `ready` while it runs, its report is not older than 3 s and its state is `INPUTS_USABLE`. A
@@ -171,13 +197,13 @@ show.
 |---|---|
 | `info` | The start, with the address, the host, the boot number, the faults remembered and the state directory; the stop |
 | `info` | An app that came online, with its pid and executable, or went offline |
-| `info` | Why an app that runs shows no parameters, once per process |
+| `info` | Why an app that runs shows no parameters or no log, once per process |
 | `warn` | `fault_confirmed: <app> <code>: <message>` |
 | `info` | `fault_updated` (it passed) and `fault_cleared`, in the same form |
 | `info` | A clear or a topic read that was answered, as `<method> <url>: <status>`; a fault stream that opened or closed |
 | `warn` | A reply of 500, or of 503 to a topic read; a fault stream that was refused |
 | `error` | The fault memory could not be written |
-| `debug` | A reply of 4xx or 501, or of 503 for the logs; each write of the fault memory, with its generation and record count |
+| `debug` | A reply of 4xx or 501; each write of the fault memory, with its generation and record count |
 | `trace` | Every other reply. A screen polls, so these are off by default |
 
 ## The file

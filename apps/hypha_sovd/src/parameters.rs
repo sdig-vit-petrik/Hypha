@@ -95,11 +95,7 @@ impl NodeParameters {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let mut changed = false;
         for file in values.files() {
-            let here = std::fs::metadata(file).ok();
-            let there = file.strip_prefix("/").unwrap_or(file);
-            let there = std::fs::metadata(process.join("root").join(there)).ok();
-            let Some(seen) = here.filter(|here| there.is_some_and(|there| same_file(here, &there)))
-            else {
+            let Some(seen) = seen_alike(process, file) else {
                 return Err(NoParameters::AnotherFile(file.clone()));
             };
             changed |= changed_since_start(changed_at(&seen), now, uptime);
@@ -143,11 +139,15 @@ fn changed_since_start(changed_at: Duration, now: Duration, uptime: Duration) ->
     now.saturating_sub(uptime) < changed_at && changed_at <= now
 }
 
-/// Whether both are one file. A node in a container may have another file of the same name.
-fn same_file(one: &Metadata, other: &Metadata) -> bool {
-    (one.dev(), one.ino()) == (other.dev(), other.ino())
+/// The file or directory at `path`, when `process` sees the same one under that name. A node
+/// in a container may have another there.
+pub(crate) fn seen_alike(process: &Path, path: &Path) -> Option<Metadata> {
+    let here = std::fs::metadata(path).ok()?;
+    let there = path.strip_prefix("/").unwrap_or(path);
+    let there = std::fs::metadata(process.join("root").join(there)).ok()?;
+    ((here.dev(), here.ino()) == (there.dev(), there.ino())).then_some(here)
 }
 
 #[cfg(test)]
 #[path = "parameters_tests.rs"]
-mod tests;
+pub(crate) mod tests;

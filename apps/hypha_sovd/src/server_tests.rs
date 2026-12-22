@@ -270,7 +270,6 @@ fn a_reply_warns_when_the_server_failed_and_not_for_what_it_does_not_offer() {
         (204, true, Level::Info),
         (404, false, Level::Debug),
         (501, false, Level::Debug),
-        (503, false, Level::Debug),
         (503, true, Level::Warn),
         (500, false, Level::Warn),
     ] {

@@ -383,7 +383,7 @@ The build units:
 
 | Unit | Language / Build System | Role |
 |---|---|---|
-| `crates/hypha_log` | Rust (Cargo) | Logging engine and backend of the `log` crate facade: validates the `[log]` table, renders lines, writes the console and rotating file sinks. Creates no thread. Rust crates log with `log` macros; a record of a crate other than hypha arrives at `Warn` and above. Depends on `hypha_time`, `hypha_sys`, `toml` and `log`, has no `unsafe` and uses the file system, so it is not a leaf crate. `hypha_core` keeps the `[log]` table as plain TOML and depends on no logging code; node creation hands the table to the engine, and the framework's own diagnostics go through the same engine. |
+| `crates/hypha_log` | Rust (Cargo) | Logging engine and backend of the `log` crate facade: validates the `[log]` table, renders lines, writes the console and rotating file sinks, reads a file sink back. Creates no thread. Rust crates log with `log` macros; a record of a crate other than hypha arrives at `Warn` and above. Depends on `hypha_time`, `hypha_sys`, `toml` and `log`, has no `unsafe` and uses the file system, so it is not a leaf crate. `hypha_core` keeps the `[log]` table as plain TOML and depends on no logging code; node creation hands the table to the engine, and the framework's own diagnostics go through the same engine. |
 | `crates/hypha_node` | Rust (Cargo) | The node runtime as safe Rust functions; the C types of the ABI. |
 | `crates/hypha_replay` | Rust (Cargo) | Simulated time and the replay, the source of a node behind `hypha_node::timeline`; not in the vehicle build. |
 | `crates/hypha_sdk` | Rust (Cargo) | The Rust SDK of the tools over `hypha_node::safe`; no `unsafe`, and no deployed node runs it. |

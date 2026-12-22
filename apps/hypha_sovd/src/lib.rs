@@ -10,6 +10,7 @@ pub mod data;
 pub mod fault;
 mod http;
 pub mod json;
+pub mod logs;
 pub mod memory;
 pub mod observe;
 pub mod parameters;

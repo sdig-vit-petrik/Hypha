@@ -64,8 +64,8 @@ pub use crate::waitset::{
     waitset_next_wake, waitset_request_stop, waitset_turns,
 };
 pub use hypha_cycle::check_freshness::{Freshness, SetLevel};
-/// The log engine's level and its one-line report, for the Rust SDK.
-pub use hypha_log::{Level as LogLevel, report as log_report};
+/// The log engine's level, its one-line report and what its file sinks wrote, for the Rust SDK.
+pub use hypha_log::{Entry as LogEntry, Level as LogLevel, LogFiles, report as log_report};
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
