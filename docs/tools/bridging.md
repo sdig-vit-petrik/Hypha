@@ -27,6 +27,10 @@ Run it, then connect Studio to the address it prints.
 - No client, no load. While no client is connected the bridge reads `/tf_static` alone, so it costs
   the bus and its publishers next to nothing. The first client makes it read every served topic; the
   last one to leave stops that.
+- Every published topic with a definition is a channel, also one that has sent nothing yet. A topic that
+  joins the bus appears within a fraction of a second. When a topic has several streams, its channel
+  carries the first one that sends, until that stream has no publisher left. A node that comes back with
+  another definition of its message gets a new channel, and the viewer subscribes to it again.
 - Late clients: it replays each channel's last value to a client that subscribes between publishes, so
   a slow topic is visible before its next message. A value is kept from the samples read while a
   client was connected. A latched publisher's sample also reaches the bridge when it starts to read; a
