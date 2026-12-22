@@ -3,23 +3,20 @@
 use hypha_core::port::{PortError, is_cli_node_name, is_node_name, resolve_node_name};
 
 #[test]
-fn a_node_scoped_name_resolves_under_the_node() {
-    assert_eq!(resolve_node_name("~/speed", "ctrl_front"), Ok("/ctrl_front/speed".to_string()));
-    assert_eq!(resolve_node_name("~/a/b", "n"), Ok("/n/a/b".to_string()));
-}
-
-#[test]
-fn other_names_are_returned_unchanged() {
-    assert_eq!(resolve_node_name("/odom_speed", "n"), Ok("/odom_speed".to_string()));
-    assert_eq!(resolve_node_name("add_two_ints", "n"), Ok("add_two_ints".to_string()));
-    assert_eq!(resolve_node_name("", "n"), Ok(String::new()));
-}
-
-#[test]
-fn a_tilde_without_a_slash_is_refused() {
-    assert_eq!(resolve_node_name("~", "n"), Err(PortError::InvalidTopic));
-    assert_eq!(resolve_node_name("~x", "n"), Err(PortError::InvalidTopic));
-    assert_eq!(resolve_node_name("~/", "n"), Err(PortError::InvalidTopic));
+fn only_a_name_under_the_tilde_is_resolved() {
+    let cases = [
+        ("~/speed", Ok("/ctrl_front/speed")),
+        ("~/a/b", Ok("/ctrl_front/a/b")),
+        ("/odom_speed", Ok("/odom_speed")),
+        ("add_two_ints", Ok("add_two_ints")),
+        ("", Ok("")),
+        ("~", Err(PortError::InvalidTopic)),
+        ("~x", Err(PortError::InvalidTopic)),
+        ("~/", Err(PortError::InvalidTopic)),
+    ];
+    for (name, resolved) in cases {
+        assert_eq!(resolve_node_name(name, "ctrl_front"), resolved.map(String::from), "{name:?}");
+    }
 }
 
 #[test]

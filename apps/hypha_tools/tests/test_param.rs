@@ -4,6 +4,8 @@
 use std::fs;
 use std::process::Command;
 
+use hypha_testkit::TempDir;
+
 #[test]
 fn toml_parameter_reader_leaves_the_file_as_written() {
     let tmp_path =
@@ -55,30 +57,20 @@ fn help_exits_zero_and_usage_error_does_not() {
     assert!(!usage.status.success(), "an unknown verb must exit non-zero");
 }
 
-/// A directory with a root file that includes two files, removed on drop.
-struct IncludeTree {
-    directory: std::path::PathBuf,
-}
+/// A root file that includes two files.
+struct IncludeTree(TempDir);
 
 impl IncludeTree {
-    fn new(name: &str, root: &str, first: &str, second: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("hypha_param_{name}_{}", std::process::id()));
-        fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("root.toml"), root).unwrap();
-        fs::write(directory.join("first.toml"), first).unwrap();
-        fs::write(directory.join("second.toml"), second).unwrap();
-        Self { directory }
+    fn new(root: &str, first: &str, second: &str) -> Self {
+        let directory = TempDir::new("hypha_param");
+        directory.write("root.toml", root);
+        directory.write("first.toml", first);
+        directory.write("second.toml", second);
+        Self(directory)
     }
 
     fn root(&self) -> String {
-        self.directory.join("root.toml").display().to_string()
-    }
-}
-
-impl Drop for IncludeTree {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
+        self.0.path().join("root.toml").display().to_string()
     }
 }
 
@@ -94,7 +86,6 @@ fn unreachable_output(error: &std::io::Error) -> std::process::Output {
 #[test]
 fn validate_refuses_a_key_two_includes_set_as_a_node_does() {
     let tree = IncludeTree::new(
-        "duplicate",
         "include = [\"first.toml\", \"second.toml\"]\n",
         "[controller]\ngain = 1\n",
         "[controller]\ngain = 2\n",
@@ -109,7 +100,6 @@ fn validate_refuses_a_key_two_includes_set_as_a_node_does() {
 #[test]
 fn validate_get_and_dump_read_the_file_as_a_node_does() {
     let tree = IncludeTree::new(
-        "merged",
         "include = [\"first.toml\", \"second.toml\"]\nname = \"${HYPHA_PARAM_TEST_NAME}\"\n",
         "[controller]\ngain = 1\n",
         "[sensor]\nrate = 10.0\n",

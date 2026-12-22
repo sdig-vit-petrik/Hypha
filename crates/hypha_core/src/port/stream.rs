@@ -151,7 +151,7 @@ mod tests {
     fn only_an_old_verified_unlatched_frame_is_history() {
         assert!(is_unlatched_history(TOPIC, &sealed(CREATED - 1, 0), PAYLOAD, CREATED));
         assert!(!is_unlatched_history(TOPIC, &sealed(CREATED - 1, FLAG_LATCHED), PAYLOAD, CREATED));
-        assert!(!is_unlatched_history(TOPIC, &sealed(CREATED + 1, 0), PAYLOAD, CREATED));
+        assert!(!is_unlatched_history(TOPIC, &sealed(CREATED, 0), PAYLOAD, CREATED));
         let mut corrupt = sealed(CREATED + 5, 0);
         corrupt.metadata.transport_sent_nanos = CREATED - 1;
         assert!(
