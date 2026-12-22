@@ -55,7 +55,8 @@ Structural coverage:
 - The C++ tests load an instrumented `libhypha_ffi`. Branch coverage uses the nightly
   toolchain.
 - `scripts/traceability.py uncovered` lists each line without a test and without a mark. It
-  also refuses a mark that covers only lines a test runs.
+  also refuses a mark that covers only lines a test runs. It judges only the files the host
+  compiles: the CRC-32C kernel of the other CPU is judged on a host of that CPU.
 
 Miri:
 
