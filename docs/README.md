@@ -76,7 +76,7 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [traceability.md](traceability.md) | Each requirement and the tests that verify it (generated from `traceability.toml`) |
 | [architecture.md](architecture.md) | Layers and the C ABI boundary |
 | [architecture/shm-transport.md](architecture/shm-transport.md) | The shared-memory transport (`hypha_shm`): layout, invariants, wake-ups, unsafe boundary and ordering evidence |
-| [architecture/safety-kernel.md](architecture/safety-kernel.md) | The safety kernel, its line budget, and a keep, change or remove verdict for every crate and C function (draft) |
+| [architecture/safety-kernel.md](architecture/safety-kernel.md) | The safety kernel, its size budget, and the tier of every crate |
 | [interface-specification.md](interface-specification.md) | The C ABI contract: status codes, ownership, stream limits, the wire frame |
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |
 | [failure-analysis.md](failure-analysis.md) | Failure modes, kernel services and freedom from interference |
@@ -100,7 +100,7 @@ Details: [architecture.md](architecture.md), [execution-model.md](execution-mode
 |---|---|
 | Host and IPC | One host (shared memory, little-endian). Processes that talk share a UID and GID with read-write access to `/dev/shm` (`/tmp` on macOS). |
 | Domains and names | `HYPHA_DOMAIN` separates systems (`[a-z][a-z0-9_]`, up to 32 characters). Node names (`[a-z][a-z0-9_]`, up to 64) are unique per domain; CLI tools share `_hyphacli_<tool>`. |
-| Dead nodes | A crashed node keeps its slots until a node of the same name starts and reclaims them, or `hypha clean` wipes the stopped domain. On Linux, a node that adds a port to a stream also frees the slots of every dead node of that stream. Clear shared memory after a capacity change. |
+| Dead nodes | A crashed node keeps its slots until a node of the same name starts and reclaims them, or `hypha clean` wipes the stopped domain. On Linux, a node that adds a port to a stream also frees the slots of every dead node of that stream, and so does a running endpoint of the stream within about 5 s. Clear shared memory after a capacity change. |
 | ABI and wire | `abi.revision` versions `libhypha_ffi`; the C++ SDK refuses another revision at start. Wire frames carry a format version and a CRC-32C. |
 | Threads | The library creates no thread and sets no scheduling or affinity. Nothing runs unless the application runs a `WaitSet`; a change of its attachments takes effect at the next work item. |
 | Signals and logging | The first node installs the process-wide SIGINT and SIGTERM stop handler and fixes the one `[log]` configuration (each node keeps its own `slow_callback_ms`). Logging is synchronous. |

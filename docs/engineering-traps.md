@@ -115,20 +115,18 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
     `/dev/shm` into unrelated containers. Any process with that UID can change
     a sample before its publisher seals it or after the subscriber validated it,
     and the frame CRC detects neither (`docs/architecture.md` §3.4).
-  `/dev/shm` must hold the sum of the publishers' segments that gets
-  written: a segment is a sparse tmpfs file, and a write past the free space
-  stops the process with SIGBUS. The process first writes one line that names the full
-  shared-memory directory (`crates/hypha_sys/src/signal.rs`). On macOS the directory is `/tmp`,
+  `/dev/shm` must hold the sum of the publishers' pools. Each file is reserved whole when it is
+  made (`SHM-D1`), so a full volume refuses a new publisher or makes a new subscriber wait, and
+  no write fails. A process that still takes SIGBUS, for example on a file that somebody
+  truncated, first writes one line that names the shared-memory directory
+  (`crates/hypha_sys/src/signal.rs`). On macOS the directory is `/tmp`,
   on the disk's file system, and `com.apple.tmp_cleaner` deletes files there that nothing
-  accessed, changed or modified for 3 days, so a domain left idle that long loses its files. Freed slots are reused last-in first-out, so
-  only the samples held at one moment are resident; a full pool is every subscriber
-  queue full. A bounded publisher whose full pool exceeds the free space at creation
+  accessed, changed or modified for 3 days, so a domain left idle that long loses its files. A bounded publisher whose full pool exceeds the free space at creation
   logs `needs <n> bytes of shared memory`: slots × (56 B of frame header + payload,
   aligned to 8), with slots = the sum over its subscribers of (depth + 2 borrowed) + history
   + loans (`qos::pool_samples_for`), each depth held to 64 MiB of samples. A port adds a chunk
   as each subscriber joins.
-  Budget for the whole pool: with subscribers that drain at different rates every slot was
-  written, so a large-message topic needs the whole pool resident. Give a variable-size
+  Budget for the whole pool. Give a variable-size
   topic of known size a byte limit on its endpoints.
   Every framework-owned variable-size publisher names a bound (`~/state` 64 KiB).
   A bounded publisher whose full pool takes more than half of the whole `/dev/shm` logs a

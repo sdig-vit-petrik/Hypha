@@ -36,6 +36,7 @@ A release is built and qualified in the builder image ([release-policy.md](relea
 | `cbindgen` | 0.29.4 | `hypha/hypha_ffi.h` | `check.sh` regenerates the header and fails on a difference (`scripts/gen-ffi-header.sh --verify`); the C++ SDK and its tests compile against it |
 | `hypha_msggen` | This tree | The C++ and Rust message types | `hypha_msgdef/golden_md5` checks the MD5 of every repository message; each frame carries the schema hash, and a frame of another definition is refused (FSR-05); `cxx:test_ros1_codec_encode`, `hypha_msgs/messages` |
 | `rustfmt`, `clang-format` | 1.89.0; 23.1.5 | Formatted source | The formatted source is what is reviewed, compiled and tested |
+| Coding agents | Not recorded | Source code, tests and documents | The author reviews the output before it is merged ([safety-plan.md](safety-plan.md) §3). It passes the same compiler, lints, tests and checks as other source. What is not shown is in §6 |
 | `sccache` | Ubuntu 26.04 package | Cached objects, when a developer sets `RUSTC_WRAPPER` or a compiler launcher | None. A release must be built without it. Nothing checks that (§6) |
 
 ## 3. The Rust compiler
@@ -60,8 +61,8 @@ The evidence for stock `rustc`:
   ([traceability.md](traceability.md)).
 - Miri, AddressSanitizer with UndefinedBehaviorSanitizer, and ThreadSanitizer run over it
   (`scripts/qualify.sh`).
-- The workspace forbids `unsafe` outside the modules that AGENTS.md lists, and the panic
-  and arithmetic lints hold on shipped paths ([rust-style.md](rust-style.md)).
+- The workspace forbids `unsafe` outside the modules that [rust-style.md](rust-style.md)
+  lists, and the panic and arithmetic lints hold on shipped paths.
 - One exact compiler version builds every artifact, so a test result holds for the
   code that ships.
 
@@ -88,8 +89,7 @@ The evidence for stock `rustc`:
 ## 5. T1 tools
 
 `git`, `gh`, `rustup`, `ripgrep`, `tmux`, `lsof`, `shellcheck`, `ruff`, `mypy`,
-`chisel` (it cuts the runtime image, not the item), and the editors and agents that
-write the source. A defect of one of them shows as a failed build, a failed check or a
+`chisel` (it cuts the runtime image, not the item), and the text editors. A defect of one of them shows as a failed build, a failed check or a
 change that review and the tests see.
 
 ## 6. Open items
@@ -99,3 +99,4 @@ change that review and the tests see.
 | On arm64, only the C++ suite runs against the built library (the CI job `cxx-arm64`). The Rust tests, Miri and the sanitizers run on amd64, so their evidence for the compiler's output holds for amd64 | `rustc` |
 | Nothing checks that a release is built without `sccache` | `sccache` |
 | No evidence for the C++ compiler beyond testing its output | GCC |
+| No record names the version of the agent behind a change, and no second person reviews the output (#855) | Coding agents |
