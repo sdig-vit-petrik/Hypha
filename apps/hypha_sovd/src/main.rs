@@ -20,13 +20,13 @@ use hypha_sdk::{
     BusNode, NodeInfo, RawSubscriber, ReceivedSample, StreamFollower, StreamListings,
     StreamSelector, SubscriberOptions, TopicInfo, WaitSet,
 };
-use hypha_sovd::api;
+use hypha_sovd::api::{self, RequestError};
 use hypha_sovd::data::data_reply;
 use hypha_sovd::fault::Stamp;
 use hypha_sovd::json::from_value;
 use hypha_sovd::memory::Memory;
 use hypha_sovd::observe::{failing_of, node_dead};
-use hypha_sovd::parameters::NodeParameters;
+use hypha_sovd::parameters::{NoParameters, NodeParameters};
 use hypha_sovd::server::{self, OWN_APP, ReadAnswer, Shared};
 use hypha_sovd::system::{App, Host, Report, Types, runs, topics_of};
 use hypha_sovd::version::build_id;
@@ -70,10 +70,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<(String, PathBuf), St
 }
 
 fn stamp(boot: u32) -> Stamp {
+    // A host whose clock was never set may read a time before 1970, which is written as 1970.
     let utc = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     Stamp {
         boot,
-        since_boot_nanos: u64::try_from(hypha_sdk::clock::steady_now_nanos()).unwrap_or(0),
+        since_boot_nanos: hypha_sdk::clock::steady_now_nanos().unsigned_abs(),
         utc_nanos: i64::try_from(utc.as_nanos()).unwrap_or(i64::MAX),
     }
 }
@@ -168,47 +169,33 @@ fn follow(shared: &Shared, boot: u32, state_dir: PathBuf) -> Result<(), String> 
 /// The next sample of `topic`, decoded by its schema, waiting at most [`server::READ_WAIT`].
 /// It subscribes for this read only, so a topic nobody asks for costs nothing.
 fn read_topic(bus: &BusNode, listing: &[TopicInfo], topic: &str) -> ReadAnswer {
-    let failed = |status, code, message: String| (status, api::error_body(code, &message));
-    let Some(stream) = listing.iter().find(|s| s.name == topic && s.publishers > 0) else {
-        return failed(404, "resource-not-found", format!("'{topic}' has no publisher"));
-    };
-    let schema = match bus.resolve_schema_hash_now(topic, stream.schema_hash) {
-        Ok(Some(schema)) => schema,
-        Ok(None) => {
-            return failed(
-                503,
-                "service-unavailable",
-                format!("the schema of '{topic}' is not known yet"),
-            );
-        }
-        Err(error) => return failed(500, "internal-error", format!("{error:?}")),
-    };
-    let mut reflected = match MessageSchema::from_definition(&schema.data_type, &schema.definition)
-    {
-        Ok(reflected) => reflected,
-        Err(error) => return failed(500, "internal-error", error),
-    };
+    let stream = listing
+        .iter()
+        .find(|stream| stream.name == topic && stream.publishers > 0)
+        .ok_or_else(|| RequestError::NoResource(format!("'{topic}' has no publisher")))?;
+    let schema = bus
+        .resolve_schema_hash_now(topic, stream.schema_hash)
+        .map_err(|error| RequestError::Failed(error.to_string()))?
+        .ok_or_else(|| {
+            RequestError::Unavailable(format!("the schema of '{topic}' is not known yet"))
+        })?;
+    let mut reflected = MessageSchema::from_definition(&schema.data_type, &schema.definition)
+        .map_err(RequestError::Failed)?;
     let options = SubscriberOptions::default().keeping(1);
-    let mut subscriber = match bus.subscribe_raw_stream(topic, stream.schema_hash, options) {
-        Ok(subscriber) => subscriber,
-        Err(error) => return failed(503, "service-unavailable", error.to_string()),
-    };
-    match next_sample(bus, &mut subscriber) {
-        Ok(Some(sample)) => match sample
-            .bytes()
-            .map(|b| read_tree(&mut reflected, &schema.data_type, b))
-        {
-            Some(Ok(value)) => (200, data_reply(topic, &schema.data_type, from_value(&value))),
-            Some(Err(error)) => failed(500, "internal-error", error),
-            None => failed(500, "internal-error", format!("a sample of '{topic}' has no bytes")),
-        },
-        Ok(None) => failed(
-            503,
-            "service-unavailable",
-            format!("no sample of '{topic}' within {} ms", server::READ_WAIT.as_millis()),
-        ),
-        Err(error) => failed(500, "internal-error", error),
-    }
+    let mut subscriber = bus
+        .subscribe_raw_stream(topic, stream.schema_hash, options)
+        .map_err(|error| RequestError::Unavailable(error.to_string()))?;
+    let sample =
+        next_sample(bus, &mut subscriber).map_err(RequestError::Failed)?.ok_or_else(|| {
+            let waited = server::READ_WAIT.as_millis();
+            RequestError::Unavailable(format!("no sample of '{topic}' within {waited} ms"))
+        })?;
+    let bytes = sample
+        .bytes()
+        .ok_or_else(|| RequestError::Failed(format!("a sample of '{topic}' has no bytes")))?;
+    let value =
+        read_tree(&mut reflected, &schema.data_type, bytes).map_err(RequestError::Failed)?;
+    Ok(data_reply(topic, &schema.data_type, from_value(&value)))
 }
 
 /// The next sample of `subscriber`, waiting at most [`server::READ_WAIT`] on the node's
@@ -244,11 +231,17 @@ fn next_sample(
 struct Known {
     listing: Vec<TopicInfo>,
     types: Types,
-    build_ids: BTreeMap<i32, String>,
-    parameters: BTreeMap<i32, Result<Arc<NodeParameters>, String>>,
-    processes: ProcSampler,
+    /// By process id.
+    processes: BTreeMap<i32, Process>,
+    load: ProcSampler,
     host: HostSampler,
     state_dir: PathBuf,
+}
+
+/// What does not change while a process runs, read once.
+struct Process {
+    build_id: Option<String>,
+    parameters: Result<Arc<NodeParameters>, NoParameters>,
 }
 
 impl Known {
@@ -256,9 +249,8 @@ impl Known {
         Self {
             listing: Vec::new(),
             types: Types::default(),
-            build_ids: BTreeMap::new(),
-            parameters: BTreeMap::new(),
-            processes: ProcSampler::default(),
+            processes: BTreeMap::new(),
+            load: ProcSampler::default(),
             host: HostSampler::default(),
             state_dir,
         }
@@ -267,9 +259,8 @@ impl Known {
     /// Read the host, the load of the live processes of `registry` and the next types.
     fn sample(&mut self, bus: &BusNode, registry: &[NodeInfo], name: String) -> Host {
         let alive: Vec<i32> = registry.iter().filter(|n| n.is_alive).map(|n| n.pid).collect();
-        self.build_ids.retain(|pid, _| alive.contains(pid));
-        self.parameters.retain(|pid, _| alive.contains(pid));
-        self.processes.sample(&alive, Instant::now());
+        self.processes.retain(|pid, _| alive.contains(pid));
+        self.load.sample(&alive, Instant::now());
         self.types.learn(&self.listing, |topic, hash| {
             bus.resolve_schema_hash_now(topic, hash).ok().flatten().map(|schema| schema.data_type)
         });
@@ -286,38 +277,40 @@ impl Known {
         let mut app = App {
             executable: node.executable.clone(),
             online: node.is_alive,
-            pid: node.pid,
+            pid: Some(node.pid),
             topics: topics_of(&node.name, &self.listing, |topic, hash| self.types.get(topic, hash)),
             ..App::remembered(node.name.clone())
         };
         if node.is_alive && runs(node.pid, &node.executable) {
-            let path = PathBuf::from(format!("/proc/{}/exe", node.pid));
-            self.build_ids
-                .entry(node.pid)
-                .or_insert_with(|| build_id(&path).unwrap_or_default())
-                .clone_into(&mut app.build_id);
-            app.usage = self.processes.usage(node.pid);
+            app.usage = self.load.usage(node.pid);
             app.uptime = host
                 .usage
                 .uptime
                 .zip(started_after_boot(node.pid))
                 .and_then(|(host, started)| host.checked_sub(started));
-            let read = || parameters_of(node, app.uptime);
-            app.parameters = self.parameters.entry(node.pid).or_insert_with(read).clone();
+            let process = self.processes.entry(node.pid).or_insert_with(|| Process {
+                build_id: build_id(Path::new(&format!("/proc/{}/exe", node.pid))),
+                parameters: parameters_of(node, app.uptime),
+            });
+            app.build_id.clone_from(&process.build_id);
+            app.parameters.clone_from(&process.parameters);
         } else if node.is_alive {
-            app.parameters = Err("the server does not see the process of the node".to_owned());
+            app.parameters = Err(NoParameters::NotSeen);
         }
         app
     }
 }
 
 /// The parameters of `node`, a process that runs for `uptime`; why there are none is logged.
-fn parameters_of(node: &NodeInfo, uptime: Option<Duration>) -> Result<Arc<NodeParameters>, String> {
+fn parameters_of(
+    node: &NodeInfo,
+    uptime: Option<Duration>,
+) -> Result<Arc<NodeParameters>, NoParameters> {
     let read = || {
         if !cfg!(target_os = "linux") {
-            return Err("only Linux tells which file a node was started with".to_owned());
+            return Err(NoParameters::NotLinux);
         }
-        let uptime = uptime.ok_or("the server cannot read when the node started")?;
+        let uptime = uptime.ok_or(NoParameters::NoStart)?;
         NodeParameters::read(Path::new(&format!("/proc/{}", node.pid)), uptime).map(Arc::new)
     };
     read().inspect_err(|reason| {
@@ -351,8 +344,8 @@ fn tick(
     let mut state = shared.lock();
     for (name, report) in seen {
         let app = apps.entry(name.clone()).or_insert_with(|| App::remembered(name.clone()));
-        if app.pid != 0 {
-            report.of_process(app.pid);
+        if let Some(pid) = app.pid {
+            report.of_process(pid);
         }
         app.silent = report.silent(app.online, now);
         app.health = report.health();
@@ -366,12 +359,12 @@ fn tick(
     let apps: Vec<App> = apps.into_values().collect();
     for app in &apps {
         let was = state.apps.iter().find(|old| old.id == app.id).map(|old| old.online);
-        match (was, app.online) {
-            (None | Some(false), true) => server::log(
+        match (was, app.online, app.pid) {
+            (None | Some(false), true, Some(pid)) => server::log(
                 Level::Info,
-                format_args!("app '{}' is online: pid {}, {}", app.id, app.pid, app.executable),
+                format_args!("app '{}' is online: pid {pid}, {}", app.id, app.executable),
             ),
-            (Some(true), false) => {
+            (Some(true), false, _) => {
                 server::log(Level::Info, format_args!("app '{}' is offline", app.id));
             }
             _ => {}

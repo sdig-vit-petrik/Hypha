@@ -5,26 +5,28 @@
 
 use crate::configurations;
 use crate::data::{Item, app_item, app_items, host_item, host_items, summary};
-use crate::fault::{Faults, Record};
+use crate::fault::{Faults, Record, Severity};
 use crate::json::{Json, obj, s};
+use crate::parameters::NoParameters;
 use crate::system::{App, Host, host_ready};
+use crate::version::HYPHA_VERSION;
 
 /// The base of every route.
 pub const BASE: &str = "/api/v1";
 
 /// What the routes read.
-pub struct View<'a> {
+pub(crate) struct View<'a> {
     /// The host, the one component.
-    pub host: &'a Host,
+    pub(crate) host: &'a Host,
     /// Every app seen, by id.
-    pub apps: &'a [App],
+    pub(crate) apps: &'a [App],
     /// The fault memory.
-    pub faults: &'a Faults,
+    pub(crate) faults: &'a Faults,
 }
 
 /// What a request asks for.
 #[derive(Debug, PartialEq)]
-pub enum Action {
+pub(crate) enum Action {
     /// Answer with this status and body; no body for 204.
     Reply(u16, Option<Json>),
     /// Clear the faults of an app, or of all, and with a code only that one; answer 204.
@@ -35,19 +37,57 @@ pub enum Action {
     Read(String),
 }
 
+/// Why a request is refused, in words for a person.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RequestError {
+    /// There is no such host or app.
+    NoEntity(String),
+    /// The entity has no such thing.
+    NoResource(String),
+    /// It can be read and not written.
+    ReadOnly(String),
+    /// hypha does not offer it.
+    NotBuilt(String),
+    /// It cannot be had now.
+    Unavailable(String),
+    /// The server failed.
+    Failed(String),
+}
+
+impl RequestError {
+    /// The status and the body of the answer, with medkit's code of the error.
+    pub(crate) fn answer(self) -> (u16, Json) {
+        let (status, code, message) = match self {
+            Self::NoEntity(message) => (404, "entity-not-found", message),
+            Self::NoResource(message) => (404, "resource-not-found", message),
+            Self::ReadOnly(message) => (403, "forbidden", message),
+            Self::NotBuilt(message) => (501, "not-implemented", message),
+            Self::Unavailable(message) => (503, "service-unavailable", message),
+            Self::Failed(message) => (500, "internal-error", message),
+        };
+        (status, obj([("error_code", s(code)), ("message", s(message))]))
+    }
+}
+
 /// The action for `method` on `url` (path and query).
 #[must_use]
-pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
+pub(crate) fn route(method: &str, url: &str, view: &View<'_>) -> Action {
+    accepted(method, url, view).unwrap_or_else(|error| {
+        let (status, body) = error.answer();
+        Action::Reply(status, Some(body))
+    })
+}
+
+fn accepted(method: &str, url: &str, view: &View<'_>) -> Result<Action, RequestError> {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
-    let Some(rest) =
-        path.strip_prefix(BASE).filter(|rest| rest.is_empty() || rest.starts_with('/'))
-    else {
-        return error(404, "resource-not-found", "not an API route");
-    };
+    let rest = path
+        .strip_prefix(BASE)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+        .ok_or_else(|| RequestError::NoResource("not an API route".to_owned()))?;
     let parts: Vec<String> = rest.split('/').filter(|p| !p.is_empty()).map(decode).collect();
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
     let status = query.split('&').find_map(|pair| pair.strip_prefix("status="));
-    match (method, parts.as_slice()) {
+    Ok(match (method, parts.as_slice()) {
         ("GET", []) => ok(root()),
         ("GET", ["health"]) => ok(obj([
             ("status", s("healthy")),
@@ -60,10 +100,10 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
         // Foxglove shows the description of a listed component as its name, so none is here.
         ("GET", ["components"]) => ok(items(vec![component(&view.host.name)])),
         (_, ["components", id, more @ ..]) if *id == view.host.name => {
-            component_route(method, more, status, view)
+            component_route(method, more, status, view)?
         }
         (_, ["components", id, ..]) => {
-            error(404, "entity-not-found", &format!("no component '{id}'"))
+            return Err(RequestError::NoEntity(format!("no component '{id}'")));
         }
         ("GET", ["apps"]) => {
             ok(items(view.apps.iter().map(|app| app_entry(app, &view.host.name)).collect()))
@@ -75,13 +115,15 @@ pub fn route(method: &str, url: &str, view: &View<'_>) -> Action {
             // The Foxglove extension writes `-` for the `_` of a node's name in the app of a
             // fault. A node's name holds no `-`, so it can only stand for `_`.
             let name = id.replace('-', "_");
-            let Some(app) = view.apps.iter().find(|app| app.id == name) else {
-                return error(404, "entity-not-found", &format!("no app '{id}'"));
-            };
-            app_route(method, app, more, status, view)
+            let app = view
+                .apps
+                .iter()
+                .find(|app| app.id == name)
+                .ok_or_else(|| RequestError::NoEntity(format!("no app '{id}'")))?;
+            app_route(method, app, more, status, view)?
         }
-        _ => error(501, "not-implemented", "this resource is not built"),
-    }
+        _ => return Err(RequestError::NotBuilt("this resource is not built".to_owned())),
+    })
 }
 
 fn app_route(
@@ -90,58 +132,63 @@ fn app_route(
     more: &[&str],
     status: Option<&str>,
     view: &View<'_>,
-) -> Action {
+) -> Result<Action, RequestError> {
     let id = Some(app.id.clone());
-    match (method, more) {
+    Ok(match (method, more) {
         ("GET", []) => ok(app_detail(app, &view.host.name)),
         ("GET", ["status"]) => ok(lifecycle(app.ready())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, Some(&app.id), status)),
         ("GET", ["data"]) => ok(items(app_items(app))),
-        ("GET", ["data", item]) => data(app_item(app, item), item),
-        ("GET", ["configurations"]) => {
-            let parameters = app.parameters.as_deref().map_err(String::as_str);
-            ok(configurations::list(&app.id, parameters))
+        ("GET", ["data", item]) => data(app_item(app, item), item)?,
+        ("GET", ["configurations"]) => ok(configurations::list(&app.id, app.parameters.as_deref())),
+        ("GET", ["configurations", name]) => {
+            let parameters = app.parameters.as_deref();
+            let parameters = parameters.map_err(|why| RequestError::NoResource(why.to_string()))?;
+            configurations::one(&app.id, parameters, name)
+                .map(ok)
+                .ok_or_else(|| RequestError::NoResource(format!("no parameter '{name}'")))?
         }
-        ("GET", ["configurations", name]) => match &app.parameters {
-            Err(reason) => error(404, "resource-not-found", reason),
-            Ok(parameters) => configurations::one(&app.id, parameters, name).map_or_else(
-                || error(404, "resource-not-found", &format!("no parameter '{name}'")),
-                ok,
-            ),
-        },
         ("DELETE", ["faults"]) => Action::Clear { app: id, code: None },
         (_, ["faults", code]) => {
-            let found = view.faults.records().find(|r| r.app == app.id && r.code == *code);
-            match (method, found) {
-                (_, None) => error(404, "resource-not-found", &format!("no fault '{code}'")),
-                ("GET", Some(record)) => ok(fault_detail(record)),
-                ("DELETE", Some(_)) => Action::Clear { app: id, code: Some((*code).to_owned()) },
-                _ => error(501, "not-implemented", "this method is not built"),
+            let record = view
+                .faults
+                .records()
+                .find(|record| record.app == app.id && record.code == *code)
+                .ok_or_else(|| RequestError::NoResource(format!("no fault '{code}'")))?;
+            match method {
+                "GET" => ok(fault_detail(record)),
+                "DELETE" => Action::Clear { app: id, code: Some((*code).to_owned()) },
+                _ => return Err(RequestError::NotBuilt("this method is not built".to_owned())),
             }
         }
-        _ => shared_route(method, more),
-    }
+        _ => shared_route(method, more)?,
+    })
 }
 
 /// What an app and the host answer alike for what hypha does not offer. The web UI shows an
 /// error for a missing list of operations, and "not available" for a 503 of the logs.
-fn shared_route(method: &str, more: &[&str]) -> Action {
+fn shared_route(method: &str, more: &[&str]) -> Result<Action, RequestError> {
     match (method, more) {
-        ("GET", ["operations"]) => ok(items(Vec::new())),
-        ("GET", ["logs", ..]) => error(503, "service-unavailable", "the logs are not served yet"),
+        ("GET", ["operations"]) => Ok(ok(items(Vec::new()))),
+        ("GET", ["logs", ..]) => {
+            Err(RequestError::Unavailable("the logs are not served yet".to_owned()))
+        }
         // The web UI offers "Reset All" also when every parameter is read-only.
-        ("PUT" | "DELETE", ["configurations", ..]) => error(
-            403,
-            "forbidden",
-            "parameters are read-only: a node reads its file when it starts",
-        ),
-        _ => error(501, "not-implemented", "this resource is not built"),
+        ("PUT" | "DELETE", ["configurations", ..]) => Err(RequestError::ReadOnly(
+            "parameters are read-only: a node reads its file when it starts".to_owned(),
+        )),
+        _ => Err(RequestError::NotBuilt("this resource is not built".to_owned())),
     }
 }
 
 /// The host, the one component: it hosts every app, so its faults and data are theirs.
-fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &View<'_>) -> Action {
-    match (method, more) {
+fn component_route(
+    method: &str,
+    more: &[&str],
+    status: Option<&str>,
+    view: &View<'_>,
+) -> Result<Action, RequestError> {
+    Ok(match (method, more) {
         ("GET", []) => ok(component_detail(view)),
         ("GET", ["status"]) => ok(lifecycle(host_ready(view.apps))),
         ("GET", ["hosts"]) => {
@@ -150,12 +197,12 @@ fn component_route(method: &str, more: &[&str], status: Option<&str>, view: &Vie
         ("GET", ["subcomponents"]) => ok(items(Vec::new())),
         ("GET", ["faults"]) => ok(fault_list(view.faults, None, status)),
         ("GET", ["data"]) => ok(items(host_items(view.host, view.apps))),
-        ("GET", ["data", item]) => data(host_item(view.host, view.apps, item), item),
+        ("GET", ["data", item]) => data(host_item(view.host, view.apps, item), item)?,
         ("GET", ["configurations"]) => {
-            ok(configurations::list(&view.host.name, Err("only a node has parameters")))
+            ok(configurations::list(&view.host.name, Err(&NoParameters::NotANode)))
         }
-        _ => shared_route(method, more),
-    }
+        _ => shared_route(method, more)?,
+    })
 }
 
 /// medkit's lifecycle status with no lifecycle provider: whether it can do its work.
@@ -165,10 +212,6 @@ fn lifecycle(ready: bool) -> Json {
 
 fn ok(body: Json) -> Action {
     Action::Reply(200, Some(body))
-}
-
-fn error(status: u16, code: &str, message: &str) -> Action {
-    Action::Reply(status, Some(error_body(code, message)))
 }
 
 fn items(items: Vec<Json>) -> Json {
@@ -200,18 +243,15 @@ fn root() -> Json {
     ];
     obj([
         ("name", s("hypha_sovd")),
-        ("version", s(env!("CARGO_PKG_VERSION"))),
+        ("version", s(HYPHA_VERSION)),
         ("api_base", s(BASE)),
         ("endpoints", Json::Arr(endpoints.iter().map(|e| s(format!("{BASE}{e}"))).collect())),
-        (
-            "capabilities",
-            Json::Obj(all.iter().map(|c| ((*c).into(), Json::Bool(built.contains(c)))).collect()),
-        ),
+        ("capabilities", obj(all.map(|name| (name, Json::Bool(built.contains(&name)))))),
     ])
 }
 
 fn version_info() -> Json {
-    let vendor = obj([("name", s("hypha")), ("version", s(env!("CARGO_PKG_VERSION")))]);
+    let vendor = obj([("name", s("hypha")), ("version", s(HYPHA_VERSION))]);
     let entry = obj([("version", s("1.0.0")), ("base_uri", s(BASE)), ("vendor_info", vendor)]);
     items(vec![entry])
 }
@@ -236,7 +276,7 @@ fn app_entry(app: &App, host: &str) -> Json {
 }
 
 fn app_detail(app: &App, host: &str) -> Json {
-    let fields = vec![
+    let fields = [
         ("type", s("app")),
         ("status", s(if app.online { "online" } else { "offline" })),
         ("description", s(&app.executable)),
@@ -247,7 +287,7 @@ fn app_detail(app: &App, host: &str) -> Json {
 
 /// The host's page: its `description` says in a line how the system is.
 fn component_detail(view: &View<'_>) -> Json {
-    let fields = vec![
+    let fields = [
         ("type", s("component")),
         ("status", s("online")),
         ("description", s(summary(view.host, view.apps))),
@@ -257,7 +297,12 @@ fn component_detail(view: &View<'_>) -> Json {
 
 /// The page of an entity: `fields`, and the path of each collection medkit's detail requires,
 /// built or not, with those that only this kind of entity has.
-fn detail(kind: &str, id: &str, fields: Vec<(&'static str, Json)>, own: &[&'static str]) -> Json {
+fn detail(
+    kind: &str,
+    id: &str,
+    fields: impl IntoIterator<Item = (&'static str, Json)>,
+    own: &[&'static str],
+) -> Json {
     let at = |collection: &str| s(format!("{BASE}/{kind}/{id}/{collection}"));
     let built = ["data", "configurations", "faults"]
         .map(|name| obj([("name", s(name)), ("href", at(name))]));
@@ -273,26 +318,18 @@ fn detail(kind: &str, id: &str, fields: Vec<(&'static str, Json)>, own: &[&'stat
         "cyclic-subscriptions",
         "triggers",
     ];
-    let mut all = vec![("id", s(id)), ("name", s(id))];
-    all.extend(fields);
-    all.push(("capabilities", Json::Arr(built.to_vec())));
-    all.extend(collections.iter().chain(own).map(|collection| (*collection, at(collection))));
-    Json::Obj(all.into_iter().map(|(key, value)| (key.into(), value)).collect())
+    let links = collections.iter().chain(own).map(|collection| (*collection, at(collection)));
+    let head = [("id", s(id)), ("name", s(id))].into_iter().chain(fields);
+    obj(head.chain([("capabilities", Json::Arr(built.to_vec()))]).chain(links))
 }
 
 /// The answer to a data item, or 404 when there is none of that name.
-fn data(item: Option<Item>, id: &str) -> Action {
+fn data(item: Option<Item>, id: &str) -> Result<Action, RequestError> {
     match item {
-        Some(Item::Value(value)) => ok(value),
-        Some(Item::Read(topic)) => Action::Read(topic),
-        None => error(404, "resource-not-found", &format!("no data '{id}'")),
+        Some(Item::Value(value)) => Ok(ok(value)),
+        Some(Item::Read(topic)) => Ok(Action::Read(topic)),
+        None => Err(RequestError::NoResource(format!("no data '{id}'"))),
     }
-}
-
-/// An error answer, for the server's own replies.
-#[must_use]
-pub fn error_body(code: &str, message: &str) -> Json {
-    obj([("error_code", s(code)), ("message", s(message))])
 }
 
 /// The list of stored faults, of `app` or of all, filtered by `status`: `confirmed` the active
@@ -312,7 +349,7 @@ fn fault_list(faults: &Faults, app: Option<&str>, status: Option<&str>) -> Json 
 
 /// One fault in the flat list shape, also the `fault` of a stream event.
 #[must_use]
-pub fn fault_item(record: &Record) -> Json {
+pub(crate) fn fault_item(record: &Record) -> Json {
     let description = if record.message.is_empty() {
         record.name.clone()
     } else {
@@ -372,8 +409,8 @@ fn fault_detail(record: &Record) -> Json {
 
 fn label(record: &Record) -> &'static str {
     match record.severity {
-        crate::fault::Severity::Warn => "WARN",
-        crate::fault::Severity::Error => "ERROR",
+        Severity::Warn => "WARN",
+        Severity::Error => "ERROR",
     }
 }
 

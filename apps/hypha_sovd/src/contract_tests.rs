@@ -195,7 +195,7 @@ fn the_answers_have_the_fields_the_medkit_clients_require() {
     std::fs::remove_file(&file).unwrap();
     let app = App {
         online: true,
-        pid: 7,
+        pid: Some(7),
         topics: vec![topic],
         parameters: Ok(Arc::new(NodeParameters { values, changed: true })),
         ..App::remembered("gnss".into())

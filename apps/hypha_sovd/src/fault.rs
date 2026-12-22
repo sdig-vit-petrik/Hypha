@@ -6,9 +6,9 @@
 use std::collections::BTreeMap;
 
 /// Failing reports in a row before a fault is stored. Nodes report once a second.
-pub const STORE_AFTER: u32 = 2;
+pub(crate) const STORE_AFTER: u32 = 2;
 /// The records the memory holds.
-pub const CAPACITY: usize = 256;
+pub(crate) const CAPACITY: usize = 256;
 
 /// How bad a fault is, in the order of SOVD's severity (`1` warn, `2` error).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,7 +75,7 @@ pub struct Record {
 
 /// What happened to a fault, for the fault stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Change {
+pub(crate) enum Change {
     /// It was stored, or failed again after it had passed.
     Confirmed(Record),
     /// It passed. The record stays until it is cleared.
@@ -88,7 +88,7 @@ impl Change {
     /// Whether the memory must be written at once: a new or returning fault, and a clear.
     /// A pass only changes counts, which may wait.
     #[must_use]
-    pub fn is_urgent(&self) -> bool {
+    pub(crate) fn is_urgent(&self) -> bool {
         !matches!(self, Change::Passed(_))
     }
 }
@@ -107,7 +107,7 @@ impl Faults {
     /// The engine over `records` read back from the memory, all of them inactive until a
     /// report says otherwise, and `lost` as counted before.
     #[must_use]
-    pub fn restore(records: Vec<Record>, lost: u64) -> Self {
+    pub(crate) fn restore(records: Vec<Record>, lost: u64) -> Self {
         let records = records
             .into_iter()
             .map(|record| {
@@ -119,7 +119,7 @@ impl Faults {
 
     /// One report of `app` at `at`: `failing` holds every source of the app that fails now;
     /// the others pass.
-    pub fn report(&mut self, app: &str, failing: &[Failing], at: Stamp) -> Vec<Change> {
+    pub(crate) fn report(&mut self, app: &str, failing: &[Failing], at: Stamp) -> Vec<Change> {
         let mut changes = Vec::new();
         for source in failing {
             let key = (app.to_owned(), source.code.clone());
@@ -158,7 +158,7 @@ impl Faults {
 
     /// Store `source` of `app` at once, with no second report: for a fault of the server's
     /// own, such as a fault memory that could not be read.
-    pub fn confirm(&mut self, app: &str, source: &Failing, at: Stamp) -> Vec<Change> {
+    pub(crate) fn confirm(&mut self, app: &str, source: &Failing, at: Stamp) -> Vec<Change> {
         self.store((app.to_owned(), source.code.clone()), source, at)
     }
 
@@ -201,7 +201,7 @@ impl Faults {
 
     /// Clear the records of `app`, or of every app, and with `code` only that one. A source
     /// that still fails is stored again after [`STORE_AFTER`] reports.
-    pub fn clear(&mut self, app: Option<&str>, code: Option<&str>) -> Vec<Change> {
+    pub(crate) fn clear(&mut self, app: Option<&str>, code: Option<&str>) -> Vec<Change> {
         let chosen = |(owner, own_code): &(String, String)| {
             app.is_none_or(|app| app == owner) && code.is_none_or(|code| code == own_code)
         };
@@ -215,15 +215,9 @@ impl Faults {
         self.records.values()
     }
 
-    /// Whether `app` has a source that fails but is not stored yet.
-    #[must_use]
-    pub fn is_pending(&self, app: &str, code: &str) -> bool {
-        self.pending.contains_key(&(app.to_owned(), code.to_owned()))
-    }
-
     /// Records dropped because the memory was full, since the memory was made.
     #[must_use]
-    pub fn lost(&self) -> u64 {
+    pub(crate) fn lost(&self) -> u64 {
         self.lost
     }
 }

@@ -6,9 +6,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// The hypha version of this server.
-pub const HYPHA_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const HYPHA_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The C ABI revision the server was built with.
-pub const ABI_REVISION: &str = include_str!("../../../abi.revision");
+pub(crate) const ABI_REVISION: &str = include_str!("../../../abi.revision");
 
 const PT_NOTE: u32 = 4;
 const NT_GNU_BUILD_ID: u32 = 3;

@@ -12,7 +12,7 @@ use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::proc_usage::Usage;
 
 use crate::observe::SILENT_AFTER_NANOS;
-use crate::parameters::NodeParameters;
+use crate::parameters::{NoParameters, NodeParameters};
 
 /// The most unresolved types asked for in one tick, so that streams whose schema never comes
 /// do not slow it.
@@ -55,10 +55,10 @@ pub struct App {
     pub executable: String,
     /// Whether its process is alive now.
     pub online: bool,
-    /// Its process id, 0 when unknown.
-    pub pid: i32,
-    /// The GNU build id of its executable, empty when unknown.
-    pub build_id: String,
+    /// Its process id, `None` when it does not run and the registry has forgotten it.
+    pub pid: Option<i32>,
+    /// The GNU build id of its executable, `None` when it has none or cannot be read.
+    pub build_id: Option<String>,
     /// The topics it publishes or subscribes.
     pub topics: Vec<Topic>,
     /// Whether it reported once and does so no more, also under an earlier process.
@@ -70,7 +70,7 @@ pub struct App {
     /// How long its process runs, `None` when it cannot be read.
     pub uptime: Option<Duration>,
     /// Its parameters, or why they are not known.
-    pub parameters: Result<Arc<NodeParameters>, String>,
+    pub parameters: Result<Arc<NodeParameters>, NoParameters>,
 }
 
 impl App {
@@ -81,21 +81,21 @@ impl App {
             id,
             executable: String::new(),
             online: false,
-            pid: 0,
-            build_id: String::new(),
+            pid: None,
+            build_id: None,
             topics: Vec::new(),
             silent: false,
             health: None,
             usage: None,
             uptime: None,
-            parameters: Err("the node does not run".to_owned()),
+            parameters: Err(NoParameters::NotRunning),
         }
     }
 
     /// Whether the node can do its work, as far as it says: a running node that sends no
     /// report is taken as ready.
     #[must_use]
-    pub fn ready(&self) -> bool {
+    pub(crate) fn ready(&self) -> bool {
         self.online
             && !self.silent
             && self
@@ -120,14 +120,14 @@ pub struct Host {
 
 /// Whether every app that runs is ready, and one does.
 #[must_use]
-pub fn host_ready(apps: &[App]) -> bool {
+pub(crate) fn host_ready(apps: &[App]) -> bool {
     let mut running = apps.iter().filter(|app| app.online).peekable();
     running.peek().is_some() && running.all(App::ready)
 }
 
 /// The apps of the host by what they are now, each in one class.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Counts {
+pub(crate) struct Counts {
     /// Every app.
     pub nodes: usize,
     /// Running, and ready.
@@ -144,7 +144,7 @@ pub struct Counts {
 
 /// Count `apps` by class.
 #[must_use]
-pub fn counts(apps: &[App]) -> Counts {
+pub(crate) fn counts(apps: &[App]) -> Counts {
     let mut counts = Counts { nodes: apps.len(), ..Counts::default() };
     for app in apps {
         let class = match &app.health {

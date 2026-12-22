@@ -6,7 +6,7 @@
 use hypha_sdk::parameters::{ListElement, ParamValue, Parameters};
 
 use crate::json::{Json, obj, s};
-use crate::parameters::NodeParameters;
+use crate::parameters::{NoParameters, NodeParameters};
 
 /// The `description` of every parameter of a file that changed.
 const CHANGED: &str = "the file changed after the node started; the node may use another value";
@@ -23,22 +23,19 @@ struct Row {
 
 impl Row {
     fn json(&self, changed: bool) -> Json {
-        let mut fields = vec![
-            ("name".into(), s(&self.name)),
-            ("value".into(), self.value.clone()),
-            ("type".into(), s(self.kind)),
-            ("read_only".into(), Json::Bool(true)),
+        let fields = [
+            ("name", s(&self.name)),
+            ("value", self.value.clone()),
+            ("type", s(self.kind)),
+            ("read_only", Json::Bool(true)),
         ];
-        if changed {
-            fields.push(("description".into(), s(CHANGED)));
-        }
-        Json::Obj(fields)
+        obj(fields.into_iter().chain(changed.then(|| ("description", s(CHANGED)))))
     }
 }
 
 /// The parameters of `entity`, or an empty list with the reason why there is none.
 #[must_use]
-pub fn list(entity: &str, parameters: Result<&NodeParameters, &str>) -> Json {
+pub(crate) fn list(entity: &str, parameters: Result<&NodeParameters, &NoParameters>) -> Json {
     let (rows, changed) = parameters.map_or_else(
         |_| (Vec::new(), false),
         |parameters| (rows(&parameters.values), parameters.changed),
@@ -47,19 +44,14 @@ pub fn list(entity: &str, parameters: Result<&NodeParameters, &str>) -> Json {
         |row: &Row| obj([("id", s(&row.name)), ("name", s(&row.name)), ("type", s("parameter"))]);
     let values = rows.iter().map(|row| row.json(changed)).collect();
     let medkit = obj([("entity_id", s(entity)), ("parameters", Json::Arr(values))]);
-    let mut answer = vec![
-        ("items".into(), Json::Arr(rows.iter().map(item).collect())),
-        ("x-medkit".into(), medkit),
-    ];
-    if let Err(reason) = parameters {
-        answer.push(("x-hypha".into(), obj([("reason", s(reason))])));
-    }
-    Json::Obj(answer)
+    let answer = [("items", Json::Arr(rows.iter().map(item).collect())), ("x-medkit", medkit)];
+    let reason = parameters.err().map(|reason| obj([("reason", s(reason.to_string()))]));
+    obj(answer.into_iter().chain(reason.map(|reason| ("x-hypha", reason))))
 }
 
 /// The parameter `name` of `entity`.
 #[must_use]
-pub fn one(entity: &str, parameters: &NodeParameters, name: &str) -> Option<Json> {
+pub(crate) fn one(entity: &str, parameters: &NodeParameters, name: &str) -> Option<Json> {
     let row = rows(&parameters.values).into_iter().find(|row| row.name == name)?;
     let parameter = row.json(parameters.changed);
     let medkit = obj([("entity_id", s(entity)), ("parameter", parameter)]);
@@ -83,8 +75,7 @@ fn flatten(values: &Parameters, prefix: &str, rows: &mut Vec<Row>) {
             rows.push(Row { name: full, kind: kind(value), value: json(value) });
             continue;
         }
-        let count = values.list_len(name).unwrap_or_default();
-        let elements: Vec<_> = (0..count).filter_map(|n| values.list_element(name, n)).collect();
+        let elements: Vec<_> = (0..).map_while(|n| values.list_element(name, n)).collect();
         let scalars: Vec<_> = elements.iter().filter_map(|element| element.scalar()).collect();
         if scalars.len() == elements.len() {
             let value = Json::Arr(scalars.iter().map(|value| json(value)).collect());

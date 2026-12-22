@@ -69,7 +69,7 @@ fn a_stream_resumes_after_the_id_it_names_or_from_the_oldest_kept_event() {
 fn an_answer_to_a_read_given_up_does_not_answer_the_next_read() {
     let dir = scratch("read");
     let shared = server(&dir, 0);
-    let answer = |text: &str| (200, s(text));
+    let answer = |text: &str| Ok(s(text));
     let asking = {
         let shared = Arc::clone(&shared);
         std::thread::spawn(move || shared.ask_read("/b".into()))

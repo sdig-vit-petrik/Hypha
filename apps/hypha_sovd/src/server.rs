@@ -7,15 +7,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::api::{self, Action, View};
+use hypha_sdk::log::Level;
+
+use crate::api::{self, Action, RequestError, View};
 use crate::fault::{Change, Failing, Faults, Record, Severity, Stamp};
 use crate::json::{Json, obj, s};
 use crate::memory::{Header, Memory};
 use crate::system::{App, Host};
-use hypha_sdk::log::Level;
 
 /// Fault streams open at once; one more is answered 503.
-pub const MAX_STREAMS: usize = 4;
+const MAX_STREAMS: usize = 4;
 /// Events kept for a stream that resumes with `Last-Event-ID`.
 const KEPT_EVENTS: usize = 64;
 /// The longest a pass waits to be written.
@@ -61,8 +62,8 @@ struct ReadSlot {
     answer: Option<ReadAnswer>,
 }
 
-/// The status and body of a read.
-pub type ReadAnswer = (u16, Json);
+/// The answer to a read.
+pub type ReadAnswer = Result<Json, RequestError>;
 
 /// How long a technician waits for a topic's sample.
 pub const READ_WAIT: Duration = Duration::from_millis(1500);
@@ -140,7 +141,7 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner);
         slot.asked = None;
         slot.answer.take().unwrap_or_else(|| {
-            (503, api::error_body("service-unavailable", "the bus side did not answer"))
+            Err(RequestError::Unavailable("the bus side did not answer".to_owned()))
         })
     }
 
@@ -159,7 +160,7 @@ impl Shared {
     }
 
     /// Record `changes` as stream events, and write the memory now when one is urgent.
-    pub fn apply(&self, state: &mut State, changes: Vec<Change>, at: Stamp) {
+    fn apply(&self, state: &mut State, changes: Vec<Change>, at: Stamp) {
         if changes.is_empty() {
             return;
         }
@@ -185,33 +186,32 @@ impl Shared {
         state.header.generation += 1;
         state.header.lost = state.faults.lost();
         state.saved_at = Instant::now();
-        let Err(error) = state.memory.save(&state.header, state.faults.records()) else {
-            log(
-                Level::Debug,
-                format_args!(
-                    "the fault memory is written: generation {}, {} records",
-                    state.header.generation,
-                    state.faults.records().count()
-                ),
-            );
-            let passed = state.faults.report(OWN_APP, &[], at);
-            state.dirty = !passed.is_empty();
-            push_events(state, passed, at);
-            self.event.notify_all();
-            return;
+        let changes = match state.memory.save(&state.header, state.faults.records()) {
+            Ok(()) => {
+                log(
+                    Level::Debug,
+                    format_args!(
+                        "the fault memory is written: generation {}, {} records",
+                        state.header.generation,
+                        state.faults.records().count()
+                    ),
+                );
+                let passed = state.faults.report(OWN_APP, &[], at);
+                state.dirty = !passed.is_empty();
+                passed
+            }
+            Err(error) => {
+                log(Level::Error, format_args!("the fault memory cannot be written: {error}"));
+                let standing = |r: &Record| r.app == OWN_APP && r.code == MEMORY && r.active;
+                if state.faults.records().any(standing) {
+                    return;
+                }
+                let fault = memory_fault(format!("cannot be written: {error}"));
+                state.faults.confirm(OWN_APP, &fault, at)
+            }
         };
-        log(Level::Error, format_args!("the fault memory cannot be written: {error}"));
-        let active =
-            state.faults.records().any(|r| r.app == OWN_APP && r.code == MEMORY && r.active);
-        if !active {
-            let changes = state.faults.confirm(
-                OWN_APP,
-                &memory_fault(format!("cannot be written: {error}")),
-                at,
-            );
-            push_events(state, changes, at);
-            self.event.notify_all();
-        }
+        push_events(state, changes, at);
+        self.event.notify_all();
     }
 }
 
@@ -333,7 +333,8 @@ pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) ->
                 continue;
             }
             Action::Read(topic) => {
-                let (status, body) = shared.ask_read(topic);
+                let (status, body) =
+                    shared.ask_read(topic).map_or_else(RequestError::answer, |body| (200, body));
                 (status, Some(body))
             }
         };
@@ -356,46 +357,59 @@ fn reply_level(status: u16, acts: bool) -> Level {
     }
 }
 
+/// One of the [`MAX_STREAMS`] places for a fault stream, free again once dropped.
+struct Place(Arc<Shared>);
+
+impl Place {
+    /// A free place, and how many are taken with it.
+    fn take(shared: &Arc<Shared>) -> Option<(Self, usize)> {
+        let one_more = |open: usize| (open < MAX_STREAMS).then_some(open + 1);
+        let before =
+            shared.streams.fetch_update(Ordering::AcqRel, Ordering::Acquire, one_more).ok()?;
+        Some((Self(Arc::clone(shared)), before + 1))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.streams.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Start a stream on a thread of its own, or answer 503 when [`MAX_STREAMS`] are open.
 fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
-    let open = shared.streams.fetch_add(1, Ordering::AcqRel) + 1;
-    if open > MAX_STREAMS {
-        shared.streams.fetch_sub(1, Ordering::AcqRel);
+    let Some((place, open)) = Place::take(shared) else {
         log(Level::Warn, format_args!("a fault stream is refused: {MAX_STREAMS} are open"));
-        let body = obj([
-            ("error_code", s("service-unavailable")),
-            ("message", s("too many fault streams")),
-        ]);
-        respond(request, 503, &body.to_string(), &[("Content-Type", "application/json")]);
+        let error = RequestError::Unavailable("too many fault streams".to_owned());
+        let (status, body) = error.answer();
+        respond(request, status, &body.to_string(), &[("Content-Type", "application/json")]);
         return;
-    }
+    };
     let after = request
         .headers()
         .iter()
         .find(|h| h.field.equiv("Last-Event-ID"))
         .and_then(|h| h.value.as_str().trim().parse::<u64>().ok());
-    let spawned = std::thread::Builder::new().name("sovd-stream".into()).spawn({
-        let shared = Arc::clone(shared);
-        move || {
-            let mut writer = request.into_writer();
-            let head = head(
-                200,
-                &[
-                    ("Content-Type", "text/event-stream"),
-                    ("Cache-Control", "no-cache"),
-                    ("X-Accel-Buffering", "no"),
-                ],
-            );
-            log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
-            if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
-                stream(&mut writer, &shared, after);
-            }
-            let open = shared.streams.fetch_sub(1, Ordering::AcqRel) - 1;
-            log(Level::Info, format_args!("a fault stream closed: {open} of {MAX_STREAMS} open"));
+    let shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new().name("sovd-stream".into()).spawn(move || {
+        let mut writer = request.into_writer();
+        let head = head(
+            200,
+            &[
+                ("Content-Type", "text/event-stream"),
+                ("Cache-Control", "no-cache"),
+                ("X-Accel-Buffering", "no"),
+            ],
+        );
+        log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
+        if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
+            stream(&mut writer, &shared, after);
         }
+        drop(place);
+        let open = shared.streams.load(Ordering::Acquire);
+        log(Level::Info, format_args!("a fault stream closed: {open} of {MAX_STREAMS} open"));
     });
     if let Err(error) = spawned {
-        shared.streams.fetch_sub(1, Ordering::AcqRel);
         log(Level::Warn, format_args!("no thread for a fault stream: {error}"));
     }
 }

@@ -32,8 +32,8 @@ fn apps() -> Vec<App> {
         id: "gnss".into(),
         executable: "/usr/bin/gnss".into(),
         online: true,
-        pid: 42,
-        build_id: "ab01".into(),
+        pid: Some(42),
+        build_id: Some("ab01".into()),
         topics: vec![Topic {
             name: "/gnss/fix".into(),
             schema_hash: 1,

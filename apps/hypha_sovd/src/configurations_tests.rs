@@ -72,7 +72,7 @@ fn the_answers_say_what_is_read_only_and_what_may_differ() {
     assert!(list("gnss", Ok(&changed)).to_string().contains(CHANGED));
     assert_eq!(one("gnss", &same, "speed"), None);
     assert_eq!(
-        list("gnss", Err("no file")).to_string(),
-        r#"{"items":[],"x-medkit":{"entity_id":"gnss","parameters":[]},"x-hypha":{"reason":"no file"}}"#
+        list("gnss", Err(&NoParameters::NotRunning)).to_string(),
+        r#"{"items":[],"x-medkit":{"entity_id":"gnss","parameters":[]},"x-hypha":{"reason":"the node does not run"}}"#
     );
 }
