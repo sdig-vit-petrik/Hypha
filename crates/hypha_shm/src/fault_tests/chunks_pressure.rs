@@ -137,6 +137,20 @@ fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
     assert!(logged(log::Level::Warn, &warning), "no line holds '{warning}'");
 }
 
+/// Free the entry of `publisher` with the epoch of the table as it was, then remove its files:
+/// what a subscriber that read the table just before finds.
+fn leave_unlisted(publisher: &crate::Publisher, subscriber: &crate::Subscriber) {
+    let shared = publisher.shared();
+    subscriber.with_entry(|table, _| {
+        let state = crate::layout::control::HEADER_WORDS
+            .saturating_add(crate::layout::control::TEXT_WORDS)
+            .saturating_add(shared.entry.saturating_mul(crate::layout::control::PUBLISHER_WORDS))
+            .saturating_add(crate::layout::publisher_entry::STATE);
+        table.words()[state].store(0, Ordering::Release);
+    });
+    crate::chunk::remove_port_files(shared.control.directory(), publisher.port_id()).expect("rm");
+}
+
 /// A port that left the table between a subscriber's listing and its receive (its entry freed
 /// with the epoch as it was, as a dead node's reclaim may leave it) is a departed publisher:
 /// its queued frames in chunks the subscriber had not mapped are gone with it, with no
@@ -154,15 +168,7 @@ fn a_chunk_of_a_port_that_left_the_table_is_no_peer_s_fault() {
     for sequence in 2..=5 {
         send(&publisher, 1, sequence).expect("a send");
     }
-    let shared = publisher.shared();
-    let entry = shared.entry;
-    subscriber.with_entry(|table, _| {
-        let at = crate::layout::control::HEADER_WORDS
-            + crate::layout::control::TEXT_WORDS
-            + entry * crate::layout::control::PUBLISHER_WORDS;
-        table.words()[at + crate::layout::publisher_entry::STATE].store(0, Ordering::Release);
-    });
-    crate::chunk::remove_port_files(shared.control.directory(), publisher.port_id()).expect("rm");
+    leave_unlisted(&publisher, &subscriber);
     let read = sequences(&subscriber);
     assert!(read.iter().all(|sequence| (2..=5).contains(sequence)), "{read:?}");
     let warning = format!("topic '{topic}': a ring named a chunk");
@@ -475,4 +481,24 @@ fn a_refused_unit_does_not_back_off_the_next_subscriber_of_the_slot() {
     send(&publisher, 1, 2).expect("a send whose loan admits the second");
     let second = crate::locked(&second).take().expect("the second");
     assert_eq!(sequences(&second), [2]);
+}
+
+/// `SHM-K4`: a port whose publisher left keeps the mappings it has until its ring is read out,
+/// also when it leaves inside a refresh: after the table was read and before the files are
+/// looked at (its entry is freed first, then its files go).
+#[test]
+fn queued_frames_of_a_publisher_that_leaves_inside_a_refresh_are_received() {
+    let name = unique_name("pressure_leaves");
+    let transport = Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send admits");
+    drop(subscriber.try_receive().expect("receive").expect("sample 1"));
+    for sequence in 2..=4 {
+        send(&publisher, 1, sequence).expect("a send into the chunk it mapped");
+    }
+    leave_unlisted(&publisher, &subscriber);
+    publisher.shared().control.bump_chunks();
+    assert_eq!(sequences(&subscriber), [2, 3, 4], "the frames of the mapped chunk");
 }

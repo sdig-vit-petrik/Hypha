@@ -509,3 +509,44 @@ fn a_wake_registration_attached_to_an_open_run_starts_idle() {
     assert_eq!(waitset.end_run(report).reason, StopReason::Requested);
     assert_eq!(called, [evented], "the registration of {woken:?} waits for a notification");
 }
+
+/// SHM-W2: a `Wake` registration whose subscriber's flag is up when its run starts, or when it
+/// is attached to an open run, is called before the run sleeps: the publisher rings no bell for
+/// a flag that is up already. A sample sent between two runs leaves it so.
+#[test]
+fn a_wake_registration_whose_flag_is_up_is_called_before_the_run_sleeps() {
+    let name = unique_name("waitset_raised");
+    let transport = Transport::with_name(&name).expect("transport");
+    let spec = TopicSpec::new(&format!("/{name}")).with_type("hypha_test/Data");
+    let subscriber = transport.subscribe(&spec).expect("a subscriber");
+    let publisher = transport.publish(&spec).expect("a publisher");
+    let mut waitset = transport.waitset("raised_ctl").expect("waitset");
+    let attach = |waitset: &mut WaitSet| {
+        waitset.attach(subscriber.open_listeners().expect("listeners"), Trigger::Wake)
+    };
+    for open_run in [false, true] {
+        let first = attach(&mut waitset).expect("attach");
+        let loan = publisher.loan(1).expect("a loan");
+        loan.send_frame(sealed_send::metadata(), 0).expect("a send raises the flag");
+        let limit = Some(std::time::Instant::now() + Duration::from_secs(1));
+        let (mut run, attached) = if open_run {
+            waitset.detach(first).expect("detach with the flag up");
+            let run = waitset.start_run(BUDGET, limit);
+            (run, attach(&mut waitset).expect("attach again"))
+        } else {
+            (waitset.start_run(BUDGET, limit), first)
+        };
+        let called = loop {
+            match run.next(&waitset, |_| None) {
+                Next::Call(Call::Event(id)) => break Some(id),
+                Next::Call(_) => {
+                    assert!(run.answer(Answer::Progress(Progression::Continue)).is_none());
+                }
+                Next::End(_) => break None,
+            }
+        };
+        assert_eq!(called, Some(attached), "attached to an open run: {open_run}");
+        assert_eq!(transport.native_waits(), 0, "no sleep over the raised flag");
+        waitset.detach(attached).expect("detach");
+    }
+}

@@ -361,6 +361,13 @@ impl EpochView {
     }
 }
 
+/// Leave the epoch of the domain in `directory` odd, as a writer that died mid-change does.
+#[cfg(test)]
+pub(crate) fn die_mid_change(directory: &Path) {
+    let (_file, table) = open_table(directory).expect("the registry table");
+    word(&table, WORD_EPOCH).expect("the epoch").fetch_add(1, Ordering::SeqCst);
+}
+
 /// Run `read` on the domain in `directory` without the registry lock, until it ran while no
 /// writer changed the domain: the epoch was even, and the same, before and after. After
 /// [`UNLOCKED_READS`] tries it runs under the shared lock, so a stream of writers, or one

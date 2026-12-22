@@ -110,6 +110,22 @@ struct Registration {
     watches_graph: bool,
 }
 
+impl Registration {
+    /// Take the pending events of every listener: true when one came since the last call.
+    fn take(&self) -> bool {
+        self.listeners.iter().fold(false, |any, listener| listener.take() || any)
+    }
+
+    /// Start as registration `index` of a run: a wake registration is idle unless it was
+    /// notified already. A run sleeps before it looks at the flags, and a publisher rings no
+    /// bell for a flag that is up, so a flag left up here would be slept over.
+    fn start(&self, state: &mut TurnState, index: usize) {
+        if self.trigger == Trigger::Wake && !self.take() {
+            state.start_idle(index);
+        }
+    }
+}
+
 /// A caller-owned `WaitSet`. It owns its registrations and creates no thread.
 #[derive(Debug)]
 pub struct WaitSet {
@@ -310,18 +326,16 @@ impl WaitSet {
         run.ticks
             .extend(registrations.iter().map(|registration| first_tick(registration, started)));
         run.state.reset(registrations.len());
+        // SHM-W2: the word first, then the flags. A ring after it ends the next wait at once.
+        run.seen = self.doorbell.current();
         // Every registration starts ready, so an event that came before the run attached
         // its wake-ups is found on the first turn; a wake registration waits for one.
         for (index, registration) in registrations.iter().enumerate() {
-            if registration.trigger == Trigger::Wake {
-                run.state.start_idle(index);
-            }
+            registration.start(&mut run.state, index);
         }
         run.budget = budget;
         run.deadline = deadline;
         run.changes = self.changes;
-        // The word as of the last scan: a ring after it ends the next wait at once.
-        run.seen = self.doorbell.current();
         run.first_turn = true;
         run.at = At::Wait;
         run.walk = TurnWalk::default();
@@ -432,8 +446,8 @@ impl RunLoop {
         self.state.realign(&old, &self.ids, &mut self.walk);
         for (index, registration) in set.registrations.iter().enumerate() {
             let was = old.iter().position(|id| *id == registration.id);
-            if was.is_none() && registration.trigger == Trigger::Wake {
-                self.state.start_idle(index);
+            if was.is_none() {
+                registration.start(&mut self.state, index);
             }
             let tick = match was {
                 Some(was) => old_ticks.get(was).copied().flatten(),
@@ -570,7 +584,7 @@ impl RunLoop {
         }
         for (index, registration) in set.registrations.iter().enumerate() {
             if matches!(registration.trigger, Trigger::Event | Trigger::Wake)
-                && registration.listeners.iter().fold(false, |any, listener| listener.take() || any)
+                && registration.take()
                 && let Some(ready) = self.state.ready.get_mut(index)
             {
                 *ready = true;

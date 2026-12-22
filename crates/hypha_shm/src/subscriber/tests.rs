@@ -375,3 +375,19 @@ fn a_stream_that_cannot_be_mapped_keeps_no_other_stream_of_a_wildcard_waiting() 
     let received = (0..4).filter_map(|_| subscriber.try_receive().ok().flatten()).count();
     assert_eq!(received, 1, "the stream that can be mapped gives its frame");
 }
+
+/// §5.3: a registry writer that died mid-change leaves the listing epoch odd until the next
+/// writer. A wildcard joins the streams made before that death all the same.
+#[test]
+fn a_wildcard_joins_a_later_stream_after_a_registry_writer_died() {
+    let transport = Transport::with_name(&unique_name("odd")).expect("transport");
+    let prefix = format!("/{}", unique_name("odd"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    let topic = TopicSpec::new(&format!("{prefix}/late")).with_type("hypha_test/Data");
+    let _late = transport.publish(&topic).expect("publisher");
+    crate::registry::die_mid_change(crate::domain::directory().expect("the domain"));
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 2, "the later topic is joined");
+}
