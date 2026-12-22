@@ -475,6 +475,16 @@ impl FoxgloveServer {
         }
     }
 
+    /// As [`Self::broadcast_time`], for a time below the last one. It is not dropped for age: the
+    /// next time frame would then make the jump, after the latched topics that must follow it.
+    pub fn broadcast_time_jump(&self, timestamp_ns: u64) {
+        let frame = create_time_message(timestamp_ns);
+        let clients = lock(&self.clients);
+        for handle in clients.values() {
+            try_enqueue(handle, QueuedFrame::lasting(frame.clone()));
+        }
+    }
+
     /// Sets the connection graph, and sends each client subscribed to it what changed. Nothing
     /// is sent when the graph is the one set before.
     pub fn set_connection_graph(&self, graph: ConnectionGraph) {
@@ -503,7 +513,7 @@ impl FoxgloveServer {
     }
 
     /// Replays every latched sample to every client currently subscribed to
-    /// its channel. Called after a playback timeline loop is detected on `/clock`.
+    /// its channel. Called after the clients' time went back.
     pub fn replay_all_latched(&self) {
         let latched = lock(&self.latched);
         let clients = lock(&self.clients);

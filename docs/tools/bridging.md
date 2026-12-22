@@ -43,5 +43,11 @@ Run it, then connect Studio to the address it prints.
   publish and subscribe to it, whatever `--topics` serves. CLI tool nodes and the bridge itself are left
   out, and services are empty. A subscribed panel gets the whole graph, then a change each time a node
   joins or leaves a topic; nothing is sent while the graph stays the same.
-- Time frames from `/clock` go out at most every 20 ms. For a replay at a high `--rate`, add `--max-rate
+- A client's time is the host's wall time until the bridge reads a `/clock` sample, and `/clock` from
+  then on. While a process publishes `/clock` but has sent none, a client gets no time. A replay that
+  pauses or ends keeps its last time. The wall time comes back once every client has disconnected, so
+  reconnect the viewers to go from a replay to a live system.
+- When a client's time goes back (a replay that loops, or one that starts under a live view), the viewer
+  clears what it shows, and the bridge sends each channel's last value again.
+- Time frames go out at most every 20 ms. For a replay at a high `--rate`, add `--max-rate
   <Hz>`: it limits each topic in wall time, whatever the replay rate.

@@ -151,6 +151,10 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
             eprintln!("hypha foxglove: {}", follow_error_text(&bus, &error));
             told = Some(error);
         }
+        // Before the samples, so a client takes them at the time they came.
+        if serving {
+            bridge.send_host_time();
+        }
         let mut drained = 0_usize;
         while drained < DRAIN_BUDGET_PER_PASS {
             let next = follower.next_sample().unwrap_or_else(|error| {
