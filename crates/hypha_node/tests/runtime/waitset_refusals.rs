@@ -247,6 +247,39 @@ fn a_next_with_an_item_open_ends_the_run_as_failed_and_a_stale_done_is_refused()
     assert_eq!(safe::waitset_done(set, second, Ok(())), Ok(()));
 }
 
+/// A step still open when its run ends is a failed step: what it did to its view, here a
+/// rejection, does not show in the next step.
+#[test]
+fn a_step_left_open_at_the_end_of_its_run_leaves_nothing_to_the_next_step() {
+    let bus = Bus::new("step_open");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, publisher, subscriber) = bus.topic(4);
+    let cycle = cycle(set, MS);
+    cycle.bind(set, &source(set, Some(subscriber)), Latest, 1).expect("an input");
+    cycle.commit(set);
+    let held = |reject: bool| {
+        safe::cycle_step_access(set, cycle.id, |image, _| {
+            let held = safe::image_held(image, 0).ok()?;
+            if reject {
+                safe::image_reject_sample(image, 0, held.sequence).expect("a rejection");
+            }
+            Some(held.payload.to_vec())
+        })
+        .expect("an open step")
+    };
+    send(&publisher, &[1]);
+    let first = safe::waitset_next(set, Some(HANG_LIMIT)).expect("a step");
+    assert_eq!(held(true), Some(vec![1]));
+    drop(first);
+    let report = ended(safe::waitset_next(set, None));
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
+    send(&publisher, &[2]);
+    let _second = safe::waitset_next(set, Some(HANG_LIMIT)).expect("a step");
+    assert_eq!(held(false), Some(vec![2]), "the step reads the new sample");
+    assert_eq!(cycle.binding(0).undecodable, 1, "the rejection counts");
+}
+
 #[test]
 fn a_run_of_one_waitset_refuses_the_run_of_another_on_its_thread() {
     let bus = Bus::new("next_nested");

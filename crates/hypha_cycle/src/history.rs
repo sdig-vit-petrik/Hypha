@@ -335,9 +335,10 @@ impl CycleHistory {
     }
 
     /// A replay step takes the samples stamped before `bound_nanos`: from now on a sample is
-    /// merged in at its place by stamp only after those. Outside a replay it is never called.
+    /// merged in at its place by stamp only after those. Of two cycles that share the history the
+    /// one that read further settles it. Outside a replay it is never called.
     pub fn settle(&mut self, bound_nanos: u64) {
-        self.settled_nanos = Some(bound_nanos);
+        self.settled_nanos = self.settled_nanos.max(Some(bound_nanos));
     }
 
     /// Where a sample stamped `stamp` from `publisher` goes: in a replay, after the samples

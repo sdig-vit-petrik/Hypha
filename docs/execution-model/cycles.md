@@ -211,7 +211,7 @@ at start with `InvalidArgument` and one log line. A trigger is one of the cycle'
 `Arrivals` inputs (`Cycle::setTrigger(port)`, C ABI `hypha_cycle_set_trigger` on a cycle
 created with period 0). Each call adds one trigger; a repeat adds nothing; order does not
 matter; at most 64. A trigger has its own silence limit, or none (an untimed trigger, section
-6.4, which has no fallback, is never stale and never late).
+6.4, which has no fallback, is never stale and never late for its age).
 
 1. One step per trigger sample. All trigger samples run in one order: framework send
    stamp, then port (the binding index, which is construction order in C++), then arrival
@@ -264,12 +264,14 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
    - A trigger stamped exactly at the fallback time runs instead of the fallback.
    - On host time a trigger older than its own limit (exactly at the limit still steps), or
      stamped before its port's last trigger step, runs no step: it is consumed and counted
-     in `age_rejections_total`. A trigger stamped before another port's last step, or
-     before a fallback, steps at that step's time, so step time never goes back.
+     in `age_rejections_total`. "Before" holds on the wall clock and on the monotonic clock:
+     a wall-clock step back makes no trigger late. A trigger stamped before another port's
+     last step, or before a fallback, steps at that step's time, so step time never goes back.
    - The send stamp is aged once, on receipt; the silence then runs on the monotonic clock,
      so a wall-clock step moves no fallback. Fallbacks a late turn missed run as one step at
-     the latest due time. On simulated time each fallback runs, at the last trigger stamp
-     plus multiples of the limit, so replays repeat them.
+     the latest due time before the next trigger or step deadline (item 8). On simulated time
+     each fallback runs, at the last trigger stamp plus multiples of the limit, so replays
+     repeat them.
 4. Wake-up: each trigger wakes the `WaitSet` when its publisher notifies, and the
    `WaitSet` wakes at the next fallback or step deadline (item 8). A cycle input names one
    topic: a subscriber of a pattern is refused (`InvalidTopic`). On simulated time the wake

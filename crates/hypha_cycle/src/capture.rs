@@ -71,7 +71,7 @@ pub enum InputVerdict {
     #[default]
     NeverArrived = 1,
     /// The newest admitted sample is older than the silence limit, or stamped after the
-    /// capture clock, or none is left to judge.
+    /// capture clock, or an input with a limit has none left to judge.
     Stale = 2,
 }
 
@@ -141,6 +141,8 @@ pub struct BindingCapture {
     cursor: u64,
     /// Samples a newest-only trigger passed since the last capture, for its report.
     superseded_since_capture: u64,
+    /// Samples found evicted unread by a pass since the last capture.
+    evicted_since_capture: u64,
     /// Under replay, the oldest of the samples a latest capture passed over: they run up
     /// to the newest selection, the sample before `cursor`, and stay uncounted while it is
     /// not rejected ([`BindingCapture::account_evictions`]).
@@ -196,6 +198,7 @@ impl BindingCapture {
             received_total: 0,
             cursor,
             superseded_since_capture: 0,
+            evicted_since_capture: 0,
             passed_from: None,
             supervision: None,
             first_nanos: None,
@@ -332,19 +335,25 @@ impl BindingCapture {
             value_usable_within(silence_nanos, sent, now)
         } else {
             self.age_nanos = now.saturating_sub(first);
-            false
+            // An untimed queue is never stale; a latest binding has no value to give.
+            silence_nanos == 0 && self.mode == CaptureMode::Queued
         };
         self.verdict = if fresh { InputVerdict::Usable } else { InputVerdict::Stale };
         self.stale = !fresh;
     }
 
     /// Advance past the oldest pending sample without delivering it, counted as `why` says (a
-    /// superseded one also in the next capture's report). Returns whether one was pending.
+    /// superseded one also in the next capture's report). Samples evicted before it count as
+    /// lost there. Returns whether one was pending.
     pub fn pass_pending(&mut self, history: &CycleHistory, why: Passed) -> bool {
         let start = history.cursor_offset(self.cursor);
         let Some(sample) = history.samples().get(start) else {
             return false;
         };
+        if let Some(oldest) = history.samples().front() {
+            let lost = self.count_evicted_from(self.cursor, oldest.sequence);
+            self.evicted_since_capture = self.evicted_since_capture.wrapping_add(lost);
+        }
         self.cursor = sample.sequence.wrapping_add(1);
         // This binding reads the sample no more: bytes read in place may go back.
         sample.payload.mark_taken();
@@ -413,7 +422,7 @@ impl BindingCapture {
     ) -> u64 {
         let high_water = history.high_water_next();
         self.received_total = accepted_on(history, clock);
-        self.lost_since_capture = 0;
+        self.lost_since_capture = std::mem::take(&mut self.evicted_since_capture);
         self.work_limit_drops = std::mem::take(&mut self.superseded_since_capture);
         self.samples.clear();
         self.judge(Some(history), options.silence_nanos, clock);

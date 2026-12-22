@@ -111,6 +111,7 @@ pub(crate) fn bind_input(
         None => registration.runtime.add_disabled_binding(options),
     };
     let index = binding.map_err(Error::from)?;
+    input.inner.required.fetch_or(!selected.optional, Ordering::AcqRel);
     registration.inputs.push(Arc::clone(&input.inner));
     let subscriber = input.inner.subscriber.as_deref();
     crate::locked(&cycle.snapshots.last_step).inputs.push(super::InputState {

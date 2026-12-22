@@ -72,6 +72,8 @@ pub(crate) struct CycleInputSource {
     /// admit older samples, so every drain keeps every sample, whoever drains it. Never
     /// cleared.
     pub(crate) replayed: std::sync::atomic::AtomicBool,
+    /// Whether a binding of this source is not advisory. Never cleared.
+    pub(crate) required: std::sync::atomic::AtomicBool,
     /// Whether the node plays open loop: no round holds a frame across drains.
     pub(super) open_loop: bool,
     /// Samples a port of this source could not decode, each counted once.
@@ -220,6 +222,7 @@ impl CycleInputSource {
             fidelity: Mutex::new(ReplayFidelity::default()),
             queued_bindings: AtomicUsize::new(0),
             replayed: AtomicBool::new(false),
+            required: AtomicBool::new(false),
             open_loop: links.open_loop,
             undecodable: AtomicU64::new(0),
             undecodable_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),

@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use hypha_cycle::{
     BindingSlot, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
@@ -21,8 +22,7 @@ use super::source::{CycleInputSource, DrainClock};
 use super::state::CycleSnapshots;
 use super::types::{DeadlineRequest, HyphaCycleTime, StepCall};
 use crate::loan::take_sequence;
-use crate::status::CallbackAction;
-use crate::status::Error;
+use crate::status::{CallbackAction, Error};
 use crate::timeline::HostClock;
 
 /// What a step reads of the cycle and the run around it, so that a step needs neither a
@@ -545,7 +545,7 @@ fn note_undecodable(
         // so it always names an input.
         return;
     };
-    let count = source.undecodable.fetch_add(newly, std::sync::atomic::Ordering::AcqRel);
+    let count = source.undecodable.fetch_add(newly, Ordering::AcqRel);
     let count = count.wrapping_add(newly);
     let now = crate::subscriber::host_now_nanos(source.clock);
     if newly == 0 || source.undecodable_logged.due(now).is_none() {
@@ -604,7 +604,7 @@ fn report_replay_fidelity(
     losses: Losses,
 ) -> Result<(), Error> {
     let mut lost_any = false;
-    for (index, source) in inputs.iter().enumerate() {
+    for (index, (source, options)) in inputs.iter().zip(input_options).enumerate() {
         let now = crate::subscriber::host_now_nanos(source.clock);
         let capture = runtime.binding_capture(index);
         let lost = capture.map_or(0, |capture| capture.lost_since_capture);
@@ -613,9 +613,7 @@ fn report_replay_fidelity(
         let (new_losses, line) = fidelity.record(&source.topic, lost, missing_total, now);
         // A queued input with nothing new before the cut is a sparse input: only a
         // latest binding is warned of.
-        let latest = input_options
-            .get(index)
-            .is_some_and(|options| options.mode == super::types::HyphaCycleInputMode::Latest);
+        let latest = options.mode == super::types::HyphaCycleInputMode::Latest;
         let history = source.history.as_ref().filter(|_| latest);
         let short_warning = history.and_then(|history| {
             let history = crate::locked(history);
@@ -630,7 +628,9 @@ fn report_replay_fidelity(
         drop(fidelity);
         // An advisory input does not count for the node (#402): its losses are warned of,
         // as a TF input's are, whose buffer keeps the newest transforms anyway.
-        let advisory = input_options.get(index).is_some_and(|options| options.optional);
+        // The transport's losses, seen here once for all bindings, count for a required one.
+        let advisory =
+            options.optional && !(new_losses > lost && source.required.load(Ordering::Acquire));
         lost_any |= new_losses > 0 && !advisory;
         match (line, losses) {
             (Some(text), Losses::Fail) if advisory => {

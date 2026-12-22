@@ -94,3 +94,14 @@ fn host_the_deadline_runs_when_the_monotonic_clock_reaches_it() {
     assert_eq!(run(&mut s, &[], host(700)), vec![deadline(500)]);
     assert_eq!(run(&mut s, &[], host(900)), vec![]);
 }
+
+/// A late turn runs the fallbacks it missed as one, but none past the instant the cycle asked
+/// for: the step at the instant keeps its time.
+#[test]
+fn host_the_fallbacks_of_a_late_turn_do_not_pass_the_deadline() {
+    let mut s = one(S);
+    assert_eq!(run(&mut s, &[], host(0)), vec![]);
+    s.set_deadline(Some(250));
+    let expected = vec![fallback(200, &[0]), deadline(250), fallback(350, &[0])];
+    assert_eq!(run(&mut s, &[], host(350)), expected);
+}
