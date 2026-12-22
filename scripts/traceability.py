@@ -44,7 +44,8 @@ and the lines below it, up to the first that is indented less; as the first line
 block it covers the block whole, from the statement that opens it (a signature over several
 lines included) to the line that closes it. At the end of a line it covers that
 line and the lines indented more below it, up to the line that closes them. Code under a
-`#[cfg(test)]` module is left out, inline or in its own file. It also names each mark that covers no such line.
+`#[cfg(test)]` module is left out, inline or in its own file. It also names each mark that
+covers no such line, except in a file this host does not compile.
 
 Exit status: 0 done (report: every requirement verified; uncovered: every such line is
 marked), 1 the generated file differs,
@@ -790,13 +791,16 @@ def test_only(crates: list[str]) -> list[str]:
 
 def uncovered_lines(path: Path, crates: list[str]) -> tuple[list[str], list[str]]:
     """The lines of the item no test ran and no mark covers, and the marks that cover no
-    such line, each as `file:line`."""
+    such line, each as `file:line`. A file the report does not hold was not compiled on this
+    host, such as a kernel for another CPU: its marks are not judged."""
+    compiled: set[str] = set()
     missed: dict[str, set[int]] = {}
     for unit in parse_xml(path).iter("class"):
         name = unit.get("filename", "")
         parts = Path(name).parts
         if len(parts) < 3 or parts[0] != "crates" or parts[1] not in crates or parts[2] != "src":
             continue
+        compiled.add(name)
         lines = unit.find("lines")
         for line in [] if lines is None else lines.iter("line"):
             if line.get("hits", "0") == "0":
@@ -811,7 +815,7 @@ def uncovered_lines(path: Path, crates: list[str]) -> tuple[list[str], list[str]
     for crate in crates:
         for file in sorted((REPO / "crates" / crate / "src").rglob("*.rs")):
             name = file.relative_to(REPO).as_posix()
-            if name.startswith(tests):
+            if name not in compiled or name.startswith(tests):
                 continue
             _, marks = marked_lines(file.read_text(encoding="utf-8").splitlines())
             hit = missed.get(name, set())

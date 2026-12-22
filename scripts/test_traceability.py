@@ -515,6 +515,15 @@ class Report(unittest.TestCase):
         self.assertEqual(unmarked, ["crates/alpha/src/lib.rs:2"])
         self.assertEqual(stale, ["crates/alpha/src/send.rs:1"], "a mark over lines all run")
 
+    def test_a_mark_in_a_file_the_build_left_out_is_not_stale(self) -> None:
+        tree = Tree(self)
+        tree.write("crates/alpha/src/lib.rs", "fn a() {\n    b(); // COVERAGE: no peer\n}\n")
+        tree.write("crates/alpha/src/send.rs", "fn s() {}\n")
+        tree.write("crates/alpha/src/other_cpu.rs", "// COVERAGE: never taken\nfn o() {}\n")
+        cobertura = tree.write("cobertura.xml", COBERTURA)
+        with mock.patch.object(traceability, "REPO", tree.root):
+            self.assertEqual(traceability.uncovered_lines(cobertura, ["alpha"]), ([], []))
+
     def test_a_module_declared_for_tests_alone_is_left_out(self) -> None:
         tree = Tree(self)
         tree.write("crates/alpha/src/lib.rs", "fn a() {}\n#[cfg(test)]\nmod probe;\n")
