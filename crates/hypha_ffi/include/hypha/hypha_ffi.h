@@ -1499,8 +1499,7 @@ void hypha_cycle_destroy(struct HyphaCycle *cycle);
 // `InvalidTopic`: a subscriber of a pattern (`/*/state`).
 // `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
 // receive, or belongs to another input source. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
-// `ResourceLimit`: no room for another source. The caller destroys the handle with
-// `hypha_input_source_destroy`.
+// The caller destroys the handle with `hypha_input_source_destroy`.
 //
 // # Safety
 // `waitset` must be live, `subscriber` null or live, and `out` writable.

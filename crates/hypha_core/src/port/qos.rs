@@ -69,13 +69,6 @@ pub fn pool_samples_for(depths: impl IntoIterator<Item = usize>, loaned_samples:
         .saturating_add(loaned_samples)
 }
 
-/// The most samples the pool of one publisher holding `loaned_samples` loans can need:
-/// [`MAX_SUBSCRIBERS`] queues of [`MAX_QUEUE`]. A port never grows past it.
-#[must_use]
-pub fn worst_case_pool_samples(loaned_samples: usize) -> usize {
-    pool_samples_for(core::iter::repeat_n(MAX_QUEUE, MAX_SUBSCRIBERS), loaned_samples)
-}
-
 /// What the pool of one publisher takes: its samples and their size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolSize {
@@ -123,7 +116,7 @@ pub fn resolve_payload(
 mod tests {
     use super::{
         DEFAULT_QUEUE, MAX_QUEUE, MAX_QUEUE_BYTES, effective_queue, pool_samples_for, pool_size,
-        queue_depth, resolve_payload, worst_case_pool_samples,
+        queue_depth, resolve_payload,
     };
     use crate::port::{PayloadCapacity, PortError};
 
@@ -162,7 +155,6 @@ mod tests {
     fn a_pool_holds_each_queue_and_its_borrows_the_latch_and_the_loans() {
         assert_eq!(pool_samples_for([2, 2], 2), 2 * (2 + 2) + 1 + 2);
         assert_eq!(pool_samples_for([], 2), 1 + 2);
-        assert_eq!(worst_case_pool_samples(2), 64 * (256 + 2) + 1 + 2);
         let mono = pool_size([2, 2], 2, 5_000_152);
         assert_eq!(mono.samples, 11);
         assert_eq!(mono.bytes, 11 * 5_000_152);

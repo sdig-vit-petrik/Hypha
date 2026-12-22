@@ -13,7 +13,7 @@ pub struct Advance {
     /// How many periods expired at or before `now`.
     pub expired: u128,
     /// The periods of `expired` beyond the first, which the caller did not see in time;
-    /// saturated at `u64::MAX`. Also added to [`Cadence::missed_count`].
+    /// saturated at `u64::MAX`.
     pub missed: u64,
 }
 
@@ -41,8 +41,6 @@ pub struct Cadence {
     grid: bool,
     /// True for a grid cadence whose phase is not set yet; it fires nothing until then.
     awaiting_anchor: bool,
-    /// The periods that went by unnoticed, summed over all advances; wraps.
-    missed: u64,
 }
 
 impl Cadence {
@@ -50,15 +48,7 @@ impl Cadence {
     #[must_use]
     pub fn new(period: Duration, now: Time) -> Self {
         let (next, next_exact) = deadline_after(now, period);
-        Self {
-            period,
-            next,
-            next_exact,
-            anchor: now,
-            grid: false,
-            awaiting_anchor: false,
-            missed: 0,
-        }
+        Self { period, next, next_exact, anchor: now, grid: false, awaiting_anchor: false }
     }
 
     /// A cadence on the epoch grid: its deadlines are whole multiples of the period,
@@ -67,15 +57,7 @@ impl Cadence {
     #[must_use]
     pub fn on_grid(period: Duration, now: Time) -> Self {
         let (next, next_exact) = grid_after(now, period);
-        Self {
-            period,
-            next,
-            next_exact,
-            anchor: now,
-            grid: true,
-            awaiting_anchor: false,
-            missed: 0,
-        }
+        Self { period, next, next_exact, anchor: now, grid: true, awaiting_anchor: false }
     }
 
     /// A grid cadence whose phase is not known yet. It fires nothing until
@@ -89,7 +71,7 @@ impl Cadence {
     /// nothing at the anchor. An anchored cadence is unchanged.
     pub fn anchor_grid(&mut self, now: Time) {
         if self.awaiting_anchor {
-            *self = Self { missed: self.missed, ..Self::on_grid(self.period, now) };
+            *self = Self::on_grid(self.period, now);
         }
     }
 
@@ -103,12 +85,6 @@ impl Cadence {
     #[must_use]
     pub const fn is_grid(&self) -> bool {
         self.grid
-    }
-
-    /// How many periods went by without the caller noticing, summed over all advances.
-    #[must_use]
-    pub const fn missed_count(&self) -> u64 {
-        self.missed
     }
 
     /// Restart the period from `now`.
@@ -177,7 +153,6 @@ impl Cadence {
         // `now >= next` on this path, so `periods >= 1`; the `unwrap_or(0)` is unreachable.
         let expired = u128::try_from(periods).unwrap_or(0);
         let missed = u64::try_from(expired.saturating_sub(1)).unwrap_or(u64::MAX);
-        self.missed = self.missed.wrapping_add(missed);
         Advance { rewound: false, expired, missed }
     }
 }

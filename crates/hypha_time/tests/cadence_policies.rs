@@ -127,30 +127,13 @@ fn fired(cadence: &mut Cadence, now: Time) -> u32 {
 }
 
 #[test]
-fn an_advance_reports_every_expired_period_and_counts_the_extra_ones_as_missed() {
+fn an_advance_reports_every_expired_period_and_the_extra_ones_as_missed() {
     let mut cadence = Cadence::new(PERIOD, ms(0));
     let step = cadence.advance(ms(350));
     assert_eq!((step.fired(), step.missed, step.rewound), (3, 2, false));
-    assert_eq!(cadence.missed_count(), 2);
 
     let rewound = Cadence::new(PERIOD, ms(1_000)).advance(ms(500));
     assert_eq!((rewound.fired(), rewound.missed, rewound.rewound), (0, 0, true));
-}
-
-#[test]
-fn the_missed_count_wraps_after_the_maximum_value() {
-    let far_future = Time::from_nanos(i64::MAX);
-    let mut cadence = Cadence::new(Duration::from_nanos(1), Time::ZERO);
-    assert!(fired(&mut cadence, far_future) > 0);
-    let one_jump = cadence.missed_count();
-    assert!(one_jump > u64::MAX / 3, "three jumps must pass the maximum value");
-
-    for _replay in 0..2 {
-        assert_eq!(fired(&mut cadence, Time::ZERO), 0);
-        assert!(fired(&mut cadence, far_future) > 0);
-    }
-
-    assert_eq!(cadence.missed_count(), one_jump.wrapping_mul(3));
 }
 
 #[test]
@@ -161,7 +144,6 @@ fn an_unanchored_grid_cadence_fires_nothing_and_counts_no_missed_period() {
         let step = cadence.advance(now);
         assert_eq!((step.fired(), step.missed, step.rewound), (0, 0, false));
     }
-    assert_eq!(cadence.missed_count(), 0);
 }
 
 #[test]
@@ -185,8 +167,8 @@ fn a_reset_restarts_the_period_from_the_reset_time_and_counts_no_missed_period()
 
     let mut earlier = Cadence::new(PERIOD, ms(1_000));
     earlier.reset(ms(500));
-    assert_eq!(fired(&mut earlier, ms(600)), 1);
-    assert_eq!(earlier.missed_count(), 0);
+    let step = earlier.advance(ms(600));
+    assert_eq!((step.fired(), step.missed), (1, 0));
 
     let mut zero = Cadence::new(Duration::ZERO, Time::ZERO);
     zero.reset(ms(10));
@@ -206,10 +188,10 @@ fn a_rewound_cadence_fires_one_period_after_the_new_time() {
     for (start, readings, next) in rows {
         let mut cadence = Cadence::new(PERIOD, ms(start));
         for &(at, expected) in readings {
-            assert_eq!(fired(&mut cadence, ms(at)), expected, "start {start}, reading {at}");
+            let step = cadence.advance(ms(at));
+            assert_eq!((step.fired(), step.missed), (expected, 0), "start {start}, reading {at}");
         }
         assert_eq!(cadence.next_deadline(), ms(next), "start {start}");
-        assert_eq!(cadence.missed_count(), 0, "a rewind counts no missed period");
     }
 }
 
@@ -221,7 +203,6 @@ fn a_repeated_replay_fires_the_same_way_every_time() {
         assert_eq!(in_replay, 10, "each replay of one second fires ten periods");
         assert_eq!(fired(&mut cadence, ms(0)), 0, "the replay starts again");
     }
-    assert_eq!(cadence.missed_count(), 0);
 }
 
 #[test]

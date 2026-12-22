@@ -20,7 +20,6 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
         next_cycle: std::cell::Cell::new(1),
         limits: DispatchLimits::default(),
         open_run: RefCell::new(None),
-        input_sources: RefCell::new(Vec::new()),
         id: super::WaitSetId::next(),
     }))
 }

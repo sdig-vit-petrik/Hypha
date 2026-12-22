@@ -33,7 +33,6 @@ pub use types::{
     StepOutputSpec, Transport,
 };
 
-pub(crate) use source::CycleInputSource;
 pub(crate) use source::{check_input_publishers, drain_inputs};
 pub(crate) use state::CycleList;
 pub use state::{Cycle, DriverSetup};

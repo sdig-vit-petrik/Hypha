@@ -510,28 +510,27 @@ pub fn input_source_in_place(source: &HyphaInputSource) -> (usize, u64) {
 /// # Errors
 /// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
 /// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
-/// history; `InvalidOperation` for a subscriber that is already a source;
-/// `ResourceLimit` when the source list cannot grow; an error of the subscriber's claim.
+/// history; `InvalidOperation` for a subscriber that is already a source; an error of the
+/// subscriber's claim.
 pub fn input_source_create(
     set: &HyphaWaitSet,
     subscriber: Option<Arc<HyphaSubscriber>>,
 ) -> Result<Box<HyphaInputSource>, (Error, Option<Arc<HyphaSubscriber>>)> {
     match check_input_source(set, subscriber.as_deref()) {
-        Ok(checked) => Ok(Box::new(add_input_source(set, subscriber, checked))),
+        Ok(history) => {
+            let topic = subscriber.as_ref().map(|own| own.topic.clone()).unwrap_or_default();
+            let inner = CycleInputSource::new(SourceLinks::of(set), subscriber, history, topic);
+            Ok(Box::new(HyphaInputSource { inner: Arc::new(inner) }))
+        }
         Err(error) => Err((error, subscriber)),
     }
 }
 
-struct CheckedSource<'set> {
-    history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
-    topic: String,
-    input_sources: std::cell::RefMut<'set, Vec<std::sync::Weak<CycleInputSource>>>,
-}
-
-fn check_input_source<'set>(
-    set: &'set HyphaWaitSet,
+/// The history of a source that drains `endpoint`, which it claims.
+fn check_input_source(
+    set: &HyphaWaitSet,
     endpoint: Option<&HyphaSubscriber>,
-) -> Result<CheckedSource<'set>, Error> {
+) -> Result<Option<Arc<Mutex<hypha_cycle::CycleHistory>>>, Error> {
     if let Some(endpoint) = endpoint.filter(|endpoint| endpoint.topic.contains('*')) {
         return Err(crate::last_error::refuse(
             Error::InvalidTopic,
@@ -552,18 +551,10 @@ fn check_input_source<'set>(
             Some(Arc::new(Mutex::new(history)))
         }
     };
-    let mut input_sources = set.input_sources_mut()?;
-    input_sources.retain(|source| source.strong_count() > 0);
-    if input_sources.try_reserve(1).is_err() {
-        // COVERAGE: growing the list by one fails only when the allocator is out of memory;
-        // the create is then refused with ResourceLimit.
-        return Err(Error::ResourceLimit);
-    }
     let node = Some(set.node_id());
     if endpoint.is_some_and(|endpoint| endpoint.owner_node != node) {
         return Err(Error::InvalidArgument);
     }
-    let topic = endpoint.map(|endpoint| endpoint.topic.clone()).unwrap_or_default();
     // The source drains the subscriber alone.
     if let Some(endpoint) = endpoint {
         let previous = endpoint.claim(crate::subscriber::MODE_SOURCE)?;
@@ -572,20 +563,7 @@ fn check_input_source<'set>(
             return Err(Error::InvalidOperation);
         }
     }
-    Ok(CheckedSource { history, topic, input_sources })
-}
-
-/// The source owns the subscriber from here. Cycle ticks drain it before capture, so
-/// it needs no `WaitSet` registration.
-fn add_input_source(
-    set: &HyphaWaitSet,
-    subscriber: Option<Arc<HyphaSubscriber>>,
-    checked: CheckedSource<'_>,
-) -> HyphaInputSource {
-    let CheckedSource { history, topic, mut input_sources } = checked;
-    let inner = Arc::new(CycleInputSource::new(SourceLinks::of(set), subscriber, history, topic));
-    input_sources.push(Arc::downgrade(&inner));
-    HyphaInputSource { inner }
+    Ok(history)
 }
 
 /// Gives up the caller's handle of an input source; a cycle that binds it keeps it. The

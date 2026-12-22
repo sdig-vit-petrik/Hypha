@@ -517,4 +517,4 @@ different words, past 62 subscriber slots). The rest are kept:
 | `shm::ReadMapping::map(file, offset, len)` | `PROT_READ` `mmap` viewed only as initialized `&[u8]`; bytes change under the reader only if a writer breaks `SHM-P1`..`P3`. |
 | `shm::SlotPool::map(file, offset, len, first, slot_size)` | writable `mmap` whose bytes from `first` on (after a chunk's header) are cut into slots; `slot_mut(index)` hands out one `&mut` per slot in the process via an in-process claim flag. |
 | `shm::preallocate(file, offset, len)` | `posix_fallocate` (on macOS `fcntl(F_PREALLOCATE)`). |
-| `bell::Bell::map(file)`, `wait(seen, timeout)`, `ring()` | one shared page viewed only as two aligned `AtomicU32` words (ring counter, closed flag); `FUTEX_WAIT` while the counter holds `seen`; increment plus `FUTEX_WAKE`. |
+| `bell::BellTable::map(file, slots)`, `wait(slot, seen, timeout)`, `ring(slot)` | one shared table; each slot is viewed only as two aligned `AtomicU32` words (ring counter, flags) and two `AtomicU64` fields; `FUTEX_WAIT` while the counter holds `seen`; increment plus `FUTEX_WAKE`. |
