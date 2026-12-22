@@ -20,8 +20,8 @@ The rules (AGENTS.md, Verification):
 - A Rust test that starts a C++ peer from build/ (CXX_PEER): ./build.sh --tests runs
   before the cargo steps, so the peer exists when the test starts.
 - scripts, hooks, the HUD mod: their own test files.
-- The lock-free parts of hypha_shm (ring.rs, masks.rs) and their loom models:
-  scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
+- The parts of hypha_shm that the loom models compile again (ring.rs, masks.rs, layout.rs)
+  and the models: scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
 - The files the Kani proofs cover, and the proofs and runner themselves: scripts/kani.sh.
 - A crate of the library (hypha_ffi and what it depends on), shipped C++ of the SDK, or a
   CMake file the HYPHA_VEHICLE build reads: scripts/check-vehicle.sh.
@@ -71,7 +71,9 @@ GTEST_SUITE = re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST)\(\s*(\w+)\s*,",
 LOOM = (
     "crates/hypha_shm/src/ring.rs",
     "crates/hypha_shm/src/masks.rs",
+    "crates/hypha_shm/src/layout.rs",
     "crates/hypha_shm/tests/loom.rs",
+    "crates/hypha_shm/tests/loom/order.rs",
     "scripts/loom.sh",
 )
 LOOM_TEST = "crates/hypha_shm/tests/loom.rs"
