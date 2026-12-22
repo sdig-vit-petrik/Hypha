@@ -597,3 +597,50 @@ fn a_subscriber_probes_every_5_s_and_a_second_after_a_busy_registry() {
     receive(SECOND);
     assert_eq!(listed(), 0, "and then reclaims the dead publisher");
 }
+
+/// §6.5, FM-114: a publisher that came after the subscriber owes it every frame, also those it
+/// sent while the system refused the admission: the first one received shows them as missing.
+#[test]
+fn frames_sent_while_an_admission_is_refused_are_owed_to_a_subscriber_that_was_there() {
+    let clock = clock();
+    let name = unique_name("chunks_owed");
+    let transport = clocked(&name, &clock);
+    let topic = format!("/{name}");
+    let subscriber = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
+    let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
+    refuse_makes(0, 1);
+    for sequence in 1..=3 {
+        send(&publisher, 1, sequence).expect("a send before the admission");
+    }
+    advance(&clock, SECOND);
+    send(&publisher, 1, 4).expect("the send whose loan admits it");
+    let sample = subscriber.try_receive().expect("a receive").expect("its first frame");
+    assert_eq!(whole_frame(&sample).1, 4, "its stream starts at its admission");
+    assert!(subscriber.publisher_came_after(&sample), "frames 1 to 3 were owed to it");
+}
+
+/// §6.5 Class growth, FM-52, FM-113: a growable publisher with the 64 subscribers a topic admits
+/// grows its slot class. At the deepest queue the old and the new class do not both fit the
+/// indices of a port: that loan is refused, and the class before it still serves everyone.
+#[test]
+fn a_class_grows_with_every_subscriber_slot_taken() {
+    for (depth, grows) in [(4, Ok(())), (crate::qos::MAX_QUEUE, Err(PortError::ResourceLimit))] {
+        let name = unique_name("chunks_full_class");
+        let transport = Transport::with_name(&name).expect("a transport");
+        let topic = format!("/{name}");
+        let growable = spec(&topic, depth)
+            .with_payload_capacity(PayloadCapacity::Growable)
+            .with_initial_payload(64);
+        let publisher = transport.publish(&growable).expect("a publisher");
+        let readers: Vec<Subscriber> = (0..crate::qos::MAX_SUBSCRIBERS)
+            .map(|_| transport.subscribe(&spec(&topic, depth)).expect("a subscriber"))
+            .collect();
+        send(&publisher, 1, 1).expect("a send that admits them");
+        assert_eq!(super::storm::send_sized(&publisher, 1, 2, 1000), grows, "a queue of {depth}");
+        send(&publisher, 1, 3).expect("a send that fits either class");
+        let read = if grows.is_ok() { vec![1, 2, 3] } else { vec![1, 3] };
+        for reader in &readers {
+            assert_eq!(sequences(reader), read);
+        }
+    }
+}

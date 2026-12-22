@@ -149,8 +149,8 @@ step that fails always fails the run ([execution-model/cycles.md](execution-mode
 | FM-52 | Two nodes need different limits for one topic | Build or configuration mismatch | No node can declare limits for a topic. Every topic admits 64 publishers and 64 subscribers, whatever the start order. A queue deeper than 256 is refused at creation (`InvalidArgument`). | FSR-45; `hypha_shm/stream_shape` | C at start | |
 | FM-53 | The process runs out of heap | Leak, growth | An allocation that fails inside the library aborts the process. One that fails in a C++ step fails the run with `ResourceLimit`. The details below say which calls allocate. | NFR-09, SHM-D3; `hypha_ffi/allocation_failure`, `cxx:test_cycle_step_faults`, `hypha_ffi/cycle_emission` | F (library), R (C++ step) | AoU-29 |
 | FM-113 | A publisher cannot grow its port | `/dev/shm` full, a mapping refused (`ENOMEM`, `EAGAIN` under `RLIMIT_MEMLOCK`), `EMFILE`, no free index range, a full chunk table | The new subscriber waits, and the publisher logs the cause and tries again. No frame to an admitted subscriber is refused or lost. A loan that needs a larger slot class fails (`ResourceLimit`). | FSR-11; §3.10 | R (cycle input), U (plain subscriber) | AoU-24, AoU-27 |
-| FM-114 | A subscriber waits for a publisher's admission | FM-113 at its join | The subscriber gets nothing from that publisher and counts no gap for the frames before its admission. It warns once after 2 s and logs one line when it is admitted (details below). | FSR-11; §3.10 | R | AoU-24 |
-| FM-115 | A subscriber cannot map a chunk | `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`, a 32-bit address space | Its receive fails with `ResourceLimit` and one error line. It tries the mapping again after 1 s. Its ring evicts meanwhile, and the loss shows in `loss.sequence`. Other subscribers are not affected. | FSR-10; §3.10 | R | AoU-24 |
+| FM-114 | A subscriber waits for a publisher's admission | FM-113 at its join | The subscriber gets nothing from that publisher until it is admitted. It counts the frames before that as lost only when the publisher came after it (`communication-integrity.md` §3.1). It warns once after 2 s and logs one line when it is admitted (details below). | FSR-11; §3.10 | R | AoU-24 |
+| FM-115 | A subscriber cannot map a chunk | `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`, a 32-bit address space | Its receive fails with `ResourceLimit` when no other publisher has a sample for it, and it logs one error line. It tries the mapping again after 1 s. Its ring evicts meanwhile, and the loss shows in `loss.sequence`. Other subscribers are not affected. | FSR-10; §3.10 | R | AoU-24 |
 | FM-116 | A subscriber never releases the samples it holds | Application defect | The subscriber pins 2 slots, and its next receive fails with `BorrowLimit`. The publisher and the other subscribers go on. | FSR-27, SHM-P2; §3.10 | R | AoU-04 |
 | FM-117 | A domain of a previous revision | An upgrade without `hypha clean` | A control segment or a chunk of another layout is refused with `Backend` (status 6). A log line names the file and `hypha clean`. | SHM-C2; §3.10 | C | AoU-19 |
 | FM-118 | A node dies and no endpoint joins its streams after it | SIGKILL, a crash | An endpoint of the same stream finds the dead node within about 5 s and frees its entries and files (details below). | FSR-27, SHM-K7; §3.10 | C | AoU-01, AoU-16 |
@@ -451,13 +451,16 @@ The tables cite this section where a unit test shows the row.
 - FM-113
   - `unit:hypha_shm::fault_tests::chunks::t3_a_refused_growth_stops_a_join_never_a_send`
   - `unit:hypha_shm::fault_tests::chunks::t12_a_class_growth_with_no_room_fails_that_loan_alone`
+  - `unit:hypha_shm::fault_tests::chunks::a_class_grows_with_every_subscriber_slot_taken`
   - `unit:hypha_shm::fault_tests::chunks_units::a_unit_refused_at_any_file_leaves_no_file_of_it`
   - `unit:hypha_shm::fault_tests::chunks_process::t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send` (by hand, O-10)
 - FM-114
   - `unit:hypha_shm::fault_tests::chunks_units::a_waiting_subscriber_warns_after_2_s_of_steady_time`
   - `unit:hypha_shm::fault_tests::chunks::t3_a_refused_growth_stops_a_join_never_a_send`
+  - `unit:hypha_shm::fault_tests::chunks::frames_sent_while_an_admission_is_refused_are_owed_to_a_subscriber_that_was_there`
 - FM-115
   - `unit:hypha_shm::subscriber::tests::a_chunk_that_cannot_be_mapped_fails_the_receive_and_is_tried_each_second`
+  - `unit:hypha_shm::subscriber::tests::a_stream_that_cannot_be_mapped_keeps_no_other_stream_of_a_wildcard_waiting`
 - FM-116
   - `unit:hypha_shm::fault_tests::chunks::a_reader_that_holds_samples_forever_stops_alone`
 - FM-117

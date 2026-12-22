@@ -393,7 +393,8 @@ bound and never grows; removing class growth leaves the rest of this section as 
 
 A growth is refused for a refused `posix_fallocate` (full `/dev/shm`), `EMFILE`, `ENOMEM` (a 32-bit
 address space or `RLIMIT_AS`), `EAGAIN` (`RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`), no free index range
-or a full chunk table (128). Existing units keep serving every admitted subscriber; nothing mapped is
+or a full chunk table (130). A class growth needs index ranges for the old and the new class at once,
+of the 32,768 a port has: with 64 subscribers whose queues are 256 deep it is refused. Existing units keep serving every admitted subscriber; nothing mapped is
 touched. A subscriber that has waited for a live publisher for 2 s warns once, naming the topic and
 the publisher's node. The warning says that the publisher tries at its next loan or its node's
 `WaitSet` tick, and that a refused try is named in that node's log. One info line follows once
@@ -413,8 +414,8 @@ killer ends a process of the container: hypha does not check the limit.
 #### Where a subscriber's stream starts
 
 A subscriber's stream from a publisher starts at its admission. Frames the publisher sends before it
-admits the subscriber do not reach it, and they are not loss: `missing_sequences` does not count
-them. The publisher admits a waiting subscriber at its next loan (each send takes one), housekeeping
+admits the subscriber do not reach it. Whether `missing_sequences` counts them depends on which of
+the two came first ([communication-integrity.md](../communication-integrity.md) §3.1). The publisher admits a waiting subscriber at its next loan (each send takes one), housekeeping
 tick or graph event. That is at once, unless the reservation is refused (§Failure). To receive the first
 frames, wait until the subscriber's `waiting_publishers` is 0 before the publisher starts sending:
 `InputState.transport.waitingPublishers` in C++, `InputState::transport.waiting_publishers` in Rust.

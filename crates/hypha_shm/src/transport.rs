@@ -403,7 +403,7 @@ impl Transport {
         };
         let publisher = self.create_publisher(spec, &stream, max_payload, initial_payload)?;
         if let Some((hash, frame)) = schema_record {
-            crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
+            crate::schema::write_prepared_schema(self.session.node_id(), &spec.name, hash, &frame)?;
         }
         watch(&self.session.publishers, publisher.shared());
         self.session.notify_graph();
@@ -492,7 +492,7 @@ impl Transport {
         let subscriber = Subscriber::single(&self.session, spec, stream)?;
         // A typed subscriber lets the domain resolve its schema even for a relayed publisher.
         if let Some((hash, frame)) = schema_record {
-            crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
+            crate::schema::write_prepared_schema(self.session.node_id(), &spec.name, hash, &frame)?;
         }
         self.session.notify_graph();
         Ok(subscriber)

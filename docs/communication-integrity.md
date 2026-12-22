@@ -125,8 +125,9 @@ frame with sequence `n` means:
 | Is on the list | It may have sent before the subscriber existed | Nothing |
 | Is not on the list, and is no longer registered | It may have left before the list was made | Nothing |
 
-- A publisher connects to new subscribers before each send. A publisher that came after the
-  subscriber has therefore sent it every frame.
+- A publisher admits new subscribers before each send. A publisher that came after the subscriber
+  has therefore sent it every frame, unless the system refused the admission (FM-113). The frames
+  sent until the admission succeeds count as lost too: the subscriber was there and did not get them.
 - The frames before the first one of a listed publisher are those that a late joiner missed
   (`sent_before_first`).
 - A subscriber remembers at most 4096 publishers (`MAX_TRACKED_PUBLISHERS`). Past that it forgets

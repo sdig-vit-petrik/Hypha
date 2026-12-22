@@ -398,8 +398,8 @@ fn a_node_directory_that_cannot_be_listed_fails_the_reclaim_and_is_named() {
 }
 
 /// Reclaiming a dead node also removes what its crash leaves beside the tables: the
-/// temporaries of a stream, the temporary of a schema record of its pid, unplaced
-/// `.node.new` files, and bell slots owned by dead nodes. Live bells and other pids'
+/// temporaries of a stream, the temporary of a schema record it was writing, unplaced
+/// `.node.new` files, and bell slots owned by dead nodes. Live bells and other nodes'
 /// temporaries stay.
 #[test]
 fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
@@ -407,10 +407,8 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     let directory = domain_directory("leftovers");
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
     let table = open_bell_table(&directory).expect("bell table");
-    let own_pid = std::process::id();
     let live = NodeFile::register(&registry, "live").expect("node");
     std::fs::write(node_path(&directory, 90), "camera\n4242\nexe\n").expect("write");
-    std::fs::write(node_path(&directory, 91), format!("camera\n{own_pid}\nexe\n")).expect("write");
     let stream_directory = stream_directory(&directory, "odom@0000000000000007");
     let schemas_dir = directory.join("schemas");
     for path in [&stream_directory, &schemas_dir] {
@@ -422,20 +420,18 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     };
     let gone = [
         planted(stream_directory.join("ctl.new")),
-        planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.4242.3")),
+        planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.90.3")),
         planted(directory.join("nodes/95.node.new")),
     ];
-    let shared_pid =
-        planted(schemas_dir.join(format!(".deadbeef_0000000000000007.tmp.{own_pid}.1")));
-    let other_pid = planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.777.1"));
+    let other_node = planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.9.1"));
     let record = planted(schemas_dir.join("deadbeef_0000000000000007"));
     let live_bell = Doorbell::bind(&registry, &table, live.id()).expect("a live bell");
     let live_handle = live_bell.handle();
     let dead_bell = Doorbell::bind(&registry, &table, 90).expect("a dead node's bell");
     let dead_handle = dead_bell.handle();
-    let kept = [record];
+    let kept = [record, other_node];
 
-    // Node 90 is the dead run of "camera": its pid 4242 is nobody's.
+    // Node 90 is the dead run of "camera".
     let node_90 = NodeRecord {
         id: 90,
         name: "camera".into(),
@@ -450,20 +446,10 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     for path in &gone {
         assert!(!path.exists(), "{} is left", path.display());
     }
-    for path in kept.iter().chain([&shared_pid, &other_pid]) {
+    for path in &kept {
         assert!(path.exists(), "{} is gone", path.display());
     }
 
-    // Node 91 has the pid of a live node: the temporaries of that pid stay.
-    let node_91 = NodeRecord {
-        id: 91,
-        name: "camera".into(),
-        pid: i32::try_from(own_pid).expect("pid"),
-        executable: String::new(),
-        liveness: Liveness::Dead,
-    };
-    reclaim_node(&registry, &node_91).expect("reclaim");
-    assert!(shared_pid.exists(), "the temporary of a pid a live node has stays");
     drop((dead_bell, live_bell, live));
     drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");
@@ -528,6 +514,20 @@ fn an_added_entry_leaves_the_ports_of_a_node_whose_file_is_gone() {
     control.add_subscriber(&registry, alive.id(), 22, 1, "/odom").expect("subscriber");
     let ports: Vec<u64> = control.subscribers().map(|entry| entry.port).collect();
     assert_eq!(ports, [21, 22], "the gone node's entry stays");
+    drop(registry);
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A node killed while it made the domain's bell table, before the file had its size, starts
+/// again: the reclaim of its dead run takes the empty file for a table without a bell.
+#[test]
+fn a_dead_run_is_reclaimed_beside_a_bell_table_that_was_never_sized() {
+    let directory = domain_directory("unsized_bells");
+    let registry = Registry::lock(&directory, Access::Write).expect("lock");
+    dead_node(&directory, 90, "camera");
+    crate::fault_tests::write_private(&directory.join("bells"), &[]);
+    assert_eq!(reclaim_dead_nodes(&registry, "camera"), Ok(()));
+    assert!(!node_path(&directory, 90).exists(), "the dead run is gone");
     drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");
 }

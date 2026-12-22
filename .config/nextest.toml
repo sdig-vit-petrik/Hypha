@@ -1,5 +1,8 @@
 experimental = ["wrapper-scripts"]
 
+[test-groups]
+every-open-file = { max-threads = 1 }
+
 [store]
 dir = "target/nextest"
 
@@ -30,6 +33,12 @@ retries = 3
 [[profile.default.overrides]]
 filter = 'test(=cycle::wakeup_tests::an_idle_50_hz_cycle_wakes_its_waitset_about_fifty_times_a_second)'
 threads-required = "num-cpus"
+
+# Each opens every file its process may; two at once can use up the open files of a macOS host,
+# and one then frees descriptors under the other.
+[[profile.default.overrides]]
+filter = 'test(/chunks_pressure::.*cannot_be_opened/)'
+test-group = 'every-open-file'
 
 # A replay's step rate: the test asserts steps per second.
 [[profile.default.overrides]]

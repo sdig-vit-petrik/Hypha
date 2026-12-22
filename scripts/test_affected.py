@@ -92,6 +92,7 @@ CASES = [
         ["./scripts/loom.sh"],
         ["cargo nextest run --locked -p hypha_shm --test loom"],
     ),
+    ("crates/hypha_shm/src/layout.rs", ["./scripts/loom.sh"], []),
     ("crates/hypha_shm/src/publisher.rs", [], ["./scripts/loom.sh"]),
     ("crates/hypha_time/src/cadence.rs", ["./scripts/kani.sh"], []),
     ("crates/hypha_wire/src/crc32c.rs", [], ["./scripts/kani.sh"]),

@@ -347,13 +347,12 @@ impl Port {
         (0..HOLDERS).any(|slot| self.due_slot(slot, now).is_some())
     }
 
-    /// The retry of waiting slot `slot`.
-    fn retry_of(&mut self, slot: usize) -> Option<&mut Retry> {
-        match self.readers.get_mut(slot) {
-            Some(Reader::Waiting { retry, .. }) => Some(retry),
-            // COVERAGE: `fail` is asked for the retry of a slot that waited when its admission
-            // began. It stops waiting only when another thread syncs the port after its
-            // subscriber left, inside the make of that unit; one thread cannot stage that.
+    /// The retry of `due`, while its slot still waits at its generation.
+    fn retry_of(&mut self, due: Due) -> Option<&mut Retry> {
+        match self.readers.get_mut(due.slot)? {
+            Reader::Waiting { generation, retry, .. } if *generation == due.generation => {
+                Some(retry)
+            }
             _ => None,
         }
     }
@@ -375,9 +374,9 @@ impl Port {
             return Err(Refused::limit(format!("the port holds the {MAX_CHUNKS} chunks it may")));
         }
         let Some(base) = self.free_range(taken, slots) else {
-            // COVERAGE: the base chunk and the units of 64 subscribers at the deepest queue (256
-            // and 2 slots) take about half of the 32768 indices; only a class growth that keeps
-            // the old chunks beside the new ones comes near the rest, and no test stages that.
+            // The base chunk and the units of 64 subscribers at the deepest queue (256 and 2
+            // slots) take a little over half of the indices, so a class growth, which keeps the
+            // old chunks beside the new ones, finds no room there.
             return Err(Refused::limit(format!(
                 "no free range of {slots} indices of the {INDEX_SPACE} a port has"
             )));

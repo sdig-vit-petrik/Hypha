@@ -191,7 +191,7 @@ and their queue, for example `hypha topic pool --payload 65536 --subscribers 16`
   each subscriber's queue; the loan fails with `ResourceLimit` when they do not fit. hypha's own
   `~/state` is bounded to 64 KiB. A larger message is refused (`TooLarge`), not grown
   (`docs/cpp-api/qos.md` §7.1).
-- Mappings: each port is up to 128 slot chunks and up to 64 region files, one per admitted
+- Mappings: each port is up to 130 slot chunks and up to 64 region files, one per admitted
   subscriber. A publisher maps all of them;
   a subscriber maps its region and each chunk its frames came from. A host with many topics and
   endpoints can reach `vm.max_map_count` (65530 by default): 300 topics with 5 endpoints each take

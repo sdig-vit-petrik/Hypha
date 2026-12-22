@@ -114,9 +114,7 @@ impl PortReader {
         match RegionView::open(entry.control.directory(), self.id, entry.index, entry.generation) {
             Ok(region) => {
                 self.region = region.map(Arc::new);
-                if self.region.is_some() {
-                    self.recovered(entry);
-                }
+                self.recovered(entry);
             }
             // No memory, no descriptor or a file that cannot be read now: tried again on the
             // timer, not only at the next hint.

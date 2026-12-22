@@ -72,6 +72,12 @@ fn decode_handle(handle: u64) -> Option<(usize, u64)> {
     (slot < BELL_SLOTS).then_some((slot, handle >> 16))
 }
 
+/// The bytes of a domain's bell table file.
+fn table_len() -> u64 {
+    let needed = u64::try_from(bell_table_bytes(BELL_SLOTS).unwrap_or(0)).unwrap_or(u64::MAX);
+    needed.max(hypha_sys::shm::page_size())
+}
+
 /// Open (creating and sizing if needed) the domain's shared bell table under the registry
 /// write lock.
 ///
@@ -81,12 +87,9 @@ pub(crate) fn open_bell_table(directory: &Path) -> Result<Arc<BellTable>, PortEr
     let path = bells_path(directory);
     let file =
         open_private(&path, true).map_err(|cause| failed("cannot open the bell table", cause))?;
-    let needed = u64::try_from(bell_table_bytes(BELL_SLOTS).unwrap_or(0)).unwrap_or(u64::MAX);
-    let page = hypha_sys::shm::page_size();
-    let target_len = needed.max(page);
     let len = file.metadata().map_err(|cause| failed("cannot read the bell table", cause))?.len();
-    if len < target_len {
-        hypha_sys::shm::preallocate(&file, 0, target_len)
+    if len < table_len() {
+        hypha_sys::shm::preallocate(&file, 0, table_len())
             .map_err(|cause| failed("cannot size the bell table", cause))?;
     }
     let table = BellTable::map(&file, BELL_SLOTS)
@@ -135,6 +138,11 @@ pub(crate) fn remove_dead_bells(directory: &Path) -> Result<(), String> {
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(cause) => return Err(format!("cannot open {}: {cause}", path.display())),
     };
+    // A node killed while it made the table left it short, and no bell was ever bound in it.
+    // The next node to open it sizes it.
+    if file.metadata().is_ok_and(|metadata| metadata.len() < table_len()) {
+        return Ok(());
+    }
     let table = BellTable::map(&file, BELL_SLOTS)
         .map_err(|cause| format!("cannot map {}: {cause}", path.display()))?;
     reclaim_dead_slots(directory, &table);

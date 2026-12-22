@@ -355,3 +355,23 @@ fn a_failed_listing_is_tried_again_at_the_next_change_alone() {
     std::fs::rename(&aside, &streams).expect("the streams back");
     assert_eq!(matches(), before + 2, "one listing, which failed, for each change");
 }
+
+/// A stream whose chunk cannot be mapped fails its own receives alone: a set of streams gives
+/// the frames of the others meanwhile.
+#[test]
+fn a_stream_that_cannot_be_mapped_keeps_no_other_stream_of_a_wildcard_waiting() {
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let transport = crate::fault_tests::clocked(&unique_name("starve"), &clock);
+    let prefix = format!("/{}", unique_name("starve"));
+    let spec = |name: &str| {
+        TopicSpec::new(&format!("{prefix}/{name}")).with_type("hypha_test/Data").keeping(2)
+    };
+    let first = transport.publish(&spec("a")).expect("publisher");
+    let second = transport.publish(&spec("b")).expect("publisher");
+    let subscriber = transport.subscribe(&spec("*")).expect("wildcard");
+    send_byte(&first, 1);
+    send_byte(&second, 2);
+    crate::chunk::refuse_views(1);
+    let received = (0..4).filter_map(|_| subscriber.try_receive().ok().flatten()).count();
+    assert_eq!(received, 1, "the stream that can be mapped gives its frame");
+}

@@ -108,9 +108,11 @@ fn a_chunk_that_cannot_be_opened_for_want_of_descriptors_is_not_popped_and_holds
 
 /// §6.5: a region the subscriber cannot open for want of descriptors is tried again a second
 /// of steady time later, not only at the next chunk hint: with no later growth to move the
-/// hint, the subscriber reads the publisher that admitted it.
+/// hint, the subscriber reads the publisher that admitted it. A publisher that never admits it is
+/// still warned of: a later look that finds no region ends the refusal, and the wait starts.
 #[test]
 fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
+    install();
     let clock = clock();
     let name = unique_name("pressure_region");
     let transport = clocked(&name, &clock);
@@ -118,6 +120,7 @@ fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
     let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
     let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send makes the region and admits");
+    let _idle = transport.publish(&spec(&topic, 4)).expect("a publisher that never tries");
     let hog = hog_descriptors();
     let under = subscriber.try_receive().map(|sample| sample.is_some());
     drop(hog);
@@ -126,6 +129,12 @@ fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
     assert!(subscriber.try_receive().expect("a receive").is_none(), "not before the second");
     advance(&clock, SECOND);
     assert_eq!(sequences(&subscriber), [1, 2], "the region opens on the timer");
+    for _ in 0..4 {
+        advance(&clock, SECOND);
+        assert!(subscriber.try_receive().expect("a receive").is_none());
+    }
+    let warning = format!("topic '{topic}': the publisher of node '{name}' has not admitted");
+    assert!(logged(log::Level::Warn, &warning), "no line holds '{warning}'");
 }
 
 /// A port that left the table between a subscriber's listing and its receive (its entry freed
@@ -431,4 +440,39 @@ fn a_class_chunk_of_a_subscriber_that_left_meanwhile_is_released() {
     assert_eq!(grown.iter().filter(|chunk| chunk.owners == 0b1).count(), 1, "the other's");
     assert_eq!(publisher.admitted(), 0b1);
     assert_eq!(sequences(&stays), [1, 2]);
+}
+
+/// §6.5 Retries: a try is due at once for a new generation. The refused make of the subscriber
+/// before does not hold back the one that took its slot meanwhile.
+#[test]
+fn a_refused_unit_does_not_back_off_the_next_subscriber_of_the_slot() {
+    let clock = clock();
+    let name = unique_name("pressure_backoff");
+    let transport = Arc::new(clocked(&name, &clock));
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let mut loan = Some(publisher.loan(8).expect("a loan before the first joins"));
+    let mut first = Some(transport.subscribe(&spec(&topic, 4)).expect("a subscriber"));
+    let second = Arc::new(std::sync::Mutex::new(None));
+    let (hook_transport, hook_topic) = (Arc::clone(&transport), topic.clone());
+    let hook_second = Arc::clone(&second);
+    // The first make is refused, after the subscriber left, another took its slot, and a send
+    // of another thread read the table.
+    hook_steps(Some(Box::new(move |step| {
+        let crate::chunk::Step::Make(_) = step else { return false };
+        let Some(leaver) = first.take() else { return false };
+        drop(leaver);
+        let next = hook_transport.subscribe(&spec(&hook_topic, 4)).expect("the slot again");
+        *crate::locked(&hook_second) = Some(next);
+        if let Some(mut loan) = loan.take() {
+            loan.as_mut_bytes().copy_from_slice(&1_u64.to_le_bytes());
+            loan.send_frame(super::metadata(1, 1), 0).expect("the send that reads the table");
+        }
+        true
+    })));
+    publisher.housekeep();
+    hook_steps(None);
+    send(&publisher, 1, 2).expect("a send whose loan admits the second");
+    let second = crate::locked(&second).take().expect("the second");
+    assert_eq!(sequences(&second), [2]);
 }
