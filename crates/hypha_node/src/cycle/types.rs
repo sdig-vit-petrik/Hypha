@@ -109,7 +109,7 @@ impl Loss {
 pub struct InputCapture {
     /// The freshness verdict.
     pub verdict: InputVerdict,
-    /// The alive counter stood unchanged within the stagnation limit.
+    /// The alive counter has not changed for longer than the stagnation limit.
     pub stagnant: bool,
     /// No sample within the silence limit, an input that never arrived and has passed its
     /// limit included. It can stand beside `NeverArrived`. False when unsupervised.

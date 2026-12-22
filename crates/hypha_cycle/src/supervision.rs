@@ -2,8 +2,9 @@
 //! binding (owned by `BindingCapture`) and of a gateway route (`hypha_fieldbus`).
 //!
 //! One rule decides both checks, [`beyond_limit`]: an input is faulted only once more than
-//! its limit has passed, so the limit itself still holds. All times are framework
-//! nanoseconds; only differences are used.
+//! its limit has passed, so the limit itself still holds. All times are nanoseconds on one
+//! clock that the owner chooses (a cycle: the deadlines of its steps); only differences are
+//! used.
 
 /// Bit set in `faults()` when the input is stale: its newest sample was sent longer
 /// than the silence limit ago, or none arrived for that long since the start.
@@ -67,8 +68,7 @@ impl Supervision {
         self.limits
     }
 
-    /// Record one iteration at framework time `now_nanos`.
-    ///
+    /// Record one iteration at `now_nanos`.
     ///
     /// Any change of `received_total`, also a wrap, means a sample was accepted.
     pub fn on_capture(&mut self, now_nanos: i64, received_total: u64, stale: bool) {

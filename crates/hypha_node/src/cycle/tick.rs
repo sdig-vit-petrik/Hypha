@@ -461,8 +461,8 @@ fn step_result(
     end: Option<&StepEnd<(CallbackAction, u64)>>,
 ) -> Result<(), Error> {
     let Some(end) = end else {
-        // COVERAGE: the handler runs whenever the capture succeeded, and `begin_step`
-        // checked the callback; a step that did not run is not a success.
+        // COVERAGE: a step without an answer has a failed capture, whose status the caller
+        // returns first; a step that did not run is not a success.
         return Err(Error::InvalidState);
     };
     if failure_requested {
@@ -731,7 +731,7 @@ fn send_output(
         }
     };
     let Some(mut loan) = loan.and_then(OutputBuffer::into_loan) else {
-        take_sequence(&publisher.next_sequence);
+        take_sequence(&publisher.last_sequence);
         return Err(Error::PoolExhausted);
     };
     let (steady_stamp, framework_stamp) = if let Some(cached) = *stamps {

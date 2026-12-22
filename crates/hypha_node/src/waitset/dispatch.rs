@@ -1,4 +1,4 @@
-//! `WaitSet` dispatch ownership and C ABI implementation.
+//! The dispatcher of a `WaitSet` run: what is due in a turn, and how the turn ends.
 
 use super::work::RunState;
 use super::{
@@ -59,8 +59,8 @@ impl DispatchCore {
     }
 }
 
-/// Connects native readiness to the C callbacks: the run's [`DispatchCore`] and what one
-/// call of it borrows.
+/// Turns native readiness into work items: the run's [`DispatchCore`] and what one call of it
+/// borrows.
 pub(super) struct CallbackDispatcher<'a> {
     pub(super) registrations: &'a mut Vec<Registration>,
     /// The cycles of the `WaitSet`, shared for the run.
@@ -68,7 +68,7 @@ pub(super) struct CallbackDispatcher<'a> {
     /// The `WaitSet` this run serves. It keys the `WaitSet`'s offer among the node's
     /// progress reporters.
     pub(super) waitset: super::WaitSetId,
-    /// The `WaitSet` this run serves, which a Rust subscription callback receives.
+    /// The `WaitSet` this run serves.
     pub(super) set: &'a HyphaWaitSet,
     /// The node this run serves. Its transport owns the latched topics.
     pub(super) node: &'a HyphaNode,

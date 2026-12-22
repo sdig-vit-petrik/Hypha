@@ -26,9 +26,8 @@ pub struct HyphaPublisher {
     pub(crate) loaned_samples: usize,
     pub(crate) schema_hash: u64,
     pub(crate) publisher_id: u64,
-    /// The sequence number the last frame took. A publisher is still used from one thread
-    /// at a time.
-    pub(crate) next_sequence: Arc<std::sync::atomic::AtomicU64>,
+    /// The sequence number the last frame took.
+    pub(crate) last_sequence: Arc<std::sync::atomic::AtomicU64>,
     /// Set when the node that made this publisher left the bus: nothing is sent then.
     pub(crate) node_left: Arc<std::sync::atomic::AtomicBool>,
     /// The node's count of the samples its own publishers sent; `None` for a publisher of
@@ -198,7 +197,7 @@ pub(crate) fn open_publisher(
             crate::subscriber::host_now_nanos(node.host_clock()),
             std::process::id(),
         ),
-        next_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        last_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         node_left: Arc::clone(&node.left),
         node_sent: None,
     })

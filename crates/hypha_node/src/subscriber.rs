@@ -1,11 +1,8 @@
 //! Receiving: callback delivery remains ephemeral; owning receive keeps one
 //! transport sample until its explicit release.
 //!
-//! `hypha_subscribe_typed` is the one way to create a subscriber; the caller releases it
-//! with `hypha_subscriber_destroy`. A null `data_type` means no type, otherwise it must be
-//! UTF-8 or the call returns `InvalidArgument`. `definition_len` 0 means no definition and
-//! `definition` is then not read. A definition needs `data_type` and a valid
-//! `expected_md5`, or the call returns `InvalidSchema`.
+//! [`subscribe`] opens a subscriber by type and MD5, and [`subscribe_stream`] by the hash of
+//! one stream.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
@@ -56,9 +53,9 @@ pub struct FrameIdentity<'a> {
 
 /// A receiving endpoint. Opaque to the caller.
 ///
-/// It has one delivery style: owning receive (Rust SDK only) or `WaitSet` dispatch. The
-/// first claim fixes the style and a detach does not release it; the other style then
-/// returns `InvalidOperation` and consumes no sample. A notification is a wake hint, never data.
+/// It has one delivery style: owning receive (Rust SDK only), `WaitSet` dispatch or a cycle
+/// input. The first claim fixes the style and a detach does not release it; the others then
+/// return `InvalidOperation` and consume no sample. A notification is a wake hint, never data.
 pub struct HyphaSubscriber {
     /// The node that created this subscriber; `None` for a framework subscriber.
     pub(crate) owner_node: Option<crate::node::NodeId>,
@@ -526,7 +523,7 @@ pub struct Transport {
 }
 
 impl Transport {
-    /// The frames refused: a sequence gap is no refusal.
+    /// The frames refused for what they hold. `not_newer` is not in it.
     #[must_use]
     pub const fn rejected(&self) -> u64 {
         self.invalid_frame.wrapping_add(self.corrupt_payload).wrapping_add(self.schema_mismatch)

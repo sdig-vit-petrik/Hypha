@@ -1,4 +1,4 @@
-//! Managed input sources: bounded history fed by one `WaitSet` receiver.
+//! The input sources of cycles: a subscriber, and the bounded history its samples go into.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
@@ -47,7 +47,7 @@ pub struct HyphaInputSource {
     pub(crate) inner: Arc<CycleInputSource>,
 }
 
-/// State shared by a source handle, its `WaitSet` receiver and bound cycles.
+/// State shared by a source handle and the cycles bound to it.
 pub(crate) struct CycleInputSource {
     /// The shared state of the `WaitSet` that created this source; it does not keep the
     /// `WaitSet` alive.

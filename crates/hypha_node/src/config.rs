@@ -34,8 +34,8 @@ pub fn config_create(parameter_file: Option<&str>) -> Result<HyphaConfig, Error>
     load_config(parameter_file)
 }
 
-/// Refuse the values of `parameters` that the framework reads itself: `node.name` and the
-/// `[log]` table.
+/// Check the values of `parameters` that the framework reads itself, `node.name` and the
+/// `[log]` table, and refuse a bad one.
 fn check_framework_values(parameters: &Parameters, file: &Path) -> Result<(), Error> {
     if let Some(name) = crate::node::configured_node_name(parameters)? {
         crate::node::check_node_name(name)?;

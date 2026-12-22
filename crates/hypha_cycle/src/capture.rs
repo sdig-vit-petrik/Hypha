@@ -66,8 +66,8 @@ pub enum InputVerdict {
     /// The newest admitted sample (for a latest binding with none retained, the held
     /// one) is within the silence limit.
     Usable = 0,
-    /// The capture clock has admitted no sample since the binding was created. The default:
-    /// a verdict nothing judged yet never claims a usable input.
+    /// The capture clock admits no sample of the source, not counting rejected ones. The
+    /// default: a verdict nothing judged yet never claims a usable input.
     #[default]
     NeverArrived = 1,
     /// The newest admitted sample is older than the silence limit, or stamped after the
@@ -107,9 +107,9 @@ impl InputVerdict {
 /// Cumulative per-binding diagnostic counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BindingCounters {
-    /// Samples examined but no longer retained when this binding caught up.
+    /// Samples the history evicted before this binding read them.
     pub overrun_total: u64,
-    /// Samples intentionally discarded by a queue overflow policy.
+    /// Samples discarded by the overflow policy, or passed by a newest-only trigger.
     pub work_limit_drops_total: u64,
     /// Samples rejected by this binding's silence limit, and late triggers.
     pub age_rejections_total: u64,
@@ -118,7 +118,7 @@ pub struct BindingCounters {
 /// The immutable samples and diagnostics frozen for one binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindingCapture {
-    /// Samples usable under this binding's age rule.
+    /// Samples within the silence limit; the sample of a trigger step comes unchecked.
     pub samples: Vec<Arc<HistorySample>>,
     /// Verdict for this capture.
     pub verdict: InputVerdict,
@@ -233,17 +233,18 @@ impl BindingCapture {
         self.supervision = supervision;
     }
 
-    /// Run the supervision checks at the step's scheduled deadline, `framework_now_nanos`:
-    /// a stagnation limit does not move with the host wall clock.
+    /// Run the supervision checks at the step's scheduled deadline, `deadline_nanos`: a
+    /// stagnation limit does not move with the host wall clock.
     /// Call after `capture`. A binding that is not supervised does nothing.
-    pub fn supervise(&mut self, framework_now_nanos: i64) {
+    pub fn supervise(&mut self, deadline_nanos: i64) {
         let Some(supervision) = self.supervision.as_mut() else {
             return;
         };
-        supervision.on_capture(framework_now_nanos, self.received_total, self.stale);
+        supervision.on_capture(deadline_nanos, self.received_total, self.stale);
     }
 
-    /// Whether the input was stale at the last capture. Always false without a limit.
+    /// Whether the input was stale at the last capture. An input with no limit is stale only
+    /// for a sample stamped after the capture clock, or when no sample is left to judge.
     #[must_use]
     pub const fn stale(&self) -> bool {
         self.stale
@@ -359,7 +360,8 @@ impl BindingCapture {
         true
     }
 
-    /// Samples the history had accepted at the last capture. Wraps.
+    /// Samples of the source that the clock of the last capture admits, less those a reader
+    /// rejected. Wraps.
     #[must_use]
     pub const fn received_total(&self) -> u64 {
         self.received_total

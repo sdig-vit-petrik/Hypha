@@ -138,7 +138,7 @@ pub(crate) fn lend_with(
         schema_hash: endpoint.schema_hash,
         publisher_id: endpoint.publisher_id,
         clock: endpoint.clock,
-        sequence_counter: Arc::clone(&endpoint.next_sequence),
+        sequence_counter: Arc::clone(&endpoint.last_sequence),
         transport_sent_nanos: None,
         framework_sent_nanos: None,
         node_left: Arc::clone(&endpoint.node_left),
@@ -156,7 +156,7 @@ pub(crate) fn lend_frame_or_gap(
 ) -> Result<HyphaLoan, Error> {
     lend_with(endpoint, payload_size, fill).inspect_err(|error| {
         if matches!(error, Error::PoolExhausted | Error::LoanLimit) {
-            take_sequence(&endpoint.next_sequence);
+            take_sequence(&endpoint.last_sequence);
         }
     })
 }
@@ -224,8 +224,8 @@ impl HyphaLoan {
         };
         // The transport adds the latch flag and assigns the sequence number inside its
         // delivery lock, so ring order always matches sequence order (#743).
-        // COVERAGE: the transport refuses a sealed frame only for a fault of its own tables or
-        // rings, which no test causes; the sequence number is then given back.
+        // COVERAGE: the transport refuses a frame only when the loan has no slot, which no test
+        // causes. The lost frame takes its number here, so the subscribers count it.
         if let Err(cause) =
             inner.send_frame_sequenced(metadata, 0, || take_sequence(&self.sequence_counter))
         {
