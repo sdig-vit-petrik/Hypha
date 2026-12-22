@@ -1,7 +1,10 @@
 use super::*;
 use crate::fault::{Failing, Severity, Stamp};
+use crate::parameters::NodeParameters;
 use crate::system::{Health, Topic};
 use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState};
+use hypha_sdk::parameters::Parameters;
+use std::sync::Arc;
 
 fn faults() -> Faults {
     let mut faults = Faults::default();
@@ -52,6 +55,7 @@ fn apps() -> Vec<App> {
             },
             reported_utc_nanos: 0,
         }),
+        parameters: Ok(Arc::new(NodeParameters { values: Parameters::new(), changed: false })),
         ..App::remembered("gnss".into())
     }]
 }
@@ -138,7 +142,6 @@ fn deletes_ask_for_a_clear_of_what_exists() {
 fn unknown_apps_are_404_and_unbuilt_resources_501() {
     let faults = faults();
     assert!(matches!(get("/api/v1/apps/nobody", &faults), Action::Reply(404, _)));
-    assert!(matches!(get("/api/v1/apps/gnss/configurations", &faults), Action::Reply(501, _)));
     assert_eq!(
         get("/api/v1/apps/gnss/data/%2Fgnss%2Ffix", &faults),
         Action::Read("/gnss/fix".into())
@@ -215,6 +218,44 @@ fn what_a_screen_asks_for_and_hypha_has_not_is_no_error_to_the_technician() {
     }
     let root = body(get("/api/v1/", &faults));
     assert!(root.contains(r#""operations":false"#) && root.contains(r#""logs":false"#), "{root}");
+}
+
+#[test]
+fn parameters_are_read_and_not_written() {
+    let faults = Faults::default();
+    let host = car();
+    let apps = [apps().remove(0), App::remembered("old".into())];
+    let view = View { host: &host, apps: &apps, faults: &faults };
+    let ask = |method: &str, path: &str| route(method, &format!("{BASE}/{path}"), &view);
+    let no_reason = body(ask("GET", "apps/gnss/configurations"));
+    assert!(!no_reason.contains("x-hypha"), "{no_reason}");
+    for (path, reason) in [
+        ("apps/old/configurations", r#""x-hypha":{"reason":"the node does not run"}"#),
+        ("components/car/configurations", r#""x-hypha":{"reason":"only a node has parameters"}"#),
+    ] {
+        let answer = ask("GET", path);
+        assert!(matches!(answer, Action::Reply(200, _)), "{path}");
+        assert!(body(answer).contains(reason), "{path}");
+    }
+    for (path, message) in [
+        ("apps/gnss/configurations/rate", "no parameter 'rate'"),
+        ("apps/old/configurations/rate", "the node does not run"),
+    ] {
+        let answer = ask("GET", path);
+        assert!(matches!(answer, Action::Reply(404, _)), "{path}");
+        assert!(body(answer).contains(message), "{path}");
+    }
+    for entity in ["apps/gnss", "components/car"] {
+        for (method, resource) in [
+            ("PUT", "configurations/rate"),
+            ("DELETE", "configurations/rate"),
+            ("DELETE", "configurations"),
+        ] {
+            let answer = ask(method, &format!("{entity}/{resource}"));
+            assert!(matches!(answer, Action::Reply(403, _)), "{method} {entity}/{resource}");
+        }
+    }
+    assert!(body(ask("GET", "")).contains(r#""configurations":true"#));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # Diagnostics for technicians
 
 `hypha_sovd` shows a technician how a hypha system is now and what went wrong in it (#822): the
-health and load of every node, its topics, and a fault memory that survives power-off. It answers in
+health and load of every node, its topics and parameters, and a fault memory that survives power-off. It answers in
 the shape of ros2_medkit 0.7, which is based on SOVD (ISO 17978), so the medkit web UI and the medkit
 extension of Foxglove are its screens. It does not claim to conform to SOVD.
 
@@ -30,7 +30,7 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 
 | Route | Answer |
 |---|---|
-| `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `data_access`, `faults`) and the SOVD version |
+| `GET /`, `/health`, `/version-info` | The server, its capabilities (`discovery`, `data_access`, `configurations`, `faults`) and the SOVD version |
 | `GET /components` | The host, the one component |
 | `GET /components/{host}` | The host, with a `description` such as `26 nodes: 24 ready, 1 waiting, 1 degraded. CPU 34 %, memory 5.1 of 16.0 GiB` |
 | `GET /components/{host}/status`, `/apps/{id}/status` | `{"status": "ready"}` or `notReady`: see [Ready](#ready) |
@@ -41,6 +41,8 @@ All routes are under `/api/v1`. A resource that is not built answers 501 with
 | `GET /apps`, `/apps/{id}` | Every node seen, online or not; a node with stored faults stays listed |
 | `GET /apps/{id}/data` | The health, load, software and topics of the node: see [Data](#data) |
 | `GET /apps/{id}/data/{item}` | One item, its value in `data`. A topic gives its next sample, decoded by its schema with `hypha_sdk::reflect`; no sample within 1.5 s answers 503. A topic is escaped as `%2Fgnss%2Ffix`, or named without its first `/` as `gnss%2Ffix`, as the web UI does |
+| `GET /apps/{id}/configurations`, `/configurations/{name}` | The parameters of the node, or one: see [Parameters](#parameters). The host has none and answers an empty list |
+| `PUT`, `DELETE .../configurations`, `/configurations/{name}` | 403: parameters are read-only |
 | `GET .../operations` | An empty list, for an app and the host: hypha has none to offer |
 | `GET .../logs` | 503, for an app and the host: not served yet. The web UI says "not available" |
 | `GET /faults`, `/apps/{id}/faults` | The stored faults; `?status=confirmed` the active ones, `?status=pending` those that passed |
@@ -93,6 +95,31 @@ row. Every item has `x-medkit.access` `read`.
 - The web UI reads the list of an app once, when the app is opened, and shows the values of the host
   only when a row is opened. Foxglove shows every value only when its row is opened.
 
+## Parameters
+
+An app shows the parameters that the node's file sets. The node does nothing for it: the server finds
+the file in Linux's `/proc` and loads it as the node does, with its includes and with the variables of
+the node for `${NAME}`.
+
+- Whoever reaches the server reads every parameter, also a value that came from a variable. Keep no
+  secret in a parameter file.
+- A parameter is read-only (`read_only`). A node reads its file once, when it starts.
+- The file is the one argument of the process, and ends in `.toml`.
+- The server reads the file once, when it first sees the process. A later edit does not show until the
+  node starts again.
+- When the file, or one it includes, changed after the node started and before the server read it, each
+  parameter has the `description` "the file changed after the node started; the node may use another
+  value". The web UI shows it. Foxglove shows no description. A symbolic link that was set to another
+  file is not noticed.
+- The list holds what the file says. The default of a key that the file leaves out is not known, and a
+  key that the code skips with `ignore()` looks as any other. The `[log]` table is left out.
+- The tables of a list are flattened, as `sensors[0].rate`. An empty list, and one that mixes types, has
+  the type `array`. An integer beyond 2^53 is sent as text, because a browser would round it.
+- When the parameters are not known, the list is empty and `x-hypha.reason` says why: the node does not
+  run, it was started without a file, the file does not load, the server may not read the process, or
+  the node has another file under that name, as in a container. Neither client shows the reason, so the
+  server logs it.
+
 ## Ready
 
 A node is `ready` while it runs, its report is not older than 3 s and its state is `INPUTS_USABLE`. A
@@ -137,6 +164,7 @@ show.
 |---|---|
 | `info` | The start, with the address, the host, the boot number, the faults remembered and the state directory; the stop |
 | `info` | An app that came online, with its pid and executable, or went offline |
+| `info` | Why an app that runs shows no parameters, once per process |
 | `warn` | `fault_confirmed: <app> <code>: <message>` |
 | `info` | `fault_updated` (it passed) and `fault_cleared`, in the same form |
 | `info` | A clear or a topic read that was answered, as `<method> <url>: <status>`; a fault stream that opened or closed |

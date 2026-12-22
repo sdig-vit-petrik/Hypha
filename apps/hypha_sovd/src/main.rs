@@ -26,6 +26,7 @@ use hypha_sovd::fault::Stamp;
 use hypha_sovd::json::from_value;
 use hypha_sovd::memory::Memory;
 use hypha_sovd::observe::{failing_of, node_dead};
+use hypha_sovd::parameters::NodeParameters;
 use hypha_sovd::server::{self, OWN_APP, ReadAnswer, Shared};
 use hypha_sovd::system::{App, Host, Report, Types, runs, topics_of};
 use hypha_sovd::version::build_id;
@@ -244,6 +245,7 @@ struct Known {
     listing: Vec<TopicInfo>,
     types: Types,
     build_ids: BTreeMap<i32, String>,
+    parameters: BTreeMap<i32, Result<Arc<NodeParameters>, String>>,
     processes: ProcSampler,
     host: HostSampler,
     state_dir: PathBuf,
@@ -255,6 +257,7 @@ impl Known {
             listing: Vec::new(),
             types: Types::default(),
             build_ids: BTreeMap::new(),
+            parameters: BTreeMap::new(),
             processes: ProcSampler::default(),
             host: HostSampler::default(),
             state_dir,
@@ -265,6 +268,7 @@ impl Known {
     fn sample(&mut self, bus: &BusNode, registry: &[NodeInfo], name: String) -> Host {
         let alive: Vec<i32> = registry.iter().filter(|n| n.is_alive).map(|n| n.pid).collect();
         self.build_ids.retain(|pid, _| alive.contains(pid));
+        self.parameters.retain(|pid, _| alive.contains(pid));
         self.processes.sample(&alive, Instant::now());
         self.types.learn(&self.listing, |topic, hash| {
             bus.resolve_schema_hash_now(topic, hash).ok().flatten().map(|schema| schema.data_type)
@@ -298,9 +302,27 @@ impl Known {
                 .uptime
                 .zip(started_after_boot(node.pid))
                 .and_then(|(host, started)| host.checked_sub(started));
+            let read = || parameters_of(node, app.uptime);
+            app.parameters = self.parameters.entry(node.pid).or_insert_with(read).clone();
+        } else if node.is_alive {
+            app.parameters = Err("the server does not see the process of the node".to_owned());
         }
         app
     }
+}
+
+/// The parameters of `node`, a process that runs for `uptime`; why there are none is logged.
+fn parameters_of(node: &NodeInfo, uptime: Option<Duration>) -> Result<Arc<NodeParameters>, String> {
+    let read = || {
+        if !cfg!(target_os = "linux") {
+            return Err("only Linux tells which file a node was started with".to_owned());
+        }
+        let uptime = uptime.ok_or("the server cannot read when the node started")?;
+        NodeParameters::read(Path::new(&format!("/proc/{}", node.pid)), uptime).map(Arc::new)
+    };
+    read().inspect_err(|reason| {
+        server::log(Level::Info, format_args!("app '{}' shows no parameters: {reason}", node.name));
+    })
 }
 
 /// Judge the nodes that stopped reporting, update the host and the apps, and write the

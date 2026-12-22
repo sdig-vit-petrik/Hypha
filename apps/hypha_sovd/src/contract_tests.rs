@@ -5,7 +5,10 @@
 
 use super::*;
 use crate::data::data_reply;
+use crate::parameters::NodeParameters;
 use crate::system::Topic;
+use hypha_sdk::parameters::Parameters;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
 enum Is {
@@ -116,6 +119,38 @@ const DETAIL: &[(&str, Is)] = &[
     ("capabilities", List(&CAPABILITY)),
     ("x-medkit", Object(&X_APP)),
 ];
+/// The specification leaves the form of a parameter open: this is `Parameter` of
+/// `src/lib/types.ts` of the web UI at `c3ec5c65`. A value is of any type.
+const PARAMETER: Schema = Schema {
+    name: "Parameter",
+    required: &["name", "value", "type"],
+    fields: &[("name", Text), ("type", Text), ("description", Text), ("read_only", Flag)],
+};
+const X_CONFIGURATION_LIST: Schema = Schema {
+    name: "ConfigListXMedkit",
+    required: &["parameters"],
+    fields: &[("entity_id", Text), ("parameters", List(&PARAMETER))],
+};
+const CONFIGURATION: Schema = Schema {
+    name: "ConfigurationMetaData",
+    required: &["id", "name", "type"],
+    fields: &[("id", Text), ("name", Text), ("type", Text)],
+};
+const CONFIGURATION_LIST: Schema = Schema {
+    name: "ConfigurationList",
+    required: &["items", "x-medkit"],
+    fields: &[("items", List(&CONFIGURATION)), ("x-medkit", Object(&X_CONFIGURATION_LIST))],
+};
+const X_CONFIGURATION_VALUE: Schema = Schema {
+    name: "ConfigValueXMedkit",
+    required: &["parameter"],
+    fields: &[("entity_id", Text), ("parameter", Object(&PARAMETER))],
+};
+const CONFIGURATION_VALUE: Schema = Schema {
+    name: "ConfigurationReadValue",
+    required: &["id", "data"],
+    fields: &[("id", Text), ("x-medkit", Object(&X_CONFIGURATION_VALUE))],
+};
 const ERROR: Schema = Schema {
     name: "GenericError",
     required: &["error_code", "message"],
@@ -154,7 +189,17 @@ fn the_answers_have_the_fields_the_medkit_clients_require() {
         publishers: 1,
         subscribers: 0,
     };
-    let app = App { online: true, pid: 7, topics: vec![topic], ..App::remembered("gnss".into()) };
+    let file = std::env::temp_dir().join(format!("sovd_contract_{}.toml", std::process::id()));
+    std::fs::write(&file, "rate = 20\n[[sensors]]\naxes = ['x']\n").unwrap();
+    let values = Parameters::from_toml_file(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let app = App {
+        online: true,
+        pid: 7,
+        topics: vec![topic],
+        parameters: Ok(Arc::new(NodeParameters { values, changed: true })),
+        ..App::remembered("gnss".into())
+    };
     let (host, faults) = (Host { name: "car".into(), ..Host::default() }, Faults::default());
     let apps = [app, App::remembered("old".into())];
     let view = View { host: &host, apps: &apps, faults: &faults };
@@ -182,6 +227,11 @@ fn the_answers_have_the_fields_the_medkit_clients_require() {
         check(&answer(path), &DATA_ITEM);
     }
     check(&data_reply("/fix", "a/B", Json::Null), &DATA_ITEM);
+    assert_eq!(list("apps/gnss/configurations").len(), 2);
+    for path in ["apps/gnss", "apps/old", "components/car"] {
+        check(&answer(&format!("{path}/configurations")), &CONFIGURATION_LIST);
+    }
+    check(&answer("apps/gnss/configurations/sensors%5B0%5D.axes"), &CONFIGURATION_VALUE);
     for path in ["apps/nobody", "apps/gnss/logs", "apps/gnss/locks", "nothing"] {
         check(&answer(path), &ERROR);
     }
