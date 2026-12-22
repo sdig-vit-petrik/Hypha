@@ -1,6 +1,5 @@
 //! High-level Foxglove bridge: bus sample -> channel/schema tracking,
-//! `/tf_static`-style latching, `/clock` sim-time handling, timeline-loop
-//! detection, and per-topic rate limiting.
+//! `/tf_static`-style latching, the clients' time, and per-topic rate limiting.
 
 use super::protocol::ConnectionGraph;
 use super::server::{FoxgloveServer, ServerOptions, epoch_nanos_now};
@@ -8,7 +7,6 @@ use crate::{CLOCK_TOPIC, lock};
 use hypha_sdk::SchemaIdentityCache;
 use hypha_sdk::{BusNode, SampleIdentity, TopicInfo};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Shortest wall time between two time frames sent to the clients.
@@ -53,6 +51,57 @@ impl BridgeConfig {
     }
 }
 
+/// A time frame to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TimeFrame {
+    time_ns: u64,
+    /// It is below the last one sent. A client takes that as a seek and clears what it shows.
+    went_back: bool,
+}
+
+/// The time the clients follow: `/clock` from its first sample on, the host's wall time before.
+/// No silence of `/clock` and no loss of its publisher brings the wall time back: a replay that
+/// pauses, starts again or ends keeps its time.
+#[derive(Default)]
+struct ClientTime {
+    /// A process publishes `/clock`, so its first sample is awaited.
+    clock_published: bool,
+    /// A `/clock` sample came.
+    simulated: bool,
+    /// The last frame sent, and the wall time at which it was.
+    last: Option<(u64, u64)>,
+}
+
+impl ClientTime {
+    /// The frame for a `/clock` sample that came at `wall_ns`.
+    fn on_clock(&mut self, clock_ns: u64, wall_ns: u64) -> Option<TimeFrame> {
+        let first = !std::mem::replace(&mut self.simulated, true);
+        self.frame(clock_ns, wall_ns, first)
+    }
+
+    /// The frame of the host's wall time, while the bus has no `/clock`.
+    fn on_host(&mut self, wall_ns: u64) -> Option<TimeFrame> {
+        if self.simulated || self.clock_published {
+            return None;
+        }
+        self.frame(wall_ns, wall_ns, false)
+    }
+
+    /// `time_ns` as a frame, unless the last one went out less than
+    /// [`TIME_BROADCAST_INTERVAL_NS`] ago. A step back and a `forced` frame do not wait.
+    fn frame(&mut self, time_ns: u64, wall_ns: u64, forced: bool) -> Option<TimeFrame> {
+        let went_back = self.last.is_some_and(|(sent_ns, _)| time_ns < sent_ns);
+        let due = self.last.is_none_or(|(_, at_ns)| {
+            wall_ns < at_ns || wall_ns.saturating_sub(at_ns) >= TIME_BROADCAST_INTERVAL_NS
+        });
+        if !(due || went_back || forced) {
+            return None;
+        }
+        self.last = Some((time_ns, wall_ns));
+        Some(TimeFrame { time_ns, went_back })
+    }
+}
+
 struct PendingSample {
     timestamp_ns: u64,
     payload: Arc<[u8]>,
@@ -68,6 +117,7 @@ struct BridgeState {
     pending_by_topic: HashMap<String, PendingSample>,
     last_sent_times: HashMap<String, u64>,
     unresolved_reported: HashSet<String>,
+    client_time: ClientTime,
 }
 
 /// Bridges hypha bus samples to a `FoxgloveServer`.
@@ -75,9 +125,6 @@ pub struct FoxgloveBridge {
     config: BridgeConfig,
     server: FoxgloveServer,
     state: Mutex<BridgeState>,
-    sim_clock_nanos: AtomicU64,
-    /// Wall time of the last time frame sent, in nanoseconds since the epoch.
-    last_time_broadcast_ns: AtomicU64,
     /// A frame carries only a schema hash, so the complete type identity comes
     /// from the retained schema service.
     identities: SchemaIdentityCache,
@@ -94,8 +141,6 @@ impl FoxgloveBridge {
             config,
             server,
             state: Mutex::new(BridgeState::default()),
-            sim_clock_nanos: AtomicU64::new(0),
-            last_time_broadcast_ns: AtomicU64::new(0),
             identities: SchemaIdentityCache::new(),
         })
     }
@@ -107,12 +152,13 @@ impl FoxgloveBridge {
     }
 
     /// Forgets the time state of the live streams when the last client left and the bridge
-    /// stops reading them: the sim time and the rate limits. The channels and their latched
+    /// stops reading them: the clients' time and the rate limits. The channels and their latched
     /// samples stay for the next client.
     pub fn go_idle(&self) {
-        self.sim_clock_nanos.store(0, Ordering::Relaxed);
-        self.last_time_broadcast_ns.store(0, Ordering::Relaxed);
-        self.lock_state().last_sent_times.clear();
+        let mut state = self.lock_state();
+        state.client_time.simulated = false;
+        state.client_time.last = None;
+        state.last_sent_times.clear();
     }
 
     /// TCP port the WebSocket server is actually listening on.
@@ -152,8 +198,15 @@ impl FoxgloveBridge {
         }
     }
 
+    /// Sends the host's wall time to the clients while the bus has no `/clock`. A client that is
+    /// promised time frames and gets none stands at time zero (#975).
+    pub fn send_host_time(&self) {
+        let frame = self.lock_state().client_time.on_host(epoch_nanos_now());
+        self.send_time(frame);
+    }
+
     /// Parses a `rosgraph_msgs/Clock` sample (two little-endian u32s: sec,
-    /// nsec), detects a playback timeline loop, and rebroadcasts sim time.
+    /// nsec) and sends it as the clients' time.
     fn handle_clock_sample(&self, topic: &str, bytes: &[u8]) {
         if topic != CLOCK_TOPIC {
             return;
@@ -164,36 +217,24 @@ impl FoxgloveBridge {
             return;
         };
 
-        let prev_clock = self.sim_clock_nanos.load(Ordering::Relaxed);
-        let timeline_looped =
-            prev_clock != 0 && clock_ns.saturating_add(1_000_000_000) < prev_clock;
-        self.sim_clock_nanos.store(clock_ns, Ordering::Relaxed);
-        let now_ns = epoch_nanos_now();
-        let last_ns = self.last_time_broadcast_ns.load(Ordering::Relaxed);
-        let time_frame_due = timeline_looped
-            || now_ns < last_ns
-            || now_ns.saturating_sub(last_ns) >= TIME_BROADCAST_INTERVAL_NS;
-        if time_frame_due {
-            self.last_time_broadcast_ns.store(now_ns, Ordering::Relaxed);
-            self.server.broadcast_time(clock_ns);
-        }
-        // After the time frame: Foxglove clears its transforms when time goes back, so the
-        // latched /tf_static must reach it after the jump, not before.
-        if timeline_looped {
-            self.handle_timeline_reset();
-        }
+        let frame = self.lock_state().client_time.on_clock(clock_ns, epoch_nanos_now());
+        self.send_time(frame);
     }
 
-    /// Clears the rate-limiter cache and replays every latched topic (chiefly
-    /// `/tf_static`) so a new playback pass is not throttled by, or missing,
-    /// state left over from the previous pass.
-    fn handle_timeline_reset(&self) {
-        println!(
-            "Playback timeline loop detected on /clock -- replaying latched topics (/tf_static)"
-        );
-        let mut state = lock(&self.state);
-        state.last_sent_times.clear();
-        drop(state);
+    /// Sends a time frame. After one that went back, the latched topics (chiefly `/tf_static`)
+    /// go out again: the client cleared them, so they must reach it after the jump, not before.
+    /// The rate limits start afresh, so a new playback pass is not throttled by the last one.
+    fn send_time(&self, frame: Option<TimeFrame>) {
+        let Some(TimeFrame { time_ns, went_back }) = frame else {
+            return;
+        };
+        if !went_back {
+            self.server.broadcast_time(time_ns);
+            return;
+        }
+        println!("The clients' time goes back -- replaying latched topics (/tf_static)");
+        self.server.broadcast_time_jump(time_ns);
+        self.lock_state().last_sent_times.clear();
         self.server.replay_all_latched();
     }
 
@@ -326,8 +367,11 @@ impl FoxgloveBridge {
     }
 
     /// Sets the connection graph the clients see from a bus listing; a client subscribed to it
-    /// is sent what changed, and nothing when nothing did.
+    /// is sent what changed, and nothing when nothing did. The listing also tells whether a
+    /// process publishes `/clock`.
     pub fn set_listing(&self, listing: &[TopicInfo]) {
+        self.lock_state().client_time.clock_published =
+            listing.iter().any(|stream| stream.published && stream.name == CLOCK_TOPIC);
         self.server.set_connection_graph(connection_graph(listing));
     }
 
@@ -357,4 +401,157 @@ pub fn connection_graph(listing: &[TopicInfo]) -> ConnectionGraph {
         !ends.publishers.is_empty() || !ends.subscribers.is_empty()
     });
     graph
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tungstenite::Message;
+
+    const MS: u64 = 1_000_000;
+    /// The wall time of the cases, and a recording of three years before it.
+    const WALL: u64 = 1_790_000_000_000 * MS;
+    const RECORDED: u64 = 1_700_000_000_000 * MS;
+
+    #[derive(Debug, Clone, Copy)]
+    enum Event {
+        /// A listing came, with or without a `/clock` publisher.
+        Listed(bool),
+        Clock(u64),
+        /// The loop's turn to send the host's time.
+        Host,
+    }
+    use Event::{Clock, Host, Listed};
+
+    /// Each case: its events with their wall time in ms, and the frame that each one sends, as
+    /// its time and whether it went back.
+    #[test]
+    fn a_client_follows_the_wall_time_until_a_clock_sample_comes() {
+        type Step = (u64, Event, Option<(u64, bool)>);
+        let cases: [(&str, &[Step]); 8] = [
+            (
+                "live: the wall time, at most every 20 ms",
+                &[
+                    (0, Host, Some((WALL, false))),
+                    (19, Host, None),
+                    (20, Host, Some((WALL + 20 * MS, false))),
+                ],
+            ),
+            (
+                "a client joins a replay: no wall time before the first sample",
+                &[
+                    (0, Listed(true), None),
+                    (0, Host, None),
+                    (500, Host, None),
+                    (501, Clock(RECORDED), Some((RECORDED, false))),
+                ],
+            ),
+            (
+                "a paused replay keeps its time, however long, and after its publisher left",
+                &[
+                    (0, Clock(RECORDED), Some((RECORDED, false))),
+                    (3_600_000, Host, None),
+                    (3_600_001, Listed(false), None),
+                    (7_200_000, Host, None),
+                ],
+            ),
+            (
+                "a replay starts under a live view: the jump goes out at once",
+                &[
+                    (0, Host, Some((WALL, false))),
+                    (1, Clock(RECORDED), Some((RECORDED, true))),
+                    (2, Clock(RECORDED + MS), None),
+                    (21, Clock(RECORDED + 20 * MS), Some((RECORDED + 20 * MS, false))),
+                ],
+            ),
+            (
+                "the first sample goes out at once when it lies ahead too",
+                &[
+                    (0, Host, Some((WALL, false))),
+                    (1, Clock(WALL + 5_000 * MS), Some((WALL + 5_000 * MS, false))),
+                ],
+            ),
+            (
+                "a loop, also one of less than a second",
+                &[
+                    (0, Clock(RECORDED + 300 * MS), Some((RECORDED + 300 * MS, false))),
+                    (1, Clock(RECORDED), Some((RECORDED, true))),
+                    (2, Clock(RECORDED), None),
+                ],
+            ),
+            (
+                "a simulator that starts at zero has started",
+                &[(0, Clock(0), Some((0, false))), (100, Host, None)],
+            ),
+            (
+                "the wall clock steps back",
+                &[(5_000, Host, Some((WALL + 5_000 * MS, false))), (0, Host, Some((WALL, true)))],
+            ),
+        ];
+        for (name, steps) in cases {
+            let mut time = ClientTime::default();
+            for (index, &(at_ms, event, expected)) in steps.iter().enumerate() {
+                let wall_ns = WALL + at_ms * MS;
+                let sent = match event {
+                    Listed(published) => {
+                        time.clock_published = published;
+                        None
+                    }
+                    Clock(clock_ns) => time.on_clock(clock_ns, wall_ns),
+                    Host => time.on_host(wall_ns),
+                };
+                let expected =
+                    expected.map(|(time_ns, went_back)| TimeFrame { time_ns, went_back });
+                assert_eq!(sent, expected, "{name}: step {index}, {event:?}");
+            }
+        }
+    }
+
+    /// A client of a bus with no `/clock` gets the wall time. A replay that starts then sends
+    /// its jump before the latched topics, which the client clears on a jump.
+    #[test]
+    fn a_replay_under_a_live_view_sends_its_jump_before_the_latched_topics() {
+        let server_options = ServerOptions {
+            address: "127.0.0.1".to_owned(),
+            port: 0,
+            max_frame_age: std::time::Duration::from_secs(60),
+        };
+        let bridge =
+            FoxgloveBridge::start(BridgeConfig { server_options, ..BridgeConfig::default() })
+                .expect("a bridge on a free port");
+        let channel = bridge.server.add_channel("/map", "std_msgs/Bool", "bool data\n");
+        bridge.server.latch_replace(channel, 1, Arc::from([7_u8].as_slice()));
+        let url = format!("ws://127.0.0.1:{}", bridge.local_port());
+        let (mut client, _) = tungstenite::connect(url).expect("a client");
+        // The next binary frame: its opcode, and the time of a time frame.
+        let mut next = move |request: Option<String>| {
+            if let Some(text) = request {
+                client.send(Message::Text(text)).expect("a request");
+            }
+            loop {
+                if let Message::Binary(frame) = client.read().expect("a frame") {
+                    let time = (frame[0] == 2)
+                        .then(|| u64::from_le_bytes(frame[1..9].try_into().expect("8 bytes")));
+                    return (frame[0], time);
+                }
+            }
+        };
+        let subscribe =
+            format!(r#"{{"op":"subscribe","subscriptions":[{{"id":1,"channelId":{channel}}}]}}"#);
+        assert_eq!(next(Some(subscribe)), (1, None), "the latched value at the subscription");
+
+        let before = epoch_nanos_now();
+        bridge.send_host_time();
+        let (_, time) = next(None);
+        assert!(time.is_some_and(|time| time >= before), "the wall time, got {time:?}");
+
+        let clock = |secs: u32| [secs.to_le_bytes(), 0_u32.to_le_bytes()].concat();
+        for secs in [1_700_000_000, 1_699_999_999] {
+            bridge.handle_clock_sample(CLOCK_TOPIC, &clock(secs));
+            bridge.send_host_time();
+            let time_ns = u64::from(secs) * 1_000 * MS;
+            assert_eq!(next(None), (2, Some(time_ns)), "the jump first, and no wall time");
+            assert_eq!(next(None), (1, None), "then the latched value");
+        }
+    }
 }
