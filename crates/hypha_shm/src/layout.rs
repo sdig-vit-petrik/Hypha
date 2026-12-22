@@ -290,7 +290,7 @@ pub(crate) const INDEX_BITS: u32 = 16;
 /// The most chunks a port holds at once: the base and the unit chunks of a topic with every
 /// subscriber slot taken, in the class that ends and in the one a growth makes.
 pub(crate) const MAX_CHUNKS: usize =
-    crate::qos::MAX_SUBSCRIBERS.saturating_add(1).saturating_mul(2);
+    hypha_core::port::qos::MAX_SUBSCRIBERS.saturating_add(1).saturating_mul(2);
 
 /// The largest serial a ring entry carries.
 pub(crate) const MAX_SERIAL: u64 = (1_u64 << 48).saturating_sub(1);
