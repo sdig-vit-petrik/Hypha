@@ -85,10 +85,7 @@ impl Tmux {
             return Ok(true);
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let session_is_absent = stderr.contains("can't find session")
-            || stderr.contains("no server running")
-            || stderr.contains("error connecting to");
-        if session_is_absent {
+        if means_no_session(&stderr) {
             return Ok(false);
         }
         Err(format!("tmux has-session: {}", stderr.trim()))
@@ -112,6 +109,19 @@ impl Tmux {
         }
         Err(format!("tmux 3.0 or newer is required (found: {found})"))
     }
+}
+
+/// Whether the error text of `tmux has-session` says that the session is not there. A server ends
+/// with its last session, so the text may also be that of a server that is empty or just ending.
+fn means_no_session(stderr: &str) -> bool {
+    const ANSWERS: [&str; 5] = [
+        "can't find session",
+        "no current target",
+        "no server running",
+        "error connecting to",
+        "server exited",
+    ];
+    ANSWERS.iter().any(|answer| stderr.contains(answer))
 }
 
 /// Reads `(major, minor)` from `tmux -V` output such as `tmux 3.3a`.
@@ -289,6 +299,28 @@ fn send_to_process(pane: &PaneProcess, signal: Signal) {
         Ok(()) | Err(Errno::ESRCH) => {}
         Err(error) => {
             println!("[hypha launch] cannot send {signal} to '{}': {error}", pane.window_name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::means_no_session;
+
+    #[test]
+    fn a_missing_session_is_told_from_a_failure() {
+        let cases = [
+            ("can't find session: fleet\n", true),
+            ("no current target\n", true),
+            ("no server running on /tmp/tmux-501/default\n", true),
+            ("error connecting to /tmp/tmux-501/default (No such file or directory)\n", true),
+            ("server exited unexpectedly\n", true),
+            ("server exited\n", true),
+            ("unknown command: has-session\n", false),
+            ("", false),
+        ];
+        for (stderr, expected) in cases {
+            assert_eq!(means_no_session(stderr), expected, "{stderr:?}");
         }
     }
 }
