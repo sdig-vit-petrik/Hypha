@@ -17,7 +17,7 @@ fn monotonic_readings_share_a_cross_process_origin() {
 
     let before = steady_now().nanos();
     let output = Command::new(std::env::current_exe().expect("current test executable"))
-        .args(["--exact", "monotonic_readings_share_a_cross_process_origin_child", "--nocapture"])
+        .args(["--exact", "monotonic_readings_share_a_cross_process_origin", "--nocapture"])
         .env(CHILD_MODE, "1")
         .output()
         .expect("spawn clock child");
@@ -30,11 +30,4 @@ fn monotonic_readings_share_a_cross_process_origin() {
         child >= before && child <= after,
         "child clock is not comparable: {before} <= {child} <= {after}"
     );
-}
-
-#[test]
-fn monotonic_readings_share_a_cross_process_origin_child() {
-    if std::env::var_os(CHILD_MODE).is_some() {
-        println!("{CHILD_MARKER}{}", steady_now().nanos());
-    }
 }
