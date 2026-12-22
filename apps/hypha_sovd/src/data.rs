@@ -247,10 +247,8 @@ fn health_rows(health: &Health, silent: bool) -> Vec<Row> {
         NodeState::DEGRADED => "DEGRADED".to_owned(),
         other => format!("STATE {other}"),
     };
-    // The report of a silent node may be days old, so it names its day.
     let line = if silent {
-        let since = utc_date_time(health.reported_utc_nanos).replace('T', " ").replace('Z', " UTC");
-        format!("{word}, silent since {since}")
+        word.clone()
     } else {
         format!("{word} at {} UTC", utc_time(health.reported_utc_nanos))
     };
@@ -262,7 +260,7 @@ fn health_rows(health: &Health, silent: bool) -> Vec<Row> {
         ("log_write_failures", int(state.log_write_failures)),
     ]);
     let mut rows = vec![Row::new("state", HEALTH, line, data)];
-    rows.extend(state.checks.iter().map(|check| check_row(check, reported())));
+    rows.extend(state.checks.iter().map(|check| check_row(check, silent, reported())));
     let mut topics = BTreeSet::new();
     let repeated: BTreeSet<&str> = state
         .inputs
@@ -278,12 +276,20 @@ fn health_rows(health: &Health, silent: bool) -> Vec<Row> {
             input.topic,
             if several { format!(":{md5}") } else { String::new() }
         );
-        input_row(id, input, reported())
+        input_row(id, input, silent, reported())
     }));
+    if silent {
+        // The report may be days old, so each row names its day.
+        let since = utc_date_time(health.reported_utc_nanos).replace('T', " ").replace('Z', " UTC");
+        let since = format!(", silent since {since}");
+        for row in &mut rows {
+            row.line.push_str(&since);
+        }
+    }
     rows
 }
 
-fn check_row(check: &NodeCheck, reported: Json) -> Row {
+fn check_row(check: &NodeCheck, silent: bool, reported: Json) -> Row {
     let level = check_level_word(check.level);
     // A check with no message says what it checks, unless nothing is wrong.
     let line = match (check.message.as_str(), check.level) {
@@ -297,6 +303,7 @@ fn check_row(check: &NodeCheck, reported: Json) -> Row {
         ("message", s(&check.message)),
         ("freshness", s(freshness(check))),
         ("reported", reported),
+        ("silent", Json::Bool(silent)),
     ]);
     Row::new(format!("check:{}", check.name), HEALTH, line, data)
 }
@@ -317,7 +324,7 @@ fn freshness(check: &NodeCheck) -> String {
     }
 }
 
-fn input_row(id: String, input: &RequiredInput, reported: Json) -> Row {
+fn input_row(id: String, input: &RequiredInput, silent: bool, reported: Json) -> Row {
     let verdict = match input.verdict {
         RequiredInput::USABLE => "USABLE".to_owned(),
         RequiredInput::NEVER_ARRIVED => "NEVER_ARRIVED".to_owned(),
@@ -348,6 +355,7 @@ fn input_row(id: String, input: &RequiredInput, reported: Json) -> Row {
         ("rejected", int(input.rejected)),
         ("undecodable", int(input.undecodable)),
         ("reported", reported),
+        ("silent", Json::Bool(silent)),
     ]);
     Row::new(id, HEALTH, line.join(", "), data)
 }

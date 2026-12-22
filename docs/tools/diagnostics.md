@@ -17,6 +17,8 @@ hypha_sovd --state-dir /var/lib/hypha_sovd [--address 127.0.0.1:8080]
   vehicle's service port. Whoever reaches it may read and clear.
 - Every answer carries `Access-Control-Allow-Origin: *`, and a preflight `OPTIONS` answers 204.
   So a browser page of any origin, such as the medkit web UI, may read and clear.
+  The preflight allows `PUT` and `POST` too. The server refuses each of them, and the page shows why.
+- Every answer carries `Connection: close`, so a client opens a connection for each request.
 - It has no configuration file. It finds the nodes in the registry and their checks in `~/state`.
 - It is one more subscriber: it reads `~/state` and adds no work to the data path (FSR-22). It
   subscribes to another topic only while a technician reads it, one read at a time.
@@ -65,7 +67,7 @@ row. Every item has `x-medkit.access` `read`.
 
 | `id` of an app | Category | `value`, as an example |
 |---|---|---|
-| `state` | `x-hypha-health` | `DEGRADED at 14:32:05 UTC`; for a node that is dead or silent `DEGRADED, silent since 2026-12-21 14:32:05 UTC` |
+| `state` | `x-hypha-health` | `DEGRADED at 14:32:05 UTC` |
 | `check:<name>` | `x-hypha-health` | `ERROR: only 3 satellites in view`; every declared check, also `OK` and `NOT_SET` |
 | `input:<topic>` | `x-hypha-health` | `STALE, 1.80 s old, 3 dropped`; every required input |
 | `cpu`, `memory`, `uptime` | `sysInfo` | `34.2 %` of one core, `212.0 MiB` resident, `3 h 12 min` |
@@ -79,7 +81,8 @@ row. Every item has `x-medkit.access` `read`.
 | `nodes` | `x-hypha-health` | `26 nodes: 24 ready, 1 waiting, 1 degraded` |
 | `<topic>` | `currentData` | None |
 
-- The health is what the node reported last in `~/state`. A node that sends none has no health rows. A
+- The health is what the node reported last in `~/state`. For a node that is dead or silent every health
+  row says so, as `OK, silent since 2026-12-21 14:32:05 UTC`. A node that sends none has no health rows. A
   new process under the name does not show the report of the one before.
 - A topic is listed when the node publishes or subscribes it, with `x-medkit.ros2.type` and
   `direction` (`publish`, `subscribe`, `both`) and the counts of its publishers and subscribers. The

@@ -257,19 +257,37 @@ fn memory_fault(message: String) -> Failing {
 /// connects from wherever it is served. Whoever reaches the server may read and clear anyway.
 const CORS: (&str, &str) = ("Access-Control-Allow-Origin", "*");
 
-fn respond(request: tiny_http::Request, status: u16, body: String, headers: &[(&str, &str)]) {
-    let mut response = tiny_http::Response::from_string(body).with_status_code(status);
-    for (name, value) in [CORS].iter().chain(headers) {
-        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
-            response.add_header(header);
-        }
+/// The head of an answer. Every answer asks the client to close its connection: `tiny_http`
+/// gives a thread to a connection until it is closed, and of several that open at once it can
+/// leave one to wait for the thread of another (#987). It drops this header from a
+/// `tiny_http::Response`, so the server writes its answers itself.
+fn head(status: u16, headers: &[(&str, &str)]) -> String {
+    let reason = tiny_http::StatusCode(status).default_reason_phrase();
+    let mut head = format!("HTTP/1.1 {status} {reason}\r\n");
+    for (name, value) in [CORS, ("Connection", "close")].iter().chain(headers) {
+        head.extend([name, ": ", value, "\r\n"]);
     }
-    if let Err(error) = request.respond(response) {
-        log(Level::Debug, format_args!("a reply was not sent: {error}"));
+    head + "\r\n"
+}
+
+fn respond(request: tiny_http::Request, status: u16, body: &str, headers: &[(&str, &str)]) {
+    let length = body.len().to_string();
+    let mut headers = headers.to_vec();
+    if status != 204 {
+        headers.push(("Content-Length", &length));
+    }
+    let mut answer = head(status, &headers);
+    if *request.method() != tiny_http::Method::Head {
+        answer.push_str(body);
+    }
+    let mut writer = request.into_writer();
+    if let Err(error) = writer.write_all(answer.as_bytes()).and_then(|()| writer.flush()) {
+        log(Level::Trace, format_args!("a reply was not sent, the client is gone: {error}"));
     }
 }
 
-/// The answer to a browser's preflight: any page may send what it asks to.
+/// The answer to a browser's preflight: any page may send what it asks to. The server refuses
+/// every `PUT` and `POST`; they are allowed here so that the page can show the reason.
 fn preflight(request: tiny_http::Request) {
     let asked = request
         .headers()
@@ -277,11 +295,11 @@ fn preflight(request: tiny_http::Request) {
         .find(|h| h.field.equiv("Access-Control-Request-Headers"))
         .map_or_else(|| "*".to_owned(), |h| h.value.as_str().to_owned());
     let headers = [
-        ("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS"),
+        ("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS"),
         ("Access-Control-Allow-Headers", asked.as_str()),
         ("Access-Control-Max-Age", "600"),
     ];
-    respond(request, 204, String::new(), &headers);
+    respond(request, 204, "", &headers);
 }
 
 /// Answer requests on `server` until it is unblocked; `stamp` reads the time of a clear.
@@ -321,7 +339,7 @@ pub fn serve(server: &tiny_http::Server, shared: &Arc<Shared>, stamp: fn(u32) ->
         };
         log(reply_level(status, acts), format_args!("{method} {url}: {status}"));
         let body = body.map(|json| json.to_string()).unwrap_or_default();
-        respond(request, status, body, &[("Content-Type", "application/json")]);
+        respond(request, status, &body, &[("Content-Type", "application/json")]);
     }
 }
 
@@ -348,7 +366,7 @@ fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
             ("error_code", s("service-unavailable")),
             ("message", s("too many fault streams")),
         ]);
-        respond(request, 503, body.to_string(), &[]);
+        respond(request, 503, &body.to_string(), &[("Content-Type", "application/json")]);
         return;
     }
     let after = request
@@ -360,11 +378,13 @@ fn open_stream(request: tiny_http::Request, shared: &Arc<Shared>) {
         let shared = Arc::clone(shared);
         move || {
             let mut writer = request.into_writer();
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
-                 Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n{}: {}\r\n\
-                 Connection: close\r\n\r\n",
-                CORS.0, CORS.1
+            let head = head(
+                200,
+                &[
+                    ("Content-Type", "text/event-stream"),
+                    ("Cache-Control", "no-cache"),
+                    ("X-Accel-Buffering", "no"),
+                ],
             );
             log(Level::Info, format_args!("a fault stream opened: {open} of {MAX_STREAMS}"));
             if writer.write_all(head.as_bytes()).and_then(|()| writer.flush()).is_ok() {
