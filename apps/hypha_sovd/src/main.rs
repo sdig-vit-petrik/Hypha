@@ -5,6 +5,7 @@
 //! `hypha_sovd --state-dir DIR [--address 127.0.0.1:8080]`.
 
 use std::collections::BTreeMap;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -90,13 +91,13 @@ fn run(address: &str, state_dir: PathBuf) -> Result<(), String> {
     let boot_id = read_line("/proc/sys/kernel/random/boot_id");
     let shared = Shared::open(host, Memory::new(&state_dir), &boot_id, stamp(0));
     let boot = shared.boot();
-    let http = tiny_http::Server::http(address).map_err(|e| format!("{address}: {e}"))?;
+    let listener = TcpListener::bind(address).map_err(|e| format!("{address}: {e}"))?;
     {
-        // It ends with the process: a client may hold an answer for as long as it likes.
+        // It ends with the process, which waits for no client.
         let shared = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("sovd-http".into())
-            .spawn(move || server::serve(&http, &shared, stamp))
+            .spawn(move || server::serve(&listener, &shared, stamp))
             .map_err(|e| format!("no HTTP thread: {e}"))?;
     }
     {

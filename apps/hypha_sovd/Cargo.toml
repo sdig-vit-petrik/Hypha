@@ -10,8 +10,8 @@ description = "SOVD diagnostics server of hypha: the fault memory of a vehicle, 
 
 [dependencies]
 hypha_sdk = { path = "../../crates/hypha_sdk" }
-# A blocking HTTP/1.1 server with no async runtime (owner's choice on #822).
-tiny_http = "0.12"
+# Reads the head of a request; `src/http.rs` does the rest over `std::net` (owner's choice on #993).
+httparse = "1.10"
 
 [[bin]]
 name = "hypha_sovd"

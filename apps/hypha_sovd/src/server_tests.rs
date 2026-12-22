@@ -155,110 +155,65 @@ fn the_last_time_and_message_of_a_fault_that_still_fails_are_written_when_due() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `serve` on a port of its own, until it is stopped.
-struct Served {
-    http: Arc<tiny_http::Server>,
-    serving: std::thread::JoinHandle<()>,
-}
+/// `serve` on a port of its own, until the test process ends.
+struct Served(std::net::SocketAddr);
 
 impl Served {
     fn start(shared: &Arc<Shared>) -> Self {
-        let http = Arc::new(tiny_http::Server::http("127.0.0.1:0").expect("a port"));
-        let serving = {
-            let (http, shared) = (Arc::clone(&http), Arc::clone(shared));
-            std::thread::spawn(move || serve(&http, &shared, |_| at(0)))
-        };
-        Self { http, serving }
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("an address");
+        let shared = Arc::clone(shared);
+        std::thread::spawn(move || serve(&listener, &shared, |_| at(0)));
+        Self(address)
     }
 
     /// A client that sent `request` and reads no answer yet.
     fn send(&self, request: &str) -> std::net::TcpStream {
-        let port = self.http.server_addr().to_ip().expect("an IP address").port();
-        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("a connection");
+        let mut client = std::net::TcpStream::connect(self.0).expect("a connection");
         client.write_all(request.as_bytes()).expect("the request is sent");
         client
     }
 
     /// The answer to `request`: its head in lower case, its body.
     fn exchange(&self, request: &str) -> (String, String) {
-        use std::io::Read as _;
-        let mut answer = String::new();
-        self.send(request).read_to_string(&mut answer).expect("an answer");
-        let (head, body) = answer.split_once("\r\n\r\n").expect("a head and a body");
-        (head.to_lowercase(), body.to_owned())
+        whole_answer(self.send(request))
     }
+}
 
-    fn stop(self) {
-        self.http.unblock();
-        self.serving.join().expect("the server thread ends");
-    }
+/// Everything `client` receives until the server ends the connection.
+fn whole_answer(mut client: std::net::TcpStream) -> (String, String) {
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut client, &mut answer).expect("an answer");
+    let (head, body) = answer.split_once("\r\n\r\n").expect("a head and a body");
+    (head.to_lowercase(), body.to_owned())
 }
 
 /// One request to a server of its own, and the answer.
 fn exchange(request: &str) -> (String, String) {
-    let served = Served::start(&server(&scratch(&format!("cors_{}", request.len())), 0));
-    let answer = served.exchange(request);
-    served.stop();
-    answer
+    Served::start(&server(&scratch(&format!("cors_{}", request.len())), 0)).exchange(request)
 }
 
-/// The clear a stalled client asks for shows that the server took its request.
+/// #991: one thread answered every client, and waited for each.
 #[test]
-fn a_client_that_stalls_holds_neither_the_others_nor_the_stop() {
-    for (name, stall) in [
-        (
-            "a body that is announced and not sent",
-            "DELETE /api/v1/faults HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n\r\n",
-        ),
-        (
-            "a request behind an open stream",
-            "GET /api/v1/faults/stream HTTP/1.1\r\nHost: x\r\n\r\n\
-             DELETE /api/v1/faults HTTP/1.1\r\nHost: x\r\n\r\n",
-        ),
-    ] {
-        let dir = scratch("stall");
-        let shared = server(&dir, 1);
-        let served = Served::start(&shared);
-        let stalled = served.send(stall);
-        while shared.lock().faults.records().next().is_some() {
-            std::thread::yield_now();
-        }
-        let (head, _) =
-            served.exchange("GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
-        assert!(head.starts_with("http/1.1 200 ok\r\n"), "{name}: {head}");
-        served.stop();
-        drop(stalled);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[test]
-fn a_request_over_the_limit_is_answered_once_another_ends() {
-    let dir = scratch("limit");
-    let shared = server(&dir, 0);
+fn a_client_that_stalls_does_not_hold_the_others() {
+    let dir = scratch("stall");
+    let shared = server(&dir, 1);
     let served = Served::start(&shared);
-    let stall = "PUT /api/v1/x HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n\r\n";
-    // One after the other: of several that connect at once, `tiny_http` can leave one to wait
-    // until another is gone.
-    let mut stalled = Vec::new();
-    for taken in 1..=MAX_ANSWERS {
-        stalled.push(served.send(stall));
-        while *locked(&shared.answers) < taken {
-            std::thread::yield_now();
-        }
-    }
-    let mut over =
-        served.send("GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
-    stalled.pop();
-    let mut head = [0; 12];
-    std::io::Read::read_exact(&mut over, &mut head).expect("an answer");
-    assert_eq!(&head, b"HTTP/1.1 200");
-    drop(stalled);
-    served.stop();
+    let _cut_head = served.send("GET /api/v1/health HTTP/1.1\r\nHost:");
+    let mut stream = served.send("GET /api/v1/faults/stream HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut opened = [0; 12];
+    std::io::Read::read_exact(&mut stream, &mut opened).expect("the stream opens");
+    assert_eq!(&opened, b"HTTP/1.1 200");
+    let no_body =
+        served.send("DELETE /api/v1/faults HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n\r\n");
+    let (head, _) = whole_answer(no_body);
+    assert!(head.starts_with("http/1.1 204"), "the answer does not wait for the body: {head}");
+    let (head, _) = served.exchange("GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(head.starts_with("http/1.1 200"), "{head}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `tiny_http` keeps a thread on an open connection and can leave a new one without any (#987).
+/// A client that keeps the connection would send its next request into a closed one.
 #[test]
 fn an_answer_is_whole_and_tells_the_client_to_close_the_connection() {
     let ask = |method: &str, path: &str| {

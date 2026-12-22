@@ -8,6 +8,7 @@ pub mod api;
 mod configurations;
 pub mod data;
 pub mod fault;
+mod http;
 pub mod json;
 pub mod memory;
 pub mod observe;
