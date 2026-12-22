@@ -18,7 +18,7 @@ use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::proc_usage::{ProcSampler, started_after_boot};
 use hypha_sdk::reflect::{MessageSchema, read_tree};
 use hypha_sdk::{
-    BusNode, NodeInfo, RawSubscriber, ReceivedSample, StreamFollower, StreamListings,
+    BusNode, NodeInfo, RawSubscriber, ReceivedSample, RosTime, StreamFollower, StreamListings,
     StreamSelector, SubscriberOptions, TopicInfo, WaitSet,
 };
 use hypha_sovd::api::{self, RequestError};
@@ -30,7 +30,9 @@ use hypha_sovd::memory::Memory;
 use hypha_sovd::observe::{failing_of, node_dead};
 use hypha_sovd::parameters::{NoParameters, NodeParameters};
 use hypha_sovd::server::{self, OWN_APP, ReadAnswer, Shared};
-use hypha_sovd::system::{App, Host, Report, Types, runs, topics_of};
+use hypha_sovd::system::{
+    App, CLOCK_TOPIC, Host, Moment, ReplayTime, Report, Types, runs, topics_of,
+};
 use hypha_sovd::version::build_id;
 
 /// How often dead and silent nodes are judged, and the memory written when due.
@@ -131,8 +133,10 @@ fn follow(shared: &Shared, boot: u32, state_dir: PathBuf) -> Result<(), String> 
     let mut next_tick = Instant::now();
     while bus.ok() {
         if let Some(listing) = listings.list_if_changed(&bus)? {
-            if let Err(error) = follower.apply(&bus, &listing) {
-                server::log(Level::Warn, format_args!("{error}"));
+            for streams in [&mut follower, &mut known.clock] {
+                if let Err(error) = streams.apply(&bus, &listing) {
+                    server::log(Level::Warn, format_args!("{error}"));
+                }
             }
             known.listing = listing;
         }
@@ -147,7 +151,7 @@ fn follow(shared: &Shared, boot: u32, state_dir: PathBuf) -> Result<(), String> 
             let Ok(state) = NodeState::decode_from(bytes) else { continue };
             let at = stamp(boot);
             shared.report(&mut shared.lock(), node, &failing_of(&state), at);
-            let now = hypha_sdk::clock::steady_now_nanos();
+            let now = known.replay.at(hypha_sdk::clock::steady_now_nanos());
             match seen.get_mut(node) {
                 Some(report) => report.renew(state, now, at.utc_nanos),
                 None => {
@@ -231,6 +235,9 @@ fn next_sample(
 /// What the server learned of the system between two ticks.
 struct Known {
     listing: Vec<TopicInfo>,
+    /// `/clock`, read once a tick: the main loop does not wait on it.
+    clock: StreamFollower,
+    replay: ReplayTime,
     types: Types,
     /// By process id.
     processes: BTreeMap<i32, Process>,
@@ -251,6 +258,8 @@ impl Known {
     fn new(state_dir: PathBuf) -> Self {
         Self {
             listing: Vec::new(),
+            clock: StreamFollower::new(vec![CLOCK_TOPIC.into()], StreamSelector::default(), 1),
+            replay: ReplayTime::default(),
             types: Types::default(),
             processes: BTreeMap::new(),
             load: ProcSampler::default(),
@@ -258,6 +267,18 @@ impl Known {
             logs: KnownLogs::default(),
             state_dir,
         }
+    }
+
+    /// Read `/clock` and tell the time of this tick.
+    fn now(&mut self) -> Result<Moment, String> {
+        let steady = hypha_sdk::clock::steady_now_nanos();
+        let mut clock = None;
+        while let Some(sample) = self.clock.next_sample()? {
+            let time = sample.bytes().and_then(RosTime::decode_clock).map(RosTime::as_nanos);
+            clock = time.and_then(|nanos| i64::try_from(nanos).ok()).or(clock);
+        }
+        self.replay.tick(steady, clock);
+        Ok(self.replay.at(steady))
     }
 
     /// Read the host, the load of the live processes of `registry` and the next types.
@@ -353,7 +374,7 @@ fn tick(
             apps.insert(node.name.clone(), known.app(node, &host));
         }
     }
-    let now = hypha_sdk::clock::steady_now_nanos();
+    let now = known.now()?;
     let at = stamp(boot);
     let mut state = shared.lock();
     for (name, report) in seen {
@@ -361,9 +382,10 @@ fn tick(
         if let Some(pid) = app.pid {
             report.of_process(pid);
         }
-        app.silent = report.silent(app.online, now);
         app.health = report.health();
-        if let Some(dead) = node_dead(app.online, now - report.last_report) {
+        let dead = node_dead(app.online, report.silent_nanos(now, app.on_replay_time()));
+        app.silent = dead.is_some();
+        if let Some(dead) = dead {
             shared.report(&mut state, name, &[dead], at);
         }
     }
