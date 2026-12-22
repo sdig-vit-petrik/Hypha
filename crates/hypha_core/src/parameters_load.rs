@@ -1,12 +1,12 @@
 //! TOML file composition, flattening, and environment substitution for [`Parameters`].
 
-use std::collections::BTreeMap;
+use std::env::VarError;
 use std::path::{Path, PathBuf};
 
 use toml::{Table, Value};
 
 use crate::parameters::{
-    ListElement, ParamValue, ParameterLoadError, ParameterOverride, Parameters,
+    ListElement, Origins, ParamValue, ParameterLoadError, ParameterOverride, Parameters, Sources,
 };
 
 const LOG_TABLE: &str = "log";
@@ -14,29 +14,23 @@ const INCLUDE_KEY: &str = "include";
 const SINK_TABLE: &str = "sink";
 const SINK_PATH_KEY: &str = "path";
 
-/// The file that wrote each scalar and list, by dotted name, `[log]` keys included.
-type Origins = BTreeMap<String, PathBuf>;
+/// The value of an environment variable, as `std::env::var` gives it.
+type Environment<'a> = dyn Fn(&str) -> Result<String, VarError> + 'a;
 const NESTED_LIST_REASON: &str = "a list cannot hold a list; put it in a field of a table element";
 /// How many include levels a file may sit below the root file.
 const MAX_INCLUDE_DEPTH: usize = 16;
 /// How many included files one composition reads, a file included twice counted twice.
 const MAX_INCLUDED_FILES: usize = 256;
 
-pub(crate) fn load_from_toml_file(path: &Path) -> Result<Parameters, ParameterLoadError> {
+pub(crate) fn load_from_toml_file(
+    path: &Path,
+    environment: &Environment<'_>,
+) -> Result<Parameters, ParameterLoadError> {
     let path_text = path.display().to_string();
     let root = std::fs::canonicalize(path).map_err(|error| read_error(&path_text, &error))?;
     let mut sources = Sources::default();
-    let table = read_composed(path, &mut vec![root], &mut sources)?;
+    let table = read_composed(path, &mut vec![root], &mut sources, environment)?;
     from_table(table, &path_text, sources)
-}
-
-/// Where the values of a composed file set came from.
-#[derive(Default)]
-struct Sources {
-    origins: Origins,
-    overrides: Vec<ParameterOverride>,
-    /// The included files read so far, against [`MAX_INCLUDED_FILES`].
-    included_files: usize,
 }
 
 fn from_table(
@@ -50,7 +44,7 @@ fn from_table(
         Some(_) => return Err(load_error(path, LOG_TABLE, "the value must be a table")),
     };
 
-    let mut params = Parameters::with_sources(log, sources.origins, sources.overrides);
+    let mut params = Parameters::with_sources(log, sources);
     flatten_table(&table, "", path, "", &mut params)?;
     refuse_name_conflicts(&params, path)?;
     Ok(params)
@@ -63,18 +57,20 @@ fn read_composed(
     path: &Path,
     stack: &mut Vec<PathBuf>,
     sources: &mut Sources,
+    environment: &Environment<'_>,
 ) -> Result<Table, ParameterLoadError> {
+    sources.files.push(path.to_path_buf());
     let path_text = path.display().to_string();
     let source = std::fs::read_to_string(path).map_err(|error| read_error(&path_text, &error))?;
     let mut table = parse_table(&source, &path_text)?;
     // Expanded per file, before the includes, so an error names the file that holds it.
-    expand_table(&mut table, &path_text, "")?;
+    expand_table(&mut table, &path_text, "", environment)?;
     let listed = take_includes(&mut table, &path_text)?;
     let directory = path.parent().unwrap_or(Path::new(""));
     absolutize_sink_paths(&mut table, directory);
     let mut merged = Table::new();
     for include in &listed {
-        let included = read_included(include, directory, &path_text, stack, sources)?;
+        let included = read_included(include, directory, &path_text, stack, sources, environment)?;
         merge_tables(&mut merged, included, "", &path_text)?;
     }
     overlay_file(&mut merged, table.clone(), "", path, sources)?;
@@ -91,6 +87,7 @@ fn read_included(
     owner: &str,
     stack: &mut Vec<PathBuf>,
     sources: &mut Sources,
+    environment: &Environment<'_>,
 ) -> Result<Table, ParameterLoadError> {
     let target = directory.join(include);
     let canonical = std::fs::canonicalize(&target).map_err(|error| {
@@ -105,13 +102,13 @@ fn read_included(
         let reason = format!("includes nest deeper than {MAX_INCLUDE_DEPTH} levels");
         return Err(load_error(owner, INCLUDE_KEY, &reason));
     }
-    sources.included_files = sources.included_files.saturating_add(1);
-    if sources.included_files > MAX_INCLUDED_FILES {
+    // `files` holds the root in place of this file, so its length counts this one.
+    if sources.files.len() > MAX_INCLUDED_FILES {
         let reason = format!("includes read more than {MAX_INCLUDED_FILES} files");
         return Err(load_error(owner, INCLUDE_KEY, &reason));
     }
     stack.push(canonical);
-    let table = read_composed(&target, stack, sources);
+    let table = read_composed(&target, stack, sources, environment);
     stack.pop();
     table
 }
@@ -221,30 +218,40 @@ fn absolutize_sink_paths(table: &mut Table, directory: &Path) {
 
 /// Replace the `${NAME}` references in every string of `table`, at any depth.
 /// Errors name the dotted key of the value.
-fn expand_table(table: &mut Table, path: &str, prefix: &str) -> Result<(), ParameterLoadError> {
+fn expand_table(
+    table: &mut Table,
+    path: &str,
+    prefix: &str,
+    environment: &Environment<'_>,
+) -> Result<(), ParameterLoadError> {
     for (name, value) in table.iter_mut() {
         let key = join_parameter_key(prefix, name);
         let is_include = prefix.is_empty() && name == INCLUDE_KEY;
         if is_include {
-            expand_include(value, path)?;
+            expand_include(value, path, environment)?;
             continue;
         }
-        expand_value(value, path, &key)?;
+        expand_value(value, path, &key, environment)?;
     }
     Ok(())
 }
 
 /// Expand one value stored under `key`.
-fn expand_value(value: &mut Value, path: &str, key: &str) -> Result<(), ParameterLoadError> {
+fn expand_value(
+    value: &mut Value,
+    path: &str,
+    key: &str,
+    environment: &Environment<'_>,
+) -> Result<(), ParameterLoadError> {
     match value {
         Value::String(text) => {
-            *text = substitute_environment(text, path, key)?;
+            *text = substitute_environment(text, path, key, environment)?;
         }
-        Value::Table(nested) => expand_table(nested, path, key)?,
+        Value::Table(nested) => expand_table(nested, path, key, environment)?,
         Value::Array(items) => {
             for (index, item) in items.iter_mut().enumerate() {
                 let label = format!("{key}[{index}]");
-                expand_value(item, path, &label)?;
+                expand_value(item, path, &label, environment)?;
             }
         }
         Value::Integer(_) | Value::Float(_) | Value::Boolean(_) | Value::Datetime(_) => {}
@@ -253,13 +260,17 @@ fn expand_value(value: &mut Value, path: &str, key: &str) -> Result<(), Paramete
 }
 
 /// Expand the entries of `include`. Every error names the key `include`.
-fn expand_include(value: &mut Value, path: &str) -> Result<(), ParameterLoadError> {
+fn expand_include(
+    value: &mut Value,
+    path: &str,
+    environment: &Environment<'_>,
+) -> Result<(), ParameterLoadError> {
     let Value::Array(items) = value else {
         return Ok(());
     };
     for item in items.iter_mut() {
         if let Value::String(text) = item {
-            *text = substitute_environment(text, path, INCLUDE_KEY)?;
+            *text = substitute_environment(text, path, INCLUDE_KEY, environment)?;
         }
     }
     Ok(())
@@ -430,7 +441,12 @@ fn names_overlap(first: &str, second: &str) -> bool {
     long == short || long.strip_prefix(short).is_some_and(|rest| rest.starts_with('.'))
 }
 
-fn substitute_environment(text: &str, path: &str, key: &str) -> Result<String, ParameterLoadError> {
+fn substitute_environment(
+    text: &str,
+    path: &str,
+    key: &str,
+    environment: &Environment<'_>,
+) -> Result<String, ParameterLoadError> {
     let mut expanded = String::with_capacity(text.len());
     let mut remaining = text;
     while let Some((literal, reference)) = remaining.split_once("${") {
@@ -441,13 +457,13 @@ fn substitute_environment(text: &str, path: &str, key: &str) -> Result<String, P
         if !valid_environment_name(name) {
             return Err(load_error(path, key, "invalid environment variable name"));
         }
-        let value = match std::env::var(name) {
+        let value = match environment(name) {
             Ok(value) => value,
-            Err(std::env::VarError::NotPresent) => {
+            Err(VarError::NotPresent) => {
                 let reason = format!("environment variable `{name}` is unset");
                 return Err(load_error(path, key, &reason));
             }
-            Err(std::env::VarError::NotUnicode(_)) => {
+            Err(VarError::NotUnicode(_)) => {
                 let reason = format!("environment variable `{name}` is not readable text");
                 return Err(load_error(path, key, &reason));
             }
