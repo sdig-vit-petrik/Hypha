@@ -13,12 +13,14 @@ use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::proc_usage::Usage;
 
 use crate::logs::NoLogs;
-use crate::observe::SILENT_AFTER_NANOS;
 use crate::parameters::{NoParameters, NodeParameters};
 
 /// The most unresolved types asked for in one tick, so that streams whose schema never comes
 /// do not slow it.
 const TYPES_A_TICK: usize = 16;
+
+/// The topic of simulated time.
+pub const CLOCK_TOPIC: &str = "/clock";
 
 /// The last report of a node.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +97,12 @@ impl App {
             parameters: Err(NoParameters::NotRunning),
             logs: Err(NoLogs::NotRunning),
         }
+    }
+
+    /// Whether the timer of its reports follows `/clock`: a node on simulated time reads it.
+    #[must_use]
+    pub fn on_replay_time(&self) -> bool {
+        self.topics.iter().any(|topic| topic.name == CLOCK_TOPIC && topic.subscribes)
     }
 
     /// Whether the node can do its work, as far as it says: a running node that sends no
@@ -188,11 +196,50 @@ pub fn topics_of(
         .collect()
 }
 
+/// An instant on the two clocks that nodes report by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moment {
+    /// The host's steady clock.
+    pub steady: i64,
+    /// The time of the replay so far, as [`ReplayTime`] counts it.
+    pub replay: i64,
+}
+
+/// The time that `/clock` gave the nodes that follow it, counted at each tick of the server.
+///
+/// It goes on by what `/clock` moved, but never faster than the host's clock. So neither a
+/// stopped or slow `/clock`, nor a seek, nor a replay faster than the host makes a node look
+/// silent that had no time to report.
+#[derive(Debug, Default)]
+pub struct ReplayTime {
+    elapsed: i64,
+    /// The steady clock and `/clock` at the last tick, once `/clock` was read.
+    last: Option<(i64, i64)>,
+}
+
+impl ReplayTime {
+    /// Count up to `steady`. `clock` is the newest `/clock`, `None` when none came since the
+    /// last tick: it stood still, and what it moves later counts from now.
+    pub fn tick(&mut self, steady: i64, clock: Option<i64>) {
+        let Some(clock) = clock.or(self.last.map(|(_, clock)| clock)) else { return };
+        if let Some((steady_before, clock_before)) = self.last.replace((steady, clock)) {
+            let moved = clock.saturating_sub(clock_before);
+            let step = moved.min(steady.saturating_sub(steady_before)).max(0);
+            self.elapsed = self.elapsed.saturating_add(step);
+        }
+    }
+
+    /// `steady` on both clocks.
+    #[must_use]
+    pub const fn at(&self, steady: i64) -> Moment {
+        Moment { steady, replay: self.elapsed }
+    }
+}
+
 /// The last report of a node name, and the process it came from.
 #[derive(Debug)]
 pub struct Report {
-    /// When it came, on the steady clock.
-    pub last_report: i64,
+    came: Moment,
     utc_nanos: i64,
     /// `None` once another process runs under the name.
     state: Option<NodeState>,
@@ -201,15 +248,15 @@ pub struct Report {
 }
 
 impl Report {
-    /// A report that came at `now` on the steady clock.
+    /// A report that came at `now`.
     #[must_use]
-    pub fn new(state: NodeState, now: i64, utc_nanos: i64) -> Self {
-        Self { last_report: now, utc_nanos, state: Some(state), pid: None }
+    pub fn new(state: NodeState, now: Moment, utc_nanos: i64) -> Self {
+        Self { came: now, utc_nanos, state: Some(state), pid: None }
     }
 
     /// Take the next report. It counts as one of the process known so far: the registry
     /// tells of a new one at the next tick.
-    pub fn renew(&mut self, state: NodeState, now: i64, utc_nanos: i64) {
+    pub fn renew(&mut self, state: NodeState, now: Moment, utc_nanos: i64) {
         *self = Self { pid: self.pid, ..Self::new(state, now, utc_nanos) };
     }
 
@@ -221,10 +268,13 @@ impl Report {
         }
     }
 
-    /// Whether the node, `alive` or not, reports no more at `now`.
+    /// How long no report came at `now`, in nanoseconds. For a node `on_replay_time` no more
+    /// than the replay went on: its report timer stands still with `/clock`.
     #[must_use]
-    pub const fn silent(&self, alive: bool, now: i64) -> bool {
-        !alive || now.saturating_sub(self.last_report) > SILENT_AFTER_NANOS
+    pub fn silent_nanos(&self, now: Moment, on_replay_time: bool) -> i64 {
+        let steady = now.steady.saturating_sub(self.came.steady);
+        let replay = now.replay.saturating_sub(self.came.replay);
+        if on_replay_time { steady.min(replay) } else { steady }
     }
 
     /// The health it gives.

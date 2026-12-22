@@ -174,6 +174,11 @@ A required input that is stale is not a fault yet: it shows in the node's state 
 While a node is dead or silent its checks say nothing, so its check faults pass and `NODE_DEAD`
 stands for them.
 
+A node that reads `/clock` reports by simulated time, so its 3 s count only while `/clock` goes on, and
+never faster than the host's clock. A replay that stops, runs slowly or ends makes no node silent. A
+node that takes part in a lockstep replay and hangs stops `/clock` itself. That is no fault here:
+`hypha play` names the node it waits for.
+
 ## Rules
 
 - A fault is stored after 2 failing reports in a row. Nodes report once a second.

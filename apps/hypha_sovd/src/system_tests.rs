@@ -2,8 +2,10 @@ use super::*;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
 use std::path::Path;
 
-/// The time a report came, on the steady clock.
-const CAME: i64 = 10_000_000_000;
+const S: i64 = 1_000_000_000;
+
+/// The time a report came.
+const CAME: Moment = Moment { steady: 10 * S, replay: 0 };
 
 fn state(code: u8) -> NodeState {
     NodeState { state: code, ..NodeState::default() }
@@ -108,27 +110,76 @@ fn an_app_has_the_streams_it_publishes_or_subscribes() {
 }
 
 #[test]
-fn a_report_turns_silent_with_its_age_or_its_process() {
+fn a_report_tells_its_health_and_its_age() {
     let report = Report::new(state(NodeState::DEGRADED), CAME, 7);
     let health = report.health().expect("a health");
     assert_eq!((health.state.state, health.reported_utc_nanos), (NodeState::DEGRADED, 7));
-    assert!(!report.silent(true, CAME + SILENT_AFTER_NANOS));
-    assert!(report.silent(true, CAME + SILENT_AFTER_NANOS + 1));
-    assert!(report.silent(false, CAME), "a dead node reports nothing");
+    let now = Moment { steady: 14 * S, replay: S };
+    assert_eq!(report.silent_nanos(now, false), 4 * S, "a node on host time");
+    assert_eq!(report.silent_nanos(now, true), S, "a node on the time of a replay");
+}
+
+/// The server ticks once a second of the host. `/clock` is what it reads at each tick, `None`
+/// when nothing came. The node reported at the first tick, and is silent after 3 s.
+#[test]
+fn a_node_on_replay_time_is_silent_only_when_its_clock_went_on() {
+    const T: i64 = 1_797_973_925;
+    let same = |seconds: i64| vec![Some(T * S + seconds * S); 6];
+    let every = |step: i64| (0..6).map(|tick| Some((T + tick * step) * S)).collect::<Vec<_>>();
+    let slow = (0..6).map(|tick| Some(T * S + tick * S / 5)).collect();
+    let cases: [(&str, Vec<Option<i64>>, i64); 9] = [
+        ("no /clock yet", vec![None; 6], 0),
+        ("a player that starts late", [vec![None; 5], vec![Some(T * S)]].concat(), 0),
+        ("a stopped clock", [vec![Some(T * S)], vec![None; 5]].concat(), 0),
+        ("a clock that is sent again", same(0), 0),
+        ("a slow clock", slow, S),
+        ("the pace of the host", every(1), 5 * S),
+        ("faster than the host", every(10), 5 * S),
+        (
+            "a seek after a pause",
+            [vec![Some(T * S)], vec![None; 4], vec![Some((T + 100) * S)]].concat(),
+            S,
+        ),
+        ("a loop back to the start", [every(1)[..5].to_vec(), vec![Some(T * S)]].concat(), 4 * S),
+    ];
+    for (case, clocks, silent) in cases {
+        let mut replay = ReplayTime::default();
+        let mut ticks = (10_i64..).zip(clocks).map(|(second, clock)| {
+            replay.tick(second * S, clock);
+            replay.at(second * S)
+        });
+        let report = Report::new(state(NodeState::DEGRADED), ticks.next().expect("a tick"), 7);
+        let last = ticks.last().expect("a last tick");
+        assert_eq!(report.silent_nanos(last, true), silent, "{case}");
+        assert_eq!(report.silent_nanos(last, false), 5 * S, "{case}, on host time");
+    }
+}
+
+#[test]
+fn a_node_that_reads_the_clock_is_on_replay_time() {
+    let on_replay_time = |name: &str, subscribers: &[&str]| {
+        let listing = [stream(name, 1, &["player"], subscribers)];
+        let topics = topics_of("a", &listing, |_, _| None);
+        App { topics, ..App::remembered("a".into()) }.on_replay_time()
+    };
+    assert!(on_replay_time("/clock", &["a", "b"]));
+    assert!(!on_replay_time("/clock", &["b"]), "another node reads it");
+    assert!(!on_replay_time("/imu", &["a"]));
 }
 
 #[test]
 fn a_new_process_does_not_show_the_report_of_the_one_before() {
+    let later = |seconds| Moment { steady: CAME.steady + seconds * S, ..CAME };
     let mut report = Report::new(state(NodeState::DEGRADED), CAME, 7);
     report.of_process(41);
     report.of_process(41);
     assert!(report.health().is_some(), "the same process");
     // The last report of the old process comes in the same tick as the new process.
-    report.renew(state(NodeState::DEGRADED), CAME + 1, 8);
+    report.renew(state(NodeState::DEGRADED), later(1), 8);
     report.of_process(42);
     assert_eq!(report.health(), None, "a new process under the name");
-    assert_eq!(report.last_report, CAME + 1, "the node was seen all the same");
-    report.renew(state(NodeState::INPUTS_USABLE), CAME + 2, 9);
+    assert_eq!(report.silent_nanos(later(1), false), 0, "the node was seen all the same");
+    report.renew(state(NodeState::INPUTS_USABLE), later(2), 9);
     report.of_process(42);
     assert_eq!(report.health().map(|health| health.reported_utc_nanos), Some(9), "its own");
 }
