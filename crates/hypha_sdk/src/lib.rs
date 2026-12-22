@@ -103,9 +103,11 @@ pub mod lifecycle {
 pub use hypha_replay::rules::clock_barrier;
 pub(crate) mod ffi;
 /// The log engine of the process: one line under a module name, at a level. The engine
-/// applies the node's `[log]` settings.
+/// applies the node's `[log]` settings. [`LogFiles`](log::LogFiles) reads the log file of a node.
 pub mod log {
-    pub use hypha_node::safe::{LogLevel as Level, log_report as report};
+    pub use hypha_node::safe::{
+        LogEntry as Entry, LogFiles, LogLevel as Level, log_report as report,
+    };
 }
 mod follow;
 pub mod health;

@@ -1,7 +1,7 @@
 # System data for the medkit clients
 
-Status: approved by the owner on 2026-12-21. Steps 1 and 2, system data and parameters, are built
-(#822, #984); step 3, logs, is not. It continues [sovd.md](sovd.md): it replaces the order of its §5
+Status: approved by the owner on 2026-12-21. Its three steps, system data, parameters and logs, are
+built (#822, #984, #1000). It continues [sovd.md](sovd.md): it replaces the order of its §5
 for logs and parameters and the wire rule of its §6. Fold it into
 [tools/diagnostics.md](../tools/diagnostics.md) and delete it once the work lands.
 
@@ -74,23 +74,10 @@ The owner decided on 2026-12-22 that parameters stay read-only for now.
 
 ## 7. Step 3: logs
 
-`GET /apps/{id}/logs` answers the newest entries of the node's log files, oldest first, with
-medkit's `severity` and `context` filters.
-
-- The files are the enabled sinks of the `[log]` table of the parameter file of §6, with their
-  rotated files. With several sinks, the one with the lowest level is read: it holds the most.
-- A line is parsed by the format of `hypha_log` (`render.rs`). A line with no prefix belongs to the
-  entry before it. The reader stands beside `render.rs` in `hypha_log`, so one crate owns the format;
-  `hypha_node::safe` and `hypha_sdk::log` pass up the reader and the sinks of a table. The module is `context.function`; the node is `context.node`. `trace` is sent as
-  `debug` and `warn` as `warning`, medkit's words.
-- An answer holds at most 200 entries and reads at most 1 MiB from the end of the files. The viewer
-  asks again on a timer, so the bound is on every request. The entry id is stable between requests.
-- `GET /logs/configuration` answers the bounds. A `PUT` answers 501.
-- A node logs to a file only when its parameter file has a `[log.sink]`. None of the Autoware nodes
-  has one, so there the tab stays "not available" until sinks are added.
-- A node with no log file answers 404, which the viewer shows as "not available for this entity".
-  Capturing the console is not built: the server is not the nodes' parent.
-- The host's logs are not merged; they answer 404.
+Built (#1000): [tools/diagnostics.md](../tools/diagnostics.md#logs) holds what the server answers.
+`read.rs` of `hypha_log` reads what `render.rs` there writes, and `logs.rs` is its form for medkit.
+The owner decided on 2026-12-22 that only log files are read. The systemd journal can become a second
+source when nodes that log only to the console run under systemd.
 
 ## 8. Foxglove
 
@@ -117,9 +104,3 @@ The extension reads the same routes. It differs from the web UI in these points,
 One issue per step, under #822. Each pull request stays under the size gate.
 
 Left to the builder: module names, wording of the values, number formats, the fixture's form.
-
-## 11. Open question for the owner
-
-Where do the nodes of a tram log: to files, or to the console that systemd or `hypha launch`
-collects? §7 as written reads files. If the answer is the console, step 3 reads the systemd journal
-or waits. Steps 1 and 2 do not depend on it.

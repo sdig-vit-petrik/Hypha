@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hypha_sdk::host_usage::{HostSampler, space};
-use hypha_sdk::log::Level;
+use hypha_sdk::log::{Level, LogFiles};
 use hypha_sdk::message::DecodeOwned as _;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::proc_usage::{ProcSampler, started_after_boot};
@@ -25,6 +25,7 @@ use hypha_sovd::api::{self, RequestError};
 use hypha_sovd::data::data_reply;
 use hypha_sovd::fault::Stamp;
 use hypha_sovd::json::from_value;
+use hypha_sovd::logs::{self, KnownLogs, NoLogs};
 use hypha_sovd::memory::Memory;
 use hypha_sovd::observe::{failing_of, node_dead};
 use hypha_sovd::parameters::{NoParameters, NodeParameters};
@@ -235,6 +236,7 @@ struct Known {
     processes: BTreeMap<i32, Process>,
     load: ProcSampler,
     host: HostSampler,
+    logs: KnownLogs,
     state_dir: PathBuf,
 }
 
@@ -242,6 +244,7 @@ struct Known {
 struct Process {
     build_id: Option<String>,
     parameters: Result<Arc<NodeParameters>, NoParameters>,
+    logs: Result<LogFiles, NoLogs>,
 }
 
 impl Known {
@@ -252,6 +255,7 @@ impl Known {
             processes: BTreeMap::new(),
             load: ProcSampler::default(),
             host: HostSampler::default(),
+            logs: KnownLogs::default(),
             state_dir,
         }
     }
@@ -288,34 +292,44 @@ impl Known {
                 .uptime
                 .zip(started_after_boot(node.pid))
                 .and_then(|(host, started)| host.checked_sub(started));
-            let process = self.processes.entry(node.pid).or_insert_with(|| Process {
-                build_id: build_id(Path::new(&format!("/proc/{}/exe", node.pid))),
-                parameters: parameters_of(node, app.uptime),
-            });
+            let process =
+                self.processes.entry(node.pid).or_insert_with(|| Process::read(node, app.uptime));
             app.build_id.clone_from(&process.build_id);
             app.parameters.clone_from(&process.parameters);
+            app.logs.clone_from(&process.logs);
         } else if node.is_alive {
             app.parameters = Err(NoParameters::NotSeen);
+            app.logs = Err(NoLogs::NoParameters(NoParameters::NotSeen));
         }
         app
     }
 }
 
-/// The parameters of `node`, a process that runs for `uptime`; why there are none is logged.
-fn parameters_of(
-    node: &NodeInfo,
-    uptime: Option<Duration>,
-) -> Result<Arc<NodeParameters>, NoParameters> {
-    let read = || {
-        if !cfg!(target_os = "linux") {
-            return Err(NoParameters::NotLinux);
+impl Process {
+    /// The process of `node`, which runs for `uptime`. Why it shows no parameters or no log is
+    /// logged.
+    fn read(node: &NodeInfo, uptime: Option<Duration>) -> Self {
+        let process = PathBuf::from(format!("/proc/{}", node.pid));
+        let read = || {
+            if !cfg!(target_os = "linux") {
+                return Err(NoParameters::NotLinux);
+            }
+            let uptime = uptime.ok_or(NoParameters::NoStart)?;
+            NodeParameters::read(&process, uptime).map(Arc::new)
+        };
+        let parameters = read();
+        let logs = logs::files_of(&process, parameters.as_deref());
+        let name = &node.name;
+        if let Err(reason) = &parameters {
+            server::log(
+                Level::Info,
+                format_args!("app '{name}' shows no parameters and no log: {reason}"),
+            );
+        } else if let Err(reason) = &logs {
+            server::log(Level::Info, format_args!("app '{name}' shows no log: {reason}"));
         }
-        let uptime = uptime.ok_or(NoParameters::NoStart)?;
-        NodeParameters::read(Path::new(&format!("/proc/{}", node.pid)), uptime).map(Arc::new)
-    };
-    read().inspect_err(|reason| {
-        server::log(Level::Info, format_args!("app '{}' shows no parameters: {reason}", node.name));
-    })
+        Self { build_id: build_id(&process.join("exe")), parameters, logs }
+    }
 }
 
 /// Judge the nodes that stopped reporting, update the host and the apps, and write the
@@ -356,8 +370,9 @@ fn tick(
     for record in state.faults.records() {
         apps.entry(record.app.clone()).or_insert_with(|| App::remembered(record.app.clone()));
     }
-    let apps: Vec<App> = apps.into_values().collect();
-    for app in &apps {
+    let mut apps: Vec<App> = apps.into_values().collect();
+    for app in &mut apps {
+        known.logs.follow(app);
         let was = state.apps.iter().find(|old| old.id == app.id).map(|old| old.online);
         match (was, app.online, app.pid) {
             (None | Some(false), true, Some(pid)) => server::log(

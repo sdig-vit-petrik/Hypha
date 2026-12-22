@@ -8,9 +8,11 @@ use std::time::Duration;
 
 use hypha_sdk::TopicInfo;
 use hypha_sdk::host_usage::{HostUsage, Space};
+use hypha_sdk::log::LogFiles;
 use hypha_sdk::msgs::hypha_msgs::NodeState;
 use hypha_sdk::proc_usage::Usage;
 
+use crate::logs::NoLogs;
 use crate::observe::SILENT_AFTER_NANOS;
 use crate::parameters::{NoParameters, NodeParameters};
 
@@ -71,6 +73,8 @@ pub struct App {
     pub uptime: Option<Duration>,
     /// Its parameters, or why they are not known.
     pub parameters: Result<Arc<NodeParameters>, NoParameters>,
+    /// Its log files, or why there are none to read.
+    pub logs: Result<LogFiles, NoLogs>,
 }
 
 impl App {
@@ -89,6 +93,7 @@ impl App {
             usage: None,
             uptime: None,
             parameters: Err(NoParameters::NotRunning),
+            logs: Err(NoLogs::NotRunning),
         }
     }
 

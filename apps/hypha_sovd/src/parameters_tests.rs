@@ -3,11 +3,11 @@ use hypha_sdk::parameters::ParamValue;
 use std::path::PathBuf;
 
 /// The files of a process as `/proc` shows them, in a directory of its own.
-struct Process(PathBuf);
+pub(crate) struct Process(pub(crate) PathBuf);
 
 impl Process {
     /// A process in the directory `work`, started with `arguments` and `environment`.
-    fn new(label: &str, arguments: &str, environment: &[u8]) -> Self {
+    pub(crate) fn new(label: &str, arguments: &str, environment: &[u8]) -> Self {
         let dir = std::env::temp_dir().join(format!("sovd_proc_{}_{label}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("work")).unwrap();
@@ -20,12 +20,12 @@ impl Process {
         Self(dir)
     }
 
-    fn write(&self, name: &str, text: &str) -> &Self {
+    pub(crate) fn write(&self, name: &str, text: &str) -> &Self {
         std::fs::write(self.0.join("work").join(name), text).unwrap();
         self
     }
 
-    fn read(&self) -> Result<NodeParameters, NoParameters> {
+    pub(crate) fn read(&self) -> Result<NodeParameters, NoParameters> {
         NodeParameters::read(&self.0, Duration::ZERO)
     }
 }

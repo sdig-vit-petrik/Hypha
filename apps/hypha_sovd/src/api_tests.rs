@@ -1,6 +1,7 @@
 use super::*;
 use crate::fault::{Failing, Severity, Stamp};
 use crate::parameters::NodeParameters;
+use crate::parameters::tests::Process;
 use crate::system::{Health, Topic};
 use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState};
 use hypha_sdk::parameters::Parameters;
@@ -212,12 +213,46 @@ fn what_a_screen_asks_for_and_hypha_has_not_is_no_error_to_the_technician() {
     for entity in ["apps/gnss", "components/car"] {
         let url = |resource: &str| format!("/api/v1/{entity}/{resource}");
         assert_eq!(body(get(&url("operations"), &faults)), r#"{"items":[]}"#, "{entity}");
-        for logs in ["logs", "logs?severity=debug", "logs/configuration"] {
-            assert!(matches!(get(&url(logs), &faults), Action::Reply(503, _)), "{entity} {logs}");
-        }
+        let logs = get(&url("logs"), &faults);
+        assert!(matches!(logs, Action::Reply(404, _)), "{entity}: the UI says not available");
     }
     let root = body(get("/api/v1/", &faults));
-    assert!(root.contains(r#""operations":false"#) && root.contains(r#""logs":false"#), "{root}");
+    assert!(root.contains(r#""operations":false"#) && root.contains(r#""logs":true"#), "{root}");
+}
+
+#[test]
+fn the_log_of_a_node_is_read_with_the_filters_asked_for() {
+    let process = Process::new("api_log", "node.toml\0", b"");
+    let files = logs::tests::files(&process, "[log.sink.main]\npath = 'node.log'\n").unwrap();
+    let mut gnss = apps().remove(0);
+    gnss.logs = Ok(files.clone());
+    let (host, faults, apps) = (car(), Faults::default(), [gnss, App::remembered("old".into())]);
+    let view = View { host: &host, apps: &apps, faults: &faults };
+    let ask = |method: &str, path: &str| route(method, &format!("{BASE}/{path}"), &view);
+    for (query, severity, context) in [
+        ("", None, ""),
+        ("?severity=&context=", None, ""),
+        ("?context=gnss%2Fport&severity=error", Some("error"), "gnss/port"),
+    ] {
+        let query_asked = Query::new(severity, context.to_owned()).unwrap();
+        let expected =
+            Action::Logs { app: "gnss".into(), files: files.clone(), query: query_asked };
+        assert_eq!(ask("GET", &format!("apps/gnss/logs{query}")), expected, "{query}");
+    }
+    for (method, path, status, text) in [
+        ("GET", "apps/gnss/logs?severity=loud", 400, "loud"),
+        ("GET", "apps/old/logs", 404, "has not run since"),
+        ("GET", "apps/gnss/logs/configuration", 200, r#""max_entries":200"#),
+        ("PUT", "apps/gnss/logs/configuration", 501, "are fixed"),
+        ("GET", "components/car/logs/configuration", 404, "only a node"),
+    ] {
+        let Action::Reply(answered, Some(json)) = ask(method, path) else { panic!("{path}") };
+        assert_eq!(answered, status, "{path}: {json}");
+        assert!(json.to_string().contains(text), "{path}: {json}");
+    }
+    let capability = r#"{"name":"logs","href":"/api/v1/apps/gnss/logs"}"#;
+    assert!(body(ask("GET", "apps/gnss")).contains(capability));
+    assert!(!body(ask("GET", "components/car")).contains(r#"{"name":"logs""#));
 }
 
 #[test]

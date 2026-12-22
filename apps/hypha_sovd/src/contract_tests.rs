@@ -6,6 +6,7 @@
 use super::*;
 use crate::data::data_reply;
 use crate::parameters::NodeParameters;
+use crate::parameters::tests::Process;
 use crate::system::Topic;
 use hypha_sdk::parameters::Parameters;
 use std::sync::Arc;
@@ -151,6 +152,30 @@ const CONFIGURATION_VALUE: Schema = Schema {
     required: &["id", "data"],
     fields: &[("id", Text), ("x-medkit", Object(&X_CONFIGURATION_VALUE))],
 };
+const LOG_CONTEXT: Schema = Schema {
+    name: "LogContext",
+    required: &["node"],
+    fields: &[("node", Text), ("function", Text)],
+};
+/// The web UI reads the node of every entry, which the specification lets an answer leave out.
+const LOG_ENTRY: Schema = Schema {
+    name: "LogEntry",
+    required: &["id", "timestamp", "severity", "message", "context"],
+    fields: &[
+        ("id", Text),
+        ("timestamp", Text),
+        ("severity", Text),
+        ("message", Text),
+        ("context", Object(&LOG_CONTEXT)),
+    ],
+};
+const LOG_ENTRY_LIST: Schema =
+    Schema { name: "LogEntryList", required: &["items"], fields: &[("items", List(&LOG_ENTRY))] };
+const LOG_CONFIGURATION: Schema = Schema {
+    name: "LogConfiguration",
+    required: &["max_entries", "severity_filter"],
+    fields: &[("max_entries", Count), ("severity_filter", Text)],
+};
 const ERROR: Schema = Schema {
     name: "GenericError",
     required: &["error_code", "message"],
@@ -232,6 +257,13 @@ fn the_answers_have_the_fields_the_medkit_clients_require() {
         check(&answer(&format!("{path}/configurations")), &CONFIGURATION_LIST);
     }
     check(&answer("apps/gnss/configurations/sensors%5B0%5D.axes"), &CONFIGURATION_VALUE);
+    check(&answer("apps/gnss/logs/configuration"), &LOG_CONFIGURATION);
+    let process = Process::new("contract", "node.toml\0", b"");
+    let files = logs::tests::files(&process, "[log.sink.a]\npath = 'a.log'\n").unwrap();
+    std::fs::write(files.path(), logs::tests::line("WARN", "m", "text")).unwrap();
+    let log = logs::list("gnss", &files, &Query::new(None, String::new()).unwrap()).unwrap();
+    assert!(log.to_string().contains("text"), "{log}");
+    check(&log, &LOG_ENTRY_LIST);
     for path in ["apps/nobody", "apps/gnss/logs", "apps/gnss/locks", "nothing"] {
         check(&answer(path), &ERROR);
     }
