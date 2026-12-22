@@ -134,6 +134,8 @@ pub struct BindingCapture {
     held: Option<Arc<HistorySample>>,
     /// The held sample before the last one, restored when a reader rejects the last.
     previous_held: Option<Arc<HistorySample>>,
+    /// The last sample a latest binding refused for its age.
+    last_refused: Option<u64>,
     /// The clock and silence limit of the last judgement, for a re-judgement.
     last_judged: Option<(CaptureClock, u64)>,
     mode: CaptureMode,
@@ -191,6 +193,7 @@ impl BindingCapture {
             age_nanos: 0,
             held: None,
             previous_held: None,
+            last_refused: None,
             last_judged: None,
             mode,
             received_total: 0,
@@ -520,8 +523,7 @@ impl BindingCapture {
                 self.samples.push(Arc::clone(sample));
                 self.hold_latest_usable(sample);
             } else {
-                self.counters.age_rejections_total =
-                    self.counters.age_rejections_total.wrapping_add(1);
+                self.refuse_latest(sample.sequence);
             }
         }
     }
@@ -639,6 +641,17 @@ impl BindingCapture {
         if let Some(newest) = self.samples.last() {
             self.held = Some(Arc::clone(newest));
         }
+    }
+
+    /// Count the sample `sequence` as refused by the age rule, once: a latest binding selects it
+    /// again until a newer one arrives. The value it holds was taken before it grew too old.
+    fn refuse_latest(&mut self, sequence: u64) {
+        let taken = self.held.as_ref().is_some_and(|held| held.sequence == sequence);
+        if taken || self.last_refused == Some(sequence) {
+            return;
+        }
+        self.last_refused = Some(sequence);
+        self.counters.age_rejections_total = self.counters.age_rejections_total.wrapping_add(1);
     }
 
     /// A latest binding re-selects the same sample until a newer one arrives; only a new
