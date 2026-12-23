@@ -84,7 +84,7 @@ fn a_new_node_allocates_so_the_counter_sees_a_name() {
 fn a_waiting_poll_and_a_report_of_a_known_node_allocate_nothing() {
     let now = Instant::now();
     let mut schedule = schedule(now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0, repeats: None });
     schedule.sent(0, 5, now);
     schedule.observe("a", 0, 5, now);
     schedule.observe("b", 0, 6, now);
@@ -115,20 +115,20 @@ fn a_waiting_poll_and_a_report_of_a_known_node_allocate_nothing() {
 fn settling_polls_and_rounds_that_go_again_allocate_nothing() {
     let now = Instant::now();
     let mut schedule = schedule(now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0, repeats: None });
     schedule.sent(0, 5, now);
     schedule.observe("a", 0, 5, now);
     schedule.observe("b", 0, 6, now);
     // Warm up the round counter, whose buffer is built once.
     let busy = Activity { next_nanos: u64::MAX, sent: 1 };
     schedule.observe_activity("a", 0, 7, busy, now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0, repeats: None });
 
     let again = allocations_during(|| {
         // Fewer rounds than `MAX_FRUITLESS_ROUNDS`, which would fail the run.
         for _ in 0..POLLS / 2 {
             schedule.observe_activity("a", 0, 7, busy, now);
-            assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+            assert_eq!(schedule.next(now), DriverAction::Announce { value: 0, repeats: None });
         }
     });
     assert_eq!(again, 0, "a round that goes again allocated");

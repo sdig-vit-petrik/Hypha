@@ -361,6 +361,14 @@ pub fn start_state(
     }
 }
 
+/// The send time of a new `/clock` sample when the host monotonic clock reads `now_nanos`:
+/// one nanosecond later, so it is after the send time of every frame sent before it, also
+/// where the clock ticks in microseconds (macOS). `None` for a negative reading.
+#[must_use]
+pub fn clock_send_time(now_nanos: i64) -> Option<u64> {
+    u64::try_from(now_nanos).ok()?.checked_add(1)
+}
+
 /// The payload of `rosgraph_msgs/Clock` for `nanos`: seconds, then nanoseconds, each a
 /// little-endian `u32`. `None` when the seconds do not fit or `nanos` is negative.
 #[must_use]

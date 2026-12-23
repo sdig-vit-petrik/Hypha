@@ -33,7 +33,8 @@ impl TopicCode {
     }
 }
 
-/// Flag set on every sample of a latched publisher. A subscriber that joins
+/// Flag set on every sample of a latched publisher, and on the `/clock` samples of a replay,
+/// each of which stands until the next. A subscriber that joins
 /// after a sample was sent receives that sample only when this flag is set.
 pub const FLAG_LATCHED: u32 = 1;
 
