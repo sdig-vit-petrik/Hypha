@@ -161,6 +161,8 @@ fn a_definition_with_a_section_that_is_no_message_is_refused_naming_the_section(
     let cases = [
         ("p/Inner", "int8 =1", "line 1: empty field or constant name"),
         ("Inner", "int8 x", "the name is not `package/Type`"),
+        ("/Inner", "int8 x", "the name is not `package/Type`"),
+        ("p/", "int8 x", "the name is not `package/Type`"),
     ];
     for (section, body, reason) in cases {
         let text = format!("uint32 seq\n{}\nMSG: {section}\n{body}\n", "=".repeat(80));
