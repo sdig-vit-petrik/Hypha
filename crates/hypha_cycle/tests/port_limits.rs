@@ -1,457 +1,153 @@
 //! The keys of an input port table: allowed set, declared limits and ranges.
 #![cfg(test)]
-#![expect(
-    clippy::unnecessary_wraps,
-    reason = "the expected-result helpers mirror the Result they compare"
-)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hypha_core::parameters::Parameters;
 use hypha_cycle::SupervisionLimits;
-use hypha_cycle::port_limits::{Declared, Port, PortError, supervise};
+use hypha_cycle::port_limits::{Declared, MISSING_SILENCE, Port, PortError, supervise};
 
-const MILLI: u64 = 1_000_000;
-const HOUR: u64 = 3_600_000 * MILLI;
-
-// A port needs `silence_ms` unless it is tagged unsupervised, which reads no silence limit.
+const SUPERVISED: Declared = Declared { unsupervised: false, stagnation: false };
 const BOTH: Declared = Declared { unsupervised: false, stagnation: true };
-const SILENCE: Declared = Declared { unsupervised: false, stagnation: false };
 const STAGNATION: Declared = Declared { unsupervised: true, stagnation: true };
-const NONE: Declared = Declared { unsupervised: true, stagnation: false };
+const UNSUPERVISED: Declared = Declared { unsupervised: true, stagnation: false };
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// Load `source` through the production file loader.
 fn parameters(source: &str) -> Parameters {
-    let dir = std::env::temp_dir().join(format!(
-        "hypha_cycle_port_limits_{}_{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).expect("create fixture directory");
-    let path = dir.join("params.toml");
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("hypha_cycle_port_limits_{}_{number}.toml", std::process::id());
+    let path = std::env::temp_dir().join(name);
     std::fs::write(&path, source).expect("write fixture file");
     let loaded = Parameters::from_toml_file(&path);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&path);
     loaded.expect("valid parameter text")
 }
 
-/// One call of `supervise` on the input port `name` of `source`.
-struct Call<'a> {
-    source: &'a str,
-    name: &'a str,
-    declared: Declared,
-    takes_topic: bool,
-    read_limits: bool,
+/// The silence and stagnation limits in milliseconds, or the text of the refusal.
+type Limits = Result<(u64, u64), String>;
+
+fn limits(outcome: Result<SupervisionLimits, PortError>) -> Limits {
+    let millis = |nanos: u64| {
+        assert_eq!(nanos % 1_000_000, 0, "a limit is whole milliseconds");
+        nanos / 1_000_000
+    };
+    outcome
+        .map(|found| (millis(found.silence_nanos), millis(found.stagnation_nanos)))
+        .map_err(|error| error.message().to_owned())
 }
 
-impl Call<'_> {
-    fn on(source: &'static str, name: &'static str) -> Call<'static> {
-        Call { source, name, declared: BOTH, takes_topic: true, read_limits: true }
-    }
+/// What `supervise` gives for the enabled port `in` whose table holds `keys`.
+fn supervised(declared: Declared, keys: &str, takes_topic: bool, read_limits: bool) -> Limits {
+    let parameters = parameters(&format!("[ports.inputs.in]\n{keys}\n"));
+    let port = Port { parameters: &parameters, entry: "ports.inputs.in" };
+    limits(supervise(port, declared, takes_topic, read_limits))
+}
 
-    fn declared(self, declared: Declared) -> Self {
-        Self { declared, ..self }
-    }
-
-    fn source_port(self) -> Self {
-        Self { takes_topic: false, ..self }
-    }
-
-    fn disabled(self) -> Self {
-        Self { read_limits: false, ..self }
-    }
-
-    fn run(self) -> Result<SupervisionLimits, PortError> {
-        let parameters = parameters(self.source);
-        let entry = format!("ports.inputs.{}", self.name);
-        let port = Port { parameters: &parameters, entry: &entry };
-        supervise(port, self.declared, self.takes_topic, self.read_limits)
+#[test]
+fn an_input_reads_the_limits_it_declares_in_whole_milliseconds() {
+    let silence_range = "key 'silence_ms' is outside its range";
+    let stagnation_range = "key 'stagnation_ms' is outside its range";
+    let cases = [
+        (SUPERVISED, "silence_ms = 250", Ok((250, 0))),
+        (SUPERVISED, "silence_ms = 1", Ok((1, 0))),
+        (SUPERVISED, "silence_ms = 3600000", Ok((3_600_000, 0))),
+        (SUPERVISED, "silence_ms = 3600001", Err(silence_range)),
+        (SUPERVISED, "silence_ms = -1", Err(silence_range)),
+        // The first value past an `i64` of nanoseconds, and one that wraps to a small `u64`.
+        (SUPERVISED, "silence_ms = 9223372036855", Err(silence_range)),
+        (SUPERVISED, "silence_ms = 18446744073711", Err(silence_range)),
+        (SUPERVISED, "silence_ms = \"250\"", Err("key 'silence_ms' has another type")),
+        (SUPERVISED, "", Err(MISSING_SILENCE)),
+        // An input has no time limit only when it says so, by a zero or by the tag (#238).
+        (SUPERVISED, "silence_ms = 0", Ok((0, 0))),
+        (UNSUPERVISED, "", Ok((0, 0))),
+        (UNSUPERVISED, "silence_ms = 250", Err("key 'silence_ms' on a port tagged unsupervised")),
+        (BOTH, "silence_ms = 250\nstagnation_ms = 500", Ok((250, 500))),
+        (BOTH, "silence_ms = 0\nstagnation_ms = 50", Ok((0, 50))),
+        (BOTH, "stagnation_ms = 500", Err(MISSING_SILENCE)),
+        (BOTH, "silence_ms = 250", Err("missing key 'stagnation_ms'")),
+        (STAGNATION, "stagnation_ms = 1", Ok((0, 1))),
+        (STAGNATION, "stagnation_ms = 3600000", Ok((0, 3_600_000))),
+        (STAGNATION, "stagnation_ms = 3600001", Err(stagnation_range)),
+        (STAGNATION, "stagnation_ms = 0", Err(stagnation_range)),
+        (STAGNATION, "stagnation_ms = 0.5", Err("key 'stagnation_ms' has another type")),
+    ];
+    for (declared, keys, expected) in cases {
+        let found = supervised(declared, &format!("topic = \"/t\"\n{keys}"), true, true);
+        assert_eq!(found, expected.map_err(str::to_owned), "{declared:?} {keys}");
     }
 }
 
-fn invalid(text: &str) -> Result<SupervisionLimits, PortError> {
-    Err(PortError::Invalid(text.to_owned()))
+#[test]
+fn a_key_that_the_port_does_not_know_is_refused() {
+    let cases = [
+        (UNSUPERVISED, "colour = \"red\"", "unknown key 'colour'"),
+        (UNSUPERVISED, "zeta = 1\nalpha = 2", "unknown key 'alpha'"),
+        (UNSUPERVISED, "extra.deep = 3", "unknown key 'extra.deep'"),
+        (SUPERVISED, "silence_mss = 250", "unknown key 'silence_mss'"),
+        (SUPERVISED, "silence_ms = 250\nstagnation_ms = 5", "unknown key 'stagnation_ms'"),
+    ];
+    for (declared, keys, said) in cases {
+        for enabled in [true, false] {
+            assert_eq!(supervised(declared, keys, true, enabled), Err(said.to_owned()), "{keys}");
+        }
+    }
 }
 
-fn silence(nanos: u64) -> Result<SupervisionLimits, PortError> {
-    Ok(SupervisionLimits { silence_nanos: nanos, stagnation_nanos: 0 })
+#[test]
+fn a_disabled_port_reads_no_limit_and_a_port_needs_no_table() {
+    for keys in ["", "topic = \"/t\"", "topic = \"/t\"\nsilence_ms = 250"] {
+        assert_eq!(supervised(BOTH, keys, true, false), Ok((0, 0)), "{keys}");
+    }
+    let port = Port { parameters: &Parameters::new(), entry: "ports.inputs.absent" };
+    assert_eq!(limits(supervise(port, UNSUPERVISED, true, true)), Ok((0, 0)));
 }
 
-const KEYS: &str = r#"[ports.inputs.plain]
-topic = "/plain"
+#[test]
+fn a_port_that_reads_a_source_refuses_a_topic_and_reads_its_limit() {
+    let refused = Err("a port that reads a Source takes no topic".to_owned());
+    assert_eq!(supervised(UNSUPERVISED, "topic = \"/t\"", false, true), refused);
+    assert_eq!(supervised(SUPERVISED, "silence_ms = 250", false, true), Ok((250, 0)));
+}
 
-[ports.inputs.timed]
-topic = "/timed"
+/// An application may put keys of its own in a port table: one that it has read is known.
+#[test]
+fn a_key_is_known_once_the_application_has_read_it_in_this_table() {
+    const TABLES: &str = "\
+[ports.inputs.in]
 silence_ms = 250
-
-[ports.inputs.stalled]
-topic = "/stalled"
 stagnation_ms = 500
-
-[ports.inputs.colour_port]
-topic = "/colour"
-colour = "red"
-
-[ports.inputs.two_unknown]
-topic = "/two"
-zeta = 1
-alpha = 2
-
-[ports.inputs.nested]
-topic = "/nested"
-extra.deep = 3
-
-[ports.inputs.unlimited]
-topic = "/unlimited"
-
-[ports.inputs.at_min]
-topic = "/at_min"
-silence_ms = 1
-
-[ports.inputs.at_max]
-topic = "/at_max"
-silence_ms = 3600000
-
-[ports.inputs.too_fast]
-topic = "/too_fast"
-silence_ms = 0
-
-[ports.inputs.too_slow]
-topic = "/too_slow"
-silence_ms = 3600001
-
-[ports.inputs.huge]
-topic = "/huge"
-silence_ms = 9300000000000
-
-[ports.inputs.wrong_type]
-topic = "/wrong_type"
-silence_ms = "250"
-
-[ports.inputs.flagged]
-topic = "/flagged"
-silence_ms = 250
-ignored = true
-
-[ports.inputs.source_limit]
-silence_ms = 250
-
-[ports.inputs.source_topic]
-topic = "/source"
-silence_ms = 250
-
-[ports.inputs.policy_oldest]
-topic = "/oldest"
-overflow_policy = "drop_oldest"
-
-"#;
-
-#[test]
-fn a_table_with_only_allowed_keys_or_no_table_has_no_unknown_key() {
-    assert_eq!(
-        Call::on(KEYS, "plain").declared(NONE).disabled().run(),
-        Ok(SupervisionLimits::default())
-    );
-    assert_eq!(
-        Call::on(KEYS, "absent").declared(NONE).disabled().run(),
-        Ok(SupervisionLimits::default())
-    );
-}
-
-#[test]
-fn silence_ms_is_a_known_key_of_every_input() {
-    assert!(Call::on(KEYS, "timed").declared(BOTH).disabled().run().is_ok());
-    assert!(Call::on(KEYS, "timed").declared(SILENCE).disabled().run().is_ok());
-}
-
-#[test]
-fn stagnation_ms_is_refused_unless_it_is_declared() {
-    assert_eq!(
-        Call::on(KEYS, "stalled").declared(SILENCE).disabled().run(),
-        invalid("unknown key 'stagnation_ms'")
-    );
-    assert!(Call::on(KEYS, "stalled").declared(STAGNATION).disabled().run().is_ok());
-}
-
-#[test]
-fn the_first_unknown_key_in_sorted_order_is_reported_as_one_dotted_name() {
-    assert_eq!(Call::on(KEYS, "colour_port").run(), invalid("unknown key 'colour'"));
-    assert_eq!(
-        Call::on(KEYS, "two_unknown").declared(NONE).disabled().run(),
-        invalid("unknown key 'alpha'")
-    );
-    assert_eq!(
-        Call::on(KEYS, "nested").declared(NONE).disabled().run(),
-        invalid("unknown key 'extra.deep'")
-    );
-}
-
-#[test]
-fn a_declared_limit_that_is_absent_is_missing() {
-    assert_eq!(
-        Call::on(KEYS, "unlimited").declared(SILENCE).run(),
-        Err(PortError::Missing(hypha_cycle::port_limits::MISSING_SILENCE.to_owned()))
-    );
-    assert_eq!(
-        Call::on(KEYS, "stalled").run(),
-        Err(PortError::Missing(hypha_cycle::port_limits::MISSING_SILENCE.to_owned()))
-    );
-}
-
-#[test]
-fn a_limit_of_another_type_is_refused() {
-    assert_eq!(
-        Call::on(KEYS, "wrong_type").declared(SILENCE).run(),
-        invalid("key 'silence_ms' has another type")
-    );
-}
-
-#[test]
-fn a_limit_outside_its_range_is_refused_and_not_clamped() {
-    let outside = invalid("key 'silence_ms' is outside its range");
-    assert_eq!(Call::on(KEYS, "too_fast").declared(SILENCE).run(), silence(0), "0 is no limit");
-    assert_eq!(Call::on(KEYS, "too_slow").declared(SILENCE).run(), outside);
-    assert_eq!(Call::on(KEYS, "huge").declared(SILENCE).run(), outside);
-}
-
-#[test]
-fn a_limit_exactly_at_its_minimum_or_maximum_is_accepted_in_nanoseconds() {
-    assert_eq!(Call::on(KEYS, "at_min").declared(SILENCE).run(), silence(MILLI));
-    assert_eq!(Call::on(KEYS, "at_max").declared(SILENCE).run(), silence(HOUR));
-    assert_eq!(Call::on(KEYS, "timed").declared(SILENCE).run(), silence(250 * MILLI));
-    assert_eq!(
-        Call::on(KEYS, "stalled").declared(STAGNATION).run(),
-        Ok(SupervisionLimits { silence_nanos: 0, stagnation_nanos: 500 * MILLI })
-    );
-}
-
-#[test]
-fn the_removed_ignored_key_is_an_unknown_key() {
-    let refused = invalid("unknown key 'ignored'");
-    assert_eq!(Call::on(KEYS, "flagged").declared(SILENCE).run(), refused);
-}
-
-#[test]
-fn a_source_port_refuses_a_topic_key_and_reads_its_limit_without_one() {
-    let refused = invalid("a port that reads a Source takes no topic");
-    assert_eq!(Call::on(KEYS, "source_topic").declared(SILENCE).source_port().run(), refused);
-    assert_eq!(Call::on(KEYS, "plain").declared(NONE).source_port().run(), refused);
-    assert_eq!(
-        Call::on(KEYS, "source_limit").declared(SILENCE).source_port().run(),
-        silence(250 * MILLI)
-    );
-}
-
-#[test]
-fn a_disabled_port_checks_its_keys_but_reads_no_limit_or_flag() {
-    assert_eq!(
-        Call::on(KEYS, "unlimited").declared(SILENCE).disabled().run(),
-        Ok(SupervisionLimits::default())
-    );
-    assert_eq!(
-        Call::on(KEYS, "plain").declared(SILENCE).disabled().run(),
-        Ok(SupervisionLimits::default())
-    );
-    assert_eq!(
-        Call::on(KEYS, "colour_port").declared(SILENCE).disabled().run(),
-        invalid("unknown key 'colour'")
-    );
-}
-
-#[test]
-fn a_port_with_no_declared_check_reads_no_limit_and_no_flag() {
-    assert_eq!(Call::on(KEYS, "unlimited").declared(NONE).run(), Ok(SupervisionLimits::default()));
-}
-
-#[test]
-fn an_overflow_policy_key_is_unknown() {
-    assert_eq!(
-        Call::on(KEYS, "policy_oldest").declared(NONE).run(),
-        invalid("unknown key 'overflow_policy'")
-    );
-}
-
-const APPLICATION_KEYS: &str = r#"[ports.inputs.mux]
-topic = "/mux"
-silence_ms = 250
 priority = 100
-
-[ports.inputs.other]
-topic = "/other"
-silence_ms = 250
+[ports.inputs.in_two]
 priority = 10
-
-[ports.inputs.stalled]
-topic = "/stalled"
-silence_ms = 250
-stagnation_ms = 500
-
-[ports.inputs.typo]
-topic = "/typo"
-silence_mss = 250
-priority = 5
-"#;
-
-/// What `supervise` returns for the port `name` of [`APPLICATION_KEYS`] once the application
-/// has read `read`, and the keys that are still unread afterwards.
-fn after_reads(
-    name: &str,
-    declared: Declared,
-    read_limits: bool,
-    read: &[&str],
-) -> (Result<SupervisionLimits, PortError>, Vec<String>) {
-    let parameters = parameters(APPLICATION_KEYS);
-    for key in read {
-        assert!(parameters.value(key).is_some(), "the fixture sets {key}");
+";
+    let priority = "ports.inputs.in.priority";
+    let cases = [
+        (BOTH, &[priority][..], Ok((250, 500))),
+        (BOTH, &[], Err("unknown key 'priority'")),
+        (BOTH, &["ports.inputs.in_two.priority"], Err("unknown key 'priority'")),
+        // A key of the framework stays its own, whoever read it.
+        (
+            SUPERVISED,
+            &[priority, "ports.inputs.in.stagnation_ms"],
+            Err("unknown key 'stagnation_ms'"),
+        ),
+    ];
+    for (declared, read, expected) in cases {
+        for enabled in [true, false] {
+            let parameters = parameters(TABLES);
+            for key in read {
+                assert!(parameters.value(key).is_some(), "the fixture sets {key}");
+            }
+            let port = Port { parameters: &parameters, entry: "ports.inputs.in" };
+            let found = limits(supervise(port, declared, true, enabled));
+            let expected = expected.map(|limits| if enabled { limits } else { (0, 0) });
+            assert_eq!(found, expected.map_err(str::to_owned), "{read:?} {enabled}");
+            // The check reads the keys it knows and leaves the one it refuses unread.
+            let refused = !read.contains(&priority);
+            assert_eq!(parameters.unread_keys().contains(&priority.to_owned()), refused);
+        }
     }
-    let entry = format!("ports.inputs.{name}");
-    let port = Port { parameters: &parameters, entry: &entry };
-    let outcome = supervise(port, declared, true, read_limits);
-    (outcome, parameters.unread_keys())
-}
-
-#[test]
-fn a_key_read_by_the_application_is_accepted() {
-    let (outcome, unread) = after_reads("mux", SILENCE, true, &["ports.inputs.mux.priority"]);
-    assert_eq!(outcome, silence(250 * MILLI));
-    assert!(unread.iter().all(|key| !key.starts_with("ports.inputs.mux.")), "unread: {unread:?}");
-}
-
-#[test]
-fn a_key_read_by_the_application_is_accepted_on_a_disabled_port() {
-    let (outcome, _) = after_reads("mux", SILENCE, false, &["ports.inputs.mux.priority"]);
-    assert_eq!(outcome, Ok(SupervisionLimits::default()));
-}
-
-#[test]
-fn an_unread_extra_key_is_still_refused_and_stays_unread() {
-    let (outcome, unread) = after_reads("mux", SILENCE, true, &[]);
-    assert_eq!(outcome, invalid("unknown key 'priority'"));
-    assert!(unread.contains(&"ports.inputs.mux.priority".to_owned()), "unread: {unread:?}");
-}
-
-#[test]
-fn a_key_read_in_another_table_does_not_count() {
-    let (outcome, _) = after_reads("mux", SILENCE, true, &["ports.inputs.other.priority"]);
-    assert_eq!(outcome, invalid("unknown key 'priority'"));
-}
-
-#[test]
-fn a_framework_key_the_port_does_not_declare_stays_refused_when_the_application_reads_it() {
-    let (outcome, _) =
-        after_reads("stalled", SILENCE, true, &["ports.inputs.stalled.stagnation_ms"]);
-    assert_eq!(outcome, invalid("unknown key 'stagnation_ms'"));
-}
-
-#[test]
-fn a_typo_of_a_framework_key_is_refused_beside_an_application_key_that_was_read() {
-    let (outcome, _) = after_reads("typo", NONE, true, &["ports.inputs.typo.priority"]);
-    assert_eq!(outcome, invalid("unknown key 'silence_mss'"));
-}
-
-const BOUNDS: &str = r#"[ports.inputs.stag_zero]
-topic = "/a"
-stagnation_ms = 0
-
-[ports.inputs.stag_min]
-topic = "/b"
-stagnation_ms = 1
-
-[ports.inputs.stag_max]
-topic = "/c"
-stagnation_ms = 3600000
-
-[ports.inputs.stag_high]
-topic = "/d"
-stagnation_ms = 3600001
-
-[ports.inputs.huge_over]
-topic = "/h"
-silence_ms = 9223372036855
-
-[ports.inputs.wrapped]
-topic = "/i"
-silence_ms = 18446744073711
-"#;
-
-fn stagnation(nanos: u64) -> Result<SupervisionLimits, PortError> {
-    Ok(SupervisionLimits { silence_nanos: 0, stagnation_nanos: nanos })
-}
-
-#[test]
-fn a_stagnation_limit_is_one_millisecond_to_one_hour_and_zero_is_refused() {
-    let bound = |name| Call::on(BOUNDS, name).declared(STAGNATION).run();
-    let outside = invalid("key 'stagnation_ms' is outside its range");
-    assert_eq!(bound("stag_zero"), outside, "zero turns off silence only");
-    assert_eq!(bound("stag_min"), stagnation(MILLI));
-    assert_eq!(bound("stag_max"), stagnation(HOUR));
-    assert_eq!(bound("stag_high"), outside);
-}
-
-#[test]
-fn a_millisecond_value_whose_nanoseconds_wrap_is_refused() {
-    let outside = invalid("key 'silence_ms' is outside its range");
-    assert_eq!(Call::on(BOUNDS, "huge_over").declared(SILENCE).run(), outside);
-    assert_eq!(Call::on(BOUNDS, "wrapped").declared(SILENCE).run(), outside);
-}
-
-/// One port with `silence_ms` and one without.
-const RULE: &str =
-    "[ports.inputs.limited]\nsilence_ms = 200\n[ports.inputs.bare]\ntopic = \"/bare\"\n";
-
-const REQUIRED: Declared = Declared { unsupervised: false, stagnation: false };
-const UNSUPERVISED: Declared = Declared { unsupervised: true, stagnation: false };
-
-fn silence_of(result: &Result<SupervisionLimits, PortError>) -> Option<u64> {
-    result.as_ref().ok().map(|found| found.silence_nanos)
-}
-
-#[test]
-fn the_rule_is_decided_from_unsupervised_alone() {
-    // An input, advisory or not: the key is required, and read.
-    let required = Call::on(RULE, "bare").declared(REQUIRED).run();
-    assert_eq!(
-        required,
-        Err(PortError::Missing(hypha_cycle::port_limits::MISSING_SILENCE.to_owned()))
-    );
-    assert_eq!(silence_of(&Call::on(RULE, "limited").declared(REQUIRED).run()), Some(200 * MILLI));
-    // An unsupervised input: never a limit, and the key is refused.
-    assert_eq!(silence_of(&Call::on(RULE, "bare").declared(UNSUPERVISED).run()), Some(0));
-    assert_eq!(
-        Call::on(RULE, "limited").declared(UNSUPERVISED).run(),
-        invalid("key 'silence_ms' on a port tagged unsupervised")
-    );
-}
-
-#[test]
-fn a_disabled_input_needs_no_limit() {
-    assert_eq!(silence_of(&Call::on(RULE, "bare").declared(REQUIRED).disabled().run()), Some(0));
-}
-
-/// Ports with no time limit (#238): `silence_ms = 0` in the table, or the tag `unsupervised`.
-const UNTIMED: &str = r#"[ports.inputs.zero]
-topic = "/zero"
-silence_ms = 0
-
-[ports.inputs.negative]
-topic = "/negative"
-silence_ms = -1
-
-[ports.inputs.bare]
-topic = "/bare"
-"#;
-
-#[test]
-fn silence_ms_zero_is_an_input_with_no_time_limit() {
-    assert_eq!(Call::on(UNTIMED, "zero").declared(REQUIRED).run(), silence(0));
-    assert_eq!(
-        Call::on(UNTIMED, "negative").declared(REQUIRED).run(),
-        invalid("key 'silence_ms' is outside its range")
-    );
-    let with_stagnation =
-        UNTIMED.to_owned() + "[ports.inputs.alive]\nsilence_ms = 0\nstagnation_ms = 50\n";
-    let alive = Call { source: &with_stagnation, ..Call::on("", "alive") }.run();
-    assert_eq!(alive, stagnation(50 * MILLI), "an untimed input may still check its life sign");
 }

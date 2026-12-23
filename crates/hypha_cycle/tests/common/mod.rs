@@ -18,6 +18,23 @@ impl From<CycleError> for TestError {
     }
 }
 
+/// Run one iteration at `time` that stages nothing; what each binding saw.
+pub(crate) fn captures(runtime: &mut CycleRuntime, time: CycleTime) -> Vec<BindingCapture> {
+    let mut seen = Vec::new();
+    let result = runtime.run_iteration(
+        time,
+        || time.scheduled_nanos,
+        None,
+        |captures, _| {
+            seen = captures.to_vec();
+            Ok(Vec::new())
+        },
+        |_, _| Ok(()),
+    );
+    assert_eq!(result, Ok(()));
+    seen
+}
+
 /// Runs one iteration whose step returns its emissions as `(output, payload)` pairs.
 pub(crate) trait RunIteration {
     fn run_iteration<ReadClock, S, D>(

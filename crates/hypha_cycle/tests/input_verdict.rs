@@ -97,9 +97,10 @@ fn an_input_that_never_arrived_stays_never_arrived_past_its_limit() {
         assert_eq!(capture.age_nanos, LIMIT + 1, "{mode:?}: the age counts from the start");
     }
     let mut absent = BindingCapture::absent(CaptureMode::Latest, 1).expect("capture");
-    absent.capture_absent(options(CaptureMode::Latest, LIMIT), host(5));
-    absent.capture_absent(options(CaptureMode::Latest, LIMIT), host(5 + LIMIT + 1));
-    assert_eq!(absent.verdict, InputVerdict::NeverArrived);
+    for (now, stale) in [(5, false), (5 + LIMIT, false), (5 + LIMIT + 1, true)] {
+        absent.capture_absent(options(CaptureMode::Latest, LIMIT), host(now));
+        assert_eq!((absent.verdict, absent.stale()), (InputVerdict::NeverArrived, stale), "{now}");
+    }
 }
 
 #[test]
@@ -139,16 +140,16 @@ fn the_ok_bit_is_false_for_a_stagnant_counted_input_and_true_when_advisory() {
     let latest = options(CaptureMode::Latest, 0);
     let limits = SupervisionLimits { silence_nanos: 0, stagnation_nanos: 50 };
     let mut supervision = Supervision::new(limits);
-    for now in [0_u64, 100] {
+    for (now, ok) in [(0_u64, true), (100, false)] {
         history.push(&[1], now, now);
         capture.capture_on(&history, latest, host(now));
         supervision.on_capture(i64::try_from(now).expect("time"), capture.received_total(), false);
         supervision.on_alive(7);
+        assert_eq!(capture.ok(true, Some(&supervision)), ok, "at {now}");
     }
     assert_eq!(capture.verdict, InputVerdict::Usable);
     assert_ne!(supervision.faults() & hypha_cycle::FAULT_STAGNANT, 0, "the alive value is stuck");
 
-    assert!(!capture.ok(true, Some(&supervision)), "a stagnant counted input is not ok");
     assert!(capture.ok(false, Some(&supervision)), "an advisory or unwired input is ok");
 
     let never =
@@ -224,6 +225,24 @@ fn a_queued_input_of_rejected_samples_goes_stale_and_skips_them() {
     let delivered: Vec<u64> = capture.samples.iter().map(|sample| sample.sequence).collect();
     assert_eq!(delivered, [good], "a sample rejected before the capture is skipped");
     assert_eq!(capture.verdict, InputVerdict::Usable);
+}
+
+#[test]
+fn a_rejection_does_not_move_a_queued_input_to_a_sample_it_has_not_read() {
+    let mut history = CycleHistory::new(4).expect("history");
+    let one_by_one = BindingOptions {
+        max_samples_per_iteration: 1,
+        overflow_policy: QueueOverflowPolicy::Carry,
+        ..options(CaptureMode::Queued, LIMIT)
+    };
+    let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 1).expect("capture");
+    let bad = history.push(&[0xff], 10, 10);
+    history.push(&[1], 20, 20);
+    capture.capture_on(&history, one_by_one, host(30));
+    assert!(history.reject(bad));
+    capture.reject(&history, bad);
+    assert_eq!(capture.verdict, InputVerdict::Usable, "judged by the sample sent at 20");
+    assert_eq!(capture.held().map(|sample| sample.sequence), Some(bad), "the last one read");
 }
 
 #[test]

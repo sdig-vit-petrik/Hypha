@@ -6,7 +6,7 @@
 )]
 
 mod common;
-use common::{RunIteration, TestError};
+use common::{RunIteration, TestError, captures};
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureMode, CycleError, CycleHistory, CycleRuntime, CycleTime,
     FAULT_STALE, InputVerdict, Passed, QueueOverflowPolicy, SupervisionLimits, TriggerPorts,
@@ -67,24 +67,6 @@ fn supervise(runtime: &mut CycleRuntime, index: u32, silence_nanos: u64) {
     runtime.set_supervision(index as usize, limits).expect("supervision");
 }
 
-/// Run `time`; return what each binding saw.
-fn run(runtime: &mut CycleRuntime, time: CycleTime) -> Vec<BindingCapture> {
-    let mut seen = Vec::new();
-    runtime
-        .run_iteration(
-            time,
-            || time.scheduled_nanos,
-            None,
-            |captures, _| {
-                seen = captures.to_vec();
-                Ok(Vec::new())
-            },
-            |_, _| Ok(()),
-        )
-        .expect("iteration succeeds");
-    seen
-}
-
 /// Run one replay step at `cut` whose trigger ports hold `trigger`.
 fn step(runtime: &mut CycleRuntime, cut: u64, trigger: TriggerStep) -> Vec<BindingCapture> {
     let time = CycleTime {
@@ -93,7 +75,7 @@ fn step(runtime: &mut CycleRuntime, cut: u64, trigger: TriggerStep) -> Vec<Bindi
         trigger_step: Some(trigger),
         ..CycleTime::default()
     };
-    run(runtime, time)
+    captures(runtime, time)
 }
 
 fn pending(runtime: &CycleRuntime) -> Vec<Vec<i64>> {
@@ -102,44 +84,45 @@ fn pending(runtime: &CycleRuntime) -> Vec<Vec<i64>> {
     pending
 }
 
-#[test]
-fn set_trigger_refuses_a_latest_binding() {
+/// A cycle whose every binding is a trigger: the stamps in its history and its silence limit,
+/// 0 for none.
+fn triggered(ports: &[(&[u64], u64)]) -> CycleRuntime {
     let mut runtime = CycleRuntime::new();
-    let index = runtime.add_binding(history(&[]), latest()).expect("binding");
-    assert_eq!(runtime.set_trigger(index as usize), Err(CycleError::InvalidArgument));
-    assert_eq!(runtime.triggers(), []);
-}
-
-#[test]
-fn set_trigger_refuses_a_disabled_binding() {
-    let mut runtime = CycleRuntime::new();
-    let index = runtime.add_disabled_binding(queued(1)).expect("binding");
-    assert_eq!(runtime.set_trigger(index as usize), Err(CycleError::InvalidArgument));
-    assert_eq!(runtime.set_trigger(7), Err(CycleError::InvalidArgument));
-}
-
-#[test]
-fn set_trigger_keeps_every_trigger_and_a_repeat_is_one() {
-    let mut runtime = CycleRuntime::new();
-    for _ in 0..3 {
-        let _ = runtime.add_binding(history(&[]), queued(1)).expect("binding");
+    for (stamps, silence_nanos) in ports {
+        let index = runtime.add_binding(history(stamps), queued(1)).expect("binding");
+        supervise(&mut runtime, index, *silence_nanos);
+        runtime.set_trigger(index as usize).expect("trigger");
     }
-    for index in [2, 0, 2] {
-        runtime.set_trigger(index).expect("a queued trigger");
-    }
-    assert_eq!(runtime.triggers(), [0, 2], "in binding order, whatever the call order");
+    runtime
 }
 
 #[test]
-fn set_trigger_refuses_a_trigger_on_a_shared_history() {
+fn a_trigger_is_an_enabled_queued_binding_on_a_history_of_its_own() {
     let mut runtime = CycleRuntime::new();
     let shared = history(&[10]);
-    let first = runtime.add_binding(Arc::clone(&shared), queued(1)).expect("binding");
-    let second = runtime.add_binding(shared, queued(1)).expect("binding");
-    runtime.set_trigger(first as usize).expect("the first view");
+    let _ = runtime.add_binding(history(&[]), latest()).expect("binding 0");
+    let _ = runtime.add_disabled_binding(queued(1)).expect("binding 1");
+    let _ = runtime.add_binding(Arc::clone(&shared), queued(1)).expect("binding 2");
     // Each sample of the shared history would step twice.
-    assert_eq!(runtime.set_trigger(second as usize), Err(CycleError::InvalidArgument));
-    assert_eq!(runtime.triggers(), [first as usize]);
+    let _ = runtime.add_binding(shared, queued(1)).expect("binding 3");
+    let _ = runtime.add_binding(history(&[]), queued(1)).expect("binding 4");
+    for index in [4, 2, 4] {
+        runtime.set_trigger(index).expect("a queued trigger");
+    }
+    for index in [0, 1, 3, 5] {
+        assert_eq!(runtime.set_trigger(index), Err(CycleError::InvalidArgument), "{index}");
+    }
+    assert_eq!(runtime.triggers(), [2, 4], "in binding order, each once");
+}
+
+#[test]
+fn a_port_set_holds_a_port_added_twice() {
+    let set = |ports: &[usize]| {
+        ports.iter().try_fold(TriggerPorts::default(), |set, &port| set.with(port))
+    };
+    assert_eq!(set(&[3, 5, 3]), set(&[3, 5]));
+    assert!(set(&[3, 5, 3]).is_some_and(|ports| ports.contains(3) && !ports.contains(4)));
+    assert_eq!(set(&[TriggerPorts::CAPACITY]), None);
 }
 
 #[test]
@@ -155,77 +138,30 @@ fn set_trigger_refuses_more_triggers_than_a_cycle_has() {
 }
 
 #[test]
-fn pending_trigger_stamps_lists_unread_samples_oldest_first() {
-    let mut runtime = CycleRuntime::new();
-    assert!(pending(&runtime).is_empty(), "no trigger is fine");
-    let index = runtime.add_binding(history(&[10, 20, 30]), queued(1)).expect("binding");
-    runtime.set_trigger(index as usize).expect("queued trigger");
-    assert_eq!(runtime.triggers(), [index as usize]);
-    assert_eq!(pending(&runtime), [vec![10, 20, 30]]);
-    let _ = step(&mut runtime, 10, fires(0));
-    assert_eq!(pending(&runtime), [vec![20, 30]]);
-}
-
-#[test]
-fn pending_lists_each_trigger_port_in_its_own_order() {
-    let mut runtime = CycleRuntime::new();
-    // Two publishers on one topic: the history keeps their arrival order, not their stamps.
-    let first = runtime.add_binding(history(&[20, 10]), queued(1)).expect("binding");
-    let second = runtime.add_binding(history(&[15]), queued(1)).expect("binding");
-    runtime.set_trigger(second as usize).expect("trigger");
-    runtime.set_trigger(first as usize).expect("trigger");
-    assert_eq!(pending(&runtime), [vec![20, 10], vec![15]]);
-}
-
-#[test]
-fn a_trigger_step_takes_exactly_the_oldest_trigger_sample() {
-    let mut runtime = CycleRuntime::new();
-    let index = runtime.add_binding(history(&[10, 20]), queued(8)).expect("binding");
-    runtime.set_trigger(index as usize).expect("trigger");
-    let seen = step(&mut runtime, 10, fires(0));
-    assert_eq!(stamps(&seen[0]), [10]);
-}
-
-#[test]
-fn a_step_takes_the_firing_sample_and_leaves_the_others_pending() {
-    let mut runtime = CycleRuntime::new();
-    let a = runtime.add_binding(history(&[10, 20]), queued(8)).expect("binding");
-    let b = runtime.add_binding(history(&[10]), queued(8)).expect("binding");
-    runtime.set_trigger(a as usize).expect("trigger");
-    runtime.set_trigger(b as usize).expect("trigger");
-    let seen = step(&mut runtime, 10, fires(0));
-    assert_eq!(stamps(&seen[0]), [10]);
-    assert_eq!(seen[1].samples, []);
-    assert_eq!(pending(&runtime), [vec![20], vec![10]]);
-    let seen = step(&mut runtime, 10, fires(1));
-    assert_eq!(seen[0].samples, []);
-    assert_eq!(stamps(&seen[1]), [10]);
+fn a_step_takes_the_oldest_sample_of_the_port_that_fires_and_leaves_the_others_pending() {
+    assert!(pending(&CycleRuntime::new()).is_empty(), "no trigger is fine");
+    // Two publishers on the first topic: a history keeps their arrival order.
+    let mut runtime = triggered(&[(&[20, 10], 0), (&[20], 0)]);
+    assert_eq!(pending(&runtime), [vec![20, 10], vec![20]]);
+    let seen = step(&mut runtime, 20, fires(0));
+    assert_eq!([stamps(&seen[0]), stamps(&seen[1])], [vec![20], vec![]]);
+    assert_eq!(pending(&runtime), [vec![10], vec![20]]);
+    let seen = step(&mut runtime, 20, fires(1));
+    assert_eq!([stamps(&seen[0]), stamps(&seen[1])], [vec![], vec![20]]);
 }
 
 #[test]
 fn a_tied_sample_is_in_every_trigger_verdict() {
-    let mut runtime = CycleRuntime::new();
-    let a = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    let b = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    for index in [a, b] {
-        supervise(&mut runtime, index, 5);
-        runtime.set_trigger(index as usize).expect("trigger");
-    }
+    let mut runtime = triggered(&[(&[10], 5), (&[10], 5)]);
     // Port 0 fires first; port 1's tied sample, still pending, already counts for it.
-    let seen = step(&mut runtime, 10, fires(0));
-    assert_eq!(seen[1].verdict, InputVerdict::Usable);
-    assert_eq!(seen[1].age_nanos, 0);
+    for seen in step(&mut runtime, 10, fires(0)) {
+        assert_eq!((seen.verdict, seen.age_nanos), (InputVerdict::Usable, 0));
+    }
 }
 
 #[test]
 fn a_non_firing_trigger_exactly_at_its_limit_is_usable_with_exact_age() {
-    let mut runtime = CycleRuntime::new();
-    let a = runtime.add_binding(history(&[110]), queued(1)).expect("binding");
-    let b = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    for index in [a, b] {
-        supervise(&mut runtime, index, 100);
-        runtime.set_trigger(index as usize).expect("trigger");
-    }
+    let mut runtime = triggered(&[(&[110], 100), (&[10], 100)]);
     let _ = step(&mut runtime, 10, fires(1));
     let seen = step(&mut runtime, 110, fires(0));
     assert_eq!(seen[1].verdict, InputVerdict::Usable, "100 ns old under a 100 ns limit");
@@ -234,43 +170,15 @@ fn a_non_firing_trigger_exactly_at_its_limit_is_usable_with_exact_age() {
 }
 
 #[test]
-fn the_firing_trigger_reads_age_zero() {
-    let mut runtime = CycleRuntime::new();
-    let index = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    supervise(&mut runtime, index, 100);
-    runtime.set_trigger(index as usize).expect("trigger");
-    let seen = step(&mut runtime, 10, fires(0));
-    assert_eq!(seen[0].verdict, InputVerdict::Usable);
-    assert_eq!(seen[0].age_nanos, 0);
-}
-
-#[test]
 fn other_bindings_are_read_through_the_trigger_stamp_and_not_past_it() {
-    let mut runtime = CycleRuntime::new();
-    let trigger = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
+    let mut runtime = triggered(&[(&[10], 0), (&[10], 0)]);
     let _ = runtime.add_binding(history(&[9, 10, 11]), latest()).expect("binding");
-    let queue = runtime.add_binding(history(&[9, 10, 11]), queued(8)).expect("binding");
-    runtime.set_trigger(trigger as usize).expect("trigger");
-    let seen = step(&mut runtime, 10, fires(0));
-    assert_eq!(stamps(&seen[0]), [10]);
-    assert_eq!(stamps(&seen[1]), [10], "the newest sample at or before the step");
-    assert_eq!(stamps(&seen[queue as usize]), [9, 10], "11 belongs to a later step");
-    assert_eq!(seen[queue as usize].age_nanos, 0);
-}
-
-#[test]
-fn other_inputs_are_read_through_the_step_with_two_triggers() {
-    let mut runtime = CycleRuntime::new();
-    let a = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    let _ = runtime.add_binding(history(&[9, 10]), latest()).expect("binding");
-    let queue = runtime.add_binding(history(&[8, 9, 10]), queued(8)).expect("binding");
-    let b = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    runtime.set_trigger(a as usize).expect("trigger");
-    runtime.set_trigger(b as usize).expect("trigger");
+    let _ = runtime.add_binding(history(&[9, 10, 11]), queued(8)).expect("binding");
     let seen = step(&mut runtime, 10, fires(1));
     assert_eq!(stamps(&seen[1]), [10]);
-    assert_eq!(stamps(&seen[queue as usize]), [8, 9, 10]);
-    assert_eq!(stamps(&seen[b as usize]), [10]);
+    assert_eq!(stamps(&seen[2]), [10], "the newest sample at or before the step");
+    assert_eq!(stamps(&seen[3]), [9, 10], "11 belongs to a later step");
+    assert_eq!(seen[3].age_nanos, 0);
 }
 
 #[test]
@@ -314,29 +222,8 @@ fn a_partner_sent_by_the_trigger_samples_upstream_step_is_in_its_step_on_both_cl
 }
 
 #[test]
-fn a_fallback_step_takes_no_trigger_sample_and_reports_silence() {
-    let mut runtime = CycleRuntime::new();
-    let trigger = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    runtime.set_trigger(trigger as usize).expect("trigger");
-    supervise(&mut runtime, trigger, 100);
-    let _ = step(&mut runtime, 10, fires(0));
-    let seen = step(&mut runtime, 110, falls_back(&[0]));
-    assert!(seen[0].samples.is_empty(), "{:?}", seen[0].samples);
-    assert_eq!(seen[0].verdict, InputVerdict::Stale);
-    let faults = seen[0].supervision().expect("supervised").faults();
-    assert_ne!(faults & FAULT_STALE, 0);
-}
-
-#[test]
-fn the_trigger_ignores_its_arrivals_limit_and_drops_no_arrival() {
-    let mut runtime = CycleRuntime::new();
-    let trigger = runtime
-        .add_binding(
-            history(&[10, 20, 30]),
-            options(CaptureMode::Queued, 1, QueueOverflowPolicy::DropOldest),
-        )
-        .expect("binding");
-    runtime.set_trigger(trigger as usize).expect("trigger");
+fn a_trigger_ignores_its_arrivals_limit_and_drops_no_arrival() {
+    let mut runtime = triggered(&[(&[10, 20, 30], 0)]);
     for stamp in [10, 20, 30] {
         let seen = step(&mut runtime, stamp, fires(0));
         assert_eq!(stamps(&seen[0]), [stamp]);
@@ -344,114 +231,60 @@ fn the_trigger_ignores_its_arrivals_limit_and_drops_no_arrival() {
     }
 }
 
+/// The schedule decides which ports are silent, whatever the capture clock reads: here every
+/// port is still within its limit.
 #[test]
-fn a_fallback_step_marks_its_trigger_stale() {
-    let mut runtime = CycleRuntime::new();
-    let index = runtime.add_binding(history(&[]), queued(1)).expect("binding");
-    runtime.set_trigger(index as usize).expect("trigger");
-    supervise(&mut runtime, index, 100);
-    // The schedule ran the fallback at 100; the capture clock says only 100 passed.
+fn a_fallback_step_takes_no_sample_and_marks_the_due_ports_with_a_limit_stale() {
+    let mut runtime = triggered(&[(&[10], 100), (&[], 100), (&[10], 500), (&[10], 0)]);
+    runtime.start_trigger_silence(20);
+    for port in [0, 2, 3] {
+        let _ = step(&mut runtime, 10, fires(port));
+    }
+    let seen = step(&mut runtime, 109, falls_back(&[0, 1, 3]));
+    let faults = |seen: &BindingCapture| seen.supervision().expect("supervised").faults();
+    let expected = [
+        (InputVerdict::Stale, FAULT_STALE),
+        (InputVerdict::NeverArrived, FAULT_STALE),
+        (InputVerdict::Usable, 0),
+        (InputVerdict::Usable, 0),
+    ];
+    for (port, (seen, (verdict, fault))) in seen.iter().zip(expected).enumerate() {
+        assert!(seen.samples.is_empty(), "port {port}");
+        assert_eq!((seen.verdict, faults(seen)), (verdict, fault), "port {port}");
+        assert_eq!(seen.stale(), fault == FAULT_STALE, "port {port}");
+    }
+}
+
+#[test]
+fn a_trigger_that_never_arrived_counts_its_silence_from_the_first_evaluation() {
+    let mut runtime = triggered(&[(&[], 100), (&[], 500)]);
     runtime.start_trigger_silence(0);
     let seen = step(&mut runtime, 100, falls_back(&[0]));
-    assert!(seen[0].stale(), "the fallback states the staleness the schedule found");
-    let supervision = runtime.binding_capture(0).and_then(BindingCapture::supervision);
-    assert_eq!(supervision.expect("supervised").faults(), FAULT_STALE);
-}
-
-#[test]
-fn a_fallback_step_after_a_trigger_sample_reports_the_trigger_stale() {
-    let mut runtime = CycleRuntime::new();
-    let index = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    runtime.set_trigger(index as usize).expect("trigger");
-    supervise(&mut runtime, index, 100);
-    let _ = step(&mut runtime, 10, fires(0));
-    // The newest trigger sits within its limit; the verdict follows the schedule.
-    let seen = step(&mut runtime, 109, falls_back(&[0]));
-    assert!(seen[0].stale());
-    assert_eq!(seen[0].verdict, InputVerdict::Stale);
-}
-
-#[test]
-fn a_fallback_marks_stale_only_the_due_ports_and_keeps_never_arrived() {
-    let mut runtime = CycleRuntime::new();
-    let stepped = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    let silent = runtime.add_binding(history(&[]), queued(1)).expect("binding");
-    let young = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    for (index, silence) in [(stepped, 100), (silent, 100), (young, 500)] {
-        supervise(&mut runtime, index, silence);
-        runtime.set_trigger(index as usize).expect("trigger");
-    }
-    runtime.start_trigger_silence(0);
-    let _ = step(&mut runtime, 10, fires(0));
-    let _ = step(&mut runtime, 10, fires(2));
-    let seen = step(&mut runtime, 110, falls_back(&[0, 1]));
-    assert!(seen.iter().all(|capture| capture.samples.is_empty()), "every trigger port is empty");
-    assert_eq!(seen[0].verdict, InputVerdict::Stale);
-    assert_eq!(seen[1].verdict, InputVerdict::NeverArrived);
-    assert!(seen[1].stale());
-    assert_eq!(seen[2].verdict, InputVerdict::Usable, "within its own limit");
-    assert!(!seen[2].stale());
-}
-
-#[test]
-fn a_second_trigger_that_never_arrived_counts_its_silence_from_the_first_evaluation() {
-    let mut runtime = CycleRuntime::new();
-    let short = runtime.add_binding(history(&[]), queued(1)).expect("binding");
-    let long = runtime.add_binding(history(&[]), queued(1)).expect("binding");
-    for (index, silence) in [(short, 100), (long, 500)] {
-        supervise(&mut runtime, index, silence);
-        runtime.set_trigger(index as usize).expect("trigger");
-    }
-    runtime.start_trigger_silence(0);
-    let seen = step(&mut runtime, 100, falls_back(&[0]));
-    assert_eq!(seen[long as usize].verdict, InputVerdict::NeverArrived);
-    assert_eq!(seen[long as usize].age_nanos, 100, "silent since the first evaluation");
+    assert_eq!((seen[1].verdict, seen[1].age_nanos), (InputVerdict::NeverArrived, 100));
     let seen = step(&mut runtime, 600, falls_back(&[0, 1]));
-    assert!(seen[long as usize].stale(), "past its own limit at 500");
+    assert!(seen[1].stale(), "past its own limit at 500");
 }
 
 #[test]
-fn a_late_pass_consumes_the_oldest_pending_sample_and_counts_it() {
-    let mut runtime = CycleRuntime::new();
-    let index = runtime.add_binding(history(&[10, 20]), queued(1)).expect("binding");
-    runtime.set_trigger(index as usize).expect("trigger");
+fn a_late_pass_consumes_and_counts_the_oldest_sample_of_the_named_port() {
+    let mut runtime = triggered(&[(&[10, 20], 0), (&[15], 0)]);
     runtime.pass_trigger(0, Passed::Late).expect("a pending sample");
-    assert_eq!(pending(&runtime), [vec![20]]);
-    let capture = runtime.binding_capture(0).expect("capture");
-    assert_eq!(capture.counters.age_rejections_total, 1);
-    runtime.pass_trigger(0, Passed::Late).expect("the second sample");
-    assert_eq!(
-        runtime.pass_trigger(0, Passed::Late),
-        Err(CycleError::InvalidArgument),
-        "nothing left"
-    );
-}
-
-#[test]
-fn a_late_pass_consumes_the_oldest_sample_of_the_named_port() {
-    let mut runtime = CycleRuntime::new();
-    let a = runtime.add_binding(history(&[10, 20]), queued(1)).expect("binding");
-    let b = runtime.add_binding(history(&[15]), queued(1)).expect("binding");
-    runtime.set_trigger(a as usize).expect("trigger");
-    runtime.set_trigger(b as usize).expect("trigger");
+    assert_eq!(pending(&runtime), [vec![20], vec![15]]);
     runtime.pass_trigger(1, Passed::Late).expect("a pending sample");
-    assert_eq!(pending(&runtime), [vec![10, 20], vec![]]);
-    let rejections = |index: u32| {
-        runtime.binding_capture(index as usize).expect("capture").counters.age_rejections_total
-    };
-    assert_eq!((rejections(a), rejections(b)), (0, 1));
-    assert_eq!(
-        runtime.pass_trigger(2, Passed::Late),
-        Err(CycleError::InvalidArgument),
-        "no third port"
-    );
+    assert_eq!(pending(&runtime), [vec![20], vec![]]);
+    for port in 0..2 {
+        let capture = runtime.binding_capture(port).expect("capture");
+        assert_eq!(capture.counters.age_rejections_total, 1, "port {port}");
+    }
+    for (port, why) in [(1, "nothing left"), (2, "no third port")] {
+        let passed = runtime.pass_trigger(port, Passed::Late);
+        assert_eq!(passed, Err(CycleError::InvalidArgument), "{why}");
+    }
 }
 
 #[test]
 fn a_superseded_pass_takes_the_oldest_sample_as_a_work_limit_drop_of_the_next_step() {
-    let mut runtime = CycleRuntime::new();
-    let index = runtime.add_binding(history(&[10, 20, 30]), queued(1)).expect("binding");
-    runtime.set_trigger(index as usize).expect("trigger");
+    let mut runtime = triggered(&[(&[10, 20, 30], 0)]);
     runtime.pass_trigger(0, Passed::Superseded).expect("a pending sample");
     runtime.pass_trigger(0, Passed::Superseded).expect("the second sample");
     assert_eq!(pending(&runtime), [vec![30]]);
@@ -460,16 +293,8 @@ fn a_superseded_pass_takes_the_oldest_sample_as_a_work_limit_drop_of_the_next_st
     assert_eq!(seen[0].work_limit_drops, 2, "reported by the step after them");
     assert_eq!(seen[0].counters.work_limit_drops_total, 2);
     assert_eq!(seen[0].counters.age_rejections_total, 0, "passed, not late");
-    assert_eq!(
-        runtime.pass_trigger(0, Passed::Superseded),
-        Err(CycleError::InvalidArgument),
-        "nothing left"
-    );
-    assert_eq!(
-        runtime.pass_trigger(1, Passed::Superseded),
-        Err(CycleError::InvalidArgument),
-        "no second port"
-    );
+    let nothing_left = runtime.pass_trigger(0, Passed::Superseded);
+    assert_eq!(nothing_left, Err(CycleError::InvalidArgument));
 }
 
 #[test]
@@ -515,7 +340,7 @@ fn the_firing_sample_is_delivered_even_past_its_limit_at_capture() {
         trigger_step: Some(fires(0)),
         ..CycleTime::default()
     };
-    let seen = run(&mut runtime, time);
+    let seen = captures(&mut runtime, time);
     assert_eq!(stamps(&seen[0]), [10], "the schedule's judgement is the one judgement");
     assert_eq!(seen[0].verdict, InputVerdict::Stale);
     assert_eq!(seen[0].counters.age_rejections_total, 0);
@@ -565,7 +390,7 @@ fn host_step_at(
         trigger_step: Some(trigger),
         ..CycleTime::default()
     };
-    run(runtime, time)
+    captures(runtime, time)
 }
 
 #[test]
