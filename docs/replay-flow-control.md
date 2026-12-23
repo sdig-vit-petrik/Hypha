@@ -466,6 +466,8 @@ Unchanged. The `replay time base mismatch` check stays, because it diagnoses exa
 An input (queued or latest) that loses samples in replay fails the step. A loss is a transport sequence
 gap or a history eviction that the input cursor had not read. The WaitSet run then fails with `SequenceGap`,
 and the node logs `replay not faithful: N samples lost on <topic>` at error level, rate-limited per topic.
+An advisory input is only warned of. When it shares its source with a required one, a transport gap fails
+the step whichever of the two reads it first.
 In replay, a latest input counts every transport gap, as a queued input does, but an evicted sample only at
 a step that finds no retained sample before the deadline that no reader rejected. Until then a newer sample
 that no reader rejected, retained or held by the input, supersedes the evicted one in data time; a rejection

@@ -487,6 +487,21 @@ fn an_overrun_counts_on_its_own_trigger_port_only() {
     assert_eq!(seen[b as usize].counters.overrun_total, 0);
 }
 
+/// Passing a sample does not hide those the history evicted before it.
+#[test]
+fn an_overrun_counts_when_the_next_sample_is_passed() {
+    let mut runtime = CycleRuntime::new();
+    let small = Arc::new(Mutex::new(CycleHistory::new(2).expect("valid history")));
+    let index = runtime.add_binding(Arc::clone(&small), queued(1)).expect("binding");
+    runtime.set_trigger(index as usize).expect("trigger");
+    push(&small, &[10, 20, 30, 40]);
+    runtime.pass_trigger(0, Passed::Superseded).expect("a pending sample");
+    let seen = step(&mut runtime, 40, fires(0));
+    assert_eq!(stamps(&seen[0]), [40]);
+    let lost = (seen[0].counters.overrun_total, seen[0].lost_since_capture);
+    assert_eq!(lost, (2, 2), "10 and 20 are gone unread");
+}
+
 #[test]
 fn the_firing_sample_is_delivered_even_past_its_limit_at_capture() {
     let mut runtime = CycleRuntime::new();

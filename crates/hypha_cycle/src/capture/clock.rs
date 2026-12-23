@@ -1,5 +1,7 @@
 //! Capture admission and freshness on host or replay time.
 
+use std::sync::Arc;
+
 use super::{CycleHistory, HistorySample};
 
 /// The clock a capture admits and judges its samples on.
@@ -122,9 +124,14 @@ pub(super) fn accepted_on(history: &CycleHistory, clock: CaptureClock) -> u64 {
     if !clock.is_replay() {
         return accepted;
     }
+    // The count above is already without the rejected ones.
+    let after_cut = |sample: &&Arc<HistorySample>| {
+        !clock.admits(sample) && !history.is_rejected(sample.sequence)
+    };
+    let samples = history.samples();
     let retained_after_cut = clock.admitted_end(history).map_or_else(
-        || history.samples().iter().filter(|sample| !clock.admits(sample)).count(),
-        |end| history.samples().len().saturating_sub(end),
+        || samples.iter().filter(after_cut).count(),
+        |end| samples.range(end..).filter(after_cut).count(),
     );
     accepted.wrapping_sub(u64::try_from(retained_after_cut).unwrap_or(u64::MAX))
 }

@@ -211,7 +211,12 @@ fn with_run<R>(
 /// `InvalidState` when no run is open, or inside another call of it.
 fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
     with_run(set, |dispatcher, cursor, native| {
-        if cursor.item.is_some() {
+        if let Some((_, step)) = cursor.item.take() {
+            // A step is ended as a failed one, or the next step would read what it left.
+            if let Some(cycle) = step.and_then(|cycle| set.cycle(cycle).ok()) {
+                let failed = CallbackAction::Fail(Error::InvalidState);
+                let _ = crate::cycle::step_end(&cycle, set, Some(failed));
+            }
             return RunStep::End(RunReport::runtime_failed(PortError::InvalidState, None));
         }
         loop {

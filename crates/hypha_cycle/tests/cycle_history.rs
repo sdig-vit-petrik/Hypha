@@ -528,3 +528,23 @@ fn a_merged_sample_keeps_a_queued_cursor_and_the_rejected_marks_right() {
     );
     assert_eq!(history.samples().iter().filter(|s| history.is_rejected(s.sequence)).count(), 1);
 }
+
+/// Two cycles share a source: a triggered one takes the sample stamped at its time, then a rate
+/// cycle steps at that time and reads only what is stamped before it. What the first took stays
+/// taken when a sample of another publisher comes.
+#[test]
+fn a_step_that_reads_less_does_not_lower_what_an_earlier_step_settled() {
+    let mut history = CycleHistory::new(16).expect("valid limits");
+    let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
+    let from = |publisher| SampleOrigin { publisher_id: publisher, sequence: 1 };
+    let mut take = |history: &CycleHistory| -> Vec<u8> {
+        binding.capture_on(history, queued(8), CaptureClock::ReplayThrough { cut_nanos: 20 });
+        binding.samples.iter().map(|sample| sample.payload.to_vec()[0]).collect()
+    };
+    let _ = history.push_from(&[5], 20, 20, from(5));
+    history.settle(21);
+    assert_eq!(take(&history), [5]);
+    history.settle(20);
+    let _ = history.push_from(&[3], 20, 20, from(3));
+    assert_eq!(take(&history), [3]);
+}

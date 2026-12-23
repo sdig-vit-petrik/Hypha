@@ -292,6 +292,19 @@ fn sim_triggers_wait_for_the_clock() {
     assert_eq!(s.frontier(&[vec![100]]), Some(100));
 }
 
+/// The outputs of one upstream step share a stamp, and a turn may take them apart. The wall and
+/// the monotonic clock are read one after the other, so their difference moves a little from
+/// turn to turn: a sample stamped no earlier than the last one is not late for that.
+#[test]
+fn host_a_sample_stamped_no_earlier_than_the_last_step_is_not_late_by_clock_jitter() {
+    let mut s = one(S);
+    assert_eq!(run(&mut s, &[1_050], host_at(1_060, 60)), vec![trigger(50, 0)]);
+    assert_eq!(run(&mut s, &[1_050], host_at(1_071, 70)), vec![trigger(50, 0)]);
+    assert_eq!(run(&mut s, &[1_051], host_at(1_083, 80)), vec![trigger(50, 0)]);
+    // Older than the last one by more than the jitter: late.
+    assert_eq!(run(&mut s, &[1_030], host_at(1_091, 90)), vec![late(1_030, 0)]);
+}
+
 #[test]
 fn a_wall_clock_step_back_does_not_move_a_host_fallback() {
     let mut s = one(S);

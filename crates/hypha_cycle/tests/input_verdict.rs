@@ -286,3 +286,35 @@ fn a_verdict_has_one_code_one_severity_and_round_trips() {
         assert_eq!(InputVerdict::from_code(unknown), None, "{unknown}");
     }
 }
+
+/// An input without a limit is never stale (cycles.md §6.4), also when every sample its history
+/// keeps was rejected after a good one.
+#[test]
+fn an_untimed_input_whose_kept_samples_are_all_rejected_is_not_stale() {
+    let mut history = CycleHistory::new(2).expect("history");
+    let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 4).expect("capture");
+    let untimed = options(CaptureMode::Queued, 0);
+    history.push(&[1], 10, 10);
+    capture.capture_on(&history, untimed, host(10));
+    assert_eq!(capture.verdict, InputVerdict::Usable);
+    for sent in [20, 30] {
+        let sequence = history.push(&[0], sent, sent);
+        capture.capture_on(&history, untimed, host(sent));
+        assert!(history.reject(sequence));
+        capture.reject(&history, sequence);
+        assert_eq!((capture.verdict, capture.stale()), (InputVerdict::Usable, false), "at {sent}");
+    }
+}
+
+/// Another cycle on the same source may reject a sample this one has not reached: it counts
+/// neither as accepted nor twice as missing.
+#[test]
+fn a_rejected_sample_at_or_after_the_cut_is_not_subtracted_twice() {
+    let mut history = CycleHistory::new(4).expect("history");
+    history.push(&[1], 10, 10);
+    let later = history.push(&[0], 20, 20);
+    let mut capture = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("capture");
+    assert!(history.reject(later));
+    capture.capture_on(&history, options(CaptureMode::Latest, LIMIT), replay(20));
+    assert_eq!((capture.received_total(), capture.verdict), (1, InputVerdict::Usable));
+}
