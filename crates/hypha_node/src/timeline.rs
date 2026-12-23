@@ -98,7 +98,8 @@ pub trait Timeline: Send + Sync {
 /// stamps and step timing. Simulated time is no host clock: it is the framework time.
 pub trait HostClock: Send + Sync {
     /// The monotonic clock, which ignores simulated time and steps of the wall clock. Its
-    /// origin is the system's, the same for every process of the host.
+    /// origin is the system's, the same for every process of the host. The runs of the
+    /// node's `WaitSet`s take their deadlines and their limit from it.
     fn steady(&self) -> hypha_time::Time;
 
     /// The UTC wall clock, or `None` when it reads before the Unix epoch.
@@ -111,14 +112,6 @@ pub trait HostClock: Send + Sync {
     /// The UTC wall clock; zero when it reads before the Unix epoch.
     fn wall(&self) -> hypha_time::Time {
         self.try_wall().unwrap_or(hypha_time::Time::ZERO)
-    }
-
-    /// Whether the clock passes while a wait sleeps. A source whose clock does not sleep (a
-    /// virtual clock that its caller advances) makes its nodes' `WaitSet`s run at the manual
-    /// pace: a turn never enters the native wait, and every periodic registration ticks once
-    /// per turn.
-    fn sleeps(&self) -> bool {
-        true
     }
 }
 
@@ -140,7 +133,7 @@ impl HostClock for SystemClock {
 }
 
 /// The clocks of a caller that moves time itself, as the step harness does: the monotonic
-/// and the wall clock both read the value it last set, and a wait on it never sleeps.
+/// and the wall clock both read the value it last set.
 #[derive(Default)]
 #[cfg(feature = "testing")]
 pub struct ManualClock {
@@ -194,10 +187,6 @@ impl HostClock for ManualClock {
         // is the answer only before the first `set`.
         self.instant_at(self.nanos())
             .unwrap_or_else(|| *self.base.get_or_init(|| SystemClock.instant()))
-    }
-
-    fn sleeps(&self) -> bool {
-        false
     }
 }
 
@@ -427,9 +416,8 @@ mod tests {
     use super::{HostClock as _, ManualClock};
 
     #[test]
-    fn a_manual_clock_never_sleeps_and_its_instant_follows_the_time_set() {
+    fn the_instant_of_a_manual_clock_follows_the_time_set() {
         let clock = ManualClock::new();
-        assert!(!clock.sleeps());
         let zero = clock.instant();
         clock.set(5_000).expect("a time an instant holds");
         assert_eq!(clock.instant().duration_since(zero), Duration::from_nanos(5_000));

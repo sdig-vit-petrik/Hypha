@@ -123,7 +123,7 @@ tests = [
 [[requirement]]
 id = "FSR-12"
 tests = ["hypha_node/runtime", "cxx:test_subscriber"]
-evidence = "Inspection: a receive pops the ring and reads the clock, and every 5 s looks for dead nodes. It waits for no other process, but for a wildcard subscription ([dependency-assessment.md](dependency-assessment.md) §3, TR-12)"
+evidence = "Inspection: a receive pops the ring and reads the clock, and every 5 s looks for dead nodes. It waits for no other process ([dependency-assessment.md](dependency-assessment.md) §3, TR-12)"
 
 [[requirement]]
 id = "FSR-13"

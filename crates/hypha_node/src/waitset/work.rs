@@ -263,11 +263,6 @@ impl CallbackDispatcher<'_> {
             Target::Housekeeping => {
                 // An endpoint came or went, or a second passed: admit the new subscribers, which
                 // get the latched samples.
-                // Every run starts with this wake ready: only a moved epoch is an event.
-                let epoch = node.transport.graph_epoch();
-                if node.graph_seen.swap(epoch, std::sync::atomic::Ordering::Relaxed) != epoch {
-                    self.core.acted = true;
-                }
                 node.transport.housekeep();
                 return Err(EventOutcome::Drained);
             }
@@ -339,10 +334,7 @@ impl CallbackDispatcher<'_> {
                 }
                 // A refused frame was taken from the queue, so valid traffic behind it
                 // still reaches its callback.
-                Err(_) => {
-                    self.core.acted = true;
-                    BatchStep::Refused
-                }
+                Err(_) => BatchStep::Refused,
                 Ok(None) => BatchStep::Exhausted,
             };
             if !drain.turn.record(step) {

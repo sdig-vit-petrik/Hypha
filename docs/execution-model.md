@@ -161,6 +161,6 @@ dispatch with `InvalidState`:
 | File | Holds |
 |---|---|
 | [freshness and cycles](execution-model/cycles.md) | 6. Freshness and periodic cycles |
-| [notifications and callbacks](execution-model/callbacks.md) | 7. Notifications: every publisher notifies, the reader decides; 8. Wildcard subscriptions; 9. Waiting; 10. Callback rules |
+| [notifications and callbacks](execution-model/callbacks.md) | 7. Notifications: every publisher notifies, the reader decides; 9. Waiting; 10. Callback rules |
 | [timers and replay](execution-model/timers.md) | 11. Timers |
 | [delivery styles and troubleshooting](execution-model/troubleshooting.md) | 12. One subscriber, one delivery style; 13. What will surprise you; 14. When a callback never runs; 15. Related documents |

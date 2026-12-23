@@ -2,8 +2,8 @@
 // its own stream (#209), so a typed reader never meets a frame of another type. The case
 // that matters is a migration: two versions of one message type (one type name, two MD5s)
 // on one topic. These tests observe what a user sees: delivery, the verdicts of cycle
-// inputs, the outputs, a wildcard, the ~/state rows, and what the library says to a reader
-// whose version nobody publishes.
+// inputs, the outputs, the ~/state rows, and what the library says to a reader whose version
+// nobody publishes.
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
@@ -379,31 +379,6 @@ TEST_F(OverloadingFixture, TwoOutputsOfTwoTypesOnOnePortNameReachTheSubscriberOf
     EXPECT_DOUBLE_EQ(commands[0], 0.5);
     EXPECT_DOUBLE_EQ(commands[1], 1.0);
     EXPECT_DOUBLE_EQ(commands[2], 1.5);
-}
-
-TEST_F(OverloadingFixture, ATypedWildcardSubscriberReadsOnlyItsTypeOfAnOverloadedTopic)
-{
-    std::vector<int>    readings;
-    std::vector<double> commands;
-    auto readingPublisher = hypha::Node().advertise<Reading>(hypha::Topic{this->topic});
-    auto commandPublisher = hypha::Node().advertise<Command>(hypha::Topic{this->topic});
-
-    const std::string pattern = testTopic("/*");
-    auto              readingSubscriber =
-        hypha::Node().subscribe<Reading>(hypha::Topic{pattern}, KeepReadings{&readings});
-    auto commandSubscriber =
-        hypha::Node().subscribe<Command>(hypha::Topic{pattern}, KeepCommands{&commands});
-    ASSERT_TRUE(readingSubscriber.enabled());
-    ASSERT_TRUE(commandSubscriber.enabled());
-
-    ASSERT_TRUE(readingPublisher.publish(reading(3)));
-    ASSERT_TRUE(commandPublisher.publish(command(4.5)));
-    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&] {
-        return !readings.empty() && !commands.empty();
-    }));
-    ASSERT_TRUE(runSlices(*this->node, 5));
-    EXPECT_EQ(readings, std::vector<int>{3});
-    EXPECT_EQ(commands, std::vector<double>{4.5});
 }
 
 /// A migration on one port name: version 1 of Reading is the cycle's input, and version 2

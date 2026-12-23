@@ -43,10 +43,6 @@ class Node;
 /// for each type, and each version of a type, so the frames of another type never reach it.
 /// Without a publisher of M after 5 s it logs a warning that names the types published
 /// on the topic instead.
-///
-/// A topic with `*` is a pattern: `*` is a whole segment (`/a/*`), `**` only the last
-/// one (`/a/**`). It reads the topics that match when it is created, and those created later, which
-/// it joins at a receive after the registry changed.
 template <typename M>
 class Subscriber
 {
@@ -116,10 +112,7 @@ class Subscriber
         if (topic.empty()) {
             return;
         }
-        const bool isPattern = topic.find('*') != std::string::npos;
-        if (!isPattern) {
-            require(validateTopicName(topic), source.describe());
-        }
+        require(validateTopicName(topic), source.describe());
         this->shared->topicName = topic;
         this->handle = std::make_shared<backend::SubscriberHandle>(require(
             backend::subscribeMessages<M>(

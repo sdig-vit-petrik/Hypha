@@ -250,8 +250,7 @@ impl<'node> WaitSet<'node> {
     /// empty, then run again.
     ///
     /// # Errors
-    /// Returns a message when the library refuses the attachment, as for a subscriber of a
-    /// wildcard pattern, which has no event to wait on.
+    /// Returns a message when the library refuses the attachment.
     pub fn attach_wake(&mut self, subscribers: &[&RawSubscriber]) -> Result<AttachmentId, String> {
         let shared: Vec<&ffi::HyphaSubscriber> =
             subscribers.iter().map(|one| &*one.subscriber).collect();

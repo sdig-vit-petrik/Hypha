@@ -143,15 +143,14 @@ impl FrameWatch {
     /// clock of its own.
     ///
     /// # Errors
-    /// `InvalidState` on a node whose host clock does not sleep (a manual clock), and the
-    /// transport's error when the wait fails.
+    /// The transport's error when the wait fails.
     pub fn wait(&mut self, limit: std::time::Duration) -> Result<bool, Error> {
         let mut arrival = Arrival(false);
         let report = self.set.run_for(1, limit, &mut arrival);
         match (report.reason, report.error) {
             (StopReason::Requested | StopReason::Deadline, _) => Ok(arrival.0),
-            // COVERAGE: a watch run ends in another way only on a manual clock or a failed
-            // native wait, and no test waits on a `FrameWatch`.
+            // COVERAGE: a watch run ends in another way only on a failed native wait, and no
+            // test waits on a `FrameWatch`.
             (_, cause) => Err(cause.map_or(Error::InvalidState, Error::from)),
         }
     }
@@ -165,11 +164,6 @@ impl Dispatcher for Arrival {
     fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
         self.0 = true;
         EventOutcome::Stop
-    }
-
-    // COVERAGE: a `FrameWatch` attaches one event registration and no periodic one.
-    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
-        Progression::Continue
     }
 
     /// A stop of the process rings every wake-up, and this turn follows it.
