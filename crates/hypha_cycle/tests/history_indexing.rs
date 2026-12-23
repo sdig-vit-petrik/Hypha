@@ -159,6 +159,69 @@ fn discarding_from_a_cursor_that_was_evicted_drops_every_retained_sample() {
     assert_eq!(history.stats().accepted, 1, "the two dropped samples are not counted");
 }
 
+/// A source that only `Latest` bindings read stores the newest sample of each drain, which
+/// leaves gaps in the sequences. A queued binding added later takes each new sample once.
+#[test]
+fn a_queued_binding_added_behind_a_gap_takes_each_new_sample_once() {
+    let mut history = CycleHistory::new(8).expect("history");
+    for stamp in [3, 6, 9] {
+        history.count_unstored(2);
+        history.push(&[1], 0, stamp);
+    }
+    let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 1).expect("capture");
+    let options =
+        BindingOptions { max_samples_per_iteration: 8, ..queued(QueueOverflowPolicy::Carry) };
+    let mut read = Vec::new();
+    for stamp in [10, 11, 12] {
+        history.push(&[1], 0, stamp);
+        capture.capture(&history, options, 100);
+        read.extend(capture.samples.iter().map(|sample| sample.framework_sent_nanos));
+    }
+    assert_eq!(read.split_off(read.len() - 3), [10, 11, 12], "after {read:?}");
+    assert_eq!(capture.counters.overrun_total, 0);
+}
+
+/// A drain reads the queue of one publisher after the other.
+#[test]
+fn the_samples_of_a_drain_are_kept_in_send_order_behind_those_of_the_drain_before() {
+    let mut history = CycleHistory::new(8).expect("history");
+    // (publisher, sent, its sequence); two samples sent at one instant keep their order.
+    let drains = [
+        vec![(1, 50, 0)],
+        vec![(1, 10, 1), (1, 30, 2), (1, 30, 3), (2, 20, 0), (2, 30, 1), (2, 40, 2)],
+    ];
+    for drain in drains {
+        history.begin_batch();
+        for (publisher_id, sent, sequence) in drain {
+            history.push_from(&[], sent, 0, SampleOrigin { publisher_id, sequence });
+        }
+    }
+    let kept: Vec<_> = history
+        .samples()
+        .iter()
+        .map(|sample| (sample.origin.publisher_id, sample.origin.sequence))
+        .collect();
+    assert_eq!(kept, [(1, 0), (1, 1), (2, 0), (1, 2), (1, 3), (2, 1), (2, 2)]);
+}
+
+/// With no queued binding, the slot of a sample goes back unread and leaves it without bytes. A
+/// queued binding added later starts after it.
+#[test]
+fn a_queued_binding_added_behind_a_released_sample_reads_only_samples_with_bytes() {
+    let mut history = CycleHistory::new(8).expect("history");
+    for byte in [1, 2, 3] {
+        let pin = PinnedPayload::new(Box::new(Slot(vec![byte])));
+        history.push_pinned(std::sync::Arc::clone(&pin), 1, 1, SampleOrigin::default());
+        assert!(byte > 2 || pin.release());
+    }
+    let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("capture");
+    let options =
+        BindingOptions { max_samples_per_iteration: 8, ..queued(QueueOverflowPolicy::Carry) };
+    capture.capture(&history, options, 100);
+    let read: Vec<_> = capture.samples.iter().map(|sample| sample.payload.to_vec()).collect();
+    assert_eq!(read, [[3]]);
+}
+
 /// A sample read in place that is evicted gives its slot in the history to a copied one;
 /// the pin keeps the bytes for whoever else holds it.
 #[test]

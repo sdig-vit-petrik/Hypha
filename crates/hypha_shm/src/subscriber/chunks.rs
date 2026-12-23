@@ -101,12 +101,13 @@ impl PortReader {
             .is_some_and(|ring| ring.generation() == entry.generation)
     }
 
-    /// True while the ring holds an entry for the subscriber of `entry`.
-    fn has_entries(&self, entry: &StreamEntry) -> bool {
+    /// The entries the ring holds for the subscriber of `entry`.
+    fn queued(&self, entry: &StreamEntry) -> usize {
         self.region
             .as_ref()
             .and_then(|region| region.ring())
-            .is_some_and(|ring| ring.generation() == entry.generation && !ring.is_empty())
+            .filter(|ring| ring.generation() == entry.generation)
+            .map_or(0, |ring| ring.queued())
     }
 
     /// Open the subscriber's region of the port, when the publisher made it.
@@ -396,7 +397,7 @@ impl Ports {
     /// Let go of the ports that left the table once their rings are read out: their
     /// mappings go with them.
     fn drop_departed(&mut self, entry: &StreamEntry) {
-        self.readers.retain(|reader| reader.listed || reader.has_entries(entry));
+        self.readers.retain(|reader| reader.listed || reader.queued(entry) > 0);
     }
 
     /// The housekeeping tick of the stream: the table read again, and the ports that left
@@ -404,6 +405,12 @@ impl Ports {
     pub(super) fn housekeep(&mut self, entry: &StreamEntry) {
         self.refresh(entry);
         self.drop_departed(entry);
+    }
+
+    /// The samples queued in the rings of the stream's ports now.
+    pub(super) fn queued(&mut self, entry: &StreamEntry) -> usize {
+        self.refresh(entry);
+        self.readers.iter().map(|reader| reader.queued(entry)).fold(0, usize::saturating_add)
     }
 
     /// The next sample of the stream, in the order of the port ids.

@@ -144,10 +144,11 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - A subscriber has two borrowed samples, and a held one takes one of them. `hypha_shm`
   lets a subscriber borrow `MAX_BORROWED_SAMPLES` (2) samples at once, and a receive needs
   one free. A `WaitSet` subscriber's callbacks therefore keep no delivery past the call,
-  and a cycle input reads at most one sample in place at a
-  receive: it gives back the slot of a sample every queued binding took
-  (`SamplePayload::mark_taken`, the capture's cursor) and no `Latest` binding holds as the
-  newest, and copies the oldest out when that is not enough. A new reader that keeps a
+  and a drain of a cycle input first gives back the slot of each sample that every queued
+  binding took (`SamplePayload::mark_taken`, the capture's cursor) and that is neither the
+  value of a `Latest` binding (`SamplePayload::hold`) nor the newest. A receive that still finds
+  no slot free copies the oldest out and tries again. The value stays while newer frames wait:
+  none of them may decode or be within the limit, and the step then reads the value. A new reader that keeps a
   received sample past its call must count it the same way, or the next receive fails.
   The bytes of a sample read in place move (`PinnedPayload::copy_out`, `release`) only in a
   drain, between steps: a C pointer from `hypha_cycle_image_sample` is valid until its step is done
@@ -338,7 +339,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - One subscriber does not read several publishers in send order. `hypha_shm` gives each
   publisher its own ring, and a receive takes the first ring with data, the ports in the order
   of their ids. Two samples of different publishers queued at one read come out in port
-  order, not in the order they were sent. A test must not infer causality from that order:
+  order, not in the order they were sent. A cycle input on host time puts the samples of one
+  drain back in send order (`CycleHistory::begin_batch`); two drains stay apart, so a sample
+  pushed just after a drain is behind one sent after it. A test must not infer causality from that order:
   compare what the samples carry, as `record_sync.rs` compares the send time a report
   answers (#92).
 - A test stops a supervisor as an operator does. `hypha launch unit` passes a SIGTERM on

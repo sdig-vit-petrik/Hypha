@@ -86,6 +86,8 @@ pub(crate) struct CycleInputSource {
     pub(super) held: Mutex<std::collections::VecDeque<HeldFrame>>,
     /// `Latest` bindings ever made on this source. Never decremented.
     pub(crate) latest_bindings: std::sync::atomic::AtomicUsize,
+    /// The most samples a step takes from a queued binding of this source.
+    arrivals: std::sync::atomic::AtomicUsize,
     /// The samples of this source whose bytes the history reads in place, oldest first.
     pub(super) pins: Mutex<hypha_cycle::PinLedger>,
     /// Samples read in place whose bytes a drain copied out, to free a slot for the next.
@@ -160,9 +162,6 @@ pub(crate) const LOG_INTERVAL_NANOS: u64 = 10_000_000_000;
 /// copy costs less than a slot of the subscriber's borrow budget.
 pub(crate) const PIN_MIN_BYTES: usize = 64 * 1024;
 
-/// The samples one subscriber may hold borrowed at once; a drain keeps one free to receive.
-const BORROWED_SAMPLES: usize = crate::backend::MAX_BORROWED_SAMPLES;
-
 /// A received sample whose bytes the history reads where they arrived.
 struct InPlace(crate::subscriber::BackendSample);
 
@@ -226,6 +225,7 @@ impl CycleInputSource {
             visible_before: links.visible_before,
             held: Mutex::new(VecDeque::new()),
             latest_bindings: AtomicUsize::new(0),
+            arrivals: AtomicUsize::new(0),
             pins: Mutex::new(hypha_cycle::PinLedger::default()),
             pins_copied: AtomicU64::new(0),
             pins_copied_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
@@ -250,13 +250,21 @@ impl CycleInputSource {
         self.created_on == set.id()
     }
 
-    /// Keep room in the history for full subscriber queues plus `arrivals` samples
-    /// that one step takes, so a queued binding never loses a sample to the history.
+    /// Keep room in the history for a full queue of one publisher plus `arrivals` samples
+    /// that one step takes. A drain on host time makes room for the queues of more publishers.
     pub(crate) fn reserve_arrivals(&self, arrivals: usize) {
+        self.arrivals.fetch_max(arrivals, std::sync::atomic::Ordering::AcqRel);
         let queue = self.subscriber.as_deref().map_or(0, |s| s.port.topics_buffer_size());
         if let Some(history) = self.history.as_ref() {
-            crate::locked(history).ensure_capacity(queue.saturating_add(arrivals));
+            self.reserve(history, queue);
         }
+    }
+
+    /// Keep room in `history` for `queued` samples plus those one step takes, so a queued
+    /// binding never loses a sample to the history.
+    fn reserve(&self, history: &Mutex<hypha_cycle::CycleHistory>, queued: usize) {
+        let arrivals = self.arrivals.load(std::sync::atomic::Ordering::Acquire);
+        crate::locked(history).ensure_capacity(queued.saturating_add(arrivals));
     }
 
     /// Drain this physical subscriber into its shared history, for `clock`.
@@ -274,15 +282,12 @@ impl CycleInputSource {
             return Err(Error::InvalidState);
         };
         let sim = clock == DrainClock::Simulated;
-        // One call takes everything queued when it starts: on host time one history depth;
-        // under simulated time the queue of every publisher, so the progress reported
-        // after a drain covers every sample sent before it (replay-flow-control.md §4.2). A
-        // wildcard gains streams, so the queues are counted at each drain.
-        let limit = if sim {
-            subscriber.port.queue_capacity().saturating_add(1)
-        } else {
-            subscriber.port.buffer_size().saturating_add(1)
-        };
+        // One call takes everything queued when it starts, in the queue of every publisher:
+        // a receive reads them in a fixed order, so the last would else wait behind the
+        // others, and the progress reported after a drain covers every sample sent before it
+        // (replay-flow-control.md §4.2).
+        let queued = subscriber.port.queued();
+        let limit = queued.saturating_add(1);
         let only_latest_bindings =
             self.queued_bindings.load(std::sync::atomic::Ordering::Acquire) == 0;
         // A replay cut admits older samples: a source that a replay cycle reads keeps
@@ -294,6 +299,9 @@ impl CycleInputSource {
         // gives back). The lockstep copies: it holds frames across rounds.
         let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
         let in_place = if sim { self.open_loop && !latest } else { !replayed };
+        if in_place {
+            self.release_spent(history);
+        }
         if keep_newest {
             self.drain_newest(subscriber, history, limit);
             return Ok(());
@@ -303,11 +311,13 @@ impl CycleInputSource {
         let bound =
             if sim { self.visible_before.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
         self.release_held(history, bound);
+        if !sim {
+            // A replay sizes its history by rule instead (replay-flow-control.md §6.7).
+            self.reserve(history, queued);
+            crate::locked(history).begin_batch();
+        }
         drain_at_most(limit, || {
-            if in_place {
-                self.free_a_slot(history, false);
-            }
-            let received = subscriber.receive_validated_with(|frame| {
+            let consume = |frame: hypha_wire::frame::ParsedFrame<'_>| {
                 let stamps = FrameStamps::of(&frame);
                 let pin = in_place && frame.payload().len() >= PIN_MIN_BYTES;
                 if bound != 0 && stamps.transport_sent_nanos >= bound {
@@ -324,6 +334,13 @@ impl CycleInputSource {
                     );
                 }
                 (stamps, pin)
+            };
+            let received = subscriber.receive_validated_with(consume, || {
+                let copied = self.copy_oldest();
+                if copied {
+                    self.warn_of_copies();
+                }
+                copied
             });
             match received {
                 Ok(Some((sample, (stamps, true)))) => {
@@ -409,39 +426,37 @@ impl CycleInputSource {
         );
     }
 
-    /// Before a receive: give back the slots of samples no binding reads again, then copy out
-    /// the oldest until a slot is free for the receive and for `holding`, a newer sample the
-    /// drain holds in hand. A sample is read again while a queued binding has not taken it,
-    /// or while it is the newest a `Latest` binding holds and nothing newer is in hand.
-    fn free_a_slot(&self, history: &Mutex<hypha_cycle::CycleHistory>, holding: bool) {
+    /// Give back the slots of the samples no binding reads again: every queued binding took
+    /// them, and none is the value of a `Latest` binding or the newest one, which it reads next.
+    fn release_spent(&self, history: &Mutex<hypha_cycle::CycleHistory>) {
         let mut pins = crate::locked(&self.pins);
         if pins.is_empty() {
             return;
         }
-        let queued = self.queued_bindings.load(std::sync::atomic::Ordering::Acquire);
-        let readers = hypha_cycle::PinReaders {
-            queued: u32::try_from(queued).unwrap_or(u32::MAX),
-            latest: self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0,
-            holding,
-            slots: BORROWED_SAMPLES,
-        };
+        let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
         let newest = crate::locked(history)
             .samples()
             .back()
+            .filter(|_| latest)
             .and_then(|sample| sample.payload.as_pinned().cloned());
-        let copied = pins.free_a_slot(newest.as_ref(), readers);
-        drop(pins);
-        for _ in 0..copied {
-            self.note_copied();
-        }
+        let queued = self.queued_bindings.load(std::sync::atomic::Ordering::Acquire);
+        pins.release_spent(newest.as_ref(), u32::try_from(queued).unwrap_or(u32::MAX));
     }
 
-    /// Count a sample read in place that a drain copied out, and say so at most every 10 s.
-    fn note_copied(&self) {
-        let total = self.pins_copied.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    /// Copy the oldest sample read in place out of its slot, for a receive that finds none
+    /// free. False when none is in place.
+    fn copy_oldest(&self) -> bool {
+        let copied = crate::locked(&self.pins).copy_oldest();
+        self.pins_copied.fetch_add(u64::from(copied), std::sync::atomic::Ordering::Relaxed);
+        copied
+    }
+
+    /// Say at most every 10 s that a queued binding reads fewer samples than arrive.
+    fn warn_of_copies(&self) {
+        let total = self.pins_copied.load(std::sync::atomic::Ordering::Relaxed);
         let now = crate::subscriber::host_now_nanos(self.clock);
         if self.pins_copied_logged.due(now).is_some() {
-            log::warn!(target: "hypha/cycle", "hypha: input '{}': a sample read in place was copied, to free a slot of its subscriber for the next (copied {} so far); the step takes fewer samples than arrive", self.topic, total.saturating_add(1));
+            log::warn!(target: "hypha/cycle", "hypha: input '{}': a sample read in place was copied, to free a slot of its subscriber for the next (copied {} so far); the step takes fewer samples than arrive", self.topic, total);
         }
     }
 
@@ -458,12 +473,18 @@ impl CycleInputSource {
         let mut frames = 0_u64;
         let mut in_hand: Option<(crate::subscriber::BackendSample, FrameStamps)> = None;
         drain_at_most(limit, || {
-            self.free_a_slot(history, in_hand.is_some());
-            let received = subscriber.receive_validated_with(|frame| FrameStamps::of(&frame));
+            // The value of a binding is copied only while a frame waits behind the one in
+            // hand: the newer ones may not decode, and the binding then keeps it.
+            let received = subscriber
+                .receive_validated_with(|frame| FrameStamps::of(&frame), || self.copy_oldest());
             match received {
                 Ok(Some((sample, stamps))) => {
-                    // The frame before it is replaced: its slot goes back.
-                    in_hand = Some((sample, stamps));
+                    // The queue of one publisher is read after the other's: the frame sent
+                    // last stays, and the slot of the one it replaces goes back.
+                    let sent = |of: &FrameStamps| of.transport_sent_nanos;
+                    if in_hand.as_ref().is_none_or(|(_, held)| sent(held) <= sent(&stamps)) {
+                        in_hand = Some((sample, stamps));
+                    }
                     frames = frames.saturating_add(1);
                     DrainStep::Taken
                 }

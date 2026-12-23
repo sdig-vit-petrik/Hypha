@@ -34,8 +34,8 @@ pub use capture::{
     InputVerdict, Passed, QueueOverflowPolicy, held_report,
 };
 pub use history::{
-    CycleHistory, HistorySample, HistoryStats, PinLedger, PinReaders, PinnedBytes, PinnedPayload,
-    SampleOrigin, SamplePayload,
+    CycleHistory, HistorySample, HistoryStats, PinLedger, PinnedBytes, PinnedPayload, SampleOrigin,
+    SamplePayload,
 };
 pub use judgement::{JudgementEvent, judgement_line};
 pub use replay_fidelity::{

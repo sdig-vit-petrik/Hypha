@@ -83,6 +83,11 @@ impl<'a> Ring<'a> {
         self.counters(|| {}).is_none()
     }
 
+    /// The entries a pop can take now: none for a ring that is empty, or corrupt (SHM-R5).
+    pub(crate) fn queued(&self) -> usize {
+        self.counters(|| {}).map_or(0, |(_, count)| usize::try_from(count).unwrap_or(usize::MAX))
+    }
+
     /// The head and the count of held entries, when a pop can take one: `None` for a ring
     /// that is empty or corrupt (SHM-R5).
     ///

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod pins;
-pub use pins::{PinLedger, PinReaders};
+pub use pins::PinLedger;
 
 /// The bytes of one sample a transport holds where they arrived, read there.
 pub trait PinnedBytes: Send {
@@ -28,13 +28,19 @@ pub struct PinnedPayload {
     state: Mutex<PinState>,
     /// The queued bindings that took the sample (examined it), each once.
     taken: AtomicU32,
+    /// One clone for each `Latest` binding whose value the sample is ([`SamplePayload::hold`]).
+    held: Arc<()>,
 }
 
 impl PinnedPayload {
     /// The bytes of `bytes`, in place.
     #[must_use]
     pub fn new(bytes: Box<dyn PinnedBytes>) -> Arc<Self> {
-        Arc::new(Self { state: Mutex::new(PinState::InPlace(bytes)), taken: AtomicU32::new(0) })
+        Arc::new(Self {
+            state: Mutex::new(PinState::InPlace(bytes)),
+            taken: AtomicU32::new(0),
+            held: Arc::new(()),
+        })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, PinState> {
@@ -51,6 +57,12 @@ impl PinnedPayload {
     #[must_use]
     pub fn taken(&self) -> u32 {
         self.taken.load(Ordering::Acquire)
+    }
+
+    /// True while the sample is the value of a `Latest` binding.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        Arc::strong_count(&self.held) > 1
     }
 
     /// Copy the bytes out of the slot and give it back. True when they were in place.
@@ -139,6 +151,18 @@ impl SamplePayload {
         }
     }
 
+    /// Hold the sample as the value of a `Latest` binding: its slot is not given back unread
+    /// while the token lives. `None` for an owned buffer, which needs none.
+    #[must_use]
+    pub fn hold(&self) -> Option<Arc<()>> {
+        self.as_pinned().map(|payload| Arc::clone(&payload.held))
+    }
+
+    /// True for a pinned payload whose slot went back unread: it has no bytes.
+    fn is_released(&self) -> bool {
+        self.as_pinned().is_some_and(|payload| matches!(*payload.state(), PinState::Released))
+    }
+
     /// Count one queued binding that took the sample; nothing for an owned buffer.
     pub fn mark_taken(&self) {
         if let Storage::Pinned(payload) = &self.0 {
@@ -216,6 +240,9 @@ pub struct CycleHistory {
     /// of another publisher is merged in by stamp, never in front of one stamped below it.
     /// `None` outside a replay, where samples stay in arrival order.
     settled_nanos: Option<u64>,
+    /// The samples pushed since [`Self::begin_batch`]: outside a replay these are kept in the
+    /// order of their sends. `None` before the first batch.
+    batch: Option<usize>,
     /// The newest framework send stamp of an evicted sample.
     newest_evicted_sent_nanos: Option<u64>,
     /// The sequence of the newest evicted sample a reader had rejected: eviction prunes
@@ -248,6 +275,7 @@ impl CycleHistory {
             timestamp_inversions: 0,
             rejected: Vec::new(),
             settled_nanos: None,
+            batch: None,
             newest_evicted_sent_nanos: None,
             newest_evicted_rejected: None,
         })
@@ -267,19 +295,21 @@ impl CycleHistory {
         self.timestamp_inversions = 0;
         self.rejected.clear();
         self.settled_nanos = None;
+        self.batch = None;
         self.newest_evicted_sent_nanos = None;
         self.newest_evicted_rejected = None;
     }
 
     /// Drop retained samples starting at `cursor` so a replacement batch in a headless step
-    /// test does not duplicate uncaptured arrivals.
+    /// test does not duplicate uncaptured arrivals. The batch takes their sequences.
     pub fn discard_from(&mut self, cursor: u64) {
         let offset = self.cursor_offset(cursor);
-        let dropped = self.samples.len().saturating_sub(offset);
-        if dropped == 0 {
+        let Some(first) = self.samples.get(offset).map(|sample| sample.sequence) else {
             return;
-        }
+        };
+        let dropped = self.samples.len().saturating_sub(offset);
         self.samples.truncate(offset);
+        self.next_sequence = first;
         self.stats.accepted =
             self.stats.accepted.wrapping_sub(u64::try_from(dropped).unwrap_or(u64::MAX));
     }
@@ -303,7 +333,8 @@ impl CycleHistory {
         framework_sent_nanos: u64,
         origin: SampleOrigin,
     ) -> u64 {
-        self.push_with(framework_sent_nanos, origin.publisher_id, |reused, sequence| {
+        let sent = (transport_sent_nanos, framework_sent_nanos);
+        self.push_with(sent, origin.publisher_id, |reused, sequence| {
             write_sample(
                 reused,
                 sequence,
@@ -323,7 +354,8 @@ impl CycleHistory {
         framework_sent_nanos: u64,
         origin: SampleOrigin,
     ) -> u64 {
-        self.push_with(framework_sent_nanos, origin.publisher_id, |_, sequence| {
+        let sent = (transport_sent_nanos, framework_sent_nanos);
+        self.push_with(sent, origin.publisher_id, |_, sequence| {
             Arc::new(HistorySample {
                 sequence,
                 payload: SamplePayload::pinned(payload),
@@ -340,14 +372,27 @@ impl CycleHistory {
         self.settled_nanos = Some(bound_nanos);
     }
 
-    /// Where a sample stamped `stamp` from `publisher` goes: in a replay, after the samples
+    /// The samples pushed from here on come from one drain of a subscriber, which reads the
+    /// queue of one publisher after the other: outside a replay each goes behind those of
+    /// the batch sent before it, on the host monotonic clock. No capture runs in a batch.
+    pub fn begin_batch(&mut self) {
+        self.batch = Some(0);
+    }
+
+    /// Where a sample of `publisher`, sent at `transport` on the host clock and stamped
+    /// `stamp`, goes: in a replay, after the samples
     /// that sort before it, by (stamp, publisher). It never passes a sample of its own
     /// publisher, whose order is its own, or one stamped below the settled bound, which a
-    /// step may have taken. Otherwise it goes last, in arrival order.
-    fn merge_position(&self, stamp: u64, publisher: u64) -> usize {
+    /// step may have taken. Otherwise it goes in send order into the batch
+    /// ([`Self::begin_batch`]), or last.
+    fn merge_position(&self, (transport, stamp): (u64, u64), publisher: u64) -> usize {
         let mut position = self.samples.len();
         let Some(settled) = self.settled_nanos else {
-            return position;
+            return self.batch.map_or(position, |batch| {
+                let batch = self.samples.iter().rev().take(batch);
+                let sent_after = batch.take_while(|sample| sample.transport_sent_nanos > transport);
+                position.saturating_sub(sent_after.count())
+            });
         };
         while let Some(previous) = position.checked_sub(1).and_then(|at| self.samples.get(at)) {
             let sorts_after =
@@ -381,12 +426,13 @@ impl CycleHistory {
         }
     }
 
-    /// Evict the oldest sample of a full history, then add the one `make` writes, in
+    /// Evict the oldest sample of a full history, then add the one `make` writes, sent at
+    /// `sent` (host monotonic time, framework time), in
     /// the evicted sample's buffer when no reader holds it, at the place
     /// [`Self::merge_position`] gives.
     fn push_with(
         &mut self,
-        framework_sent_nanos: u64,
+        sent: (u64, u64),
         publisher: u64,
         make: impl FnOnce(Option<Arc<HistorySample>>, u64) -> Arc<HistorySample>,
     ) -> u64 {
@@ -417,7 +463,8 @@ impl CycleHistory {
             }
         }
 
-        let position = self.merge_position(framework_sent_nanos, publisher);
+        let framework_sent_nanos = sent.1;
+        let position = self.merge_position(sent, publisher);
         let sequence = self.samples.get(position).map_or(self.next_sequence, |next| next.sequence);
         self.open_sequence_at(position);
         let sample = make(reused, sequence);
@@ -433,12 +480,14 @@ impl CycleHistory {
         if before.is_some_and(|before| stamp_of(before) > framework_sent_nanos) {
             self.timestamp_inversions = self.timestamp_inversions.saturating_add(1);
         }
-        // No arm for a new sample stamped after the one that follows it: `after` exists only
-        // when `merge_position` passed it for sorting after the new sample, so it is never
-        // stamped below it.
+        // In send order, a wall clock that stepped back stamps the later sample below it.
+        if after.is_some_and(|after| framework_sent_nanos > stamp_of(after)) {
+            self.timestamp_inversions = self.timestamp_inversions.saturating_add(1);
+        }
         self.samples.insert(position, sample);
         self.next_sequence = self.next_sequence.wrapping_add(1);
         self.stats.accepted = self.stats.accepted.wrapping_add(1);
+        self.batch = self.batch.map(|batch| batch.saturating_add(1));
         sequence
     }
 
@@ -450,7 +499,7 @@ impl CycleHistory {
 
     /// Count `count` samples as accepted that the caller did not store, because a newer
     /// sample replaces them for every reader. Only for a history no queued cursor reads:
-    /// it leaves a gap in the retained sequences.
+    /// it leaves a gap in the retained sequences ([`Self::first_unbroken`]).
     pub fn count_unstored(&mut self, count: u64) {
         self.stats.accepted = self.stats.accepted.wrapping_add(count);
         self.next_sequence = self.next_sequence.wrapping_add(count);
@@ -499,16 +548,26 @@ impl CycleHistory {
         self.stats
     }
 
-    /// Offset of a queued cursor, clamped to the retained window.
+    /// Where a new binding starts: the oldest retained sample from which on no sequence is
+    /// missing and every sample has its bytes. A source that only `Latest` bindings read
+    /// leaves gaps ([`Self::count_unstored`]) and gives slots back unread.
+    pub(crate) fn first_unbroken(&self) -> u64 {
+        self.samples
+            .iter()
+            .rev()
+            .take_while(|sample| !sample.payload.is_released())
+            .map(|sample| sample.sequence)
+            .try_fold(self.next_sequence, |next, sequence| {
+                if sequence.wrapping_add(1) == next { Ok(sequence) } else { Err(next) }
+            })
+            .unwrap_or_else(|next| next)
+    }
+
+    /// Offset of a queued cursor, clamped to the retained window. Counted from the newest
+    /// end: no sequence is missing after a cursor, but one may be before it.
     pub(crate) fn cursor_offset(&self, cursor: u64) -> usize {
-        let Some(oldest) = self.samples.front() else {
-            return 0;
-        };
-        let offset = cursor.wrapping_sub(oldest.sequence);
-        if offset >= (1_u64 << 63) {
-            return 0;
-        }
-        usize::try_from(offset).unwrap_or(usize::MAX).min(self.samples.len())
+        let after = self.next_sequence.wrapping_sub(cursor);
+        self.samples.len().saturating_sub(usize::try_from(after).unwrap_or(usize::MAX))
     }
 
     /// The exclusive end of the prefix of samples whose framework send time `admits`, when

@@ -1,10 +1,13 @@
 //! Which samples read in place keep their transport slot (#255), decided on fake slots:
-//! a spent sample gives its slot back, the newest that a `Latest` binding reads stays, and
-//! the oldest are copied out until a slot is free for the receive and the sample in hand.
+//! a spent sample gives its slot back, the value of a `Latest` binding and the newest sample
+//! stay, and the oldest is copied out for a receive that finds no slot free.
 
 use std::sync::Arc;
 
-use hypha_cycle::{PinLedger, PinReaders, PinnedBytes, PinnedPayload, SamplePayload};
+use hypha_cycle::{
+    BindingCapture, BindingOptions, CaptureMode, CycleHistory, InputVerdict, PinLedger,
+    PinnedBytes, PinnedPayload, QueueOverflowPolicy, SampleOrigin, SamplePayload,
+};
 
 struct Slot(Vec<u8>);
 
@@ -25,10 +28,6 @@ fn pinned(ledger: &mut PinLedger, count: u8) -> Vec<Arc<PinnedPayload>> {
         .collect()
 }
 
-fn readers(queued: u32, latest: bool, holding: bool) -> PinReaders {
-    PinReaders { queued, latest, holding, slots: 4 }
-}
-
 fn bytes(pin: &Arc<PinnedPayload>) -> Vec<u8> {
     SamplePayload::pinned(Arc::clone(pin)).to_vec()
 }
@@ -38,7 +37,7 @@ fn a_sample_every_queued_binding_took_gives_its_slot_back_and_reads_as_no_bytes(
     let mut ledger = PinLedger::default();
     let pins = pinned(&mut ledger, 2);
     SamplePayload::pinned(Arc::clone(&pins[0])).mark_taken();
-    assert_eq!(ledger.free_a_slot(pins.last(), readers(1, false, false)), 0, "nothing copied");
+    ledger.release_spent(None, 1);
     assert_eq!(ledger.in_place(), 1);
     assert!(!pins[0].in_place() && bytes(&pins[0]).is_empty(), "released, not copied");
     assert!(pins[1].in_place(), "not taken yet");
@@ -49,37 +48,79 @@ fn a_sample_is_spent_only_once_every_queued_binding_took_it() {
     let mut ledger = PinLedger::default();
     let pins = pinned(&mut ledger, 1);
     SamplePayload::pinned(Arc::clone(&pins[0])).mark_taken();
-    ledger.free_a_slot(None, readers(2, false, false));
+    ledger.release_spent(None, 2);
     assert!(pins[0].in_place(), "one of two bindings took it");
     SamplePayload::pinned(Arc::clone(&pins[0])).mark_taken();
-    ledger.free_a_slot(None, readers(2, false, false));
+    ledger.release_spent(None, 2);
     assert!(!pins[0].in_place());
 }
 
 #[test]
-fn the_newest_sample_stays_for_a_latest_binding_unless_a_newer_one_is_in_hand() {
-    for (holding, kept) in [(false, true), (true, false)] {
+fn the_newest_sample_stays_for_a_latest_binding_that_reads_it_next() {
+    for (newest_is_read, kept) in [(true, true), (false, false)] {
         let mut ledger = PinLedger::default();
         let pins = pinned(&mut ledger, 1);
         // No queued binding: every sample is taken by all of them.
-        ledger.free_a_slot(pins.last(), readers(0, true, holding));
-        assert_eq!(pins[0].in_place(), kept, "holding {holding}");
+        ledger.release_spent(pins.last().filter(|_| newest_is_read), 0);
+        assert_eq!(pins[0].in_place(), kept);
     }
 }
 
+/// The value of a `Latest` binding keeps its bytes until the binding holds a newer value: a
+/// newer sample that is late, or that a reader rejects, is none (cycles.md §6.1).
 #[test]
-fn the_oldest_are_copied_out_until_a_slot_is_free_for_the_receive_and_the_sample_in_hand() {
-    // Four slots: the receive needs one, a sample in hand another, so two may stay pinned.
-    for (holding, copied) in [(false, 1), (true, 2)] {
-        let mut ledger = PinLedger::default();
-        let pins = pinned(&mut ledger, 4);
-        assert_eq!(ledger.free_a_slot(pins.last(), readers(1, false, holding)), copied);
-        assert_eq!(ledger.in_place(), 4 - copied, "holding {holding}");
-        for (index, pin) in pins.iter().enumerate() {
-            assert_eq!(pin.in_place(), index >= copied, "sample {index}");
-            assert_eq!(bytes(pin), [u8::try_from(index).expect("small")], "bytes kept");
+fn the_value_of_a_latest_binding_keeps_its_bytes_until_a_newer_one_replaces_it() {
+    let options = BindingOptions {
+        mode: CaptureMode::Latest,
+        silence_nanos: 50,
+        max_samples_per_iteration: 1,
+        overflow_policy: QueueOverflowPolicy::DropOldest,
+    };
+    let mut ledger = PinLedger::default();
+    let mut history = CycleHistory::new(8).expect("a history");
+    let mut binding = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("a binding");
+    // (byte, sent, captured, rejected by the reader, verdict, the value after it)
+    let samples = [
+        (1, 100, 100, false, InputVerdict::Usable, 1),
+        (2, 110, 200, false, InputVerdict::Stale, 1), // late
+        (3, 210, 210, true, InputVerdict::Stale, 1),  // does not decode
+        (4, 220, 220, false, InputVerdict::Usable, 4),
+        (5, 230, 230, true, InputVerdict::Usable, 4),
+    ];
+    for (byte, sent, captured, rejected, verdict, value) in samples {
+        let newest = history.samples().back().and_then(|sample| sample.payload.as_pinned());
+        ledger.release_spent(newest, 0);
+        let pin = PinnedPayload::new(Box::new(Slot(vec![byte])));
+        ledger.track(&pin);
+        let sequence = history.push_pinned(pin, sent, sent, SampleOrigin::default());
+        binding.capture(&history, options, captured);
+        if rejected {
+            assert!(history.reject(sequence));
+            binding.reject(&history, sequence);
         }
+        assert_eq!(binding.verdict, verdict, "sample {byte}");
+        let held = binding.held().expect("a value");
+        assert_eq!(held.payload.to_vec(), [value], "after sample {byte}");
+        assert!(ledger.in_place() <= 3, "the value, the newest and the one before it");
     }
+    drop((binding, history));
+    ledger.release_spent(None, 0);
+    assert!(ledger.is_empty(), "nothing holds a slot");
+}
+
+#[test]
+fn the_oldest_sample_in_place_is_copied_out_first_and_keeps_its_bytes() {
+    let mut ledger = PinLedger::default();
+    let pins = pinned(&mut ledger, 3);
+    assert!(pins[0].release(), "gone before");
+    for (left, copied) in [(1, 1), (0, 2)] {
+        assert!(ledger.copy_oldest());
+        assert_eq!(ledger.in_place(), left);
+        assert!(!pins[copied].in_place());
+        assert_eq!(bytes(&pins[copied]), [u8::try_from(copied).expect("small")]);
+    }
+    assert!(!ledger.copy_oldest(), "none is in place");
+    assert!(ledger.is_empty());
 }
 
 #[test]
@@ -89,7 +130,7 @@ fn a_dropped_or_already_copied_sample_leaves_the_ledger() {
     assert!(pins[1].copy_out());
     pins.remove(0);
     assert_eq!(ledger.in_place(), 1);
-    assert_eq!(ledger.free_a_slot(None, readers(1, false, false)), 0);
+    ledger.release_spent(None, 1);
     assert!(pins[1].in_place());
 }
 
@@ -107,18 +148,6 @@ fn payloads_compare_by_bytes_and_print_their_length() {
     assert_ne!(copied, SamplePayload::default());
     assert_eq!(SamplePayload::default().to_vec(), Vec::<u8>::new());
     assert_eq!(format!("{in_place:?}"), "SamplePayload(2)");
-}
-
-#[test]
-fn a_ledger_with_nothing_in_place_copies_nothing_and_stays_empty() {
-    let mut ledger = PinLedger::default();
-    assert!(ledger.is_empty());
-    assert_eq!(ledger.free_a_slot(None, readers(1, true, true)), 0);
-    let pins = pinned(&mut ledger, 1);
-    assert!(!ledger.is_empty());
-    assert!(pins[0].release());
-    assert_eq!(ledger.free_a_slot(None, readers(1, false, false)), 0, "a released pin leaves");
-    assert!(ledger.is_empty());
 }
 
 /// A slot goes back once: the second copy or release finds the bytes already gone from it.
