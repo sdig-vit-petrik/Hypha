@@ -47,9 +47,8 @@ pub enum TriggerEvent {
         /// The port of the sample.
         port: usize,
     },
-    /// The oldest pending sample of `port` runs no step. On host time it is older than the
-    /// port's silence limit, or stamped before the port's last step; in an open-loop
-    /// playback it is stamped before the port's last step.
+    /// The oldest pending sample of `port` runs no step: on host time it is older than the
+    /// port's silence limit.
     Late {
         /// The sample's send stamp: on the wall clock on host time, else framework time.
         stamp: i64,
@@ -83,7 +82,7 @@ pub enum TriggerClock {
     /// Simulated time outside the replay lockstep (`HYPHA_OPEN_LOOP=1`): an event at
     /// `t` needs `t <= now`. Two publishers' samples arrive in any order (#412): a sample
     /// stamped before the last event runs the next step, at that event's time, as on host
-    /// time; one stamped before its own port's last step is [`TriggerEvent::Late`].
+    /// time.
     OpenLoop {
         /// The node's simulated clock, in nanoseconds.
         now: Time,
@@ -133,21 +132,13 @@ pub enum TriggerAdmit {
     },
 }
 
-/// The last trigger step of a port.
-#[derive(Debug, Clone, Copy)]
-struct LastStep {
-    /// The send stamp of its sample.
-    stamp: i64,
-    /// Its time, before it was raised to keep step times ascending.
-    time: i64,
-}
-
 /// One trigger port of a schedule.
 #[derive(Debug)]
 struct Port {
     /// The silence limit in nanoseconds; positive, or zero for no limit.
     silence: i64,
-    last_step: Option<LastStep>,
+    /// The time of the newest sample it stepped on.
+    last_step: Option<i64>,
     /// Whether the port steps on the newest of its due samples only.
     newest: bool,
 }
@@ -157,19 +148,7 @@ impl Port {
     /// before one, plus the limit. `None` without a limit, or when no clock reaches it.
     fn silent_at(&self, first: i64) -> Option<i64> {
         let timed = self.silence > 0;
-        let last = self.last_step.map_or(first, |step| step.time);
-        timed.then(|| last.checked_add(self.silence)).flatten()
-    }
-
-    /// Host time: whether its sample stamped `stamp`, of wall age `age`, at schedule time
-    /// `time`, runs no step: it is older than the limit, or sent before the sample of the
-    /// port's last step. Both clocks must say so: a wall clock that stepped back stamps a
-    /// newer sample lower, and each turn maps a stamp to a slightly different time.
-    fn is_late(&self, stamp: i64, age: i64, time: i64) -> bool {
-        let too_old = self.silence > 0 && age > self.silence;
-        let before_its_step =
-            self.last_step.is_some_and(|step| stamp < step.stamp && time < step.time);
-        too_old || before_its_step
+        timed.then(|| self.last_step.unwrap_or(first).checked_add(self.silence)).flatten()
     }
 }
 
@@ -288,12 +267,8 @@ impl TriggerSchedule {
                 self.capped = true;
                 break;
             }
-            match clock {
-                TriggerClock::Host { wall, steady } => {
-                    self.take_late(&mut merge, wall, steady, out)?;
-                }
-                TriggerClock::OpenLoop { .. } => self.take_disordered(&mut merge, out)?,
-                TriggerClock::Sim { .. } => {}
+            if let TriggerClock::Host { wall, .. } = clock {
+                self.take_late(&mut merge, wall, out)?;
             }
             let anchor = self.anchor(first);
             let fallback = self
@@ -326,7 +301,7 @@ impl TriggerSchedule {
                     let event = if self.superseded(&merge, stamp, port, clock)? {
                         TriggerEvent::Superseded { stamp, port }
                     } else {
-                        self.run_trigger(stamp, time, port)?
+                        self.run_trigger(time, port)?
                     };
                     out.push(event);
                 }
@@ -376,19 +351,18 @@ impl TriggerSchedule {
         }))
     }
 
-    /// Host time: consume the late samples at the head of the merge.
+    /// Host time: consume the samples at the head of the merge that are older than the limit
+    /// of their port.
     fn take_late(
         &self,
         merge: &mut Merge<'_>,
         wall: Time,
-        steady: Time,
         out: &mut Vec<TriggerEvent>,
     ) -> Result<(), ScheduleError> {
         while let Some((stamp, port)) = merge.peek() {
             let age = wall.nanos().checked_sub(stamp).ok_or(ScheduleError::Overflow)?;
-            let time = monotonic_of_stamp(steady.nanos(), wall.nanos(), stamp)
-                .ok_or(ScheduleError::Overflow)?;
-            if !self.ports.get(port).ok_or(ScheduleError::Ports)?.is_late(stamp, age, time) {
+            let silence = self.ports.get(port).ok_or(ScheduleError::Ports)?.silence;
+            if silence == 0 || age <= silence {
                 break;
             }
             merge.advance(port);
@@ -397,33 +371,11 @@ impl TriggerSchedule {
         Ok(())
     }
 
-    /// Open loop: consume the samples at the head of the merge that are stamped before
-    /// their own port's last step; a publisher's stamps went back.
-    fn take_disordered(
-        &self,
-        merge: &mut Merge<'_>,
-        out: &mut Vec<TriggerEvent>,
-    ) -> Result<(), ScheduleError> {
-        while let Some((stamp, port)) = merge.peek() {
-            let last = self.ports.get(port).ok_or(ScheduleError::Ports)?.last_step;
-            if last.is_none_or(|step| stamp >= step.time) {
-                break;
-            }
-            merge.advance(port);
-            out.push(TriggerEvent::Late { stamp, port });
-        }
-        Ok(())
-    }
-
-    /// Record the step on the sample of `port` stamped `stamp`, at schedule time `time`.
-    fn run_trigger(
-        &mut self,
-        stamp: i64,
-        time: i64,
-        port: usize,
-    ) -> Result<TriggerEvent, ScheduleError> {
-        let port_state = self.ports.get_mut(port).ok_or(ScheduleError::Ports)?;
-        port_state.last_step = Some(LastStep { stamp, time });
+    /// Record the step on the sample of `port` at schedule time `time`. A sample may be older
+    /// than the last one: two publishers of a topic send in any order.
+    fn run_trigger(&mut self, time: i64, port: usize) -> Result<TriggerEvent, ScheduleError> {
+        let last_step = &mut self.ports.get_mut(port).ok_or(ScheduleError::Ports)?.last_step;
+        *last_step = (*last_step).max(Some(time));
         let time = self.ran.map_or(time, |ran| ran.max(time));
         self.ran = Some(time);
         Ok(TriggerEvent::Trigger { time, port })

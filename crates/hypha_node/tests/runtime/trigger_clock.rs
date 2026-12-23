@@ -53,24 +53,24 @@ fn wall_now() -> i64 {
 }
 
 #[test]
-fn on_host_time_a_sample_older_than_its_limit_or_than_its_ports_last_step_is_late() {
+fn on_host_time_a_sample_stamped_before_the_last_step_steps_and_one_past_its_limit_is_late() {
     let rig = Rig::with_table(|table| Bus::with_parameters("trigger_late", table));
     let age_rejections = || rig.cycle.binding(0).age_rejections;
     let step_stamp = wall_now();
     send_at(&rig.trigger, &[1], step_stamp);
     rig.run_until_steps(1);
     assert_eq!(age_rejections(), 0);
-    // Stamped before the sample that stepped: it runs no step, and the sample behind it does.
+    // As a second publisher sends whose step began earlier and took longer.
     send_at(&rig.trigger, &[2], step_stamp - 5 * SECOND);
     send(&rig.trigger, &[3]);
-    rig.run_until_steps(2);
-    assert_eq!(age_rejections(), 1, "the sample before the last step of its port");
-    // Older than the 60 s limit.
+    rig.run_until_steps(3);
+    assert_eq!(age_rejections(), 0);
+    // Older than the 60 s limit: it runs no step, and the sample behind it does.
     send_at(&rig.trigger, &[4], wall_now() - 120 * SECOND);
     send(&rig.trigger, &[5]);
-    rig.run_until_steps(3);
-    assert_eq!(age_rejections(), 2, "the sample older than the limit of its port");
-    assert_eq!(rig.cycle.steps(), 3, "a late sample runs no step");
+    rig.run_until_steps(4);
+    assert_eq!(age_rejections(), 1, "the sample older than the limit of its port");
+    assert_eq!(rig.cycle.steps(), 4, "a late sample runs no step");
 }
 
 #[test]

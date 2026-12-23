@@ -292,19 +292,6 @@ fn sim_triggers_wait_for_the_clock() {
     assert_eq!(s.frontier(&[vec![100]]), Some(100));
 }
 
-/// The outputs of one upstream step share a stamp, and a turn may take them apart. The wall and
-/// the monotonic clock are read one after the other, so their difference moves a little from
-/// turn to turn: a sample stamped no earlier than the last one is not late for that.
-#[test]
-fn host_a_sample_stamped_no_earlier_than_the_last_step_is_not_late_by_clock_jitter() {
-    let mut s = one(S);
-    assert_eq!(run(&mut s, &[1_050], host_at(1_060, 60)), vec![trigger(50, 0)]);
-    assert_eq!(run(&mut s, &[1_050], host_at(1_071, 70)), vec![trigger(50, 0)]);
-    assert_eq!(run(&mut s, &[1_051], host_at(1_083, 80)), vec![trigger(50, 0)]);
-    // Older than the last one by more than the jitter: late.
-    assert_eq!(run(&mut s, &[1_030], host_at(1_091, 90)), vec![late(1_030, 0)]);
-}
-
 #[test]
 fn a_wall_clock_step_back_does_not_move_a_host_fallback() {
     let mut s = one(S);
@@ -356,23 +343,28 @@ fn a_port_whose_own_stamps_descend_is_out_of_order_under_sim() {
     assert!(out.is_empty(), "nothing runs");
 }
 
+/// Two publishers of one topic, or of two, send in any order: an output carries the time its
+/// step began, so the longer step sends the earlier stamp later.
 #[test]
-fn host_a_descending_stamp_is_late_on_its_own_port_only() {
+fn host_an_earlier_stamp_that_arrives_later_steps_at_the_last_step_on_any_port() {
     let mut s = TriggerSchedule::new(&[S, S]).unwrap();
     assert_eq!(run_ports(&mut s, &[vec![20], vec![]], host(25)), vec![trigger(20, 0)]);
-    // 15 comes after port 0's step at 20; 16 of port 1 comes after no step of its port.
+    assert_eq!(run_ports(&mut s, &[vec![], vec![18]], host(26)), vec![trigger(20, 1)]);
+    assert_eq!(run_ports(&mut s, &[vec![15], vec![]], host(27)), vec![trigger(20, 0)]);
     assert_eq!(
-        run_ports(&mut s, &[vec![15], vec![16]], host(30)),
-        vec![late(15, 0), trigger(20, 1)]
+        run_ports(&mut s, &[vec![30, 17], vec![]], host(35)),
+        vec![trigger(30, 0), trigger(30, 0)],
+        "one turn takes a port's samples in its own order"
     );
 }
 
 #[test]
-fn host_an_earlier_stamp_of_another_port_drained_later_still_runs() {
-    let mut s = TriggerSchedule::new(&[S, S]).unwrap();
-    assert_eq!(run_ports(&mut s, &[vec![20], vec![]], host(25)), vec![trigger(20, 0)]);
-    // Sent at 18, before port 0's step, and drained after it: it steps at 20.
-    assert_eq!(run_ports(&mut s, &[vec![], vec![18]], host(26)), vec![trigger(20, 1)]);
+fn an_earlier_stamp_makes_its_port_silent_no_earlier() {
+    let mut s = TriggerSchedule::new(&[S, S + 20]).unwrap();
+    assert_eq!(run_ports(&mut s, &[vec![], vec![100]], host(100)), vec![trigger(100, 1)]);
+    assert_eq!(run_ports(&mut s, &[vec![], vec![50]], host(110)), vec![trigger(100, 1)]);
+    // Port 1 is silent from 220, counted from its sample of 100.
+    assert_eq!(run_ports(&mut s, &[vec![], vec![]], host(200)), vec![fallback(200, &[0])]);
 }
 
 #[test]

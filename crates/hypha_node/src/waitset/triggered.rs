@@ -180,8 +180,8 @@ impl<'a> CallbackDispatcher<'a> {
                     continue;
                 }
                 TriggerEvent::Late { port, .. } => {
-                    // Older than its port's limit, or stamped before its port's last step:
-                    // consumed and counted as an age rejection of that port, with no step.
+                    // Older than its port's limit: consumed and counted as an age rejection
+                    // of that port, with no step.
                     let passed = hypha_cycle::Passed::Late;
                     cycle.step_mut()?.runtime.pass_trigger(port, passed).map_err(Error::from)?;
                     continue;

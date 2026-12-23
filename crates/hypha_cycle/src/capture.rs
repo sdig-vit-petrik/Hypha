@@ -36,7 +36,7 @@ pub enum QueueOverflowPolicy {
 /// Why a trigger sample is passed without a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Passed {
-    /// Older than its port's limit, or stamped before its port's last step: an age rejection.
+    /// Older than its port's limit: an age rejection.
     Late,
     /// A newer sample of a newest-only port supersedes it: a work-limit drop.
     Superseded,
