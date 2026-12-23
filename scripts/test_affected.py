@@ -22,6 +22,7 @@ WORKSPACE = {
     "crates/hypha_core": {"name": "hypha_core", "deps": set()},
     "crates/hypha_node": {"name": "hypha_node", "deps": {"hypha_core"}},
     "crates/hypha_ffi": {"name": "hypha_ffi", "deps": {"hypha_node", "hypha_core"}},
+    "apps/hypha_gateway": {"name": "hypha_gateway", "deps": {"hypha_sdk"}},
     "apps/hypha_tools": {"name": "hypha_tools", "deps": {"hypha_sdk"}},
     "crates/hypha_shm": {"name": "hypha_shm", "deps": {"hypha_core"}},
 }
@@ -42,6 +43,12 @@ CASES = [
         "crates/hypha_ffi/tests/argument_preamble.rs",
         ["cargo nextest run --locked -p hypha_ffi --test argument_preamble"],
         ["cargo nextest run --locked -p hypha_ffi", "cargo clippy"],
+    ),
+    (
+        # A deleted test file is no target that could run.
+        "crates/hypha_ffi/tests/a_file_that_is_gone.rs",
+        ["cargo nextest run --locked -p hypha_ffi"],
+        ["cargo nextest run --locked -p hypha_ffi --test a_file_that_is_gone"],
     ),
     (
         # A module of the topic-split test target tests/cycle_abi.rs.
@@ -146,6 +153,8 @@ class Plans(unittest.TestCase):
         for path in [
             "apps/hypha_tools/src/main.rs",
             "apps/hypha_tools/tests/playback_scenarios.rs",
+            # adapter.rs starts programs of build/examples and build/apps.
+            "apps/hypha_gateway/src/lib.rs",
         ]:
             with self.subTest(path=path):
                 commands = [c for c, _ in affected.plan([path], WORKSPACE).steps]

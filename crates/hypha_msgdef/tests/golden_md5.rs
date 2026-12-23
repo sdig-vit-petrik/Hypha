@@ -21,44 +21,40 @@ fn collect_files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The name and the text of every `<package>/<Type>.<extension>` of `hypha_msgs`.
+fn definitions(extension: &str) -> Vec<(TypeName, String)> {
+    let mut files = Vec::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hypha_msgs/msg");
+    collect_files(&root, extension, &mut files);
+    let named = |file: &PathBuf| {
+        let package = file.parent()?.file_name()?.to_str()?;
+        let type_name = TypeName::new(package, file.file_stem()?.to_str()?);
+        Some((type_name, fs::read_to_string(file).ok()?))
+    };
+    files.iter().map(|file| named(file).expect("a readable `package/Type` file")).collect()
+}
+
+fn message_specs() -> SpecSet {
+    let mut specs = SpecSet::new();
+    for (type_name, text) in definitions("msg") {
+        specs.insert(parse_message(type_name, &text).expect("message parses"));
+    }
+    specs
+}
+
+fn assert_golden(mut actual: Vec<String>, fixture: &str) {
+    actual.sort();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(fixture);
+    let golden = fs::read_to_string(path).expect("golden fixture is readable");
+    assert_eq!(actual, golden.lines().collect::<Vec<_>>());
+}
+
 #[test]
 fn every_repository_message_keeps_its_md5() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let msg_root = manifest.join("../hypha_msgs/msg");
-    let mut files = Vec::new();
-    collect_files(&msg_root, "msg", &mut files);
-    files.sort();
-
-    let mut specs = SpecSet::new();
-    let mut names = Vec::new();
-    for file in &files {
-        let package = file
-            .parent()
-            .and_then(Path::file_name)
-            .expect("message file sits in a package directory")
-            .to_string_lossy()
-            .to_string();
-        let name = file.file_stem().expect("message file has a name").to_string_lossy().to_string();
-        let type_name = TypeName::new(&package, &name);
-        let text = fs::read_to_string(file).expect("message file is readable");
-        specs.insert(parse_message(type_name.clone(), &text).expect("message parses"));
-        names.push(type_name);
-    }
-    assert!(names.len() > 50, "expected the repository messages, found {}", names.len());
-
-    let mut actual: Vec<String> = names
-        .iter()
-        .map(|type_name| match message_identity(&specs, type_name) {
-            Ok(md5) => format!("{} {md5}", type_name.full()),
-            Err(error) => format!("{} ERROR {error:?}", type_name.full()),
-        })
-        .collect();
-    actual.sort();
-
-    let fixture = manifest.join("tests/fixtures/golden_md5.txt");
-    let expected_text = fs::read_to_string(fixture).expect("golden fixture is readable");
-    let expected: Vec<String> = expected_text.lines().map(String::from).collect();
-    assert_eq!(actual, expected);
+    let specs = message_specs();
+    let identity = |name: &TypeName| message_identity(&specs, name).expect("identity resolves");
+    let line = |name: &TypeName| format!("{} {}", name.full(), identity(name));
+    assert_golden(specs.values().map(|spec| line(&spec.type_name)).collect(), "golden_md5.txt");
 }
 
 /// The services are the standard ones of ROS 1: each golden value is the MD5 that ROS 1's
@@ -66,52 +62,14 @@ fn every_repository_message_keeps_its_md5() {
 /// not only the one this generator printed. A change of a `.srv` or of the rules moves it.
 #[test]
 fn every_repository_service_keeps_its_md5() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let msg_root = manifest.join("../hypha_msgs/msg");
-    let mut message_files = Vec::new();
-    collect_files(&msg_root, "msg", &mut message_files);
-    let mut service_files = Vec::new();
-    collect_files(&msg_root, "srv", &mut service_files);
-    service_files.sort();
-
-    let package_of = |file: &Path| {
-        file.parent()
-            .and_then(Path::file_name)
-            .expect("definition file sits in a package directory")
-            .to_string_lossy()
-            .to_string()
-    };
-    let name_of =
-        |file: &Path| file.file_stem().expect("file has a name").to_string_lossy().to_string();
-
-    let mut specs = SpecSet::new();
-    for file in &message_files {
-        let type_name = TypeName::new(&package_of(file), &name_of(file));
-        let text = fs::read_to_string(file).expect("message file is readable");
-        specs.insert(parse_message(type_name, &text).expect("message parses"));
-    }
-    let mut services = Vec::new();
-    for file in &service_files {
-        let type_name = TypeName::new(&package_of(file), &name_of(file));
-        let text = fs::read_to_string(file).expect("service file is readable");
+    let mut specs = message_specs();
+    let mut lines = Vec::new();
+    for (type_name, text) in definitions("srv") {
         let service = parse_service(type_name, &text).expect("service parses");
         specs.insert(service.request.clone());
         specs.insert(service.response.clone());
-        services.push(service);
+        let identity = service_identity(&specs, &service).expect("identity resolves");
+        lines.push(format!("{} {}", service.type_name.full(), identity.service));
     }
-    assert!(services.len() >= 11, "expected the repository services, found {}", services.len());
-
-    let mut actual: Vec<String> = services
-        .iter()
-        .map(|service| match service_identity(&specs, service) {
-            Ok(identity) => format!("{} {}", service.type_name.full(), identity.service),
-            Err(error) => format!("{} ERROR {error:?}", service.type_name.full()),
-        })
-        .collect();
-    actual.sort();
-
-    let fixture = manifest.join("tests/fixtures/golden_srv_md5.txt");
-    let expected_text = fs::read_to_string(fixture).expect("golden fixture is readable");
-    let expected: Vec<String> = expected_text.lines().map(String::from).collect();
-    assert_eq!(actual, expected);
+    assert_golden(lines, "golden_srv_md5.txt");
 }

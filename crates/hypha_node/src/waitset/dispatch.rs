@@ -1,4 +1,4 @@
-//! `WaitSet` dispatch ownership and C ABI implementation.
+//! The dispatcher of a `WaitSet` run: what is due in a turn, and how the turn ends.
 
 use super::work::RunState;
 use super::{
@@ -10,14 +10,14 @@ use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::CallbackBudget;
 
 mod timer_due;
-pub(super) use timer_due::anchor_at_first_run;
 use timer_due::timer_due;
+pub(super) use timer_due::{anchor_at_first_run, missed_when_due};
 
 /// One timer firing of the current turn, in registration order.
 #[derive(Clone, Copy)]
 pub(super) enum Due {
-    /// A plain timer of the application, with its count.
-    Timer { attachment: AttachmentId, missed: u64 },
+    /// A plain timer of the application; the registration keeps its count.
+    Timer(AttachmentId),
     /// A timer cycle whose clock found steps due.
     Cycle(AttachmentId),
     /// A triggered cycle, which decides its own steps.
@@ -59,8 +59,8 @@ impl DispatchCore {
     }
 }
 
-/// Connects native readiness to the C callbacks: the run's [`DispatchCore`] and what one
-/// call of it borrows.
+/// Turns native readiness into work items: the run's [`DispatchCore`] and what one call of it
+/// borrows.
 pub(super) struct CallbackDispatcher<'a> {
     pub(super) registrations: &'a mut Vec<Registration>,
     /// The cycles of the `WaitSet`, shared for the run.
@@ -68,7 +68,7 @@ pub(super) struct CallbackDispatcher<'a> {
     /// The `WaitSet` this run serves. It keys the `WaitSet`'s offer among the node's
     /// progress reporters.
     pub(super) waitset: super::WaitSetId,
-    /// The `WaitSet` this run serves, which a Rust subscription callback receives.
+    /// The `WaitSet` this run serves.
     pub(super) set: &'a HyphaWaitSet,
     /// The node this run serves. Its transport owns the latched topics.
     pub(super) node: &'a HyphaNode,
@@ -79,9 +79,9 @@ pub(super) struct CallbackDispatcher<'a> {
 impl Due {
     pub(super) fn attachment(&self) -> AttachmentId {
         match *self {
-            Self::Timer { attachment, .. }
-            | Self::Cycle(attachment)
-            | Self::Triggered(attachment) => attachment,
+            Self::Timer(attachment) | Self::Cycle(attachment) | Self::Triggered(attachment) => {
+                attachment
+            }
         }
     }
 }

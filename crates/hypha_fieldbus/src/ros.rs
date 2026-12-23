@@ -155,11 +155,6 @@ impl Compiler<'_> {
                 steps.extend(self.field(field, &path, depth)?);
             }
         }
-        if self.include_padding
-            && spec.padding.iter().any(|padding| padding.after_fields > spec.fields.len())
-        {
-            return Err(invalid(format!("{type_name} has padding after its last field")));
-        }
         Ok(steps)
     }
 
@@ -381,9 +376,6 @@ fn fixed_message_len(
                 .checked_add(field_len)
                 .ok_or_else(|| invalid(format!("{type_name} is too large")))?;
         }
-    }
-    if spec.padding.iter().any(|padding| padding.after_fields > spec.fields.len()) {
-        return Err(invalid(format!("{type_name} has padding after its last field")));
     }
     Ok(len)
 }

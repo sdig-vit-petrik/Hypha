@@ -1,7 +1,4 @@
 //! The changes of one binding's judgement, each reported once, and their log lines.
-//!
-//!
-//! A change of condition is one event.
 
 use crate::supervision::FAULT_STAGNANT;
 use crate::{BindingCapture, InputVerdict};

@@ -3,14 +3,14 @@
 //! # Module map
 //! - `check_freshness`: when a declared application check is fresh, stale or not set
 //! - `history`: bounded per-source sample ring buffer
-//! - `capture`: step image capture, `Latest`/`Arrivals` cursors, verdicts, overflow drops
+//! - `capture`: step image capture, `Latest`/`Queued` cursors, verdicts, losses and drops
 //! - `supervision`: `silence_ms` staleness and `stagnation_ms` alive-counter rules
 //! - `judgement`: transition log formatting for supervision state changes
-//! - `trigger`: multi-trigger ordering and fallback deadline rules
-//! - `replay_fidelity`: replay loss detection and supersession rules
+//! - `trigger`: the set of trigger ports of a cycle
+//! - `replay_fidelity`: the report of samples a replay step lost
 //! - `runtime`: cycle execution state machine and per-step emission budgets
-//! - `schema`: process-wide schema identity and definition cache
-//! - `port_limits`: input supervision requirement checks (`silence_ms`, `unsupervised`, `advisory`)
+//! - `schema`: the schema identity and definition cache of one node
+//! - `port_limits`: the keys and limits of an input port (`silence_ms`, `stagnation_ms`)
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
 
 #![forbid(unsafe_code)]
@@ -34,8 +34,8 @@ pub use capture::{
     InputVerdict, Passed, QueueOverflowPolicy, held_report,
 };
 pub use history::{
-    CycleHistory, HistorySample, HistoryStats, PinLedger, PinReaders, PinnedBytes, PinnedPayload,
-    SampleOrigin, SamplePayload,
+    CycleHistory, HistorySample, HistoryStats, PinLedger, PinnedBytes, PinnedPayload, SampleOrigin,
+    SamplePayload,
 };
 pub use judgement::{JudgementEvent, judgement_line};
 pub use replay_fidelity::{

@@ -206,15 +206,18 @@ impl FrameworkOutput {
     }
 
     /// Send one frame of `payload_len` bytes, which `write` fills in the transport's loan.
+    /// With `stands_since` the sample stands since that host monotonic time
+    /// ([`HyphaLoan::stand_since`](crate::loan::HyphaLoan::stand_since)).
     ///
     /// # Errors
     /// The status of the loan, of `write` or of the send.
     pub fn send_with(
         &self,
         payload_len: usize,
+        stands_since: Option<u64>,
         write: impl FnOnce(&mut [u8]) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        send_frame_with(&self.publisher, payload_len, write)
+        send_frame_with(&self.publisher, payload_len, stands_since, write)
     }
 }
 

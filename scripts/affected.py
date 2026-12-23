@@ -10,7 +10,7 @@ run them. --run runs them in that order and stops at the first that fails.
 
 The rules (AGENTS.md, Verification):
 - Rust: a file of a crate's tests/ runs that test target; any other file of the
-  crate runs the crate's tests. Workspace members that depend on a changed crate
+  crate, and a deleted test, runs the crate's tests. Workspace members that depend on a changed crate
   get `cargo check`, which catches a broken API without running their tests.
   Every run is `cargo nextest`, which puts each test in a bus domain of its own.
 - C++: a test source of crates/hypha-cxx runs the gtest suites it defines; a
@@ -87,8 +87,8 @@ KANI = (
     "crates/hypha_time/src/proofs.rs",
     "scripts/kani.sh",
 )
-# The path by which a Rust test starts a C++ peer that ./build.sh --tests builds.
-CXX_PEER = "/../../build/crates/hypha-cxx/"
+# The path by which a Rust test finds a C++ program that ./build.sh --tests builds.
+CXX_PEER = "/../../build"
 # The Cargo features that a package's tests need: the step harness of hypha_node is built only
 # with `testing`, and `-p hypha_node` alone does not turn it on.
 TEST_FEATURES = {"hypha_node": " --features testing"}
@@ -153,12 +153,13 @@ def members() -> dict[str, dict]:
 
 
 def rust_target(member_dir: str, rel: str) -> str | None:
-    """The test target a file under <member>/tests/ belongs to; None for shared helpers."""
+    """The test target a file under <member>/tests/ belongs to; None for shared helpers and
+    for a target that is deleted."""
     parts = Path(rel).relative_to(member_dir).parts
     if len(parts) < 2 or parts[0] != "tests":
         return None
     if len(parts) == 2:
-        return Path(parts[1]).stem
+        return Path(parts[1]).stem if (REPO / rel).is_file() else None
     # tests/<target>/*.rs is the module tree of tests/<target>.rs or tests/<target>/main.rs.
     root = REPO / member_dir / "tests"
     has_target = (root / f"{parts[1]}.rs").is_file() or (root / parts[1] / "main.rs").is_file()

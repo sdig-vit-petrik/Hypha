@@ -52,8 +52,9 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Publishes the `/clock` sample for `log_time`, stamped with the same value.
-    pub(super) fn publish_clock_frame(&mut self, log_time: u64) -> Result<(), String> {
+    /// Publishes the `/clock` sample for `log_time`, stamped with the same value and with the
+    /// host monotonic send time `sent_nanos`.
+    fn publish_clock_frame(&mut self, log_time: u64, sent_nanos: u64) -> Result<(), String> {
         let payload = i64::try_from(log_time)
             .ok()
             .and_then(clock_barrier::clock_payload)
@@ -61,19 +62,19 @@ impl Session<'_> {
         let Some(clock) = self.clock.as_mut() else {
             return Err("cannot publish UTC replay clock: no clock publisher".to_string());
         };
-        if clock.publish_at_framework_nanos(&payload, log_time) {
+        if clock.publish_standing(&payload, log_time, sent_nanos) {
             Ok(())
         } else {
             Err(format!("cannot publish {CLOCK_TOPIC}"))
         }
     }
 
-    /// Sends a new `/clock` sample and returns its floor: the host monotonic time just
-    /// before the send. A report that answers this sample names a send time at or after it.
+    /// Sends a new `/clock` sample and returns its floor: its send time
+    /// ([`clock_barrier::clock_send_time`]). A report that answers this sample names a send time at or after it.
     pub(super) fn send_clock(&mut self, log_time: u64) -> Result<u64, String> {
-        let floor = u64::try_from(hypha_sdk::clock::steady_now_nanos())
-            .map_err(|_| "the host monotonic clock reads a negative time".to_string())?;
-        self.publish_clock_frame(log_time)?;
+        let floor = clock_barrier::clock_send_time(hypha_sdk::clock::steady_now_nanos())
+            .ok_or_else(|| "the host monotonic clock reads a negative time".to_string())?;
+        self.publish_clock_frame(log_time, floor)?;
         Ok(floor)
     }
 
@@ -134,9 +135,11 @@ impl Session<'_> {
             if let Some(message) = wait.give_up(&self.participants, &waiting, now, timeout) {
                 return Err(format!("{message}{}", self.left_the_bus(&waiting)?));
             }
-            // A participant that missed the sample answers the next one; the floor stays.
+            // A participant that missed the sample answers its repeat. The repeat keeps the send
+            // time: a step reads what was sent before the sample of its round, so a new time
+            // would let a step at the value miss or read a sample by how fast the host is.
             if now.saturating_duration_since(last_send) >= CLOCK_RESEND_INTERVAL {
-                self.publish_clock_frame(log_time)?;
+                self.publish_clock_frame(log_time, newest_floor)?;
                 last_send = now;
             }
             // A report wakes the wait; the slice bounds it for keys and the resend.
@@ -167,7 +170,7 @@ impl Session<'_> {
     /// `log_time` and goes on.
     pub(super) fn barrier(&mut self, log_time: u64) -> Result<Flow, String> {
         if !self.in_lockstep() {
-            self.publish_clock_frame(log_time)?;
+            self.send_clock(log_time)?;
             return Ok(Flow::Go);
         }
         let mut value = self.settled.map_or(log_time, |settled| settled.min(log_time));

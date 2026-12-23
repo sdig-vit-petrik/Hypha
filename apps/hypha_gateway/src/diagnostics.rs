@@ -34,6 +34,7 @@ pub fn describe(refusal: Refusal, route: &Route) -> String {
         Refusal::Dataset(error) => translation("dataset", error),
         Refusal::Message(error) => translation("bus message", error),
         Refusal::Receive => "the bus message could not be read".to_owned(),
+        Refusal::Publish => "the bus did not take the message".to_owned(),
         Refusal::Fieldbus => "the bridge refused an input of its fieldbus side".to_owned(),
     }
 }
@@ -82,14 +83,14 @@ pub fn route_status(
         Some(input) if input.stagnant => {
             (DiagnosticStatus::STALE, "the alive field does not change".to_owned())
         }
-        Some(input) if input.verdict == InputVerdict::NeverArrived => {
-            (DiagnosticStatus::WARN, "waiting for a bus message".to_owned())
-        }
-        _ => match last {
+        input => match last {
             Some((refusal, _)) if recent > 0 => (
                 DiagnosticStatus::WARN,
                 format!("refused {recent} since the last report; {}", describe(refusal, route)),
             ),
+            _ if input.is_some_and(|input| input.verdict == InputVerdict::NeverArrived) => {
+                (DiagnosticStatus::WARN, "waiting for a bus message".to_owned())
+            }
             _ => (DiagnosticStatus::OK, "ok".to_owned()),
         },
     };

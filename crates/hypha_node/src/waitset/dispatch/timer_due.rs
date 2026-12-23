@@ -36,8 +36,11 @@ pub(super) fn timer_due(
     now: hypha_time::Time,
 ) -> Result<Option<Due>, Error> {
     match *target {
-        Target::Timer { ref mut cadence, ref mut run_anchored, .. } => {
-            plain_due(node, id, cadence, run_anchored, now)
+        Target::Timer { ref mut cadence, ref mut run_anchored, ref mut due } => {
+            if let Some(advance) = plain_advance(node, id, cadence, run_anchored, now)? {
+                *due = missed_when_due(*due, advance);
+            }
+            Ok(due.map(|_| Due::Timer(id)))
         }
         Target::Cycle { cycle, ref mut clock } => {
             let cycle = find_cycle(cycles, cycle)?;
@@ -47,31 +50,38 @@ pub(super) fn timer_due(
     }
 }
 
+/// The missed periods of the call that is due after `advance`, or `None` when none is.
+/// `unserved` is a call that was due before and that its run ended without: it is due still,
+/// and one more period of a later deadline.
+pub(crate) fn missed_when_due(unserved: Option<u64>, advance: hypha_time::Advance) -> Option<u64> {
+    if advance.fired() == 0 {
+        return unserved;
+    }
+    let owed = unserved.map_or(0, |missed| missed.saturating_add(1));
+    Some(advance.missed.saturating_add(owed))
+}
+
 /// On simulated time a host-anchored timer starts on the first clock value, not on the
 /// placeholder zero a node starts with: until then it is not due.
 pub(crate) fn before_first_clock(node: &HyphaNode, run_anchored: bool) -> bool {
     !run_anchored && node.on_sim_time() && !hypha_time::sim_time_has_value()
 }
 
-/// One call of the plain timer `id` when its period expired.
-fn plain_due(
+/// Advance the plain timer `id` to `now`; `None` before its first clock value.
+fn plain_advance(
     node: &HyphaNode,
     id: AttachmentId,
     cadence: &mut hypha_time::Cadence,
     run_anchored: &mut bool,
     now: hypha_time::Time,
-) -> Result<Option<Due>, Error> {
+) -> Result<Option<hypha_time::Advance>, Error> {
     if before_first_clock(node, *run_anchored) {
         return Ok(None);
     }
     anchor_at_first_run(cadence, run_anchored, now);
     // Time gone back is a rewind: the run ends and the process restarts (FSR-37).
     let period = cadence.period().nanos();
-    let advance = crate::clock::observe_period(cadence, now, || timer_subject(id, period))?;
-    if advance.fired() == 0 {
-        return Ok(None);
-    }
-    Ok(Some(Due::Timer { attachment: id, missed: advance.missed }))
+    crate::clock::observe_period(cadence, now, || timer_subject(id, period)).map(Some)
 }
 
 impl super::CallbackDispatcher<'_> {

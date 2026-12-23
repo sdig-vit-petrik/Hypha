@@ -115,7 +115,8 @@ pub fn waitset_attach_subscription(
 /// Attach a timer on framework time: each due period comes out of the run as a work item
 /// with the periods missed since the previous one (0 on time; not a running total). Simulated
 /// time earlier than the timer has seen fires nothing and ends the run with `ClockRewound`,
-/// canceled or not. Its first period comes one period after the attach.
+/// canceled or not. Its first period comes one period after the attach; on host time, one
+/// period after the first run starts.
 ///
 /// # Errors
 /// `InvalidArgument` for a period that is zero or longer than the largest framework duration,
@@ -212,7 +213,8 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 }
             };
             let id = set.native_attach(Vec::new(), wake)?;
-            let target = target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored });
+            let target =
+                target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored, due: None });
             Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest } => {

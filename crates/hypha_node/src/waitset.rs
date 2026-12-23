@@ -342,8 +342,8 @@ pub struct HyphaWaitSetRunReport {
     pub status: i32,
     /// The registration the failure belongs to. Zero when it belongs to none.
     pub attachment: HyphaAttachmentId,
-    /// Callbacks that ran longer than 10 ms of host monotonic time. Each is logged at
-    /// most once per 1 s warning interval.
+    /// Callbacks that ran longer than their budget: `[log] slow_callback_ms`, else the period
+    /// of a timer or a cycle, else 10 ms. Each source is logged at most once per second.
     pub slow_callbacks: u64,
 }
 
@@ -367,8 +367,9 @@ enum Target {
     Housekeeping,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
-    /// run is not counted as missed.
-    Timer { cadence: hypha_time::Cadence, run_anchored: bool },
+    /// run is not counted as missed. `due` holds the missed periods of a call until it is
+    /// handed out.
+    Timer { cadence: hypha_time::Cadence, run_anchored: bool, due: Option<u64> },
     /// A timer cycle, which its clock steps: at its host deadline, on the epoch grid when it
     /// was attached on simulated time (#282), or as it drives `/clock`.
     Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },

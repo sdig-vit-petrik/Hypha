@@ -117,6 +117,10 @@ impl StreamReader {
         locked(&self.ports).receive(&self.entry)
     }
 
+    fn queued(&self) -> usize {
+        locked(&self.ports).queued(&self.entry)
+    }
+
     fn live_publishers(&self) -> usize {
         let directory = self.entry.session.directory();
         self.entry
@@ -389,14 +393,13 @@ impl Subscriber {
             .fold(0, usize::saturating_add)
     }
 
-    /// The most samples this subscriber can hold queued: one queue of each stream's depth
-    /// for each publisher a stream admits.
+    /// The samples queued now, of every publisher of the streams this subscriber reads.
     #[must_use]
-    pub fn queue_capacity(&self) -> usize {
+    pub fn queued(&self) -> usize {
         locked(&self.streams)
             .readers
             .iter()
-            .map(|stream| crate::qos::MAX_PUBLISHERS.saturating_mul(stream.entry.depth))
+            .map(|reader| reader.queued())
             .fold(0, usize::saturating_add)
     }
 

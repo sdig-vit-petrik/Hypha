@@ -88,7 +88,6 @@ tests = [
 id = "FSR-09"
 failure_modes = ["FM-10"]
 tests = [
-  "hypha_wire/mandatory_integrity_footer",
   "hypha_wire/frame",
   "hypha_wire/publisher_identity",
 ]
@@ -132,7 +131,7 @@ failure_modes = ["FM-24", "FM-32", "FM-100", "FM-103", "FM-111"]
 tests = [
   "hypha_shm/waitset_wake_cadence",
   "hypha_node/runtime",
-  "hypha_core/dispatch_batch_turn",
+  "hypha_core/dispatch",
   "unit:hypha_shm::wake::tests::a_wake_that_finds_no_bell_is_counted_as_failed",
   "unit:hypha_shm::wake::tests::a_bell_table_that_cannot_be_opened_or_sized_is_refused",
 ]

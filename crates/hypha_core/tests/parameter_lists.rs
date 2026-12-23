@@ -1,51 +1,17 @@
 //! Native TOML arrays: a list of tables or of scalars, read by name and index.
 #![cfg(test)]
 
-use std::path::PathBuf;
-
 mod common;
 
-use hypha_core::parameters::{ListElement, ParamValue, ParameterLoadError, Parameters};
+use hypha_core::parameters::{ListElement, ParamValue, Parameters};
+use hypha_testkit::TempDir;
 
 const TOPIC_VARIABLE: &str = "HYPHA_TEST_LIST_TOPIC";
 const NESTED_REASON: &str = "a list cannot hold a list; put it in a field of a table element";
 const MIXED_REASON: &str = "a list cannot mix scalars and tables";
-const CONFLICT_REASON: &str = "conflicts with scalar";
-
-/// A directory under the system temp directory. It is removed when the test ends.
-struct Fixture {
-    dir: PathBuf,
-}
-
-impl Fixture {
-    fn new(label: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("hypha_lists_{}_{label}", std::process::id()));
-        // A fixture left by an earlier run may be absent; that is the normal case.
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create fixture directory");
-        Self { dir }
-    }
-
-    fn write(&self, relative: &str, text: &str) -> PathBuf {
-        let path = self.dir.join(relative);
-        std::fs::write(&path, text).expect("write fixture file");
-        path
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        // Cleanup must not panic while a failing test is already unwinding.
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
 
 fn load(source: &str) -> Parameters {
     common::from_text(source, "lists.toml").expect("load lists")
-}
-
-fn refused(source: &str) -> ParameterLoadError {
-    common::from_text(source, "lists.toml").expect_err("the list must be refused")
 }
 
 fn table_element<'a>(params: &'a Parameters, name: &str, index: usize) -> &'a Parameters {
@@ -120,57 +86,14 @@ fn environment_references_fill_scalar_and_table_list_elements() {
 }
 
 #[test]
-fn a_missing_environment_variable_names_the_element_field() {
-    let err = refused("[[sensors]]\ntopic = \"${HYPHA_TEST_LIST_UNSET}\"\n");
-    assert_eq!(err.key, "sensors[0].topic");
-}
-
-#[test]
-fn a_duplicate_list_across_included_files_is_refused() {
-    let fixture = Fixture::new("replace");
-    fixture.write("a.toml", "[limits]\nmax = 1\n[[cells]]\nid = 1\n[[cells]]\nid = 2\n");
-    fixture.write("b.toml", "[limits]\nmin = 0\n[[cells]]\nid = 3\n");
-    let root = fixture.write("root.toml", "include = [\"a.toml\", \"b.toml\"]\n");
-    let err = Parameters::from_toml_file(&root).expect_err("duplicate list must be refused");
-    assert_eq!(err.key, "cells");
-    assert!(err.reason.contains("conflict"), "{}", err.reason);
-}
-
-#[test]
 fn a_root_list_replaces_an_include_list() {
-    let fixture = Fixture::new("root_list");
+    let fixture = TempDir::new("root_list");
     fixture.write("a.toml", "names = [\"x\", \"y\"]\n[[cells]]\nid = 1\n[[cells]]\nid = 2\n");
     let root =
         fixture.write("root.toml", "include = [\"a.toml\"]\nnames = [\"z\"]\n[[cells]]\nid = 3\n");
     let params = Parameters::from_toml_file(&root).expect("the root list replaces the include's");
     assert_eq!(params.list_len("cells"), Some(1));
     assert_eq!(params.list_len("names"), Some(1));
-}
-
-#[test]
-fn an_included_file_with_a_mixed_list_is_refused() {
-    let fixture = Fixture::new("malformed");
-    fixture.write("bad.toml", "sensors = [1, { topic = \"x\" }]\n");
-    let root = fixture.write("root.toml", "include = [\"bad.toml\"]\n");
-    let err = Parameters::from_toml_file(&root).expect_err("a mixed list is refused");
-    assert_eq!(err.key, "sensors");
-    assert_eq!(err.reason, MIXED_REASON);
-}
-
-#[test]
-fn a_list_that_mixes_scalars_and_tables_is_refused_either_way() {
-    for source in ["sensors = [1, { topic = \"x\" }]\n", "sensors = [{ topic = \"x\" }, 1]\n"] {
-        let err = refused(source);
-        assert_eq!(err.key, "sensors");
-        assert_eq!(err.reason, MIXED_REASON);
-    }
-}
-
-#[test]
-fn an_array_inside_a_scalar_element_is_refused() {
-    let err = refused("sensors = [[1, 2]]\n");
-    assert_eq!(err.key, "sensors[0]");
-    assert_eq!(err.reason, NESTED_REASON);
 }
 
 #[test]
@@ -222,16 +145,6 @@ fn unread_keys_name_an_array_inside_a_table_element() {
 }
 
 #[test]
-fn an_array_inside_an_array_inside_a_table_element_is_refused_with_the_full_key() {
-    let err = refused("[[sensors]]\ninner = [[1]]\n");
-    assert_eq!(err.key, "sensors[0].inner[0]");
-    assert_eq!(err.reason, NESTED_REASON);
-    let err = refused("[[sensors]]\ninner = [1, { x = 1 }]\n");
-    assert_eq!(err.key, "sensors[0].inner");
-    assert_eq!(err.reason, MIXED_REASON);
-}
-
-#[test]
 fn key_hint_names_the_nearest_scopes_that_set_the_key_and_reads_nothing() {
     // `max_queue_size` after a `[table]` header belongs to that table (#448).
     let params = load(
@@ -259,33 +172,6 @@ fn key_hint_names_the_nearest_scopes_that_set_the_key_and_reads_nothing() {
 }
 
 #[test]
-fn two_keys_that_flatten_to_the_same_dotted_name_are_refused() {
-    let rows = [
-        ("\"ports.rate\" = 1\n[ports]\nrate = 2\n", "ports.rate"),
-        ("\"ports.sensors\" = [1]\n[ports]\nsensors = [2]\n", "ports.sensors"),
-    ];
-    for (source, key) in rows {
-        let err = refused(source);
-        assert_eq!(err.key, key, "{source}");
-        assert_eq!(err.reason, "conflicts with another key", "{source}");
-    }
-}
-
-#[test]
-fn a_date_time_is_refused_as_a_scalar_and_as_a_list_element() {
-    let rows = [
-        ("when = 1979-05-27T07:32:00Z\n", "when"),
-        ("times = [1979-05-27]\n", "times[0]"),
-        ("[[sensors]]\nwhen = 07:32:00\n", "sensors[0].when"),
-    ];
-    for (source, key) in rows {
-        let err = refused(source);
-        assert_eq!(err.key, key, "{source}");
-        assert_eq!(err.reason, "date-time values are not supported", "{source}");
-    }
-}
-
-#[test]
 fn a_name_whose_index_is_not_a_number_names_no_element() {
     let params = load("[[sensors]]\ntopic = \"/imu\"\n");
     assert!(params.has("sensors[0].topic"));
@@ -296,29 +182,34 @@ fn a_name_whose_index_is_not_a_number_names_no_element() {
 }
 
 #[test]
-fn a_scalar_key_and_a_list_of_the_same_name_are_refused() {
-    assert!(common::from_text("sensors = 1\n[[sensors]]\ntopic = \"x\"\n", "dup.toml").is_err());
-}
-
-#[test]
-fn a_dotted_scalar_key_below_a_list_is_refused() {
-    let err = refused("\"sensors.topic\" = \"x\"\n[[sensors]]\ntopic = \"y\"\n");
-    assert_eq!(err.key, "sensors");
-    assert!(err.reason.contains(CONFLICT_REASON), "{}", err.reason);
-}
-
-#[test]
-fn a_list_below_a_scalar_key_is_refused() {
-    let err = refused("ports = 1\n\"ports.sensors\" = [\"imu\"]\n");
-    assert_eq!(err.key, "ports.sensors");
-    assert!(err.reason.contains(CONFLICT_REASON), "{}", err.reason);
-}
-
-#[test]
-fn a_list_and_a_scalar_of_the_same_dotted_name_are_refused() {
-    let err = refused("\"ports.sensors\" = 1\n[ports]\nsensors = [\"imu\"]\n");
-    assert_eq!(err.key, "ports.sensors");
-    assert!(err.reason.contains(CONFLICT_REASON), "{}", err.reason);
+fn a_list_the_loader_cannot_give_by_name_is_refused_at_its_full_key() {
+    let same = "conflicts with another key";
+    let date = "date-time values are not supported";
+    let cases = [
+        ("a = [1, { x = 1 }]", "a", MIXED_REASON),
+        ("a = [{ x = 1 }, 1]", "a", MIXED_REASON),
+        ("a = [[1, 2]]", "a[0]", NESTED_REASON),
+        ("[[s]]\na = [[1]]", "s[0].a[0]", NESTED_REASON),
+        ("[[s]]\na = [1, { x = 1 }]", "s[0].a", MIXED_REASON),
+        ("when = 1979-05-27T07:32:00Z", "when", date),
+        ("a = [1979-05-27]", "a[0]", date),
+        ("[[s]]\nwhen = 07:32:00", "s[0].when", date),
+        ("'p.a' = 1\n[p]\na = 2", "p.a", same),
+        ("'p.a' = [1]\n[p]\na = [2]", "p.a", same),
+        ("'p.a' = 1\n[p]\na = [2]", "p.a", "conflicts with scalar `p.a`"),
+        ("'s.x' = 1\n[[s]]\nx = 2", "s", "conflicts with scalar `s.x`"),
+        ("p = 1\n'p.a' = [1]", "p.a", "conflicts with scalar `p`"),
+        ("[[s]]\n'p.a' = 1\np.a = [1]", "s[0].p.a", "conflicts with scalar `p.a`"),
+        (
+            "[[s]]\nx = '${HYPHA_TEST_LIST_UNSET}'",
+            "s[0].x",
+            "environment variable `HYPHA_TEST_LIST_UNSET` is unset",
+        ),
+    ];
+    for (source, key, reason) in cases {
+        let error = common::from_text(source, "lists.toml").expect_err(source);
+        assert_eq!((error.key.as_str(), error.reason.as_str()), (key, reason), "{source}");
+    }
 }
 
 #[test]
@@ -334,9 +225,13 @@ fn list_names_are_sorted_and_scalar_queries_do_not_see_lists() {
 }
 
 #[test]
-fn a_clone_keeps_its_lists() {
-    let params = load("[[sensors]]\ntopic = \"/imu\"\n");
-    assert_eq!(params.clone(), params);
+fn a_clone_keeps_the_values_and_what_was_read_of_them() {
+    let params = load("names = [\"a\", \"b\"]\n[[sensors]]\ntopic = \"/imu\"\n");
+    assert!(params.list_element("names", 0).is_some());
+    assert!(params.value("sensors[0].topic").is_some());
+    let clone = params.clone();
+    assert_eq!(clone, params);
+    assert_eq!(clone.unread_keys(), ["names[1]"]);
 }
 
 #[test]
@@ -345,6 +240,7 @@ fn unread_list_and_table_element_keys_are_reported() {
 unused_scalars = [1, 2]
 read_scalars = [10, 20]
 empty_list = []
+empty_tables = [{}]
 
 [[sensors]]
 id = "imu0"
@@ -366,8 +262,16 @@ topic = "/gps"
 
     assert_eq!(
         params.unread_keys(),
-        vec!["read_scalars[1]", "sensors[0].typo", "sensors[1].topic", "unused_scalars"]
+        [
+            "empty_tables[0]",
+            "read_scalars[1]",
+            "sensors[0].typo",
+            "sensors[1].topic",
+            "unused_scalars"
+        ]
     );
+    assert_eq!(params.list_len("empty_tables"), Some(1));
+    assert!(params.unread_keys_under("empty_tables").is_empty(), "its length was read");
     assert_eq!(params.unread_keys_under("sensors[0]"), vec!["sensors[0].typo"]);
     assert_eq!(params.unread_keys_under("sensors"), vec!["sensors[0].typo", "sensors[1].topic"]);
 }

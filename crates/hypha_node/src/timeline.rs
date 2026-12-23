@@ -8,9 +8,9 @@
 //! process that wants no simulated time passes [`HostOnly`]. The crate `hypha_replay` holds
 //! the source that follows `/clock` and replays.
 //!
-//! The same source says where the host clocks come from: `HyphaNode::host_clock` is the
-//! only way `hypha_node` and `hypha_replay` read the monotonic or the wall clock, so a
-//! source that supplies another [`HostClock`] drives every time read of its nodes.
+//! The same source says where the host clocks come from: a source that supplies another
+//! [`HostClock`] drives what its nodes read through `HyphaNode::host_clock`. The plain timers
+//! and framework time read `hypha_time` instead.
 
 mod framework;
 

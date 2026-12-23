@@ -148,7 +148,8 @@ fix.errorIf(satellites < 4, "only 3 satellites in view: check the antenna cable"
 ```
 
 - The rule is required. `everyStep(cycle)`: set in every completed step of that cycle. `silence(d)`:
-  set at least once every `d` of the node clock. `holds`: set once, a fact.
+  set at least once every `d`, on the monotonic clock on host time and on simulated time in a
+  replay. `holds`: set once, a fact.
 - A check never set is `NOT_SET` and holds the node `WAITING`, as an input that never arrived. One
   not set within its rule is `STALE`. Destroying the `Check` leaves it `STALE`, "owner destroyed".
 - `ERROR` and `STALE` make the node `DEGRADED`; `WARN` and `OK` change nothing else. Within one step

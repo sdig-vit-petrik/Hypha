@@ -3,8 +3,9 @@
 How hypha runs callbacks, timers, cycles and replays. The rules hold for the C++ SDK,
 the Rust SDK and the C ABI; the examples use the C++ names.
 
-A stop (SIGINT, SIGTERM, `requestStop()`, the node going away) takes effect at a dispatch
-boundary: a running callback finishes, and the run returns before the next one. Destroy
+A stop (SIGINT, SIGTERM, `requestStop()`, the node going away) never interrupts a callback.
+After `requestStop()` the turn in progress still serves what it found ready, at most one batch
+of each attachment (section 5), and the run returns before its next turn. Destroy
 cycles or the node only after the run has returned. The node owns its cycles and
 destroys them with its `WaitSet`.
 
@@ -115,7 +116,8 @@ requested while nothing runs is kept, so the next run returns at once. The C ABI
 ### 4.2 Restart
 
 A `WaitSet` may run again after it stops. Timers count the stopped time as missed
-periods, with no catch-up calls. A cycle's input history carries over, so the first step
+periods, with no catch-up calls. A timer or cycle that was due when another callback failed
+the run is due still in the next run. A cycle's input history carries over, so the first step
 judges the kept samples on host time and a value may already be stale. Registrations,
 schema caches and sequence state are kept.
 
@@ -127,7 +129,7 @@ Every turn is bounded, so one busy topic cannot starve a timer or a stop.
 |---|---|---|
 | Registrations per `WaitSet` | 128 | Attach returns `ResourceLimit`. |
 | Samples per attachment per turn | 8 | The attachment stays ready; the rotation moves on. |
-| Work items before a readiness recheck | 64 | The loop rechecks the native `WaitSet`. |
+| Ready attachments served before a readiness recheck | 64, or every registration when there are more | The loop rechecks the native `WaitSet`. |
 | Slow-callback budget | a timer's or cycle's period; 10 ms for a subscription | A counter, and a warning at most once per second per callback. |
 
 These are engineering defaults, not safety limits; measure on the target. A bad limit is

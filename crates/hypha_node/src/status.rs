@@ -177,7 +177,7 @@ impl Error {
             Self::InvalidSchema => "invalid schema",
             Self::ResourceLimit => "resource limit",
             Self::CorruptPayload => "corrupt payload",
-            Self::SequenceGap => "sequence not newer than the last",
+            Self::SequenceGap => "a sample was lost, repeated or out of order",
             Self::Timeout => "timeout",
             Self::InvalidState => "invalid state",
             Self::ClockRewound => "the clock went back",

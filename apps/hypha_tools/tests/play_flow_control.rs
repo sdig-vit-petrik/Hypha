@@ -8,7 +8,7 @@ use hypha_sdk::{BusNode, RawSubscriber};
 use hypha_tools::utc_time::parse_utc_nanos;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,8 @@ impl Policy {
 #[derive(Default)]
 struct Trace {
     clocks: Vec<ClockSample>,
+    /// The send time of the newest `/clock` sample that was answered.
+    answered: Option<u64>,
     /// Each data message as (value, host send time).
     data: Vec<(u8, u64)>,
 }
@@ -196,6 +198,7 @@ fn serve_topics(
                 let nanos = policy.clock_of(newest, answered, last_reported);
                 responder.answer(ClockSample { nanos, ..newest });
                 last_reported = Some(nanos);
+                trace.answered = Some(newest.sent);
                 answered = answered.saturating_add(1);
             }
         }
@@ -352,6 +355,10 @@ fn a_participant_that_goes_quiet_stops_the_replay_and_is_named() {
     assert!(stderr.contains("HYPHA_OPEN_LOOP"), "the error names the open loop: {stderr}");
     let notice = format!("waiting for '{PARTICIPANT}'");
     assert!(stderr.contains(&notice), "the wait was named before the end: {stderr}");
+    // What a step reads is cut at the send time of its round's sample: a repeat keeps it.
+    let unanswered = run.trace.clocks.iter().filter(|clock| Some(clock.sent) > run.trace.answered);
+    let send_times: BTreeSet<u64> = unanswered.map(|clock| clock.sent).collect();
+    assert_eq!(send_times.len(), 1, "a round has one send time: {send_times:?}");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use hypha_cycle::timer_schedule::{Wake, callback_deadline};
 
-use super::dispatch::{CallbackDispatcher, fail_with};
+use super::dispatch::{CallbackDispatcher, fail_with, missed_when_due};
 use super::{AttachmentId, Progression, Registration, Target};
 use crate::cycle::{Cycle, DrainClock};
 use crate::node::HyphaNode;
@@ -92,7 +92,7 @@ pub(super) struct HostRate {
     /// False until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
     run_anchored: bool,
-    /// The deadline and the missed periods of the step the last observation found due.
+    /// The deadline and the missed periods of the step that is due, until it is handed out.
     due: Option<(i64, u64)>,
 }
 
@@ -109,7 +109,6 @@ impl CycleClock for HostRate {
         _node: &HyphaNode,
         cycle: &Cycle,
     ) -> Result<bool, Error> {
-        self.due = None;
         let scheduled =
             super::dispatch::anchor_at_first_run(&mut self.cadence, &mut self.run_anchored, now);
         // COVERAGE: the host clock goes back only when the system time is set back, which a
@@ -118,12 +117,14 @@ impl CycleClock for HostRate {
             format!("cycle '{}'", cycle.name())
         })?;
         if advance.fired() == 0 {
-            return Ok(false);
+            // A step that a failed run ended without is due still.
+            return Ok(self.due.is_some());
         }
         // The step learns the deadline it runs for, as the argument of its call (#281).
         let deadline = callback_deadline(scheduled, advance.missed, self.cadence.period().nanos())
             .ok_or(Error::InvalidState)?;
-        self.due = Some((deadline, advance.missed));
+        let unserved = self.due.map(|(_, missed)| missed);
+        self.due = missed_when_due(unserved, advance).map(|missed| (deadline, missed));
         Ok(true)
     }
 

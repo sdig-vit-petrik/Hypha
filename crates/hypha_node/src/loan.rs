@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hypha_wire::frame::FrameMetadata;
+use hypha_wire::frame::{FLAG_LATCHED, FrameMetadata};
 
 use crate::publisher::{BackendLoan, HyphaPublisher};
 use crate::status::Error;
@@ -22,6 +22,8 @@ pub struct HyphaLoan {
     sequence_counter: Arc<AtomicU64>,
     /// Set by `stamp_transport_sent`. `None` stamps the host monotonic clock.
     transport_sent_nanos: Option<u64>,
+    /// The frame's flags, beside those that the transport sets.
+    flags: u32,
     /// Set by `hypha_loan_send`. `None` stamps the framework clock.
     framework_sent_nanos: Option<u64>,
     /// The publisher's node has left the bus once this is set: the loan is not sent.
@@ -138,8 +140,9 @@ pub(crate) fn lend_with(
         schema_hash: endpoint.schema_hash,
         publisher_id: endpoint.publisher_id,
         clock: endpoint.clock,
-        sequence_counter: Arc::clone(&endpoint.next_sequence),
+        sequence_counter: Arc::clone(&endpoint.last_sequence),
         transport_sent_nanos: None,
+        flags: 0,
         framework_sent_nanos: None,
         node_left: Arc::clone(&endpoint.node_left),
         node_sent: endpoint.node_sent.clone(),
@@ -156,7 +159,7 @@ pub(crate) fn lend_frame_or_gap(
 ) -> Result<HyphaLoan, Error> {
     lend_with(endpoint, payload_size, fill).inspect_err(|error| {
         if matches!(error, Error::PoolExhausted | Error::LoanLimit) {
-            take_sequence(&endpoint.next_sequence);
+            take_sequence(&endpoint.last_sequence);
         }
     })
 }
@@ -188,6 +191,13 @@ impl HyphaLoan {
     /// Set the host monotonic send stamp, in place of the host monotonic clock.
     pub(crate) fn stamp_transport_sent(&mut self, nanos: u64) {
         self.transport_sent_nanos = Some(nanos);
+    }
+
+    /// Send the frame as a sample that stands since the host monotonic time `nanos`: that is
+    /// its send stamp, and a subscriber that joined since takes it, as it takes a latched one.
+    pub fn stand_since(&mut self, nanos: u64) {
+        self.stamp_transport_sent(nanos);
+        self.flags = FLAG_LATCHED;
     }
 
     /// Set the framework send stamp, in place of the framework clock.
@@ -224,10 +234,10 @@ impl HyphaLoan {
         };
         // The transport adds the latch flag and assigns the sequence number inside its
         // delivery lock, so ring order always matches sequence order (#743).
-        // COVERAGE: the transport refuses a sealed frame only for a fault of its own tables or
-        // rings, which no test causes; the sequence number is then given back.
-        if let Err(cause) =
-            inner.send_frame_sequenced(metadata, 0, || take_sequence(&self.sequence_counter))
+        // COVERAGE: the transport refuses a frame only when the loan has no slot, which no test
+        // causes. The lost frame takes its number here, so the subscribers count it.
+        if let Err(cause) = inner
+            .send_frame_sequenced(metadata, self.flags, || take_sequence(&self.sequence_counter))
         {
             take_sequence(&self.sequence_counter);
             return Err(Error::from(cause));

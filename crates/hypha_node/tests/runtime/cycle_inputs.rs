@@ -5,7 +5,8 @@
 use hypha_node::cycle::{HyphaCycleInputMode, InputCapture, InputState, InputVerdict};
 use hypha_node::safe::{self, CallbackAction, Error};
 
-use crate::common::{Bus, MS, cycle, run_until, send, source, tick};
+use crate::common::step::{Log, push, value_of};
+use crate::common::{Bus, MS, cycle, log, run, run_until, send, source, stepping, tick};
 
 use HyphaCycleInputMode::{Latest, Queued};
 
@@ -143,6 +144,63 @@ fn a_queued_input_drops_the_oldest_excess_at_the_drain() {
     assert_eq!(capture.verdict, InputVerdict::Usable);
     assert_eq!(capture.sample_count, 2);
     assert_eq!(capture.work_limit_drops, 2, "the two oldest went");
+}
+
+/// Three publishers of one topic, each with a queue of `depth` at the input: every queue is
+/// filled, the publishers in turn from the newest port to the oldest. The input after one turn,
+/// and the values its steps read, in order.
+fn read_three_publishers(
+    mode: HyphaCycleInputMode,
+    period: u64,
+    depth: u8,
+) -> (InputState, Vec<u8>) {
+    let bus = Bus::new("publishers");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let topic = format!("/{}", hypha_testkit::unique_name("publishers"));
+    let publishers: [_; 3] = std::array::from_fn(|_| bus.publisher(&topic, 0, 0));
+    let input = source(set, Some(bus.subscriber(&topic, usize::from(depth))));
+    let read = Log::default();
+    let kept = std::sync::Arc::clone(&read);
+    let cycle = stepping(set, period, move |step| {
+        step.samples(0).iter().for_each(|sample| push(&kept, value_of(sample)));
+        CallbackAction::Continue
+    });
+    let index = cycle.bind(set, &input, mode, 16).expect("an input");
+    let triggered = period == 0;
+    if triggered {
+        safe::cycle_set_trigger(set, cycle.id, index).expect("a trigger");
+    }
+    safe::cycle_commit(set, cycle.id).expect("a commit");
+    let senders = (0..depth).flat_map(|_| publishers.iter().rev());
+    for (value, publisher) in (0_u8..).zip(senders) {
+        send(publisher, &[value]);
+    }
+    if triggered {
+        run(set, 10 * MS);
+    } else {
+        tick(set, cycle.id);
+    }
+    (cycle.binding(0), log(&read))
+}
+
+/// Each publisher has a queue of its own at a subscriber (cpp-api §7). One drain reads them all,
+/// so none waits behind the others, and the input holds the samples in the order of their sends.
+#[test]
+fn one_drain_reads_every_publisher_in_send_order() {
+    // (mode, period, depth, the values read); a trigger runs one step for each sample
+    let cases = [
+        (Latest, 50 * MS, 1, vec![2]),
+        (Latest, 50 * MS, 4, vec![11]),
+        (Queued, 50 * MS, 4, (0..12).collect()),
+        (Queued, 0, 4, (0..12).collect()),
+    ];
+    for (mode, period, depth, values) in cases {
+        let (view, read) = read_three_publishers(mode, period, depth);
+        let case = format!("{mode:?} every {period} ns, depth {depth}: {view:?}");
+        assert_eq!(capture(&view).received_total, 3 * u64::from(depth), "{case}");
+        assert_eq!((read, view.loss.total(), view.age_rejections), (values, 0, 0), "{case}");
+    }
 }
 
 #[test]

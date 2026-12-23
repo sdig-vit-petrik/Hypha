@@ -4,7 +4,7 @@
 //! (`hypha_core::port::qos::pool_samples_for`). Past a limit the call that crosses it fails
 //! with that limit's error, at once.
 
-use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, MAX_PUBLISHERS, MAX_SUBSCRIBERS};
+use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, MAX_SUBSCRIBERS};
 use hypha_core::port::{PortError, TopicSpec};
 
 use super::{drain, send, whole_frame};
@@ -34,7 +34,6 @@ fn a_stream_at_every_limit_still_lends_each_loan_it_allows() {
     assert_eq!(transport.subscribe(&declared(TOPIC)).err(), Some(PortError::ResourceLimit));
     let first = subscribers.first().expect("a subscriber");
     assert_eq!(first.topics_buffer_size(), DEPTH, "one topic, one queue of its depth");
-    assert_eq!(first.queue_capacity(), MAX_PUBLISHERS * DEPTH, "a queue for each publisher");
 
     let mut next = 1_u64;
     let mut sent = |count: usize| {

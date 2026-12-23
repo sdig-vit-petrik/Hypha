@@ -1,8 +1,8 @@
-//! Ordered output emission validation for one cycle iteration.
+//! The messages of one step: sent in the order staged, or none of them.
 #![cfg(test)]
 
 mod common;
-use common::{RunIteration, TestError};
+use common::TestError;
 use hypha_cycle::{CycleError, CycleRuntime, CycleTime, StagedMessage};
 
 fn runtime(output_count: usize, per_output_limit: u32, payload_limit: usize) -> CycleRuntime {
@@ -14,131 +14,114 @@ fn runtime(output_count: usize, per_output_limit: u32, payload_limit: usize) -> 
     runtime
 }
 
-/// The `(output, payload length)` pairs a step stages.
-type Staged = Vec<(u32, usize)>;
-
 fn time() -> CycleTime {
     CycleTime { scheduled_nanos: 1, capture_steady_nanos: 1, ..CycleTime::default() }
 }
 
-#[test]
-fn sparse_repeated_emissions_keep_callback_order() {
-    let mut runtime = runtime(3, 2, 8);
+/// One iteration whose step stages a message for each `(output, payload length)`, asking the
+/// budget first when `asks`; the send on output `broken` fails with code 6. Returns the result
+/// and the place in `staged` of each message handed to the transport.
+fn iterate(
+    runtime: &mut CycleRuntime,
+    staged: &[(u32, usize)],
+    asks: bool,
+    broken: Option<u32>,
+) -> (Result<(), TestError>, Vec<usize>) {
+    let mut emissions = Vec::new();
     let mut sent = Vec::new();
-    let result = runtime.run_iteration(
+    let result = runtime.run_iteration_with_emissions(
         time(),
         || 1,
         Some(0),
-        |_, _| Ok(vec![(1, vec![11]), (0, vec![21]), (1, vec![12])]),
-        |index, payload| {
-            sent.push((index, payload.to_vec()));
+        &mut emissions,
+        |_, _, out, budget| {
+            for (value, &(output, len)) in staged.iter().enumerate() {
+                if asks {
+                    budget.admit(output, len)?;
+                }
+                out.push(StagedMessage { output, len, value });
+            }
             Ok(())
         },
+        |output, value| {
+            sent.push(value);
+            if broken == Some(output) { Err(TestError::Code(6)) } else { Ok(()) }
+        },
     );
+    assert!(emissions.is_empty(), "{staged:?} left staged messages behind");
+    (result, sent)
+}
 
-    assert_eq!(result, Ok(()));
-    assert_eq!(sent, [(1, vec![11]), (0, vec![21]), (1, vec![12])]);
-    assert_eq!(runtime.health().output_attempts, 3);
+/// The limits hold whether the step asks the budget for each message or not: one that does
+/// not is checked when it returns.
+#[test]
+fn a_step_sends_all_its_messages_in_order_or_none() {
+    let refused = |error| (Err(TestError::Cycle(error)), vec![]);
+    let cases = [
+        (vec![], (Ok(()), vec![])),
+        (vec![(1, 1), (0, 8), (1, 0)], (Ok(()), vec![0, 1, 2])),
+        (vec![(0, 1), (2, 1)], refused(CycleError::InvalidArgument)),
+        (vec![(0, 1), (1, 9)], refused(CycleError::TooLarge)),
+        (vec![(0, 1), (1, 1), (0, 1), (0, 1)], refused(CycleError::ResourceLimit)),
+    ];
+    for (staged, expected) in cases {
+        for asks in [true, false] {
+            let mut runtime = runtime(2, 2, 8);
+            assert_eq!(iterate(&mut runtime, &staged, asks, None), expected, "{staged:?} {asks}");
+            let health = runtime.health();
+            let counted = if expected.0.is_ok() { (1, 0) } else { (0, 1) };
+            assert_eq!((health.iterations, health.callback_failures), counted, "{staged:?}");
+            assert_eq!(usize::try_from(health.output_successes), Ok(expected.1.len()));
+            assert_eq!(health.output_attempts, health.output_successes);
+        }
+    }
 }
 
 #[test]
-fn empty_emission_list_is_a_valid_step() {
-    let mut runtime = runtime(2, 1, 8);
-    let mut send_count = 0;
-    let result = runtime.run_iteration(
-        time(),
-        || 1,
-        Some(0),
-        |_, _| Ok(Vec::new()),
-        |_, _| {
-            send_count += 1;
-            Ok(())
-        },
-    );
-
-    assert_eq!(result, Ok(()));
-    assert_eq!(send_count, 0);
-    assert_eq!(runtime.health().output_attempts, 0);
+fn a_step_longer_than_its_period_is_an_overrun() {
+    let mut runtime = CycleRuntime::new();
+    // (duration, period, overruns so far); a cycle without a period has none.
+    let steps = [(10, 10, 0), (11, 10, 1), (50, 0, 1), (12, 10, 2)];
+    for (count, (duration, period, overruns)) in (1..).zip(steps) {
+        runtime.record_step(duration, period);
+        let health = runtime.health();
+        let seen = (health.steps, health.last_step_nanos, health.overruns);
+        assert_eq!(seen, (count, duration, overruns));
+    }
+    assert_eq!(runtime.health().max_step_nanos, 50);
 }
 
 #[test]
-fn invalid_later_output_refuses_all_emissions() {
-    let mut runtime = runtime(1, 2, 8);
-    let mut send_count = 0;
-    let result = runtime.run_iteration(
-        time(),
-        || 1,
-        Some(0),
-        |_, _| Ok(vec![(0, vec![1]), (1, vec![2])]),
-        |_, _| {
-            send_count += 1;
-            Ok(())
-        },
-    );
-
-    assert_eq!(result, Err(TestError::Cycle(CycleError::InvalidArgument)));
-    assert_eq!(send_count, 0);
-    assert_eq!(runtime.health().output_attempts, 0);
-}
-
-#[test]
-fn oversized_later_payload_refuses_all_emissions() {
-    let mut runtime = runtime(2, 2, 1);
-    let mut send_count = 0;
-    let result = runtime.run_iteration(
-        time(),
-        || 1,
-        Some(0),
-        |_, _| Ok(vec![(0, vec![1]), (1, vec![2, 3])]),
-        |_, _| {
-            send_count += 1;
-            Ok(())
-        },
-    );
-
-    assert_eq!(result, Err(TestError::Cycle(CycleError::TooLarge)));
-    assert_eq!(send_count, 0);
-    assert_eq!(runtime.health().output_attempts, 0);
-}
-
-#[test]
-fn later_per_output_overflow_refuses_all_emissions() {
-    let mut runtime = runtime(2, 1, 8);
-    let mut send_count = 0;
-    let result = runtime.run_iteration(
-        time(),
-        || 1,
-        Some(0),
-        |_, _| Ok(vec![(0, vec![1]), (1, vec![2]), (0, vec![3])]),
-        |_, _| {
-            send_count += 1;
-            Ok(())
-        },
-    );
-
-    assert_eq!(result, Err(TestError::Cycle(CycleError::ResourceLimit)));
-    assert_eq!(send_count, 0);
-    assert_eq!(runtime.health().output_attempts, 0);
-}
-
-#[test]
-fn output_send_failure_keeps_prior_successes_in_call_order() {
+fn a_failed_send_ends_the_iteration_after_the_messages_before_it() {
     let mut runtime = runtime(2, 2, 8);
-    let mut sent = Vec::new();
-    let result = runtime.run_iteration(
+    let staged = [(1, 1), (0, 1), (1, 1)];
+    let (result, sent) = iterate(&mut runtime, &staged, true, Some(0));
+    assert_eq!((result, sent), (Err(TestError::Code(6)), vec![0, 1]));
+    let health = runtime.health();
+    let sends = (health.output_attempts, health.output_successes, health.output_failures);
+    assert_eq!(sends, (2, 1, 1));
+    assert_eq!((health.iterations, health.callback_failures), (1, 0), "the step itself ran");
+}
+
+#[test]
+fn a_message_that_the_step_gives_back_leaves_room_for_another() {
+    let mut runtime = runtime(1, 1, 8);
+    let mut emissions: Vec<StagedMessage<()>> = Vec::new();
+    let result = runtime.run_iteration_with_emissions(
         time(),
         || 1,
         Some(0),
-        |_, _| Ok(vec![(1, vec![11]), (0, vec![21]), (1, vec![12])]),
-        |index, payload| {
-            sent.push((index, payload.to_vec()));
-            if index == 0 { Err(TestError::Code(6)) } else { Ok(()) }
+        &mut emissions,
+        |_, _, _, budget| {
+            budget.admit(0, 1)?;
+            assert_eq!(budget.admit(0, 1), Err(CycleError::ResourceLimit));
+            budget.refund(0);
+            budget.refund(7);
+            budget.admit(0, 1).map_err(TestError::from)
         },
+        |_, ()| Ok(()),
     );
-
-    assert_eq!(result, Err(TestError::Code(6)));
-    assert_eq!(sent, [(1, vec![11]), (0, vec![21])]);
-    assert_eq!(runtime.health().output_attempts, 2);
+    assert_eq!(result, Ok(()));
 }
 
 #[test]
@@ -146,43 +129,6 @@ fn an_output_that_allows_no_message_per_iteration_is_refused() {
     let mut runtime = CycleRuntime::new();
     assert_eq!(runtime.add_output(8, 0), Err(CycleError::InvalidArgument));
     assert_eq!(runtime.add_output(8, 1), Ok(0), "the refusal added no output");
-}
-
-/// A step that stages messages without asking the budget is checked once it returns:
-/// nothing is sent, the staged values are dropped, and the failure is counted.
-#[test]
-fn a_step_that_stages_without_the_budget_is_refused_before_any_send() {
-    let rows: [(&str, Staged, CycleError); 3] = [
-        ("an unknown output", vec![(0, 1), (7, 1)], CycleError::InvalidArgument),
-        ("a second message past the count", vec![(0, 1), (0, 1)], CycleError::ResourceLimit),
-        ("a payload past the limit", vec![(0, 9)], CycleError::TooLarge),
-    ];
-    for (name, staged, status) in rows {
-        let mut runtime = runtime(1, 1, 8);
-        let mut emissions = Vec::new();
-        let mut sent = 0;
-        let result: Result<(), CycleError> = runtime.run_iteration_with_emissions(
-            time(),
-            || 1,
-            Some(0),
-            &mut emissions,
-            |_, _, out, _| {
-                for (output, len) in staged {
-                    out.push(StagedMessage { output, len, value: vec![0; len] });
-                }
-                Ok(())
-            },
-            |_, _: Vec<u8>| {
-                sent += 1;
-                Ok(())
-            },
-        );
-        assert_eq!(result, Err(status), "{name}");
-        assert_eq!(sent, 0, "{name}");
-        assert!(emissions.is_empty(), "{name}: the staged values are dropped");
-        assert_eq!(runtime.health().callback_failures, 1, "{name}");
-        assert_eq!(runtime.health().output_attempts, 0, "{name}");
-    }
 }
 
 /// The two halves of an iteration, with the step run between them in two accesses, do what

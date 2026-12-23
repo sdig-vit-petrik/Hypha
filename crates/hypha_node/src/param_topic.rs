@@ -1,19 +1,16 @@
 //! An endpoint's topic from its `[ports.inputs.<name>]` or `[ports.outputs.<name>]` table.
-
 //!
-//! `hypha_param_topic` reads `ports.inputs.<name>.topic` (`HYPHA_PORT_INPUT`) or
+//! [`param_topic`] reads `ports.inputs.<name>.topic` (`HYPHA_PORT_INPUT`) or
 //! `ports.outputs.<name>.topic` (`HYPHA_PORT_OUTPUT`). `rule` decides what an unset or
 //! empty topic means:
 //!
 //! | `rule` | No topic | `topic = ""` |
 //! |---|---|---|
 //! | `HYPHA_PORT_TOPIC_REQUIRED` | `NotAvailable` | `InvalidArgument`, logged |
-//! | `HYPHA_PORT_TOPIC_OPTIONAL` | `Ok`, length 0 | `Ok`, length 0 |
+//! | `HYPHA_PORT_TOPIC_OPTIONAL` | empty | empty |
 //!
-//! Length 0 tells the SDK to open a disabled endpoint. A `~/` name is returned as written.
-//! A port names one topic: a subscription pattern (`/*/state`) is refused.
-//! Returns `TooLarge` when `out_capacity` is too small; `out_len` then holds the length.
-//!
+//! An empty result tells the SDK to open a disabled endpoint. A `~/` name is returned as
+//! written. A port names one topic: a subscription pattern (`/*/state`) is refused.
 
 use hypha_core::parameters::ParamValue;
 

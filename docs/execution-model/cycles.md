@@ -37,7 +37,8 @@ system clock. A forward gap shows in `dt` and `missed`, with no catch-up burst. 
 time a clock that goes back ends the run with `ClockRewound` (section 11.1). A paused
 simulation stops cycles while ingress and housekeeping go on.
 
-Capture: a `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
+Capture: a step first drains the queue of every publisher of its inputs; on host time the
+samples of one drain are kept in send order. A `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
 input has its own cursor, examines up to its share per step (section 6.5) and keeps the
 rest for a later step. A step can see no new sample while its input is healthy: test
 `samples().empty()` for "nothing new", and the verdict for health (`Usable` within the
@@ -138,7 +139,7 @@ untimed input keeps the node `WAITING` until its first sample.
 
 The runtime (`hypha_cycle`) detects; the application decides what a fault means. There are
 two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale`) and
-`stale()`; `age_rejections_total` counts the samples it refused. Stagnation is `stagnant()`.
+`stale()`; `age_rejections_total` counts the samples it refused, each once. Stagnation is `stagnant()`.
 
 1. Every port with a limit is judged once per step, at capture, before the step: the
    resolution is one cycle period.
@@ -158,8 +159,9 @@ two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale
    and `silence_ms` catches a stopped sender. An unchanging payload is not stagnant. The
    C++ port reads the life sign; the runtime applies it after the step.
 6. The stagnation timer starts at the first alive value and restarts at any change (a wrap
-   included). It runs only while the port is not stale, so a port is never both; a port
-   with no sample is stale, not stagnant. It runs on the step's deadline
+   included). A stale port is not reported stagnant, so a port is never both; a port with no
+   sample is stale, not stagnant. The timer runs on while the port is stale: a fresh sample
+   with the old alive value can be stagnant at once. It runs on the step's deadline
    (`CycleTime::scheduled_nanos`: monotonic on host time, simulated time in a replay), not on
    the wall clock.
 7. A disabled port (an `Optional` port whose `topic` is empty or unset) reads nothing

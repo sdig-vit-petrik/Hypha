@@ -13,7 +13,7 @@ use hypha_node::safe::{
     self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport, Next, WorkKind,
 };
 
-use crate::common::step::{Log, attach_subscription, attach_timer, push};
+use crate::common::step::{Log, attach_subscription, attach_timer, push, recording};
 use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_pulled, send, set_clock};
 
 /// Run `set` until a callback stops it; only a hang reaches the limit.
@@ -523,4 +523,62 @@ fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_runnin
     // The tick of the next turn sees the leave and releases the unit.
     let kept = turns[gone].2 - turns[admitted].2;
     assert_eq!(kept, 1_000_000_000, "released at the next tick: {turns:?}");
+}
+
+/// FM-60: a check with a silence limit is judged on the node's monotonic clock on host time,
+/// so a step of the wall clock neither hides a dead device nor makes a live one stale.
+#[test]
+fn a_silence_check_is_judged_on_the_monotonic_clock_of_its_node() {
+    STEPPED_NANOS.store(1_000_000_000, Ordering::Release);
+    let bus = Bus::on_source("silence_check", &Stepped);
+    let declaration = hypha_node::node_checks::CheckDeclaration {
+        name: "gnss/port".to_owned(),
+        description: "receiver answers".to_owned(),
+        freshness: hypha_cycle::check_freshness::Freshness::Silence { nanos: 2_000_000_000 },
+        cycle: String::new(),
+    };
+    let check = safe::node_check_declare(&bus.node, declaration).expect("a check");
+    safe::node_check_set(&bus.node, check, hypha_cycle::check_freshness::SetLevel::Ok, "")
+        .expect("set");
+    let level = || safe::node_state(&bus.node).checks[0].level;
+    STEPPED_NANOS.fetch_add(2_000_000_000, Ordering::AcqRel);
+    assert_eq!(level(), hypha_msgs::hypha_msgs::NodeCheck::OK, "at the limit");
+    STEPPED_NANOS.fetch_add(1, Ordering::AcqRel);
+    assert_eq!(level(), hypha_msgs::hypha_msgs::NodeCheck::STALE, "past the limit");
+}
+
+/// execution-model §4.2: what was due when another callback failed the run is not forgotten. In
+/// the next run a timer counts the period as missed, and a cycle on simulated time takes the
+/// step of each deadline.
+#[test]
+fn what_was_due_when_a_callback_failed_the_run_counts_in_the_next_run() {
+    let start = 1_000_000_000;
+    let bus = Bus::simulated("run_end_due", start);
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let mut first = true;
+    attach_timer(set, 10 * MS, move |_| {
+        if std::mem::take(&mut first) {
+            CallbackAction::Fail(Error::ApplicationFailed)
+        } else {
+            CallbackAction::Continue
+        }
+    });
+    let missed = Log::default();
+    let kept = Arc::clone(&missed);
+    attach_timer(set, 10 * MS, move |skipped| {
+        push(&kept, skipped);
+        CallbackAction::Continue
+    });
+    let (cycle, steps) = recording(set, 10 * MS);
+    cycle.commit(set);
+    run(set, MS);
+    set_clock(start + 10_000_000);
+    assert_eq!(run(set, MS).status, Error::ApplicationFailed as i32);
+    assert!(log(&missed).is_empty() && log(&steps).is_empty(), "the first timer ended the run");
+    set_clock(start + 20_000_000);
+    run(set, MS);
+    assert_eq!(log(&missed), [1]);
+    let deadlines: Vec<i64> = log(&steps).iter().map(|step| step.scheduled - start).collect();
+    assert_eq!(deadlines, [10_000_000, 20_000_000]);
 }

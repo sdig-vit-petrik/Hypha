@@ -5,17 +5,21 @@
 //! [`crate::lockstep_chain`]; a step identifies a sample by its publisher sequence.
 #![expect(clippy::arithmetic_side_effects, reason = "test arithmetic on small known values")]
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
+use hypha_core::message::DecodeOwned as _;
+use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaInputSource, HyphaPublisher};
+use hypha_node::timeline::{HostClock, SystemClock};
 
 use crate::common::step::push;
 use crate::common::{
-    Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, clock_publisher, cycle, log, receive, run_status,
-    source, stepping, trigger_tables,
+    Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, ReplayOn, clock_publisher, cycle, log, receive,
+    run_status, source, stepping, trigger_tables,
 };
 use crate::lockstep_chain::{Input, Kind, PERIOD, Record, SILENCE, Stage, on};
 
@@ -337,6 +341,8 @@ fn two_samples_of_one_instant_from_two_rounds_step_in_round_order_in_any_turn_or
 #[test]
 fn a_participant_that_stops_fails_the_driver() {
     let run = one_stage(Kind::Echo, None, PERIOD);
+    let clock = run.driver.bus.reader("/clock", CLOCK_MD5, 64);
+    let progress = run.driver.bus.reader("/clock_progress", ReplayProgress::SCHEMA_HASH, DEPTH);
     run.run(10, false);
     // Only the driver runs from here: its participant falls silent past the timeout.
     let began = Instant::now();
@@ -345,6 +351,53 @@ fn a_participant_that_stops_fails_the_driver() {
         status = run.driver.run(50 * MS);
     }
     assert_eq!(status, hypha_node::status::Error::Timeout as i32);
+    // What a step reads is cut at the send time of its round's sample: a repeat keeps it.
+    let reports = std::iter::from_fn(|| receive(&progress));
+    let (report, _, _) = reports.last().expect("the participant's last report");
+    let answered = ReplayProgress::decode_from(&report).expect("a report").clock_sent_nanos;
+    let sent = std::iter::from_fn(|| receive(&clock)).map(|(_, sent, _)| sent);
+    let unanswered: BTreeSet<u64> = sent.filter(|&sent| sent > answered).collect();
+    assert_eq!(unanswered.len(), 1, "a round has one send time: {unanswered:?}");
+}
+
+/// The system's monotonic clock with a tick of 10 ms, rounded up: a frame of the past is
+/// history to a subscriber.
+struct CoarseClock;
+
+impl HostClock for CoarseClock {
+    fn steady(&self) -> hypha_time::Time {
+        const TICK: i64 = 10_000_000;
+        let ticks = SystemClock.steady().nanos() / TICK + 1;
+        hypha_time::Time::from_nanos(ticks * TICK)
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        SystemClock.try_wall()
+    }
+
+    fn instant(&self) -> Instant {
+        SystemClock.instant()
+    }
+}
+
+/// A step's output and the `/clock` sample behind it can fall in one tick of the host clock.
+/// The sample still has the later send time, or the round would hold the output back.
+#[test]
+fn a_clock_sample_is_stamped_after_the_output_sent_before_it() {
+    let bus = Bus::on_source("driver", &ReplayOn(&CoarseClock));
+    let to_stage = format!("/{}", hypha_testkit::unique_name("drv_out"));
+    let to_driver = format!("/{}", hypha_testkit::unique_name("drv_back"));
+    let stage = Stage::new("stage", Kind::Echo, &[on(&to_stage, SILENCE)], &[&to_driver], 0);
+    let driver = Driver::new(bus, (&to_driver, &to_stage), &[stage.name()], true);
+    let outputs = stage.bus.subscriber(&to_stage, DEPTH);
+    let clock = stage.bus.reader("/clock", CLOCK_MD5, 64);
+    let run = Loop { stages: vec![stage], driver };
+    run.run(5, false);
+    let clocks: Vec<u64> = std::iter::from_fn(|| receive(&clock)).map(|(_, at, _)| at).collect();
+    let outputs: Vec<u64> = std::iter::from_fn(|| receive(&outputs)).map(|(_, at, _)| at).collect();
+    assert_eq!(outputs.len(), 5, "one output a step");
+    let ties: Vec<&u64> = outputs.iter().filter(|at| clocks.contains(at)).collect();
+    assert_eq!(ties.len(), 0, "a sample tied with an output: {clocks:?} {outputs:?}");
 }
 
 #[test]

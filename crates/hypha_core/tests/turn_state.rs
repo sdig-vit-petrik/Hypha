@@ -4,14 +4,15 @@ use core::time::Duration;
 
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{
-    AttachmentId, Dispatcher, EventOutcome, Progression, RunReport, StopReason, TurnState,
-    TurnWalk, next_wait_slice, time_until,
+    AttachmentId, Dispatcher, EventOutcome, Pace, Progression, RunReport, StopReason, TurnCall,
+    TurnState, TurnWalk, next_wait_slice, time_until,
 };
 use hypha_time::Time;
 
-/// Records each call and drains every attachment at its first event.
+/// Records each call and drains every attachment at its first event, or none when `busy`.
 #[derive(Default)]
 struct Recorder {
+    busy: bool,
     events: Vec<AttachmentId>,
     intervals: Vec<(AttachmentId, u64)>,
 }
@@ -19,7 +20,7 @@ struct Recorder {
 impl Dispatcher for Recorder {
     fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome {
         self.events.push(attachment);
-        EventOutcome::Drained
+        if self.busy { EventOutcome::MoreWork } else { EventOutcome::Drained }
     }
 
     fn on_interval(&mut self, attachment: AttachmentId, missed: u64) -> Progression {
@@ -31,12 +32,52 @@ impl Dispatcher for Recorder {
 const IDS: [AttachmentId; 2] = [10, 20];
 
 #[test]
-fn a_turn_over_no_registrations_runs_nothing_and_keeps_the_run_going() {
-    let mut state = TurnState::new(0);
+fn every_registration_starts_ready_except_an_idle_one_and_a_reset_state_starts_again() {
+    let mut state = TurnState::new(2);
+    state.start_idle(0);
+    state.start_idle(7);
+    assert_eq!(state.ready, [false, true]);
+    assert!(state.has_pending_work());
     let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&[], 4, &mut recorder), None);
-    assert!(recorder.events.is_empty() && recorder.intervals.is_empty());
+    assert_eq!(state.dispatch_turn(&IDS, 8, &mut recorder), None);
+    assert_eq!(recorder.events, [20]);
     assert!(!state.has_pending_work());
+
+    state.add_ticks(0, 2);
+    state.reset(3);
+    assert_eq!((state.ready.clone(), state.due.clone()), (vec![true; 3], vec![0; 3]));
+    state.reset(0);
+    assert_eq!(state.dispatch_turn(&[], 4, &mut recorder), None);
+    assert!(!state.has_pending_work());
+}
+
+#[test]
+fn a_turn_ends_at_its_budget_and_the_next_one_goes_on_with_the_next_registration() {
+    let mut state = TurnState::new(2);
+    let mut recorder = Recorder { busy: true, ..Recorder::default() };
+    for events in [[10, 20, 10], [20, 10, 20]] {
+        assert_eq!(state.dispatch_turn(&IDS, 3, &mut recorder), None);
+        assert_eq!(std::mem::take(&mut recorder.events), events);
+    }
+}
+
+/// A walk names the registration of an interval only until its event is handed out.
+#[test]
+fn a_walk_names_the_registration_whose_interval_is_out() {
+    let (mut state, mut walk) = (TurnState::new(1), TurnWalk::default());
+    state.add_ticks(0, 3);
+    assert_eq!(walk.interval(), None);
+    let interval = TurnCall::Interval { attachment: 5, missed: 2 };
+    assert_eq!(state.next_call(&mut walk, &[5], 8), Some(interval));
+    assert_eq!(walk.interval(), Some(5));
+    assert_eq!(state.next_call(&mut walk, &[5], 8), Some(TurnCall::Event(5)));
+    assert_eq!(walk.interval(), None);
+}
+
+#[test]
+fn a_manual_pace_reads_no_clock() {
+    assert!(Pace::Host.instant().is_some() && Pace::Host.steady().is_some());
+    assert_eq!((Pace::Manual.instant(), Pace::Manual.steady()), (None, None));
 }
 
 #[test]
@@ -96,7 +137,7 @@ fn a_realigned_turn_goes_on_where_it_was_and_loses_the_walk_of_a_detached_regist
     // 10 is detached between the items: the turn goes on with 30, after 20.
     state.realign(&ids, &[20, 30], &mut walk);
     let next = state.next_call(&mut walk, &[20, 30], 8).expect("a call");
-    assert_eq!(next, hypha_core::port::dispatch::TurnCall::Event(30));
+    assert_eq!(next, TurnCall::Event(30));
     // A walk that named a detached registration answers nothing.
     state.realign(&[20, 30], &[20], &mut walk);
     assert_eq!(state.event_answered(&mut walk, EventOutcome::Stop), None);
@@ -152,4 +193,15 @@ fn a_wait_has_no_limit_unless_work_or_a_deadline_bounds_it() {
         Some(Some(Wait::ZERO)),
         "the first turn still happens"
     );
+}
+
+/// FSR-13: a run may end after one turn, so a turn calls every ready registration once, also
+/// when there are more of them than its budget.
+#[test]
+fn a_turn_reaches_every_ready_registration_whatever_its_budget() {
+    let ids = [10, 20, 30];
+    let mut state = TurnState::new(ids.len());
+    let mut recorder = Recorder::default();
+    assert_eq!(state.dispatch_turn(&ids, 2, &mut recorder), None);
+    assert_eq!(recorder.events, ids);
 }

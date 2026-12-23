@@ -3,44 +3,17 @@
 #![cfg(test)]
 
 use std::io::{BufRead as _, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
+
+use hypha_testkit::TempDir;
 
 const HYPHA: &str = env!("CARGO_BIN_EXE_hypha");
 
 /// The longest a run of these tests may take before the test gives up on it: a guard
 /// against a hang, never a measure of the host.
 const RUN_GUARD: Duration = Duration::from_secs(150);
-
-/// A directory of its own for one test, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(test: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("hypha_load_{test}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("create the scratch directory");
-        Self(directory)
-    }
-
-    fn file(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::write(&path, text).expect("write a file");
-        path
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Two processes and one topic at a low rate, the recorder on or off; `limits` is the
 /// body of `[limits]`. The cool-down of 1 s leaves the last messages of the window ample
@@ -101,26 +74,30 @@ fn help_exits_zero_and_names_the_exit_codes() {
 
 #[test]
 fn an_invalid_command_line_or_workload_is_a_failed_run() {
-    let scratch = Scratch::new("invalid");
+    let scratch = TempDir::new("hypha_load_invalid");
     let no_report = Command::new(HYPHA).args(["load", "w.toml"]).output().expect("run");
     assert_eq!(no_report.status.code(), Some(70), "a missing --report");
 
-    let missing = load(&[&scratch.path("absent.toml"), Path::new("--report"), &scratch.path("r")]);
+    let missing = load(&[
+        &scratch.path().join("absent.toml"),
+        Path::new("--report"),
+        &scratch.path().join("r"),
+    ]);
     assert_eq!(missing.status.code(), Some(70), "an unreadable workload");
 
     let invalid =
-        scratch.file("invalid.toml", &workload(1.0, true, "").replace("bytes = 64", "bytes = 4"));
-    let output = load(&[&invalid, Path::new("--report"), &scratch.path("r.json")]);
+        scratch.write("invalid.toml", &workload(1.0, true, "").replace("bytes = 64", "bytes = 4"));
+    let output = load(&[&invalid, Path::new("--report"), &scratch.path().join("r.json")]);
     assert_eq!(output.status.code(), Some(70));
     let error = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(error.contains("probe header"), "{error}");
-    assert!(!scratch.path("r.json").exists(), "an invalid workload writes no report");
+    assert!(!scratch.path().join("r.json").exists(), "an invalid workload writes no report");
 }
 
 #[test]
 fn a_low_rate_run_receives_every_message_it_sent_and_passes() {
-    let scratch = Scratch::new("pass");
-    let path = scratch.file(
+    let scratch = TempDir::new("hypha_load_pass");
+    let path = scratch.write(
         "pass.toml",
         &workload(
             1.0,
@@ -128,7 +105,7 @@ fn a_low_rate_run_receives_every_message_it_sent_and_passes() {
             "max_loss = 0\nloss_accounted = true\nmax_refused_publishes = 0\nmax_unrecorded = 0",
         ),
     );
-    let report_path = scratch.path("report.json");
+    let report_path = scratch.path().join("report.json");
     let output = load(&[&path, Path::new("--report"), &report_path]);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -158,16 +135,16 @@ fn a_low_rate_run_receives_every_message_it_sent_and_passes() {
     let limits = at(&report, "/limits").as_array().expect("the limits");
     assert_eq!(limits.len(), 4, "{limits:?}");
     assert!(limits.iter().all(|limit| at(limit, "/pass") == true), "{limits:?}");
-    assert!(scratch.path("report.mcap").exists(), "the recording lies beside the report");
+    assert!(scratch.path().join("report.mcap").exists(), "the recording lies beside the report");
 }
 
 #[test]
 fn a_limit_no_measurement_can_meet_exits_one() {
     // `max_unrecorded` with the recorder off: the value is never measured, and a limit
     // whose value was not measured fails, whatever the host does.
-    let scratch = Scratch::new("limit");
-    let path = scratch.file("limit.toml", &workload(1.0, false, "max_unrecorded = 0"));
-    let report_path = scratch.path("report.json");
+    let scratch = TempDir::new("hypha_load_limit");
+    let path = scratch.write("limit.toml", &workload(1.0, false, "max_unrecorded = 0"));
+    let report_path = scratch.path().join("report.json");
     let output = load(&[&path, Path::new("--report"), &report_path]);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert_eq!(output.status.code(), Some(1), "{stdout}");
@@ -177,11 +154,11 @@ fn a_limit_no_measurement_can_meet_exits_one() {
 
 #[test]
 fn a_worker_that_dies_fails_the_run_with_seventy() {
-    let scratch = Scratch::new("killed");
+    let scratch = TempDir::new("hypha_load_killed");
     // A long window, so that the worker dies inside the run; its death, not a timeout,
     // ends it.
-    let path = scratch.file("killed.toml", &workload(120.0, true, ""));
-    let report_path = scratch.path("report.json");
+    let path = scratch.write("killed.toml", &workload(120.0, true, ""));
+    let report_path = scratch.path().join("report.json");
     let mut child = Command::new(HYPHA)
         .arg("load")
         .arg(&path)

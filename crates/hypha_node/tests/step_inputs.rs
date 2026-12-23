@@ -76,6 +76,13 @@ fn a_queued_delivery_replaces_the_batch_no_step_has_read() {
     cycle.deliver_input(0, &[b"old-1", b"old-2"], MS).expect("first");
     cycle.deliver_input(0, &[b"new"], MS).expect("second");
     assert_eq!(step(&mut cycle, 2 * MS).1, vec![b"new".to_vec()]);
+    // The same for a state set twice: the delivery after it is read.
+    cycle.set_input_usable(0, &[b"old"]).expect("first");
+    cycle.set_input_usable(0, &[b"set"]).expect("second");
+    let (view, read) = step(&mut cycle, 2 * MS);
+    assert_eq!((read, view.loss.total()), (vec![b"set".to_vec()], 0));
+    cycle.set_input_usable(0, &[b"next"]).expect("third");
+    assert_eq!(step(&mut cycle, 2 * MS).1, vec![b"next".to_vec()]);
     // A batch a step has read is not read again.
     assert!(step(&mut cycle, 3 * MS).1.is_empty());
 }

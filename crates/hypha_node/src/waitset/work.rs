@@ -3,11 +3,10 @@
 //! The dispatcher keeps where its turn stands in a [`RunState`]. [`CallbackDispatcher::advance`]
 //! hands out the next [`WorkItem`] and [`CallbackDispatcher::finish`] takes its answer back,
 //! so a driver may take an item and come back to the turn later. `run::run_next` and
-//! `run::run_done` drive them. A sample or a timer period goes to the caller of
-//! `waitset_next`; [`CallbackDispatcher::run`] runs the step of a cycle inline.
+//! `run::run_done` drive them, and the caller of `waitset_next` does the work of an item.
 //!
 //! An item is one delivered sample, one call of a plain timer, or one step of a cycle, which
-//! `open_step` opens when the item is made, `run` calls the SDK step of, and `finish` ends.
+//! `open_step` opens when the item is made and `finish` ends.
 
 use std::time::Instant;
 
@@ -20,7 +19,7 @@ use super::{
     SampleDelivery, Target, host_now_nanos,
 };
 use crate::cycle::{Cycle, CycleId, StepCall, StepStart};
-use crate::status::CallbackAction;
+use crate::status::{CallbackAction, Error};
 use crate::subscriber::BackendSample;
 use crate::timeline::{ClockTurn, StepRequest};
 
@@ -199,6 +198,15 @@ fn triggered_state(target: &mut Target) -> Option<&mut TriggeredCycle> {
         Target::Triggered(state) => Some(&mut **state),
         // COVERAGE: a `Due::Triggered` entry is built from a triggered target in the same
         // turn; another kind would end the run with InvalidState.
+        _ => None,
+    }
+}
+
+/// Take the call that is due of the timer `registration`: the periods it missed.
+fn take_due_timer(registration: &mut Registration) -> Option<u64> {
+    match &mut registration.target {
+        Target::Timer { due, .. } => due.take(),
+        // COVERAGE: see the one caller, which names a timer.
         _ => None,
     }
 }
@@ -426,7 +434,12 @@ impl CallbackDispatcher<'_> {
                 continue;
             }
             match entry {
-                Due::Timer { attachment, missed } => {
+                Due::Timer(attachment) => {
+                    let Some(missed) = self.find(attachment).and_then(take_due_timer) else {
+                        // COVERAGE: a `Due::Timer` entry is built from a timer with a call due
+                        // in the same turn; another would end the run with InvalidState.
+                        return Err(fail_with(attachment, Error::InvalidState));
+                    };
                     let started = self.node.host_clock().instant();
                     return Ok(Some(WorkItem::Timer(TimerWork { attachment, missed, started })));
                 }
