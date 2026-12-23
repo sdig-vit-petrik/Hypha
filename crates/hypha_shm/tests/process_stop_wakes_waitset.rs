@@ -21,6 +21,10 @@ impl Dispatcher for StopsWithTheProcess {
         EventOutcome::Drained
     }
 
+    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
+        Progression::Continue
+    }
+
     fn on_tick(&mut self) -> Progression {
         self.turns.fetch_add(1, Ordering::SeqCst);
         if hypha_sys::signal::stop_requested() { Progression::Stop } else { Progression::Continue }

@@ -204,7 +204,7 @@ fn one_drain_reads_every_publisher_in_send_order() {
 }
 
 #[test]
-fn a_cycle_input_takes_one_unclaimed_subscriber_of_its_node() {
+fn a_cycle_input_takes_one_unclaimed_subscriber_of_named_topics() {
     let bus = Bus::new("claims");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
@@ -242,4 +242,7 @@ fn a_cycle_input_takes_one_unclaimed_subscriber_of_its_node() {
     let next_set = next_lease.waitset().expect("the WaitSet");
     let refused = cycle(next_set, 5 * MS).bind(next_set, Some(orphan), Latest, 1);
     assert_eq!(refused, Err(Error::InvalidArgument), "a subscriber of a dropped node");
+
+    let pattern = bus.subscriber(&format!("/{}/*", hypha_testkit::unique_name("claims")), 4);
+    assert_eq!(bind(&pattern), Err(Error::InvalidTopic), "a pattern");
 }

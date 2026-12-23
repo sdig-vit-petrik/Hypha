@@ -323,31 +323,32 @@ fn a_registration_detached_while_an_item_is_out_is_handed_out_no_more_and_the_it
     assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
 }
 
-/// The steady time of [`Stepped`], in nanoseconds: the test moves it.
-static STEPPED_NANOS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// The host clocks of the system, which do not sleep: a source that supplies them runs its
+/// nodes at the manual pace.
+struct NoSleep;
 
-/// A host clock that reads [`STEPPED_NANOS`].
-struct SteppedClock;
-
-impl hypha_node::timeline::HostClock for SteppedClock {
+impl hypha_node::timeline::HostClock for NoSleep {
     fn steady(&self) -> hypha_time::Time {
-        hypha_time::Time::from_nanos(STEPPED_NANOS.load(Ordering::Acquire))
+        hypha_time::steady_now()
     }
 
     fn try_wall(&self) -> Option<hypha_time::Time> {
-        Some(self.steady())
+        hypha_time::try_wall_now()
     }
 
     fn instant(&self) -> std::time::Instant {
         std::time::Instant::now()
     }
+
+    fn sleeps(&self) -> bool {
+        false
+    }
 }
 
-/// The replay source with the stepped host clock: its node's transport reads steady time
-/// from [`STEPPED_NANOS`], and so do the deadlines of its `WaitSet`.
-struct Stepped;
+/// The replay source with a host clock that does not sleep.
+struct Manual;
 
-impl hypha_node::timeline::TimelineSource for Stepped {
+impl hypha_node::timeline::TimelineSource for Manual {
     fn mode(&self) -> Result<hypha_node::timeline::TimeMode, Error> {
         hypha_replay::source().mode()
     }
@@ -361,7 +362,7 @@ impl hypha_node::timeline::TimelineSource for Stepped {
     }
 
     fn host_clock(&self) -> &dyn hypha_node::timeline::HostClock {
-        &SteppedClock
+        &NoSleep
     }
 
     fn grid_clock(
@@ -381,6 +382,87 @@ impl hypha_node::timeline::TimelineSource for Stepped {
     }
 }
 
+/// A node whose host clock does not sleep runs its `WaitSet` at the manual pace: its turns
+/// spin on the host clock, and no native wait is ever entered.
+#[test]
+fn a_node_whose_clock_does_not_sleep_never_enters_the_native_wait() {
+    let bus = Bus::on_source("manual_pace", &Manual);
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let calls = Arc::new(AtomicU64::new(0));
+    let seen = Arc::clone(&calls);
+    attach_timer(set, MS, move |_| {
+        let count = seen.fetch_add(1, Ordering::SeqCst) + 1;
+        if count == 3 { CallbackAction::Stop } else { CallbackAction::Continue }
+    });
+    let report = run_pulled(set, None);
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(safe::waitset_native_waits(&bus.node), 0);
+}
+
+/// The steady time of [`Stepped`], in nanoseconds: the test moves it.
+static STEPPED_NANOS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// A host clock that reads [`STEPPED_NANOS`] and never sleeps.
+struct SteppedClock;
+
+impl hypha_node::timeline::HostClock for SteppedClock {
+    fn steady(&self) -> hypha_time::Time {
+        hypha_time::Time::from_nanos(STEPPED_NANOS.load(Ordering::Acquire))
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        Some(self.steady())
+    }
+
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+
+    fn sleeps(&self) -> bool {
+        false
+    }
+}
+
+/// The replay source with the stepped host clock: its node's transport reads steady time
+/// from [`STEPPED_NANOS`], and its `WaitSet` runs at the manual pace.
+struct Stepped;
+
+impl hypha_node::timeline::TimelineSource for Stepped {
+    fn mode(&self) -> Result<hypha_node::timeline::TimeMode, Error> {
+        Manual.mode()
+    }
+
+    fn open(
+        &self,
+        mode: hypha_node::timeline::TimeMode,
+        setup: &hypha_node::timeline::NodeSetup<'_>,
+    ) -> Result<Box<dyn hypha_node::timeline::Timeline>, Error> {
+        Manual.open(mode, setup)
+    }
+
+    fn host_clock(&self) -> &dyn hypha_node::timeline::HostClock {
+        &SteppedClock
+    }
+
+    fn grid_clock(
+        &self,
+        cadence: hypha_time::Cadence,
+    ) -> Result<Box<dyn hypha_node::timeline::CycleClock>, Error> {
+        Manual.grid_clock(cadence)
+    }
+
+    fn driver_clock(
+        &self,
+        set: &HyphaWaitSet,
+        cycle: &hypha_node::cycle::Cycle,
+        setup: &hypha_node::cycle::DriverSetup,
+    ) -> Result<(Box<dyn hypha_node::timeline::CycleClock>, Duration), Error> {
+        Manual.driver_clock(set, cycle, setup)
+    }
+}
+
 /// The slot chunk files of every stream of the domain.
 fn slot_chunk_files() -> usize {
     let streams = hypha_shm::domain::directory().expect("the domain").join("streams");
@@ -395,8 +477,8 @@ fn slot_chunk_files() -> usize {
 
 /// shm-transport §6.5 When each runs: a publisher that sends nothing, in a node whose
 /// `WaitSet` runs, admits a subscriber that joins and, once it left, releases its unit at the
-/// next housekeeping of the run. A timer moves the node's steady clock one second a turn;
-/// nothing is sent and nothing times.
+/// next housekeeping of the run. Each turn moves the node's steady clock one second; nothing
+/// is sent and nothing times.
 #[test]
 fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_running() {
     STEPPED_NANOS.store(1_000_000_000, Ordering::Release);
@@ -419,8 +501,7 @@ fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_runnin
         let files = slot_chunk_files();
         let now = u64::try_from(STEPPED_NANOS.load(Ordering::Acquire)).expect("a time");
         hypha_core::locked(&record).push((turn, files, now, waiting));
-        // Not in the first turn, whose housekeeping runs without a tick.
-        if turn > 1 && waiting == Some(0) && left.is_none() {
+        if waiting == Some(0) && left.is_none() {
             reader = None;
             left = Some(now);
         }
@@ -431,15 +512,12 @@ fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_runnin
             CallbackAction::Continue
         }
     });
-    // The first run anchors the timer at its first turn; from there the timer moves the clock.
-    // A turn count stops a run that never releases.
-    run_pulled(set, Some(Duration::ZERO));
-    STEPPED_NANOS.fetch_add(1_000_000_000, Ordering::AcqRel);
+    // The manual pace has no deadline: a turn count stops a run that never releases.
     let report = run_pulled(set, None);
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
     let turns = hypha_core::locked(&turns).clone();
     // A row: the turn, the slot chunk files, the steady time, the reader's waiting publishers.
-    let admitted = turns.iter().rposition(|row| row.3 == Some(0)).expect("admitted in the run");
+    let admitted = turns.iter().position(|row| row.3 == Some(0)).expect("admitted in the run");
     let gone = turns.iter().position(|row| row.1 == base && row.3.is_none()).expect("released");
     assert!(turns[admitted].1 > base, "its unit chunk existed: {turns:?}");
     // The tick of the next turn sees the leave and releases the unit.

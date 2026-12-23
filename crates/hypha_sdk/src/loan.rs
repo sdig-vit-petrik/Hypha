@@ -163,7 +163,7 @@ impl SubscriberState {
 /// Open a raw subscriber without registering it with an executor.
 pub(crate) fn subscribe_on(
     node: &ffi::HyphaNode,
-    topic: &str,
+    topic_pattern: &str,
     data_type: &str,
     expected_md5: &str,
     options: SubscriberOptions,
@@ -174,9 +174,9 @@ pub(crate) fn subscribe_on(
         depth: options.depth,
         no_publisher_warning_after_nanos: ffi::HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
     };
-    ffi::subscribe_typed(node, topic, &identity, settings)
+    ffi::subscribe_typed(node, topic_pattern, &identity, settings)
         .map(|subscriber| RawSubscriber { subscriber })
-        .map_err(|error| named_error(format!("subscribe failed for '{topic}'"), error))
+        .map_err(|error| named_error(format!("subscribe failed for '{topic_pattern}'"), error))
 }
 
 /// Why a stream could not be subscribed to.

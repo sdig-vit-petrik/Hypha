@@ -68,7 +68,7 @@ impl TimelineSource for ReplayOn {
 /// Simulated time is process-wide: under `cargo test` the cases of this binary take turns.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// The binary's turn: simulated time is process-wide.
+/// The binary's turn: simulated time and the executor are process-wide.
 pub(crate) fn turn() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -85,6 +85,13 @@ pub(crate) struct Bus {
 }
 
 impl Bus {
+    /// A node that the test made itself, such as one of an executor. The test holds the
+    /// binary's turn.
+    pub(crate) fn of(node: Arc<HyphaNode>) -> Self {
+        let name = safe::node_name(&node).to_owned();
+        Self { node, name, simulated: false, _serial: None }
+    }
+
     /// A node on host time without a parameter file.
     pub(crate) fn new(label: &str) -> Self {
         Self::create(hypha_replay::source(), label, None, true, None)

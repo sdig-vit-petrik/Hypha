@@ -55,13 +55,37 @@ TEST_F(SubscriberFixture, DefaultSubscriberIsDisabled)
     EXPECT_FALSE(sub.enabled());
 }
 
-TEST_F(SubscriberFixture, ANameWithAStarIsRefused)
+TEST_F(SubscriberFixture, TypedWildcardSubscriberReceivesFromAMatchingTopic)
 {
-    // A subscription names one topic: a pattern is refused, also when a topic matches it.
-    const auto        pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/star/x")});
+    const std::string topic = testTopic("/wild_typed/x");
+    auto              pub = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    ASSERT_TRUE(pub.enabled());
+
+    // A wildcard follows the topics that exist when it is created, so the
+    // publisher is created first. The subscriber gets the same typed callback
+    // a literal topic gets.
+    const hypha_test::Receiver<Reading> received{testTopic("/wild_typed/*")};
+    ASSERT_TRUE(received.enabled());
+
+    ASSERT_TRUE(pub.publish(Reading{7, "seven"}));
+    runUntilReceived(*node, received);
+    const auto value = received.newest();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value->value, 7);
+    EXPECT_EQ(value->label, "seven");
+}
+
+TEST_F(SubscriberFixture, TypedWildcardWithAStarInsideASegmentIsRefused)
+{
+    // A star that is not a whole segment matches nothing, so the pattern is
+    // refused as an invalid topic instead of subscribing to nothing.
+    ::testing::internal::CaptureStderr();
     const std::string refusal = hypha_test::refusalOf([] {
-        static_cast<void>(hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/star/*")}));
+        static_cast<void>(
+            hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/wild_typed/b*")})
+        );
     });
+    (void)::testing::internal::GetCapturedStderr();
     EXPECT_NE(refusal.find("InvalidTopic"), std::string::npos) << refusal;
 }
 

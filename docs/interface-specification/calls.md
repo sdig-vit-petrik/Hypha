@@ -84,7 +84,7 @@ The cycle calls (`hypha_cycle_*`) give these causes:
   the library's `sizeof` of the struct, or the call is `InvalidArgument`. A topic's service is
   not configured: every stream admits 64 publishers and 64 subscribers, and a 65th is
   `ResourceLimit`. A `depth` of 0 is the default 32; one above 256 is `InvalidArgument`
-  ([runtime.md](runtime.md#service-limits)).
+  ([runtime.md](runtime.md#service-limits-and-wildcards)).
 - A loan must be released. `hypha_publisher_loan_frame` hands
   out a buffer that is returned by either `hypha_loan_send` or
   `hypha_loan_drop`. Losing the pointer holds a transport buffer until the

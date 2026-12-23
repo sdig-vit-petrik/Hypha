@@ -170,7 +170,9 @@ fn completed_steps(node: &HyphaNode, cycle: &str) -> u64 {
 /// The mark of now for a check counted by `cycle`. On host time it reads the monotonic clock:
 /// a step of the wall clock moves no silence limit.
 fn mark_now(node: &HyphaNode, cycle: &str) -> SetMark {
-    SetMark { completed_steps: completed_steps(node, cycle), at_nanos: node.event_now().nanos() }
+    let now =
+        if node.on_sim_time() { hypha_time::framework_now() } else { node.host_clock().steady() };
+    SetMark { completed_steps: completed_steps(node, cycle), at_nanos: now.nanos() }
 }
 
 /// Declare one check of `node`; the id names it to [`node_check_set`].

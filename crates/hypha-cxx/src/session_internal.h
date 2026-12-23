@@ -25,7 +25,7 @@ namespace hypha::backend::ffi {
 /// One subscription's state, registered with the executor.
 struct Subscription
 {
-    std::string                                  topic;
+    std::string                                  pattern;
     std::function<void(const hypha::RawSample&)> callback;
     hypha::detail::RecurringFault                notAFrame;
     hypha::detail::RecurringFault                callbackFailures;

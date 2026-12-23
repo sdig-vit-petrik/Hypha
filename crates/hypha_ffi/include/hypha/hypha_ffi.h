@@ -793,6 +793,7 @@ typedef struct HyphaSubscriberOptions {
   // default, 32. A depth above 256 is `HYPHA_STATUS_INVALID_ARGUMENT`.
   size_t depth;
   // Warn once after this many nanoseconds without a connected publisher. Zero disables it.
+  // A wildcard pattern never warns.
   uint64_t no_publisher_warning_after_nanos;
 } HyphaSubscriberOptions;
 
@@ -1062,7 +1063,8 @@ HyphaStatus hypha_config_resolve_key(const struct HyphaConfig *config,
 // refuses an unset topic with `NotAvailable` and `topic = ""` with `InvalidArgument`;
 // `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for both. `InvalidArgument`: another
 // direction or rule, an empty name or an entry that is not a table with a text `topic`.
-// `InvalidTopic`: an invalid topic. `TooLarge`: a short buffer.
+// `InvalidTopic`: an invalid topic or a subscription pattern (`/*/state`). `TooLarge`: a
+// short buffer.
 //
 // # Safety
 // `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`
@@ -1397,9 +1399,10 @@ HyphaStatus hypha_cycle_create(struct HyphaWaitSet *waitset,
 //
 // `InvalidArgument`: a null `cycle`, `options` or `out_index`, a subscriber of another node,
 // an unknown mode, a queued input that takes no sample a step, or an `optional` that is not 0
-// or 1. `InvalidOperation`: a subscriber that a cycle input or a registration took, also when
-// it is gone by now, or that an owning receive claimed. `InvalidState`: a committed cycle, or
-// another thread inside a call or a run on the `WaitSet`.
+// or 1. `InvalidTopic`: a subscriber of a pattern (`/*/state`). `InvalidOperation`: a
+// subscriber that a cycle input or a registration took, also when it is gone by now, or that
+// an owning receive claimed. `InvalidState`: a committed cycle, or another thread inside a
+// call or a run on the `WaitSet`.
 //
 // # Safety
 // `cycle` is live. `subscriber` is null or a live handle from `hypha_subscribe_typed`.
@@ -2000,18 +2003,17 @@ HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
 // Subscribe to `topic` with `options` and record `data_type` (length 0: empty) in the node
 // introspection. A topic carries one stream for each schema: with `expected_md5` the
 // subscriber reads that schema's stream alone, and without one (length 0) every stream of
-// the topic that exists at creation, creating none (`NotAvailable` when there is none).
-// `definition` (length 0: none) is the definition of `expected_md5` (length 0: none); with
-// one, a non-empty `data_type` and a valid `expected_md5` are required (`InvalidSchema`
-// otherwise). A subscriber with an MD5 creates the topic's stream when no publisher has.
-// `options` is the caller's, read during the
+// the topic that exists at creation, polled, creating none (`NotAvailable` when there is
+// none). `definition` (length 0: none) is the definition of `expected_md5`
+// (length 0: none); with one, a non-empty `data_type` and a valid `expected_md5` are
+// required (`InvalidSchema` otherwise). A subscriber of a literal topic with an MD5 creates
+// the topic's stream when no publisher has. `options` is the caller's, read during the
 // call; its `size` must be `sizeof(HyphaSubscriberOptions)`. `InvalidArgument`: a null
 // `node`, `options` or `out`, a null `data_type`, `expected_md5` or `definition` with a
 // length above zero, an `options.size` the library does not know, or a depth above 256.
-// `ResourceLimit`: the topic holds its 64 subscribers. `InvalidTopic`: a name that is not a
-// public topic name, such as one with `*`, or a `~/` topic on a CLI tool node. On `Ok`,
-// `*out` holds a subscriber the caller owns and releases with `hypha_subscriber_destroy`; on
-// any other status `*out` is unwritten.
+// `ResourceLimit`: the topic holds its 64 subscribers. `InvalidTopic`: a `~/` topic on a
+// CLI tool node. On `Ok`, `*out` holds a subscriber the caller owns and releases with
+// `hypha_subscriber_destroy`; on any other status `*out` is unwritten.
 // # Safety
 // `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
 // `options` is null or points to a readable `uint32_t` `size` and, when that is

@@ -225,7 +225,10 @@ fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
                 return RunStep::End(report);
             }
             if let Some(open) = cursor.call {
-                let decision = match dispatcher.advance() {
+                let advanced = dispatcher.advance();
+                // Any item, also a step that ends here, is something the turn did.
+                dispatcher.core.acted |= matches!(advanced, Ok(Some(_)));
+                let decision = match advanced {
                     Ok(Some(item @ WorkItem::Step(_))) if item.step().is_none() => {
                         // COVERAGE: a step comes without work only when its capture failed, and
                         // a capture fails only for a host step of a triggered cycle (`cycle_tick`)
@@ -311,6 +314,7 @@ fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
 /// # Errors
 /// `InvalidState` when a cell is borrowed.
 fn open_run(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<(), Error> {
+    let deadline = limit.and_then(|limit| set.node().host_clock().instant().checked_add(limit));
     let (Ok(native), Ok(registrations), Ok(mut open)) =
         (set.native.try_borrow(), set.registrations.try_borrow(), set.open_run.try_borrow_mut())
     else {
@@ -320,7 +324,7 @@ fn open_run(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<(), Error> {
     };
     if let Some(open) = open.as_mut() {
         open.core.reset();
-        native.restart_run(&mut open.cursor.native, DISPATCH_BUDGET, limit);
+        native.restart_run(&mut open.cursor.native, DISPATCH_BUDGET, deadline);
         open.cursor.call = None;
         open.cursor.ended = None;
         open.cursor.item = None;
@@ -330,7 +334,7 @@ fn open_run(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<(), Error> {
     let core =
         DispatchCore { due: Vec::with_capacity(registrations.len()), ..DispatchCore::default() };
     let cursor = Cursor {
-        native: native.start_run(DISPATCH_BUDGET, limit),
+        native: native.start_run(DISPATCH_BUDGET, deadline),
         call: None,
         ended: None,
         item: None,
@@ -485,6 +489,23 @@ pub fn waitset_done(
     })??;
     set.run_deferred();
     Ok(())
+}
+
+/// Whether the last run of `set` did anything: it handed out an item of work, ran a step
+/// that has no work for the caller, took a sample from a queue (also a refused frame), or
+/// handled a graph event that may have replayed a latched sample. A run that did none of
+/// these changed nothing another `WaitSet` could see. A caller that serves several sets
+/// until none has anything to do reads it after each run ends.
+///
+/// What a run does only to its own state does not count: the drain of a cycle's inputs into
+/// its history, a timer's anchor, the wake-up that finds no new graph event. `false` before
+/// the first run. The next run of `set` starts a new answer.
+///
+/// # Errors
+/// `InvalidState` inside a call of the run of `set`.
+pub fn waitset_run_acted(set: &HyphaWaitSet) -> Result<bool, Error> {
+    let open = set.open_run.try_borrow().map_err(|_| Error::InvalidState)?;
+    Ok(open.as_ref().is_some_and(|open| open.core.acted))
 }
 
 /// Ask `set` to stop; see [`WaitSetShared::request_stop`].

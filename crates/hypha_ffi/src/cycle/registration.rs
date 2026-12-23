@@ -79,9 +79,10 @@ pub unsafe extern "C" fn hypha_cycle_create(
 ///
 /// `InvalidArgument`: a null `cycle`, `options` or `out_index`, a subscriber of another node,
 /// an unknown mode, a queued input that takes no sample a step, or an `optional` that is not 0
-/// or 1. `InvalidOperation`: a subscriber that a cycle input or a registration took, also when
-/// it is gone by now, or that an owning receive claimed. `InvalidState`: a committed cycle, or
-/// another thread inside a call or a run on the `WaitSet`.
+/// or 1. `InvalidTopic`: a subscriber of a pattern (`/*/state`). `InvalidOperation`: a
+/// subscriber that a cycle input or a registration took, also when it is gone by now, or that
+/// an owning receive claimed. `InvalidState`: a committed cycle, or another thread inside a
+/// call or a run on the `WaitSet`.
 ///
 /// # Safety
 /// `cycle` is live. `subscriber` is null or a live handle from `hypha_subscribe_typed`.

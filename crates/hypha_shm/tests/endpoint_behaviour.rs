@@ -93,6 +93,32 @@ fn a_shrunk_loan_arrives_with_its_first_bytes_and_a_longer_size_is_refused() {
 }
 
 #[test]
+fn a_wildcard_subscriber_discovers_matching_topics() {
+    let transport = Transport::with_name(&unique_name("coverage_wildcard")).expect("transport");
+    let prefix = format!("/{}", unique_name("wildcard"));
+    let first_topic = format!("{prefix}/first");
+    let second_topic = format!("{prefix}/second");
+    let mut first = transport
+        .publish(&TopicSpec::new(&first_topic).with_type("std_msgs/String"))
+        .expect("first publisher");
+    let mut second = transport
+        .publish(&TopicSpec::new(&second_topic).with_type("std_msgs/String"))
+        .expect("second publisher");
+    let pattern = format!("{prefix}/*");
+    let subscriber = transport
+        .subscribe(&TopicSpec::new(&pattern).with_type("std_msgs/String").keeping(2))
+        .expect("wildcard subscriber");
+    assert!(subscriber.try_receive().expect("discover services").is_none());
+    send(&mut first, b"one");
+    send(&mut second, b"two");
+
+    let first_sample = subscriber.try_receive().expect("receive").expect("first sample");
+    let second_sample = subscriber.try_receive().expect("receive").expect("second sample");
+    assert_ne!(first_sample.topic(), second_sample.topic());
+    assert!(subscriber.try_receive().expect("empty receive").is_none());
+}
+
+#[test]
 fn a_latched_message_is_replayed_to_a_late_subscriber() {
     let transport = Transport::with_name(&unique_name("coverage_schema")).expect("transport");
     let topic = format!("/{}", unique_name("schema"));

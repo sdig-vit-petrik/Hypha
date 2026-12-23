@@ -109,7 +109,7 @@ so `perStep()` is at most 256, the deepest subscriber queue (section 7). A large
 `start()` with `InvalidArgument`, and `runNode` exits 70: a `perStep` fixed in code is a
 programming error. Zero throws `std::invalid_argument` at construction.
 
-A cycle port names one topic: a name with `*` in its table or in code fails `start()`
+A cycle port names one topic: a pattern (`/*/state`) in its table or in code fails `start()`
 with `InvalidTopic`. A watchdog of several nodes names each node's `~/state` port. The
 framework cannot tell a number came from the parameter file; to refuse one as a configuration fault
 (78), read it with its range:

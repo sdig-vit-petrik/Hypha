@@ -12,6 +12,9 @@ use crate::timeline::CycleClock;
 use hypha_core::port::dispatch::MAX_REGISTRATIONS;
 use hypha_time::Cadence;
 
+/// How often a wildcard subscription, which has no event service, is read.
+const WILDCARD_POLL_PERIOD: Duration = Duration::from_millis(1);
+
 /// A registration, decoded and checked.
 pub(crate) enum Request {
     Subscription {
@@ -85,6 +88,12 @@ pub(crate) fn attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttach
     Ok(id)
 }
 
+/// The clock of a plain timer: framework time for a timer on simulated time, which is
+/// the event's time inside a replayed callback, else the host's monotonic scheduling clock.
+fn clock_now(sim_time: bool) -> hypha_time::Time {
+    if sim_time { hypha_time::framework_now() } else { hypha_time::scheduling_now() }
+}
+
 /// Attach `subscriber` to the `WaitSet`: each sample it takes comes out of the run as a work
 /// item. The registration shares the subscriber until the detach or the destruction of the
 /// `WaitSet`.
@@ -125,6 +134,7 @@ pub fn waitset_attach_timer(
 /// run ends it.
 ///
 /// # Errors
+/// `InvalidArgument` for a subscriber of a wildcard pattern (it has no listener),
 /// `ResourceLimit` at the registration limit, and the transport's error otherwise.
 pub fn waitset_attach_data_wake(
     set: &HyphaWaitSet,
@@ -132,7 +142,12 @@ pub fn waitset_attach_data_wake(
 ) -> Result<HyphaAttachmentId, Error> {
     let mut listeners = Vec::new();
     for subscriber in subscribers {
-        listeners.extend(subscriber.port.open_listeners().map_err(Error::from)?);
+        let opened = subscriber.port.open_listeners().map_err(Error::from)?;
+        // A wildcard subscriber has no listener, so no sample of it could wake the run.
+        if opened.is_empty() {
+            return Err(Error::InvalidArgument);
+        }
+        listeners.extend(opened);
     }
     attach(set, Request::DataWake { listeners })
 }
@@ -141,12 +156,17 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
     match request {
         Request::Subscription { subscriber } => {
             let previous = subscriber.attach_for_dispatch()?;
-            // One listener per stream: a sample on any of them wakes the run.
-            let attached = subscriber
-                .port
-                .open_listeners()
-                .map_err(Error::from)
-                .and_then(|listeners| set.native_attach(listeners, Trigger::Event));
+            // A wildcard pattern has no event service, so it is read on the poll period; a
+            // topic has one per stream, and a sample on any of them wakes the run.
+            let attached =
+                subscriber.port.open_listeners().map_err(Error::from).and_then(|listeners| {
+                    let trigger = if listeners.is_empty() {
+                        Trigger::Periodic(WILDCARD_POLL_PERIOD)
+                    } else {
+                        Trigger::Event
+                    };
+                    set.native_attach(listeners, trigger)
+                });
             match attached {
                 Ok(id) => Ok((id, Target::Subscription { subscriber })),
                 // COVERAGE: the native attach fails only at the backend's registration limit,
@@ -166,7 +186,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let cadence = match (cycle.is_some() && sim_time, hypha_time::sim_time_has_value()) {
                 (true, true) => Cadence::on_grid(framework_period, hypha_time::now()),
                 (true, false) => Cadence::awaiting_grid(framework_period),
-                (false, _) => Cadence::new(framework_period, set.node().event_now()),
+                (false, _) => Cadence::new(framework_period, clock_now(sim_time)),
             };
             // A plain timer made before the first clock value starts on that value, not on
             // the placeholder zero. One made during a run is anchored now, not at the

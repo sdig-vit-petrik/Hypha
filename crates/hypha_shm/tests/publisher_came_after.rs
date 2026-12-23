@@ -61,17 +61,16 @@ fn a_latched_port_opened_after_the_subscriber_came_after_it() {
 }
 
 #[test]
-fn each_stream_of_a_set_tells_its_own_ports_apart() {
+fn each_stream_of_a_wildcard_set_tells_its_own_ports_apart() {
     let transport = Transport::with_name(&unique_name("came_after_set")).expect("transport");
-    let topic = format!("/{}", unique_name("came_after_set"));
-    let spec = |digit: &str| {
-        TopicSpec::new(&topic).with_type("std_msgs/String").with_md5(&digit.repeat(32))
-    };
-    let first_before = transport.publish(&spec("1")).expect("publisher");
-    let second_before = transport.publish(&spec("2")).expect("publisher");
-    let every = TopicSpec::new(&topic).keeping(4).reading_every_schema();
-    let subscriber = transport.subscribe(&every).expect("a reader of every schema");
-    let second_after = transport.publish(&spec("2")).expect("publisher");
+    let prefix = format!("/{}", unique_name("came_after_set"));
+    let spec =
+        |name: &str| TopicSpec::new(&format!("{prefix}/{name}")).with_type("std_msgs/String");
+    let first_before = transport.publish(&spec("a")).expect("publisher");
+    let second_before = transport.publish(&spec("b")).expect("publisher");
+    let pattern = TopicSpec::new(&format!("{prefix}/*")).with_type("std_msgs/String").keeping(4);
+    let subscriber = transport.subscribe(&pattern).expect("wildcard subscriber");
+    let second_after = transport.publish(&spec("b")).expect("publisher");
     send(&first_before, 1);
     send(&second_before, 2);
     send(&second_after, 3);
