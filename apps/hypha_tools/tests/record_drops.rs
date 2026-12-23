@@ -9,7 +9,7 @@ use hypha_sdk::BusNode;
 use hypha_sdk::md5::md5_from_definition;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -32,18 +32,6 @@ fn output_path(test: &str) -> PathBuf {
     std::env::temp_dir().join(format!("record_drops_{test}_{}.mcap", std::process::id()))
 }
 
-/// Reads the recorder's output until it says it follows the topic. False when it ends first.
-fn wait_until_following(stdout: &mut BufReader<ChildStdout>) -> bool {
-    loop {
-        let mut line = String::new();
-        match stdout.read_line(&mut line) {
-            Ok(0) | Err(_) => return false,
-            Ok(_) if line.starts_with("Following") => return true,
-            Ok(_) => {}
-        }
-    }
-}
-
 fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<ChildStdout>) {
     let mut recorder = Command::new(env!("CARGO_BIN_EXE_hypha"))
         .arg("record")
@@ -56,7 +44,7 @@ fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<C
         .spawn()
         .expect("hypha_record");
     let mut stdout = BufReader::new(recorder.stdout.take().expect("the recorder's stdout"));
-    if !wait_until_following(&mut stdout) {
+    if !common::wait_until_following(&mut stdout) {
         let _ = recorder.kill();
         let _ = recorder.wait();
         panic!("hypha_record exited before it followed {TOPIC}");

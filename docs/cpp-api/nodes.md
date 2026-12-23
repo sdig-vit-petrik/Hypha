@@ -162,6 +162,16 @@ fix.errorIf(satellites < 4, "only 3 satellites in view: check the antenna cable"
 - Each change of a verdict is logged once: at step end for an every-step check, on the 1 s report
   tick for the others.
 
+A technician reads the check as a fault ([diagnostics.md](../tools/diagnostics.md)), so write it for
+them:
+
+- One check for each thing a technician can act on: a device, a cable, a calibration.
+- The name is the fault code. A renamed check starts a new history.
+- The description says what is checked, in the technician's words.
+- The message says what is wrong now and, where you know it, what to look at.
+- `ERROR` is for a node that cannot do its work, `WARN` for what needs attention soon.
+- A value that helps the diagnosis is an output topic. It needs no check.
+
 ## 3. Time and clock
 
 Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no blocking wait.

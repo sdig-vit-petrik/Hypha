@@ -15,7 +15,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -83,18 +83,6 @@ fn write_input(path: &Path) {
     drop(writer);
 }
 
-/// Reads the recorder's output until it says it follows the topic. False when it ends first.
-fn wait_until_following(stdout: &mut BufReader<ChildStdout>) -> bool {
-    loop {
-        let mut line = String::new();
-        match stdout.read_line(&mut line) {
-            Ok(0) | Err(_) => return false,
-            Ok(_) if line.starts_with("Following") => return true,
-            Ok(_) => {}
-        }
-    }
-}
-
 /// Starts `hypha record --sync` on [`OUTPUT_TOPIC`], with `extra` arguments, and returns
 /// once it has subscribed.
 fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<ChildStdout>) {
@@ -109,7 +97,7 @@ fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<C
         .spawn()
         .expect("hypha_record");
     let mut stdout = BufReader::new(recorder.stdout.take().expect("the recorder's stdout"));
-    if !wait_until_following(&mut stdout) {
+    if !common::wait_until_following(&mut stdout) {
         let _ = recorder.kill();
         let _ = recorder.wait();
         panic!("hypha_record exited before it followed {OUTPUT_TOPIC}");
@@ -577,7 +565,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
         .spawn()
         .expect("hypha record");
     let mut recorder_out = BufReader::new(recorder.stdout.take().expect("stdout"));
-    assert!(wait_until_following(&mut recorder_out));
+    assert!(common::wait_until_following(&mut recorder_out));
     let mut recorder = common::Killed(recorder);
     let began = Instant::now();
     while began.elapsed() < Duration::from_millis(1500) {

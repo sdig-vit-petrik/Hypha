@@ -12,14 +12,12 @@
 #include <std_msgs/Float64.h>
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -103,22 +101,6 @@ class OnSample final : public hypha::CycleNode
     }
 };
 
-/// Runs the node in 1 ms slices until @p done holds, or a real-time bound passes.
-template <typename Done>
-bool runUntil(hypha::Node& node, Done done)
-{
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!done()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        if (!node.runFor(1_ms).ok()) {
-            return false;
-        }
-    }
-    return true;
-}
-
 }  // namespace
 
 TEST_F(TriggeredFixture, RunsOneStepPerSample)
@@ -131,7 +113,7 @@ TEST_F(TriggeredFixture, RunsOneStepPerSample)
     for (int value = 1; value <= 3; ++value) {
         ASSERT_TRUE(publisher.publish(Float64{static_cast<double>(value)}));
     }
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::runUntil(*this->node, [&] {
         return cycle.seen.size() >= 3;
     }));
     ASSERT_TRUE(this->node->runFor(20_ms).ok());
@@ -233,7 +215,7 @@ void expectNoFallbackAndOneStepPerSample(hypha::Node& node, OnSample& cycle)
     EXPECT_EQ(waiting.inputs[0].verdict, hypha_msgs::RequiredInput::NEVER_ARRIVED);
     auto publisher = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("trig")});
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
-    ASSERT_TRUE(runUntil(node, [&] {
+    ASSERT_TRUE(hypha_test::runUntil(node, [&] {
         return !cycle.seen.empty();
     }));
     ASSERT_TRUE(node.runFor(300_ms).ok());
@@ -316,7 +298,7 @@ TEST_F(TriggeredFixture, TwoTriggersRunOneStepPerSampleEach)
     ASSERT_TRUE(a.publish(Float64{1.0}));
     ASSERT_TRUE(b.publish(Float64{2.0}));
     ASSERT_TRUE(a.publish(Float64{3.0}));
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::runUntil(*this->node, [&] {
         return cycle.seen.size() >= 3;
     }));
     ASSERT_TRUE(this->node->runFor(20_ms).ok());
@@ -339,7 +321,7 @@ TEST_F(TriggeredFixture, OnlyTheFiringPortHoldsItsSample)
         ASSERT_TRUE(b.publish(Float64{1.0}));
         ASSERT_TRUE(a.publish(Float64{2.0}));
     }
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::runUntil(*this->node, [&] {
         return cycle.seen.size() >= 6;
     }));
     for (const SeenTwo& step : cycle.seen) {
@@ -355,7 +337,7 @@ TEST_F(TriggeredFixture, ASilentTriggerReadsStaleWhileTheOtherFires)
     ASSERT_TRUE(this->node->runFor(80_ms).ok());
     auto b = this->publisherOf("b");
     ASSERT_TRUE(b.publish(Float64{1.0}));
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::runUntil(*this->node, [&] {
         return std::ranges::any_of(cycle.seen, [](const SeenTwo& step) {
             return step.b == 1;
         });
@@ -412,7 +394,7 @@ TEST_F(TriggeredFixture, SetTriggerTwiceIsOneTrigger)
     auto publisher = this->publisherOf("trig");
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
     ASSERT_TRUE(publisher.publish(Float64{2.0}));
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::runUntil(*this->node, [&] {
         return cycle.steps >= 2;
     }));
     ASSERT_TRUE(this->node->runFor(20_ms).ok());
@@ -452,7 +434,7 @@ TEST_F(TriggeredFixture, ARemovedTriggerPortIsDropped)
     ASSERT_TRUE(started.has_value()) << started.error();
     auto b = this->publisherOf("b");
     ASSERT_TRUE(b.publish(Float64{1.0}));
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::runUntil(*this->node, [&] {
         return cycle.steps >= 1;
     }));
 }

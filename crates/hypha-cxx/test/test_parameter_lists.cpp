@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+using hypha_test::refusal;
+
 namespace {
 
 class ParameterListFixture : public ::testing::Test
@@ -125,22 +127,6 @@ TEST_F(ParameterListFixture, AScalarElementWithAFieldIsAbsent)
     EXPECT_FALSE(hypha::config().list("counts").at(0).optional<int64_t>("x").has_value());
     EXPECT_FALSE(hypha::config().list("labels").at(0).optional<std::string>("x").has_value());
 }
-
-namespace {
-
-/// The text of the ParameterError that @p read throws, or an empty string.
-template <typename Read>
-std::string refusal(Read read)
-{
-    try {
-        read();
-    } catch (const hypha::ParameterError& error) {
-        return error.what();
-    }
-    return {};
-}
-
-}  // namespace
 
 TEST_F(ParameterListFixture, ARequiredArrayOfFloatsIsAVectorInFileOrder)
 {

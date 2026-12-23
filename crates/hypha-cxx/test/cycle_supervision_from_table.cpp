@@ -30,23 +30,6 @@ std::string topicFor(const std::string& name)
     return hypha_test::testTopic("/" + name);
 }
 
-/// Runs short slices of simulated time until @p done holds, or fails after a real-time bound.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono::seconds bound)
-{
-    const auto deadline = std::chrono::steady_clock::now() + bound;
-    while (!done()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        hypha_test::advance(10_ms);
-        if (!node.runFor(1_ms).ok()) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return true;
-}
-
 /// Calls @p publish once per 10 ms slice until @p done holds. The predicate only observes.
 bool publishUntil(
     hypha::Node&                 node,
@@ -134,20 +117,12 @@ TEST_F(L2SupervisionFixture, ASilenceKeyMakesTheComposedPortStale)
     ASSERT_TRUE(cycle.start(nodeRef, NoopStep{}).has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&input]() {
-            return input.received() > 0U;
-        },
-        std::chrono::seconds(10)
-    ));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&input]() {
-            return input.stale();
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&input]() {
+        return input.received() > 0U;
+    }));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&input]() {
+        return input.stale();
+    }));
     EXPECT_TRUE((input.stale() || input.stagnant()));
 }
 

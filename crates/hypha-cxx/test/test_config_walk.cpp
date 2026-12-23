@@ -5,6 +5,8 @@
 #include "hypha/config.h"
 #include "hypha/hypha.h"
 
+#include "test_types.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -13,6 +15,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+using hypha_test::refusal;
 
 namespace {
 
@@ -50,17 +54,6 @@ class ConfigWalkFixture : public ::testing::Test
     std::optional<hypha::Node> node;
     std::filesystem::path      path;
 };
-
-template <typename Read>
-std::string refusal(Read read)
-{
-    try {
-        read();
-    } catch (const hypha::ParameterError& error) {
-        return error.what();
-    }
-    return {};
-}
 
 }  // namespace
 
