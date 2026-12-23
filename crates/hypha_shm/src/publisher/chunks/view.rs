@@ -70,6 +70,11 @@ impl Port {
             .collect()
     }
 
+    /// Why a chunk of one slot is refused when the port takes `more` chunks first, if it is.
+    pub(in crate::publisher) fn refusal_after(&mut self, more: usize) -> Option<String> {
+        self.shape(&vec![(0, 1); more], 1, 64, 8).err().map(|refused| refused.reason)
+    }
+
     /// Make the next chunk take serial `serial`.
     pub(in crate::publisher) fn set_next_serial(&mut self, serial: u64) {
         self.next_serial = serial;

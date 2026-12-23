@@ -21,8 +21,10 @@ pub fn monotonic_nanos() -> i64 {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn process_cpu_time(pid: i32) -> Option<std::time::Duration> {
-    // 0 would be this process, and a negative number is none.
-    if pid <= 0 {
+    // `PID_MAX_LIMIT` of Linux. A clock id drops the high bits of a larger number and names
+    // another process: `i32::MAX` would be this one, as 0 would.
+    const MAX_PID: i32 = 1 << 22;
+    if !(1..=MAX_PID).contains(&pid) {
         return None;
     }
     let mut clock: libc::clockid_t = 0;
@@ -33,6 +35,7 @@ pub fn process_cpu_time(pid: i32) -> Option<std::time::Duration> {
     let mut used = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: `used` is a valid `timespec` for the call to fill.
     if unsafe { libc::clock_gettime(clock, &raw mut used) } != 0 {
+        // COVERAGE: only a process that ends between the two calls leads here.
         return None;
     }
     let seconds = u64::try_from(used.tv_sec).ok()?;
@@ -59,7 +62,9 @@ mod tests {
     fn a_process_has_a_cpu_time_and_a_pid_that_is_none_has_not() {
         let own = i32::try_from(std::process::id()).expect("a pid");
         assert!(process_cpu_time(own).is_some());
-        assert_eq!(process_cpu_time(0), None);
-        assert_eq!(process_cpu_time(-1), None);
+        // Linux numbers its processes below 4194304.
+        for none in [0, -1, 4_194_304, i32::MAX] {
+            assert_eq!(process_cpu_time(none), None, "pid {none}");
+        }
     }
 }

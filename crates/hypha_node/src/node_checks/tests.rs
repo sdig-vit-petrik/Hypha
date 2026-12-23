@@ -76,3 +76,22 @@ fn the_worst_level_of_a_step_stays_until_the_next_step() {
     check.set(mark(4), SetLevel::Ok, "");
     assert_eq!(set(check), (Some(SetLevel::Ok), String::new()), "a new step starts over");
 }
+
+#[test]
+fn a_changed_verdict_is_logged_with_its_word_and_its_message() {
+    let mut checks = NodeChecks::default();
+    let id = checks.declare(declaration("gnss/fix", Freshness::Silence { nanos: 5_000_000 }, ""));
+    let check = checks.get_mut(id.expect("declared")).expect("the check");
+    check.message = "3 satellites".to_owned();
+    let cases = [
+        (CheckVerdict::NotSet, log::Level::Info, "NOT_SET "),
+        (CheckVerdict::Set(SetLevel::Ok), log::Level::Info, "OK 3 satellites"),
+        (CheckVerdict::Set(SetLevel::Warn), log::Level::Warn, "WARN 3 satellites"),
+        (CheckVerdict::Set(SetLevel::Error), log::Level::Warn, "ERROR 3 satellites"),
+        (CheckVerdict::Stale, log::Level::Warn, "STALE not set for 5 ms"),
+    ];
+    for (verdict, severity, text) in cases {
+        let line = format!("hypha: check 'gnss/fix': {text}");
+        assert_eq!(transition_line(check, verdict), (severity, line));
+    }
+}

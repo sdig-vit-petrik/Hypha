@@ -65,12 +65,19 @@ fn a_declared_check_is_not_set_until_its_owner_sets_it() {
     assert_eq!(check(&before).description, "receiver holds a fix");
     assert_eq!(check(&before).freshness, NodeCheck::HOLDS);
 
-    let message = b"no fix";
-    let set = unsafe { hypha_node_check_set(node, id, 2, message.as_ptr().cast(), 6) };
-    assert_eq!(set, HyphaStatus::Ok);
-    let after = state(node);
-    assert_eq!((check(&after).level, check(&after).message.as_str()), (NodeCheck::ERROR, "no fix"));
-    assert_eq!(after.state, NodeState::DEGRADED);
+    let levels = [
+        (0, NodeCheck::OK, NodeState::INPUTS_USABLE),
+        (1, NodeCheck::WARN, NodeState::INPUTS_USABLE),
+        (2, NodeCheck::ERROR, NodeState::DEGRADED),
+    ];
+    for (level, reported, node_state) in levels {
+        let message = b"no fix";
+        let set = unsafe { hypha_node_check_set(node, id, level, message.as_ptr().cast(), 6) };
+        assert_eq!(set, HyphaStatus::Ok);
+        let after = state(node);
+        assert_eq!((check(&after).level, check(&after).message.as_str()), (reported, "no fix"));
+        assert_eq!(after.state, node_state, "level {level}");
+    }
 
     assert_eq!(unsafe { hypha_node_check_release(node, id) }, HyphaStatus::Ok);
     let released = check(&state(node));
