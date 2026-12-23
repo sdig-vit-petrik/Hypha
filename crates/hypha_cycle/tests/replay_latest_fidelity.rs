@@ -7,7 +7,8 @@
 )]
 
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, QueueOverflowPolicy,
+    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, InputVerdict,
+    QueueOverflowPolicy,
 };
 
 const MS: u64 = 1_000_000;
@@ -46,9 +47,13 @@ fn every_10_ms(first: u64, last: u64) -> impl Iterator<Item = u64> {
     (first..=last).step_by(10)
 }
 
-/// Run the replay step at `cut_ms` and return the stamp of the sample it took, in ms.
+/// Run the replay step at `cut_ms` and return the stamp of the sample it took, in ms. An input
+/// without a limit is usable exactly when it holds a value from before the cut, also one that
+/// the history has evicted.
 fn step(binding: &mut BindingCapture, history: &CycleHistory, cut_ms: u64) -> Option<u64> {
     binding.capture_on(history, LATEST, CaptureClock::Replay { cut_nanos: cut_ms * MS });
+    let has_value = binding.held().is_some_and(|held| held.framework_sent_nanos < cut_ms * MS);
+    assert_eq!(binding.verdict == InputVerdict::Usable, has_value, "at {cut_ms}");
     binding.samples.last().map(|sample| sample.framework_sent_nanos / MS)
 }
 
