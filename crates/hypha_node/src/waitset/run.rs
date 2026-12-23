@@ -16,6 +16,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hypha_core::dispatch::DISPATCH_BUDGET;
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::RunReport;
 
@@ -303,11 +304,11 @@ fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
     run_done(set, item, CallbackAction::Continue)
 } // COVERAGE: see the first line of the function
 
-/// Open a run of `set` with `budget` calls a turn, for at most `limit`.
+/// Open a run of `set` for at most `limit`.
 ///
 /// # Errors
 /// `InvalidState` when a cell is borrowed.
-fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<(), Error> {
+fn open_run(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<(), Error> {
     let deadline = limit.and_then(|limit| set.node().host_clock().instant().checked_add(limit));
     let (Ok(native), Ok(registrations), Ok(mut open)) =
         (set.native.try_borrow(), set.registrations.try_borrow(), set.open_run.try_borrow_mut())
@@ -316,23 +317,23 @@ fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<
         // one caller, and a callback that borrows a cell is a bug no test writes.
         return Err(Error::InvalidState);
     };
-    let batch_size = set.limits.batch_size();
     if let Some(open) = open.as_mut() {
-        open.core.reset(batch_size);
-        native.restart_run(&mut open.cursor.native, budget, deadline);
+        open.core.reset();
+        native.restart_run(&mut open.cursor.native, DISPATCH_BUDGET, deadline);
         open.cursor.call = None;
         open.cursor.ended = None;
         open.cursor.item = None;
         open.active = true;
         return Ok(());
     }
-    let core = DispatchCore {
-        batch_size,
-        due: Vec::with_capacity(registrations.len()),
-        ..DispatchCore::default()
+    let core =
+        DispatchCore { due: Vec::with_capacity(registrations.len()), ..DispatchCore::default() };
+    let cursor = Cursor {
+        native: native.start_run(DISPATCH_BUDGET, deadline),
+        call: None,
+        ended: None,
+        item: None,
     };
-    let cursor =
-        Cursor { native: native.start_run(budget, deadline), call: None, ended: None, item: None };
     *open = Some(OpenRun { active: true, core, cursor });
     Ok(())
 }
@@ -359,7 +360,7 @@ fn start(
         set.shared.release_claim();
         return Err(Error::InvalidState);
     }
-    if open_run(set, set.limits.dispatch_budget(), limit).is_err() {
+    if open_run(set, limit).is_err() {
         // COVERAGE: `running` is claimed above, so no caller holds these cells; a held
         // borrow would end the run with SetupFailed and InvalidState.
         let report = RunReport {

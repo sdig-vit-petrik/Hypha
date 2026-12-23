@@ -29,7 +29,6 @@ pub(super) enum Due {
 /// for each call.
 #[derive(Default)]
 pub(super) struct DispatchCore {
-    pub(super) batch_size: u32,
     /// A drain of `/clock` or `/clock_progress` stopped at a full batch: the rest is read
     /// on the next turn, which starts at once, since no new sample may come to wake it.
     pub(super) framework_backlog: bool,
@@ -47,8 +46,7 @@ pub(super) struct DispatchCore {
 
 impl DispatchCore {
     /// Start a new run, keeping the buffers of the last.
-    pub(super) fn reset(&mut self, batch_size: u32) {
-        self.batch_size = batch_size;
+    pub(super) fn reset(&mut self) {
         self.framework_backlog = false;
         self.slow_callbacks = 0;
         self.acted = false;

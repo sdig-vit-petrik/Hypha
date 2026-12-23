@@ -11,7 +11,7 @@
 
 use std::time::Instant;
 
-use hypha_core::dispatch::{BatchStep, BatchTurn, callback_budget};
+use hypha_core::dispatch::{BATCH_SIZE, BatchStep, BatchTurn, callback_budget};
 
 use super::dispatch::{Due, Subject, fail_with, slow_since};
 use super::triggered::TriggeredCycle;
@@ -269,7 +269,7 @@ impl CallbackDispatcher<'_> {
             | Target::Cycle { .. }
             | Target::Triggered(_) => return Err(EventOutcome::Drained),
         }
-        let turn = BatchTurn::new(self.core.batch_size);
+        let turn = BatchTurn::new(BATCH_SIZE);
         self.core.state.phase =
             Phase::Drain(Drain { attachment, turn, slow: 0, answer: None, over: false });
         Ok(())

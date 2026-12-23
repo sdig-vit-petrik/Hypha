@@ -5,56 +5,13 @@
 
 use std::time::Duration;
 
-/// The default number of samples one attachment takes in one turn. Rejected
-/// frames count against it.
-pub const DEFAULT_BATCH_SIZE: u32 = 8;
+/// How many samples one attachment takes in one turn. Rejected frames count against it.
+/// An engineering choice, not a safety-derived limit.
+pub const BATCH_SIZE: u32 = 8;
 
-/// The default number of work items before the loop checks native readiness again.
-pub const DEFAULT_DISPATCH_BUDGET: u32 = 64;
-
-/// The default number of registrations one execution configuration accepts,
-/// including the registrations the framework adds itself.
-pub const DEFAULT_MAX_REGISTRATIONS: u32 = 128;
-
-/// Execution limits.
-///
-/// Engineering defaults, not safety-derived limits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DispatchLimits {
-    batch_size: u32,
-    dispatch_budget: u32,
-    max_registrations: u32,
-}
-
-impl Default for DispatchLimits {
-    fn default() -> Self {
-        Self {
-            batch_size: DEFAULT_BATCH_SIZE,
-            dispatch_budget: DEFAULT_DISPATCH_BUDGET,
-            max_registrations: DEFAULT_MAX_REGISTRATIONS,
-        }
-    }
-}
-
-impl DispatchLimits {
-    /// Samples one attachment takes in one turn.
-    #[must_use]
-    pub const fn batch_size(&self) -> u32 {
-        self.batch_size
-    }
-
-    /// Work items before the loop rechecks native readiness.
-    #[must_use]
-    pub const fn dispatch_budget(&self) -> u32 {
-        self.dispatch_budget
-    }
-
-    /// Registrations one configuration accepts.
-    #[must_use]
-    pub const fn max_registrations(&self) -> u32 {
-        self.max_registrations
-    }
-}
+/// How many work items a turn runs before the loop checks native readiness again. An
+/// engineering choice, not a safety-derived limit.
+pub const DISPATCH_BUDGET: u32 = 64;
 
 /// The time a callback may take before it is slow, when nothing says otherwise, and the
 /// budget of a subscription: 10 ms of host time. A timer or a cycle is judged against its

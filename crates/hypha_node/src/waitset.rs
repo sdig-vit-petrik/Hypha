@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) use crate::backend::waitset::Progression;
 use crate::backend::waitset::{Answer, Call, EventOutcome, Trigger, WaitSet};
-use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
+use hypha_core::dispatch::{BatchStep, BatchTurn};
 use hypha_core::port::dispatch::{AttachmentId, StopReason};
 
 use crate::node::HyphaNode;
@@ -77,7 +77,6 @@ pub struct HyphaWaitSet {
     cycles: RefCell<Cycles>,
     /// The id the next cycle takes. Starts at one and only grows.
     next_cycle: std::cell::Cell<crate::cycle::CycleId>,
-    limits: DispatchLimits,
     /// The run in progress, between two of its calls (`run::run_next`, `run::run_done`).
     open_run: RefCell<Option<run::OpenRun>>,
     /// The identity of this `WaitSet` in the process.
