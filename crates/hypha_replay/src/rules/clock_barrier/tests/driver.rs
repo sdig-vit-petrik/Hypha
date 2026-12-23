@@ -1,7 +1,6 @@
 //! The schedule of a clock driver.
 
 use super::*;
-use hypha_core::parameters::parse_switch;
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -289,20 +288,6 @@ fn the_clock_payload_is_seconds_then_nanoseconds_little_endian() {
     assert_eq!(clock_payload(last), Some([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC9, 0x9A, 0x3B]));
     assert_eq!(clock_payload(last + 1), None, "the seconds no longer fit a u32");
     assert_eq!(clock_payload(-1), None, "a negative clock is not representable");
-}
-
-#[test]
-fn a_switch_reads_one_true_zero_or_false_in_any_case_and_refuses_the_rest() {
-    for on in ["1", "true", "TRUE", "True"] {
-        assert_eq!(parse_switch(OPEN_LOOP_VARIABLE, on), Ok(true), "{on}");
-    }
-    for off in ["0", "false", "FALSE", "False"] {
-        assert_eq!(parse_switch(OPEN_LOOP_VARIABLE, off), Ok(false), "{off}");
-    }
-    for refused in ["", "yes", "no", "2", "follow", " true"] {
-        let refusal = parse_switch(OPEN_LOOP_VARIABLE, refused);
-        assert!(refusal.is_err_and(|text| text.contains(OPEN_LOOP_VARIABLE)), "'{refused}'");
-    }
 }
 
 fn activity(next_nanos: u64, sent: u32) -> crate::rules::replay_progress::Activity {

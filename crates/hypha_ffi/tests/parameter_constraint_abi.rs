@@ -8,39 +8,32 @@ use std::ptr;
 
 use hypha_ffi::*;
 
-const FINITE: u32 = HyphaNumberConstraint::Finite as u32;
-const POSITIVE: u32 = HyphaNumberConstraint::Positive as u32;
-const RANGE: u32 = HyphaNumberConstraint::Range as u32;
-const NON_NEGATIVE: u32 = HyphaNumberConstraint::NonNegative as u32;
-
+/// Each number of the C enum reaches its own check; which values a check accepts is tested in
+/// `hypha_core`.
 #[test]
-fn number_constraints_accept_valid_values_and_refuse_invalid_ones() {
-    assert_eq!(hypha_param_validate_number(-1.0, FINITE, 0.0, 0.0), HyphaStatus::Ok);
-    assert_eq!(
-        hypha_param_validate_number(f64::NAN, FINITE, 0.0, 0.0),
-        HyphaStatus::InvalidArgument
-    );
-    assert_eq!(hypha_param_validate_number(0.5, POSITIVE, 0.0, 0.0), HyphaStatus::Ok);
-    assert_eq!(hypha_param_validate_number(0.0, POSITIVE, 0.0, 0.0), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_param_validate_number(1.0, RANGE, 0.0, 1.0), HyphaStatus::Ok);
-    assert_eq!(hypha_param_validate_number(1.5, RANGE, 0.0, 1.0), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_param_validate_number(0.0, NON_NEGATIVE, 0.0, 0.0), HyphaStatus::Ok);
-    assert_eq!(hypha_param_validate_number(-0.0, NON_NEGATIVE, 0.0, 0.0), HyphaStatus::Ok);
-    assert_eq!(hypha_param_validate_number(f64::MAX, NON_NEGATIVE, 0.0, 0.0), HyphaStatus::Ok);
-    assert_eq!(
-        hypha_param_validate_number(-1e-300, NON_NEGATIVE, 0.0, 0.0),
-        HyphaStatus::InvalidArgument
-    );
-    assert_eq!(
-        hypha_param_validate_number(f64::INFINITY, NON_NEGATIVE, 0.0, 0.0),
-        HyphaStatus::InvalidArgument
-    );
-}
-
-#[test]
-fn an_unknown_number_constraint_is_refused() {
-    assert_eq!(hypha_param_validate_number(1.0, 4, 0.0, 2.0), HyphaStatus::InvalidArgument);
-    assert_eq!(hypha_param_validate_number(1.0, u32::MAX, 0.0, 2.0), HyphaStatus::InvalidArgument);
+fn a_number_is_checked_by_the_constraint_its_caller_names() {
+    use HyphaNumberConstraint::{Finite, Negative, NonNegative, NonPositive, Positive, Range};
+    // (constraint, whether it accepts -1, 0, 1 and 3); the range is 0 to 2.
+    let cases = [
+        (Finite, [true, true, true, true]),
+        (Positive, [false, false, true, true]),
+        (Range, [false, true, true, false]),
+        (NonNegative, [false, true, true, true]),
+        (Negative, [true, false, false, false]),
+        (NonPositive, [true, true, false, false]),
+    ];
+    for (constraint, accepted) in cases {
+        let checked = [-1.0, 0.0, 1.0, 3.0].map(|value| {
+            hypha_param_validate_number(value, constraint as u32, 0.0, 2.0) == HyphaStatus::Ok
+        });
+        assert_eq!(checked, accepted, "constraint {}", constraint as u32);
+    }
+    for unknown in [6, u32::MAX] {
+        let status = hypha_param_validate_number(1.0, unknown, 0.0, 2.0);
+        assert_eq!(status, HyphaStatus::InvalidArgument, "constraint {unknown}");
+    }
+    let refused = hypha_param_validate_number(f64::NAN, Finite as u32, 0.0, 2.0);
+    assert_eq!(refused, HyphaStatus::InvalidArgument);
 }
 
 #[test]

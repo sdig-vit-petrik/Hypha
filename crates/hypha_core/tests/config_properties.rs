@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 
 use hypha_core::parameters::{ListElement, ParamValue, Parameters};
+use hypha_testkit::TempDir;
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
@@ -25,38 +25,6 @@ fn config(cases: u32) -> ProptestConfig {
         cases: if cfg!(miri) { MIRI_CASES } else { cases },
         failure_persistence: Some(Box::new(FileFailurePersistence::Direct(REGRESSIONS))),
         ..ProptestConfig::default()
-    }
-}
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-/// A fresh directory under the system temp directory, removed when dropped.
-struct Fixture {
-    dir: PathBuf,
-}
-
-impl Fixture {
-    fn new() -> Result<Self, TestCaseError> {
-        let dir = std::env::temp_dir().join(format!(
-            "hypha_config_properties_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).map_err(|error| TestCaseError::fail(error.to_string()))?;
-        Ok(Self { dir })
-    }
-
-    fn write(&self, name: &str, text: &str) -> Result<PathBuf, TestCaseError> {
-        let path = self.dir.join(name);
-        std::fs::write(&path, text).map_err(|error| TestCaseError::fail(error.to_string()))?;
-        Ok(path)
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        // Cleanup must not panic while a failing case unwinds; a leftover is harmless.
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -307,9 +275,9 @@ proptest! {
 
     #[test]
     fn a_generated_table_loads_to_its_scalars_and_lists(table in table()) {
-        let fixture = Fixture::new()?;
+        let fixture = TempDir::new("hypha_config_properties");
         let text = toml::to_string(&table).map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let path = fixture.write("root.toml", &text)?;
+        let path = fixture.write("root.toml", &text);
         let params = load(&path).map_err(|error| TestCaseError::fail(format!("{error}\n{text}")))?;
         check_holds(&params, &table, "")?;
         prop_assert_eq!(params.names().len(), scalar_count(&table));
@@ -324,7 +292,7 @@ proptest! {
         ], 0..8),
         in_include in any::<bool>(),
     ) {
-        let fixture = Fixture::new()?;
+        let fixture = TempDir::new("hypha_config_properties");
         for (index, value) in values.iter().enumerate() {
             hypha_testkit::set_env(variable(index), value);
         }
@@ -345,15 +313,15 @@ proptest! {
         let root = if in_include {
             // An expansion with a `/` would name a file outside the fixture.
             prop_assume!(!expected.contains('/'));
-            fixture.write(&format!("{expected}.toml"), "x = \"y\"\n")?;
+            fixture.write(&format!("{expected}.toml"), "x = \"y\"\n");
             let entry = Value::String(format!("{written}.toml"));
             let table = Table::from_iter([(String::from("include"), Value::Array(vec![entry]))]);
             let text = toml::to_string(&table).map_err(|error| TestCaseError::fail(error.to_string()))?;
-            fixture.write("root.toml", &text)?
+            fixture.write("root.toml", &text)
         } else {
             let table = Table::from_iter([(String::from("value"), Value::String(written.clone()))]);
             let text = toml::to_string(&table).map_err(|error| TestCaseError::fail(error.to_string()))?;
-            fixture.write("root.toml", &text)?
+            fixture.write("root.toml", &text)
         };
         let loaded = load(&root);
         if in_include {
@@ -371,10 +339,10 @@ proptest! {
         bad in bad_reference(),
         after in "[a-z ]{0,4}",
     ) {
-        let fixture = Fixture::new()?;
+        let fixture = TempDir::new("hypha_config_properties");
         let table = Table::from_iter([(String::from("t"), Value::Table(Table::from_iter([(String::from("value"), Value::String(format!("{before}{bad}{after}")))])))]);
         let text = toml::to_string(&table).map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let path = fixture.write("root.toml", &text)?;
+        let path = fixture.write("root.toml", &text);
         let error = Parameters::from_toml_file(&path)
             .map(|_| ())
             .err()
@@ -384,11 +352,11 @@ proptest! {
 
     #[test]
     fn an_include_graph_loads_its_keys_or_is_refused(files in graph()) {
-        let fixture = Fixture::new()?;
+        let fixture = TempDir::new("hypha_config_properties");
         for index in 0..files.len() {
-            fixture.write(&format!("f{index}.toml"), &graph_text(&files, index))?;
+            fixture.write(&format!("f{index}.toml"), &graph_text(&files, index));
         }
-        let loaded = load(&fixture.dir.join("f0.toml"));
+        let loaded = load(&fixture.path().join("f0.toml"));
         match graph_outcome(&files) {
             Ok(keys) => {
                 let params = loaded.map_err(|error| TestCaseError::fail(format!("{error}\n{files:?}")))?;
@@ -407,9 +375,9 @@ proptest! {
         text in prop_oneof![toml_soup(), "\\PC{0,48}", any::<String>()],
         other in toml_soup(),
     ) {
-        let fixture = Fixture::new()?;
-        fixture.write("other.toml", &other)?;
-        let path = fixture.write("root.toml", &text)?;
+        let fixture = TempDir::new("hypha_config_properties");
+        fixture.write("other.toml", &other);
+        let path = fixture.write("root.toml", &text);
         let _ = Parameters::from_toml_file(&path);
     }
 }
@@ -424,14 +392,14 @@ proptest! {
         fan in 1..=4_usize,
     ) {
         // Each file includes the next `fan` times; no file writes a key.
-        let fixture = Fixture::new()?;
+        let fixture = TempDir::new("hypha_config_properties");
         for level in 0..depth {
             let next = format!("\"n{}.toml\"", level.saturating_add(1));
             let includes = vec![next; fan].join(", ");
-            fixture.write(&format!("n{level}.toml"), &format!("include = [{includes}]\n[shared]\n"))?;
+            fixture.write(&format!("n{level}.toml"), &format!("include = [{includes}]\n[shared]\n"));
         }
-        fixture.write(&format!("n{depth}.toml"), "[shared]\n")?;
-        let loaded = load(&fixture.dir.join("n0.toml"));
+        fixture.write(&format!("n{depth}.toml"), "[shared]\n");
+        let loaded = load(&fixture.path().join("n0.toml"));
         // Every level reads `fan` times the files of the level above it.
         let reads = (1..=depth)
             .scan(1_usize, |files, _| {

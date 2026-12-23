@@ -4,6 +4,7 @@ mod env;
 
 pub use env::{remove_env, set_env};
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -48,9 +49,61 @@ pub fn unique_name(label: &str) -> String {
     format!("{label}_{}_{suffix}", std::process::id())
 }
 
+/// A fresh directory under the system temp directory, removed when it is dropped.
+#[derive(Debug)]
+pub struct TempDir(PathBuf);
+
+#[expect(clippy::expect_used, reason = "a test whose files cannot be written has failed")]
+impl TempDir {
+    /// # Panics
+    /// When the directory cannot be created.
+    #[must_use]
+    pub fn new(label: &str) -> Self {
+        let directory = std::env::temp_dir().join(unique_name(label));
+        std::fs::create_dir_all(&directory).expect("create a temporary directory");
+        Self(directory)
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// Write `text` to the file `relative`, creating the directories it needs; its path.
+    ///
+    /// # Panics
+    /// When the file cannot be written.
+    #[expect(clippy::must_use_candidate, reason = "a file that others include is not named again")]
+    pub fn write(&self, relative: &str, text: &str) -> PathBuf {
+        let path = self.0.join(relative);
+        let directory = path.parent().unwrap_or(&self.0);
+        std::fs::create_dir_all(directory).expect("create a directory of a temporary file");
+        std::fs::write(&path, text).expect("write a temporary file");
+        path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        // A panic here would hide the failure of a test that is unwinding.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::unique_name;
+    use super::{TempDir, unique_name};
+
+    #[test]
+    fn a_temporary_directory_holds_its_files_until_it_is_dropped() {
+        let directory = TempDir::new("testkit");
+        let file = directory.write("sub/a.toml", "x = 1\n");
+        assert_eq!(file, directory.path().join("sub/a.toml"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x = 1\n");
+        let path = directory.path().to_owned();
+        drop(directory);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn two_names_of_one_label_differ_and_keep_the_label() {
