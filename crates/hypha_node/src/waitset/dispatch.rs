@@ -10,14 +10,14 @@ use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::CallbackBudget;
 
 mod timer_due;
-pub(super) use timer_due::anchor_at_first_run;
 use timer_due::timer_due;
+pub(super) use timer_due::{anchor_at_first_run, missed_when_due};
 
 /// One timer firing of the current turn, in registration order.
 #[derive(Clone, Copy)]
 pub(super) enum Due {
-    /// A plain timer of the application, with its count.
-    Timer { attachment: AttachmentId, missed: u64 },
+    /// A plain timer of the application; the registration keeps its count.
+    Timer(AttachmentId),
     /// A timer cycle whose clock found steps due.
     Cycle(AttachmentId),
     /// A triggered cycle, which decides its own steps.
@@ -79,9 +79,9 @@ pub(super) struct CallbackDispatcher<'a> {
 impl Due {
     pub(super) fn attachment(&self) -> AttachmentId {
         match *self {
-            Self::Timer { attachment, .. }
-            | Self::Cycle(attachment)
-            | Self::Triggered(attachment) => attachment,
+            Self::Timer(attachment) | Self::Cycle(attachment) | Self::Triggered(attachment) => {
+                attachment
+            }
         }
     }
 }
