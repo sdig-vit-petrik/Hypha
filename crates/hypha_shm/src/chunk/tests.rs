@@ -63,7 +63,7 @@ fn a_chunk_of_an_impossible_size_is_refused_and_leaves_no_file() {
     assert!(refused.reason.contains(&directory.display().to_string()), "{}", refused.reason);
     assert!(files_in(&directory).is_empty());
     let _logged: PortError = refused.into();
-    assert!(logged(log::Level::Error, "cannot size a port file"));
+    assert!(logged(log::Level::Error, "cannot reserve"));
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
