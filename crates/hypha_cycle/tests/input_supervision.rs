@@ -178,6 +178,10 @@ fn a_value_exactly_at_the_limit_is_not_stale() {
     assert_eq!(faults(&runtime, 0), FAULT_STALE, "one nanosecond past it is stale");
 }
 
+fn age_rejections(runtime: &CycleRuntime) -> u64 {
+    runtime.binding_capture(0).expect("capture").counters.age_rejections_total
+}
+
 #[test]
 fn a_sample_that_arrives_late_does_not_clear_staleness() {
     let history = new_history();
@@ -192,8 +196,22 @@ fn a_sample_that_arrives_late_does_not_clear_staleness() {
     let capture = runtime.binding_capture(0).expect("capture");
     assert_eq!(capture.verdict, InputVerdict::Stale);
     assert_eq!(capture.received_total(), 1);
-    assert_eq!(capture.counters.age_rejections_total, 1);
+    assert_eq!(age_rejections(&runtime), 1);
     assert_eq!(faults(&runtime, 0), FAULT_STALE, "an old sample proves nothing about now");
+
+    // The counter counts samples, not the steps that find the same one too old.
+    tick(&mut runtime, 160, 160).expect("iteration");
+    assert_eq!(age_rejections(&runtime), 1);
+    push(&history, &[2], 40);
+    tick(&mut runtime, 170, 170).expect("iteration");
+    assert_eq!(age_rejections(&runtime), 2);
+    // A value that a step took and that grows too old since was not refused.
+    push(&history, &[3], 180);
+    for now in [200, 300, 400] {
+        tick(&mut runtime, now, now).expect("iteration");
+    }
+    assert_eq!(faults(&runtime, 0), FAULT_STALE);
+    assert_eq!(age_rejections(&runtime), 2);
 }
 
 #[test]
