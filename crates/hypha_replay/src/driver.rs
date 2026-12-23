@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::rules::clock_barrier::{
     Activity, CLOCK_DEFINITION, DriverAction, DriverOptions, DriverSchedule, clock_payload,
+    clock_send_time,
 };
 use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
@@ -210,7 +211,7 @@ impl DriverClock {
 }
 
 /// Publish `/clock = nanos` and tell the schedule. The sample carries the send time
-/// `repeats` of the sample it repeats, or the host monotonic time now.
+/// `repeats` of the sample it repeats, or [`clock_send_time`] now.
 fn publish_clock(
     clock: &dyn HostClock,
     state: &mut DriverClock,
@@ -220,7 +221,7 @@ fn publish_clock(
     let payload = clock_payload(nanos).ok_or(Error::InvalidState)?;
     let sent = match repeats {
         Some(sent) => sent,
-        None => u64::try_from(clock.steady().nanos()).map_err(|_| Error::InvalidState)?,
+        None => clock_send_time(clock.steady().nanos()).ok_or(Error::InvalidState)?,
     };
     state.clock.send_with(payload.len(), Some(sent), |buffer| {
         buffer.copy_from_slice(&payload);

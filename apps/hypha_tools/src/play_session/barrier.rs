@@ -69,11 +69,11 @@ impl Session<'_> {
         }
     }
 
-    /// Sends a new `/clock` sample and returns its floor: its send time, the host monotonic
-    /// time. A report that answers this sample names a send time at or after it.
+    /// Sends a new `/clock` sample and returns its floor: its send time
+    /// ([`clock_barrier::clock_send_time`]). A report that answers this sample names a send time at or after it.
     pub(super) fn send_clock(&mut self, log_time: u64) -> Result<u64, String> {
-        let floor = u64::try_from(hypha_sdk::clock::steady_now_nanos())
-            .map_err(|_| "the host monotonic clock reads a negative time".to_string())?;
+        let floor = clock_barrier::clock_send_time(hypha_sdk::clock::steady_now_nanos())
+            .ok_or_else(|| "the host monotonic clock reads a negative time".to_string())?;
         self.publish_clock_frame(log_time, floor)?;
         Ok(floor)
     }

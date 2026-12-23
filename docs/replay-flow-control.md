@@ -133,8 +133,10 @@ The player advances in **chunks** of `--chunk` data time (default 100 ms). Every
 2. Publish one chunk: every message with log time at or before `T + chunk`, in order. With
    `--rate`, each message waits for its wall deadline first.
 3. Close the chunk: at the boundary `T + chunk` the player first waits for the wall schedule to
-   reach it (none with `--rate max`). Then it records the host monotonic time as the floor and
-   publishes `/clock = T + chunk`.
+   reach it (none with `--rate max`). Then it publishes `/clock = T + chunk`. The send time of the
+   sample is the floor of its round: one nanosecond past the reading of the host monotonic clock, so
+   every message sent before it has an earlier one, also where the clock ticks in microseconds
+   (macOS).
 4. Settle the value in rounds. A round is one `/clock` sample and the answer of every participant
    to it: a report sent at or after the floor of that sample. When every participant has answered,
    the player sends the value again if any of them reports a clock below the value or sent a sample

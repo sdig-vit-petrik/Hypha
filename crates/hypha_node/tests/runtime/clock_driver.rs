@@ -14,11 +14,12 @@ use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaInputSource, HyphaPublisher};
+use hypha_node::timeline::{HostClock, SystemClock};
 
 use crate::common::step::push;
 use crate::common::{
-    Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, clock_publisher, cycle, log, receive, run_status,
-    source, stepping, trigger_tables,
+    Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, ReplayOn, clock_publisher, cycle, log, receive,
+    run_status, source, stepping, trigger_tables,
 };
 use crate::lockstep_chain::{Input, Kind, PERIOD, Record, SILENCE, Stage, on};
 
@@ -357,6 +358,46 @@ fn a_participant_that_stops_fails_the_driver() {
     let sent = std::iter::from_fn(|| receive(&clock)).map(|(_, sent, _)| sent);
     let unanswered: BTreeSet<u64> = sent.filter(|&sent| sent > answered).collect();
     assert_eq!(unanswered.len(), 1, "a round has one send time: {unanswered:?}");
+}
+
+/// The system's monotonic clock with a tick of 10 ms, rounded up: a frame of the past is
+/// history to a subscriber.
+struct CoarseClock;
+
+impl HostClock for CoarseClock {
+    fn steady(&self) -> hypha_time::Time {
+        const TICK: i64 = 10_000_000;
+        let ticks = SystemClock.steady().nanos() / TICK + 1;
+        hypha_time::Time::from_nanos(ticks * TICK)
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        SystemClock.try_wall()
+    }
+
+    fn instant(&self) -> Instant {
+        SystemClock.instant()
+    }
+}
+
+/// A step's output and the `/clock` sample behind it can fall in one tick of the host clock.
+/// The sample still has the later send time, or the round would hold the output back.
+#[test]
+fn a_clock_sample_is_stamped_after_the_output_sent_before_it() {
+    let bus = Bus::on_source("driver", &ReplayOn(&CoarseClock));
+    let to_stage = format!("/{}", hypha_testkit::unique_name("drv_out"));
+    let to_driver = format!("/{}", hypha_testkit::unique_name("drv_back"));
+    let stage = Stage::new("stage", Kind::Echo, &[on(&to_stage, SILENCE)], &[&to_driver], 0);
+    let driver = Driver::new(bus, (&to_driver, &to_stage), &[stage.name()], true);
+    let outputs = stage.bus.subscriber(&to_stage, DEPTH);
+    let clock = stage.bus.reader("/clock", CLOCK_MD5, 64);
+    let run = Loop { stages: vec![stage], driver };
+    run.run(5, false);
+    let clocks: Vec<u64> = std::iter::from_fn(|| receive(&clock)).map(|(_, at, _)| at).collect();
+    let outputs: Vec<u64> = std::iter::from_fn(|| receive(&outputs)).map(|(_, at, _)| at).collect();
+    assert_eq!(outputs.len(), 5, "one output a step");
+    let ties: Vec<&u64> = outputs.iter().filter(|at| clocks.contains(at)).collect();
+    assert_eq!(ties.len(), 0, "a sample tied with an output: {clocks:?} {outputs:?}");
 }
 
 #[test]
