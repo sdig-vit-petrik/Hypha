@@ -1,8 +1,11 @@
 //! Property tests of the definition parser and the walks over a parsed definition,
 //! against a model built by a small grammar.
 
+mod common;
+
 use std::collections::BTreeSet;
 
+use common::ladder;
 use hypha_msgdef::constant::{ConstantValue, constant_value};
 use hypha_msgdef::definition::parse_definition;
 use hypha_msgdef::md5::md5_from_definition;
@@ -336,30 +339,6 @@ fn kept_value(line: &Line) -> Option<(FieldType, String)> {
         return None;
     };
     Some((constant_type.clone(), value.trim().to_string()))
-}
-
-/// A chain of `depth` types where each holds `fan` fields of the next, as a unit or
-/// a fixed array of `length`; the last holds one `int32`.
-fn ladder(depth: usize, fan: usize, length: usize) -> String {
-    let suffix = if length == 1 { String::new() } else { format!("[{length}]") };
-    let bodies: Vec<String> = (0..depth)
-        .map(|level| {
-            let next = level.saturating_add(1);
-            let body = if next == depth {
-                String::from("int32 leaf")
-            } else {
-                let fields: Vec<String> =
-                    (0..fan).map(|field| format!("L{next}{suffix} f{field}")).collect();
-                fields.join("\n")
-            };
-            if level == 0 {
-                body
-            } else {
-                format!("{}\nMSG: {PACKAGE}/L{level}\n{body}", "=".repeat(80))
-            }
-        })
-        .collect();
-    bodies.join("\n")
 }
 
 /// The message instances of the ladder's root: `1 + fan*length*(1 + ...)`, saturating.
