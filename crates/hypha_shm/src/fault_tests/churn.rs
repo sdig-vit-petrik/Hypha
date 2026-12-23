@@ -9,6 +9,8 @@
 //! interleaving: order, whole frames, and no slot held at the end.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::ScopedJoinHandle;
 
 use hypha_core::port::PortError;
 
@@ -205,17 +207,21 @@ fn churn_on_one_thread_accounts_for_every_frame_and_holds_no_slot_at_the_end() {
     assert!(!stream_left(), "the stream is removed with its last endpoint");
 }
 
+/// Each of the 90 subscribers stays until it has its frames, and the publishers send until all
+/// have left: what is received does not depend on how the threads overlap.
 #[test]
 fn churn_on_threads_keeps_order_and_holds_no_slot_at_the_end() {
-    const FRAMES: u64 = 3_000;
-    let (publishers, received) = std::thread::scope(|scope| {
+    const FRAMES: usize = 20;
+    let left = AtomicBool::new(false);
+    let publishers = std::thread::scope(|scope| {
         let senders: Vec<_> = (1..=3_u64)
             .map(|id| {
+                let left = &left;
                 scope.spawn(move || {
                     let transport =
                         Transport::with_name(&format!("churn_pub_{id}")).expect("a transport");
                     let publisher = transport.publish(&spec(TOPIC, DEPTH)).expect("a publisher");
-                    for sequence in 1..=FRAMES {
+                    for sequence in (1..).take_while(|_| !left.load(Ordering::Acquire)) {
                         send(&publisher, id, sequence).expect("a send never waits");
                         std::thread::yield_now();
                     }
@@ -228,13 +234,13 @@ fn churn_on_threads_keeps_order_and_holds_no_slot_at_the_end() {
                 scope.spawn(move || {
                     let transport =
                         Transport::with_name(&format!("churn_sub_{id}")).expect("a transport");
-                    let mut received = 0_u64;
                     for _ in 0..30 {
                         let subscriber =
                             transport.subscribe(&spec(TOPIC, DEPTH)).expect("a subscriber");
                         let mut last = HashMap::new();
                         let mut held = Vec::new();
-                        for _ in 0..200 {
+                        let mut received = 0;
+                        while received < FRAMES {
                             match subscriber.try_receive() {
                                 Ok(Some(sample)) => {
                                     let (sender, sequence) = whole_frame(&sample);
@@ -243,7 +249,7 @@ fn churn_on_threads_keeps_order_and_holds_no_slot_at_the_end() {
                                         sequence > before,
                                         "{sender}: {sequence} after {before}"
                                     );
-                                    received = received.saturating_add(1);
+                                    received += 1;
                                     held.push(sample);
                                     if held.len() > 2 {
                                         held.remove(0);
@@ -257,17 +263,16 @@ fn churn_on_threads_keeps_order_and_holds_no_slot_at_the_end() {
                             }
                         }
                     }
-                    received
                 })
             })
             .collect();
-        let received: u64 =
-            receivers.into_iter().map(|thread| thread.join().expect("a receiver")).sum();
-        let publishers: Vec<_> =
-            senders.into_iter().map(|thread| thread.join().expect("a sender")).collect();
-        (publishers, received)
+        let receivers: Vec<_> = receivers.into_iter().map(ScopedJoinHandle::join).collect();
+        left.store(true, Ordering::Release);
+        for receiver in receivers {
+            receiver.expect("a receiver");
+        }
+        senders.into_iter().map(|thread| thread.join().expect("a sender")).collect::<Vec<_>>()
     });
-    assert!(received > 0, "the subscribers received frames");
     for (_, publisher) in &publishers {
         let (free, slots) = publisher.pool();
         assert_eq!(free, slots, "no slot held once every subscriber left");
