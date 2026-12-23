@@ -83,6 +83,13 @@ fn invalid_public_topic_names_are_rejected() {
     }
 }
 
+/// A transport takes any other name: hypha's own topics are not public ones.
+#[test]
+fn a_topic_without_a_name_is_not_valid() {
+    assert!(!TopicSpec::new("").is_valid());
+    assert!(TopicSpec::new("any other").is_valid());
+}
+
 #[test]
 fn schema_identity_requires_a_type_and_lowercase_hex_md5() {
     let spec = |data_type, md5| TopicSpec::new("/schema").with_type(data_type).with_md5(md5);
