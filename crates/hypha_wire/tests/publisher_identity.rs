@@ -1,12 +1,15 @@
-//! Publisher identifiers never run out: the ordinal wraps.
+//! Publisher identifiers differ between the publishers of a process and between processes.
 
 use hypha_wire::integrity::{next_publisher_id, publisher_id_from};
 
+/// The seed mixes the clock and the process id of the first call: without either, two processes
+/// would hand out the same identifiers, and a subscriber would take two publishers for one.
 #[test]
-fn a_publisher_identifier_is_always_handed_out() {
-    let first: u64 = next_publisher_id(1_000, 42);
-    let second: u64 = next_publisher_id(1_000, 42);
-    assert_ne!(first, second);
+fn the_identifiers_of_a_process_count_on_from_a_seed_of_its_clock_and_its_id() {
+    // Rotated, the clock has the bits 0 and 41, the process id 41 and 42.
+    let seed = (1 << 42) | 1;
+    assert_eq!(next_publisher_id((1 << 47) | (1 << 24), 3), publisher_id_from(seed, 0));
+    assert_eq!(next_publisher_id(7, 7), publisher_id_from(seed, 1));
 }
 
 #[test]
