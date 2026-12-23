@@ -16,7 +16,7 @@ use hypha_node::safe::{self, CallbackAction};
 use crate::common::step::{attach_timer, push, send_value};
 use crate::common::{
     Bus, Log, MS, log, options, receive, recording, run, run_status, run_until, send, set_clock,
-    source, stepping,
+    stepping,
 };
 
 const NANOS: i64 = 1_000_000;
@@ -100,9 +100,8 @@ fn a_replay_step_judges_and_cuts_its_input_by_data_time() {
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
         let (_, publisher, subscriber) = bus.topic(32);
-        let input = source(set, Some(subscriber));
         let (cycle, seen) = recording(set, PERIOD);
-        let index = cycle.bind(set, &input, Latest, 64).expect("an input");
+        let index = cycle.bind(set, Some(subscriber), Latest, 64).expect("an input");
         bus.supervise(set, &cycle, index, "replay_in", (true, false)).expect("a silence limit");
         cycle.commit(set);
         send_value(&publisher, newest.unwrap_or(7), stamp * NANOS);
@@ -121,9 +120,8 @@ fn a_replay_step_judges_and_cuts_its_input_by_data_time() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(32);
-    let input = source(set, Some(subscriber));
     let (cycle, seen) = recording(set, PERIOD);
-    cycle.bind(set, &input, Latest, 64).expect("an input");
+    cycle.bind(set, Some(subscriber), Latest, 64).expect("an input");
     cycle.commit(set);
     send_value(&publisher, 1, 30 * NANOS);
     send_value(&publisher, 2, 40 * NANOS);
@@ -170,15 +168,14 @@ fn a_rate_cycle_beside_a_triggered_cycle_drains_on_every_turn() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, trigger, trigger_subscriber) = bus.topic(4);
-    let trigger_input = source(set, Some(trigger_subscriber));
     let (triggered, fired) = recording(set, 0);
-    let port = triggered.bind_with(set, &trigger_input, options(Queued, 4)).expect("a trigger");
+    let port =
+        triggered.bind_with(set, Some(trigger_subscriber), options(Queued, 4)).expect("a trigger");
     bus.trigger(set, &triggered, port, "trigger");
     triggered.commit(set);
     let (_, data, data_subscriber) = bus.topic(10);
-    let data_input = source(set, Some(data_subscriber));
     let (rate, stepped) = recording(set, 200 * MS);
-    rate.bind_with(set, &data_input, options(Queued, 20)).expect("an input");
+    rate.bind_with(set, Some(data_subscriber), options(Queued, 20)).expect("an input");
     rate.commit(set);
     let every_10_ms = |first: i64, last: i64| (first..=last).step_by(10).collect::<Vec<i64>>();
     let chunks =
@@ -204,10 +201,9 @@ fn on_host_time_a_turn_without_a_step_drains_no_input() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(4);
-    let input = source(set, Some(subscriber));
     // A 1 s cycle, so its first step comes long after the turns below.
     let (cycle, seen) = recording(set, 1_000 * MS);
-    cycle.bind(set, &input, Queued, 16).expect("an input");
+    cycle.bind(set, Some(subscriber), Queued, 16).expect("an input");
     cycle.commit(set);
     run(set, 2 * MS);
     for values in [1..=4, 5..=8] {
@@ -223,38 +219,6 @@ fn on_host_time_a_turn_without_a_step_drains_no_input() {
 }
 
 #[test]
-fn a_host_cycle_sharing_a_source_with_a_replay_cycle_keeps_its_samples() {
-    // Both read one source, `Latest`: the host cycle's step drains it first on the turn at
-    // 210, and the replay step at 200 must still find 150.
-    let mut bus = Bus::new("host_and_replay");
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let (_, publisher, subscriber) = bus.topic(10);
-    let input = source(set, Some(subscriber));
-    let (host, host_steps) = recording(set, 100 * MS);
-    host.bind(set, &input, Latest, 1).expect("an input");
-    host.commit(set);
-    drop(lease);
-    bus.simulate(10 * NANOS);
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let (replay, replay_steps) = recording(set, 100 * MS);
-    replay.bind(set, &input, Latest, 1).expect("an input");
-    replay.commit(set);
-    // The first turn anchors both on the clock at 10.
-    assert_eq!(run_status(set, 5 * MS), 0);
-    for (value, stamp) in [(14, 140), (15, 150), (21, 210)] {
-        send_value(&publisher, value, stamp * NANOS);
-    }
-    set_clock(210 * NANOS);
-    assert_eq!(run_status(set, 5 * MS), 0);
-    assert!(!log(&host_steps).is_empty(), "the host cycle stepped on the turn at 210");
-    let values: Vec<(i64, Option<u8>)> =
-        log(&replay_steps).iter().map(|step| (step.scheduled / NANOS, step.newest)).collect();
-    assert_eq!(values, [(100, None), (200, Some(15))]);
-}
-
-#[test]
 fn an_in_process_producer_after_a_stepped_cycle_fits_a_queue_of_one_turn() {
     // A 100 ms replay cycle with a queued input of queue 4, and after it in the `WaitSet` a
     // 10 ms timer that publishes 3 frames into that input on each firing. The turn drains
@@ -264,9 +228,8 @@ fn an_in_process_producer_after_a_stepped_cycle_fits_a_queue_of_one_turn() {
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(4);
     let publisher = Arc::new(publisher);
-    let input = source(set, Some(subscriber));
     let (cycle, seen) = recording(set, 100 * MS);
-    cycle.bind(set, &input, Queued, 20).expect("an input");
+    cycle.bind(set, Some(subscriber), Queued, 20).expect("an input");
     cycle.commit(set);
     let stamp = Arc::new(AtomicI64::new(0));
     let (sender, stamped, value) = (Arc::clone(&publisher), Arc::clone(&stamp), AtomicU8::new(10));

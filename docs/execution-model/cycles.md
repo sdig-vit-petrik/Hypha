@@ -73,18 +73,17 @@ diagnostics; reading them does not move the capture.
   instead. A system-clock step is not a gap. A cycle committed before the first simulated
   time arrives reports a large count at its first tick: start such a cycle after simulated
   time arrives.
-- A managed source copies each payload into its history below the C ABI and releases
+- An input copies each payload into its history below the C ABI and releases
   the transport loan at once, except a large `View` input read in place (cpp-api.md §5.0).
   A drain reads a sample of 64 KiB or more in place on host time and in an open-loop
-  playback (simulated time, `HYPHA_OPEN_LOOP=1`), unless a `Latest` binding reads the
-  source there: its replay cut can pick a sample behind the newest, which the drain would
+  playback (simulated time, `HYPHA_OPEN_LOOP=1`), except for a `Latest` input in the
+  playback: its replay cut can pick a sample behind the newest, which the drain would
   give back. In the lockstep a drain copies: a frame sent after the round's `/clock` sample
   waits beside the history across drains, and a copy frees its slot for the publisher.
   The history limit counts samples, not bytes. Never reinterpret a serialized payload as a
   C++ message with vectors or strings.
 - Rate-cycle inputs do not wake the `WaitSet`; only triggers do (section 6.6). Each tick
-  drains every bound source into its history before capture; cycles that share a source
-  share its history. Size a source's queue for at least one period of arrivals: an
+  drains every input into its history before capture. Size an input's queue for at least one period of arrivals: an
   overflow drops old samples, and a queued input counts the sequence gap in
   `overrun_total` after the next surviving sample (a `Latest` input does not).
 - On simulated time the `/clock` subscriber is notified, so the node wakes when time

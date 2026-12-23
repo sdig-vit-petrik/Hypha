@@ -369,7 +369,7 @@ One thread runs one `WaitSet`. `hypha_waitset_request_stop` and
 running `WaitSet`, and a stop that arrives before
 the run starts is recorded, so the next run returns at once.
 
-Every other call that names a `WaitSet`, one of its cycles or input sources, and every
+Every other call that names a `WaitSet` or one of its cycles, and every
 run, claims the `WaitSet` for the calling thread first, with one compare-and-swap of
 its owner, and releases it when it returns; a run holds the claim from its first
 `hypha_waitset_next` to its end, and a call between a work item and its
@@ -380,14 +380,14 @@ another thread is inside a call is a refused run, not undefined behaviour. Any t
 `hypha_subscriber_state` while a run goes on.
 
 During a run, the thread that runs it may attach and detach registrations, and create,
-configure and destroy cycles and input sources, between two calls of `hypha_waitset_next`
+configure and destroy cycles, between two calls of `hypha_waitset_next`
 or while it holds an item. Each change takes effect at the next `hypha_waitset_next`: a new
 registration is served from then on, and a detached one is never handed out again. An item
 already handed out stays valid until its `hypha_waitset_done`. A cycle whose step is open
 can be destroyed: its handle is freed, the step stays valid, and the cycle leaves at the end
 of `hypha_waitset_done`. Any other such call from another thread during a run is refused with
-`InvalidState`, except the destroy of a cycle or of the last handle of an input source: it
-frees the handle, and the cycle or the source leaves at the next `hypha_waitset_next`, at the
+`InvalidState`, except the destroy of a cycle: it
+frees the handle, and the cycle leaves at the next `hypha_waitset_next`, at the
 end of the next `hypha_waitset_done`, or at the end of the run, whichever the run thread
-reaches first. A `WaitSet` that does not run keeps them until its next call of those, or the
+reaches first. A `WaitSet` that does not run keeps it until its next call of those, or the
 node's destruction.
