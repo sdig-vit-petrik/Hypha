@@ -1,24 +1,23 @@
 //! An untrusted element count is checked before it reserves memory.
 
 use hypha_wire::codec::CodecError::{LengthOutOfRange, Truncated};
-use hypha_wire::codec::{MAX_UNBOUNDED_ARRAY_ELEMENTS, Reader};
+use hypha_wire::codec::Reader;
 
 #[test]
 fn a_count_is_held_against_the_bytes_left_or_without_a_width_against_a_budget() {
-    let budget = u32::try_from(MAX_UNBOUNDED_ARRAY_ELEMENTS).expect("the budget fits a count");
     let accepted = |count: u32| Ok(usize::try_from(count).expect("a u32 fits in a usize"));
     let refused = |claimed| Err(LengthOutOfRange { claimed });
     let cases = [
         // (count, bytes after it, width of an element or 0, read)
-        (1_000_000, 0, 8, refused(1_000_000)),
+        (1_000_000_u32, 0, 8, refused(1_000_000)),
         (2, 16, 8, accepted(2)),
         (3, 23, 8, refused(3)),
         (4, 4, 1, accepted(4)),
         (5, 4, 1, refused(5)),
         (0, 0, 8, accepted(0)),
         (0, 0, 0, accepted(0)),
-        (budget, 0, 0, accepted(budget)),
-        (budget + 1, 0, 0, refused(budget + 1)),
+        (1_048_576, 0, 0, accepted(1_048_576)),
+        (1_048_577, 0, 0, refused(1_048_577)),
     ];
     for (count, after, width, read) in cases {
         let mut bytes = count.to_le_bytes().to_vec();
