@@ -238,7 +238,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      lockstep replay (#231).
      - On simulated time the step reads every other input through T, whatever the input's
        mode: stamped T is in, stamped after T is out. Two upstream steps at one T count as
-       one. A fallback at T reads through T too. Item 5's hold makes this deterministic. A
+       one. A fallback at T reads through T too. Item 5's rounds make this deterministic. A
        publisher that reports no progress (a plain callback) is not waited for, so whether
        its sample stamped T is in the step depends on arrival
        ([replay-flow-control.md](../replay-flow-control.md) §4.3). Several trigger samples
@@ -261,7 +261,12 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
    - The limit counts from the last step, or from the cycle's first evaluation if later; a
      trigger stamped before the first evaluation moves it no earlier. In the fallback step
      every trigger is empty; one without a sample for its own limit is stale.
-   - A trigger stamped exactly at the fallback time runs instead of the fallback.
+   - A trigger stamped exactly at the fallback time runs instead of the fallback if it is
+     queued when the fallback is due. In the lockstep that is one sent before `/clock`
+     reached that time, such as a trigger from the recording. A trigger that another node
+     sends at that time arrives a round later (item 5): the fallback runs first, then the
+     trigger steps at the same time. With a silence limit equal to the period of that node,
+     this happens every period; a limit longer than the period avoids it.
    - On host time a trigger older than its own limit (exactly at the limit still steps), or
      stamped before its port's last trigger step, runs no step: it is consumed and counted
      in `age_rejections_total`. "Before" holds on the wall clock and on the monotonic clock:
