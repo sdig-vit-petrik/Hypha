@@ -1,9 +1,9 @@
-//! The arguments the cycle calls refuse past their first handle (the first is
+//! The arguments the cycle and source calls refuse past their first handle (the first is
 //! in `argument_preamble.rs`), the handles a refusal leaves with the caller, and one
 //! wiring pass of each registration call.
 
 use super::*;
-use crate::common::cycle::{bind_input, bind_output, commit, head_size, input_size, state};
+use crate::common::cycle::{bind_input, bind_output, commit, head_size, input_size, source, state};
 
 #[test]
 fn a_cycle_call_refuses_each_null_or_invalid_argument() {
@@ -11,6 +11,7 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
     // SAFETY: the rig's handles are live; every pointer below is a live handle, a local or
     // null, and each call is refused before it reads a null one.
     unsafe {
+        let input = source(rig.waitset, rig.subscriber);
         let cycle = super::common::cycle::create(rig.waitset, "args", 10_000_000);
         let options =
             HyphaCycleBindingOptions { mode: 0, max_samples_per_iteration: 1, optional: 0 };
@@ -43,12 +44,16 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
             ),
             ("class flag past one", hypha_cycle_set_class_based(cycle, 2)),
             (
+                "bind input, a null source",
+                hypha_cycle_bind_input(cycle, ptr::null_mut(), &raw const options, &raw mut index),
+            ),
+            (
                 "bind input, null options",
-                hypha_cycle_bind_input(cycle, rig.subscriber, ptr::null(), &raw mut index),
+                hypha_cycle_bind_input(cycle, input, ptr::null(), &raw mut index),
             ),
             (
                 "bind input, a null index",
-                hypha_cycle_bind_input(cycle, rig.subscriber, &raw const options, ptr::null_mut()),
+                hypha_cycle_bind_input(cycle, input, &raw const options, ptr::null_mut()),
             ),
             (
                 "bind output, a null publisher",
@@ -63,6 +68,10 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
                 "state, null inputs with room",
                 hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 1),
             ),
+            (
+                "source, a null out",
+                hypha_input_source_create(rig.waitset, ptr::null_mut(), ptr::null_mut()),
+            ),
         ];
         for (call, status) in refused {
             assert_eq!(status, HyphaStatus::InvalidArgument, "{call}");
@@ -70,7 +79,7 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
         assert!((out.is_null(), id) == (true, 0), "a refused create writes no handle or id");
         assert!(!crate::common::last_error().is_empty(), "a refusal records its reason");
         hypha_cycle_destroy(cycle);
-        hypha_subscriber_destroy(rig.subscriber);
+        hypha_input_source_destroy(input);
         hypha_publisher_destroy(rig.publisher);
     }
 }
@@ -78,15 +87,14 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
 #[test]
 fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index() {
     let rig = Rig::new("cyc_owner");
-    // SAFETY: the rig's handles are live; the publisher changes owner only on the accepted bind,
-    // and the subscriber never does.
+    // SAFETY: the rig's handles are live; the publisher changes owner only on the accepted bind.
     unsafe {
+        let input = source(rig.waitset, rig.subscriber);
         let cycle = super::common::cycle::create(rig.waitset, "owner", 10_000_000);
         let unknown =
             HyphaCycleBindingOptions { mode: u32::MAX, max_samples_per_iteration: 1, optional: 0 };
         let mut index = 999_u32;
-        let refused =
-            hypha_cycle_bind_input(cycle, rig.subscriber, &raw const unknown, &raw mut index);
+        let refused = hypha_cycle_bind_input(cycle, input, &raw const unknown, &raw mut index);
         assert_eq!((refused, index), (HyphaStatus::InvalidArgument, 0), "an unknown mode");
         index = 999;
         let refused = hypha_cycle_bind_output(cycle, rig.publisher, 0, &raw mut index);
@@ -95,29 +103,23 @@ fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index
         assert_eq!(bind_output(cycle, rig.publisher, 1), 0);
         let taken = hypha_cycle_bind_output(cycle, rig.publisher, 1, &raw mut index);
         assert_eq!(taken, HyphaStatus::InvalidState, "the cycle owns the publisher");
-        // So did the subscriber, and it stays after an accepted bind too: the cycle has a share.
-        assert_eq!(bind_input(cycle, rig.subscriber, HyphaCycleInputMode::Latest, 1), 0);
-        let latest =
-            HyphaCycleBindingOptions { mode: 0, max_samples_per_iteration: 1, optional: 0 };
-        index = 999;
-        let again =
-            hypha_cycle_bind_input(cycle, rig.subscriber, &raw const latest, &raw mut index);
-        assert_eq!((again, index), (HyphaStatus::InvalidOperation, 0), "one input reads it");
+        assert_eq!(bind_input(cycle, input, HyphaCycleInputMode::Latest, 1), 0);
         commit(cycle);
-        hypha_subscriber_destroy(rig.subscriber);
         hypha_cycle_destroy(cycle);
+        hypha_input_source_destroy(input);
     }
 }
 
 #[test]
 fn the_state_call_checks_every_size_and_reports_the_count_when_the_room_is_short() {
     let rig = Rig::new("cyc_state");
-    // SAFETY: the rig's handles are live; the cycle shares the two subscribers.
+    // SAFETY: the rig's handles are live; the cycle owns the two sources until its destroy.
     unsafe {
         let (publisher, other) = create_pubsub(rig.node, &format!("/{}", unique("cyc_state2")), 4);
+        let (first, second) = (source(rig.waitset, rig.subscriber), source(rig.waitset, other));
         let cycle = super::common::cycle::create(rig.waitset, "state", 10_000_000);
-        bind_input(cycle, rig.subscriber, HyphaCycleInputMode::Latest, 1);
-        bind_input(cycle, other, HyphaCycleInputMode::Queued, 2);
+        bind_input(cycle, first, HyphaCycleInputMode::Latest, 1);
+        bind_input(cycle, second, HyphaCycleInputMode::Queued, 2);
         commit(cycle);
         let marked = |size| HyphaInputState { size, age_rejections: 7, ..Default::default() };
         let mut head = HyphaCycleState { size: head_size(), input_count: 99, ..Default::default() };
@@ -163,8 +165,8 @@ fn the_state_call_checks_every_size_and_reports_the_count_when_the_room_is_short
         let (read, entries) = state(cycle);
         assert_eq!((read.input_count, entries.len()), (2, 2));
         hypha_cycle_destroy(cycle);
-        hypha_subscriber_destroy(rig.subscriber);
-        hypha_subscriber_destroy(other);
+        hypha_input_source_destroy(first);
+        hypha_input_source_destroy(second);
         hypha_publisher_destroy(publisher);
         hypha_publisher_destroy(rig.publisher);
     }
@@ -191,39 +193,20 @@ fn the_c_binding_options_map_to_the_plain_ones_and_a_mode_or_flag_that_is_none_i
     assert_eq!(flag, Err(HyphaStatus::InvalidArgument), "a flag is 0 or 1");
 }
 
-/// The cycle shares the subscriber: the caller destroys its handle before or after the cycle's,
-/// and the receiver leaves the topic with the last of the two.
 #[test]
-fn a_bound_subscriber_is_destroyed_before_or_after_its_cycle() {
+fn a_source_is_destroyed_before_or_after_its_waitset() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    for cycle_first in [true, false] {
-        let node = create_node(&unique("cyc_input_life"));
-        // SAFETY: `node` is live until destroyed below; each handle is destroyed once.
-        unsafe {
-            let waitset = create_waitset(node);
-            let topic = format!("/{}", unique("cyc_input_life"));
-            let (publisher, subscriber) = create_pubsub(node, &topic, 4);
-            let readers = || {
-                let mut count = 99;
-                let counted = hypha_publisher_subscriber_count(publisher, &raw mut count);
-                assert_eq!(counted, HyphaStatus::Ok);
-                count
-            };
-            let cycle = super::common::cycle::create(waitset, "life", 10_000_000);
-            bind_input(cycle, subscriber, HyphaCycleInputMode::Latest, 1);
-            if cycle_first {
-                hypha_cycle_destroy(cycle);
-                assert_eq!(readers(), 1, "the caller's handle keeps the receiver");
-                hypha_subscriber_destroy(subscriber);
-            } else {
-                hypha_subscriber_destroy(subscriber);
-                assert_eq!(readers(), 1, "the cycle keeps the receiver");
-                hypha_cycle_destroy(cycle);
-            }
-            assert_eq!(readers(), 0, "the last owner is gone");
-            hypha_publisher_destroy(publisher);
-            hypha_node_destroy(node);
-        }
+    let node = create_node(&unique("cyc_source_life"));
+    // SAFETY: `node` is live until destroyed below; each source is destroyed once.
+    unsafe {
+        let waitset = create_waitset(node);
+        let before = source(waitset, ptr::null_mut());
+        let after = source(waitset, ptr::null_mut());
+        hypha_input_source_destroy(before);
+        // The node's destruction destroys its `WaitSet`; the caller's source handle stays,
+        // and a destroyed `WaitSet` runs nothing, so the destroy is not refused.
+        hypha_node_destroy(node);
+        hypha_input_source_destroy(after);
     }
 }
 
@@ -275,10 +258,10 @@ fn a_cycle_handle_outlives_its_node_and_its_destroy_only_frees_it() {
     }
 }
 
-/// A cycle input reads a named topic: a pattern subscriber is refused with `InvalidTopic`, and
-/// the reason names the pattern.
+/// A cycle input reads a named topic: a source over a pattern subscriber is refused with
+/// `InvalidTopic`, writes no handle, and the subscriber stays with the caller.
 #[test]
-fn an_input_over_a_pattern_subscriber_is_refused() {
+fn a_source_over_a_pattern_subscriber_is_refused_and_the_subscriber_stays_the_callers() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let node = create_node(&unique("cyc_pattern"));
     let pattern = format!("/{}/**", unique("cyc_pattern"));
@@ -308,14 +291,12 @@ fn an_input_over_a_pattern_subscriber_is_refused() {
         );
         assert_eq!(created, HyphaStatus::Ok);
 
-        let cycle = super::common::cycle::create(waitset, "pattern", 10_000_000);
-        let latest =
-            HyphaCycleBindingOptions { mode: 0, max_samples_per_iteration: 1, optional: 0 };
-        let mut index = 999;
-        let refused = hypha_cycle_bind_input(cycle, subscriber, &raw const latest, &raw mut index);
-        assert_eq!((refused, index), (HyphaStatus::InvalidTopic, 0));
+        let mut input = ptr::NonNull::dangling().as_ptr();
+        let refused = hypha_input_source_create(waitset, subscriber, &raw mut input);
+        assert_eq!(refused, HyphaStatus::InvalidTopic);
+        assert!(input.is_null(), "a refusal writes the cleared handle");
         assert!(crate::common::last_error().contains(&pattern), "{}", crate::common::last_error());
-        hypha_cycle_destroy(cycle);
+        // The caller still owns the subscriber: its destroy is the only release.
         hypha_subscriber_destroy(subscriber);
         hypha_node_destroy(node);
     }

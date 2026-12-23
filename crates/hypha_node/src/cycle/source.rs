@@ -1,14 +1,13 @@
-//! The inputs of a cycle: each a subscriber, and the bounded history its samples go into.
+//! The input sources of cycles: a subscriber, and the bounded history its samples go into.
 
 use std::collections::VecDeque;
-use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+use std::sync::{Arc, Mutex, Weak};
 
 use super::registration::Cycle;
-use super::types::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use crate::status::Error;
 use crate::subscriber::HyphaSubscriber;
-use crate::waitset::HyphaWaitSet;
+use crate::waitset::{HyphaWaitSet, WaitSetShared};
 use hypha_cycle::ReplayFidelity;
 
 /// The clock a drain serves, which decides how much it takes and what it keeps.
@@ -43,11 +42,21 @@ pub(crate) fn drain_at_most(limit: usize, mut receive: impl FnMut() -> DrainStep
     }
 }
 
-/// What one input of a cycle reads. The cycle owns it, and one binding reads it.
+/// An owned managed input source. Opaque to callers.
+pub struct HyphaInputSource {
+    pub(crate) inner: Arc<CycleInputSource>,
+}
+
+/// State shared by a source handle and the cycles bound to it.
 pub(crate) struct CycleInputSource {
-    /// The host clocks of the node that owns the cycle.
+    /// The shared state of the `WaitSet` that created this source; it does not keep the
+    /// `WaitSet` alive.
+    pub(crate) waitset: Weak<WaitSetShared>,
+    /// The `WaitSet` that created this source.
+    pub(crate) created_on: crate::waitset::WaitSetId,
+    /// The host clocks of the node that owns the `WaitSet`.
     pub(super) clock: &'static dyn crate::timeline::HostClock,
-    /// The receiver this source alone drains. `None` for an unwired input.
+    /// The receiver this source drains, owned here. `None` for an unwired input.
     pub(crate) subscriber: Option<Arc<HyphaSubscriber>>,
     /// The samples a caller feeds this source in process memory, instead of a subscriber.
     #[cfg(feature = "testing")]
@@ -56,12 +65,18 @@ pub(crate) struct CycleInputSource {
     pub(crate) topic: String,
     /// The replay losses of this input, reported under simulated time.
     pub(crate) fidelity: Mutex<ReplayFidelity>,
-    /// The most samples a step takes from a queued (`Arrivals`) binding. `None` for a `Latest`
-    /// one, of which a host-time drain stores only the newest sample.
-    arrivals: Option<usize>,
+    /// Queued (`Arrivals`) bindings ever made on this source. While there is none, a
+    /// host-time drain stores only the newest sample. Never decremented.
+    pub(crate) queued_bindings: std::sync::atomic::AtomicUsize,
+    /// Whether a cycle committed on simulated time reads this source: its replay cuts
+    /// admit older samples, so every drain keeps every sample, whoever drains it. Never
+    /// cleared.
+    pub(crate) replayed: std::sync::atomic::AtomicBool,
+    /// Whether a binding of this source is not advisory. Never cleared.
+    pub(crate) required: std::sync::atomic::AtomicBool,
     /// Whether the node plays open loop: no round holds a frame across drains.
     pub(super) open_loop: bool,
-    /// Samples the port could not decode, each counted once.
+    /// Samples a port of this source could not decode, each counted once.
     pub(crate) undecodable: std::sync::atomic::AtomicU64,
     /// The undecodable line: at most once per 10 s.
     pub(crate) undecodable_logged: hypha_time::Throttle,
@@ -71,6 +86,10 @@ pub(crate) struct CycleInputSource {
     /// The frames a drain took that were sent at or after the round bound, oldest first:
     /// the next round's drain puts them into the history.
     pub(super) held: Mutex<std::collections::VecDeque<HeldFrame>>,
+    /// `Latest` bindings ever made on this source. Never decremented.
+    pub(crate) latest_bindings: std::sync::atomic::AtomicUsize,
+    /// The most samples a step takes from a queued binding of this source.
+    arrivals: std::sync::atomic::AtomicUsize,
     /// The samples of this source whose bytes the history reads in place, oldest first.
     pub(super) pins: Mutex<hypha_cycle::PinLedger>,
     /// Samples read in place whose bytes a drain copied out, to free a slot for the next.
@@ -104,9 +123,11 @@ impl MemoryQueue {
     }
 }
 
-/// What ties a source to its node. A source of the step harness has no node, and it reads the
-/// operating system's clocks.
+/// What ties a source to its node. A source of the step harness has no node: no `WaitSet`
+/// owns it, and it reads the operating system's clocks.
 pub(super) struct SourceLinks {
+    waitset: Weak<WaitSetShared>,
+    created_on: crate::waitset::WaitSetId,
     clock: &'static dyn crate::timeline::HostClock,
     open_loop: bool,
     visible_before: Arc<AtomicU64>,
@@ -115,16 +136,20 @@ pub(super) struct SourceLinks {
 impl SourceLinks {
     fn of(set: &HyphaWaitSet) -> Self {
         Self {
+            waitset: Arc::downgrade(&set.shared),
+            created_on: set.id(),
             clock: set.node().host_clock(),
             open_loop: set.node().open_loop(),
             visible_before: Arc::clone(&set.node().visible_before),
         }
     }
 
-    /// The links of a source that has no node.
+    /// The links of a source that has no node: a fresh identity.
     #[cfg(feature = "testing")]
     pub(super) fn detached() -> Self {
         Self {
+            waitset: Weak::new(),
+            created_on: crate::waitset::WaitSetId::next(),
             clock: &crate::timeline::SystemClock,
             open_loop: false,
             visible_before: Arc::new(AtomicU64::new(0)),
@@ -177,56 +202,16 @@ fn origin_of(frame: &hypha_wire::frame::ParsedFrame<'_>) -> hypha_cycle::SampleO
 }
 
 impl CycleInputSource {
-    /// The input of a cycle of `set` bound with `options`: it claims `subscriber`, or is
-    /// unwired for `None`. A refusal leaves the subscriber unclaimed.
-    ///
-    /// # Errors
-    /// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
-    /// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
-    /// history; `InvalidOperation` for a subscriber that something else drains.
-    pub(super) fn open(
-        set: &HyphaWaitSet,
-        subscriber: Option<Arc<HyphaSubscriber>>,
-        options: &HyphaCycleBindingOptions,
-    ) -> Result<Self, Error> {
-        let links = SourceLinks::of(set);
-        let Some(endpoint) = subscriber.as_deref() else {
-            return Ok(Self::new(links, options, None, None, String::new()));
-        };
-        let topic = endpoint.topic.clone();
-        if topic.contains('*') {
-            return Err(crate::last_error::refuse(
-                Error::InvalidTopic,
-                &format!("a cycle input reads named topics, not the pattern '{topic}'"),
-            ));
-        }
-        if endpoint.owner_node != Some(set.node_id()) {
-            return Err(Error::InvalidArgument);
-        }
-        // The queue plus one slot, so a drain of a full queue keeps the newest sample of the
-        // drain before it, or plus the samples one step takes, so a queued binding never loses
-        // a sample to the history. A topic of several schemas has one queue per stream. In
-        // replay every turn drains the queues, which then hold one chunk of each, and a
-        // `Latest` history keeps it and the newest sample before it
-        // (replay-flow-control.md §6.7). A drain on host time makes room for the queues of
-        // more publishers.
-        let beside_the_queue = arrivals_of(options).unwrap_or(0).max(1);
-        let depth = endpoint.port.topics_buffer_size().saturating_add(beside_the_queue);
-        let history = hypha_cycle::CycleHistory::new(depth).ok_or(Error::InvalidArgument)?;
-        endpoint.claim_for_input()?;
-        let history = Some(Arc::new(Mutex::new(history)));
-        Ok(Self::new(links, options, subscriber, history, topic))
-    }
-
-    /// A source for a binding of `options` that reads `subscriber` into `history`.
+    /// A source that reads `subscriber` into `history`.
     pub(super) fn new(
         links: SourceLinks,
-        options: &HyphaCycleBindingOptions,
         subscriber: Option<Arc<HyphaSubscriber>>,
         history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
         topic: String,
     ) -> Self {
         Self {
+            waitset: links.waitset,
+            created_on: links.created_on,
             clock: links.clock,
             subscriber,
             #[cfg(feature = "testing")]
@@ -234,12 +219,16 @@ impl CycleInputSource {
             history,
             topic,
             fidelity: Mutex::new(ReplayFidelity::default()),
-            arrivals: arrivals_of(options),
+            queued_bindings: AtomicUsize::new(0),
+            replayed: AtomicBool::new(false),
+            required: AtomicBool::new(false),
             open_loop: links.open_loop,
             undecodable: AtomicU64::new(0),
             undecodable_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
             visible_before: links.visible_before,
             held: Mutex::new(VecDeque::new()),
+            latest_bindings: AtomicUsize::new(0),
+            arrivals: AtomicUsize::new(0),
             pins: Mutex::new(hypha_cycle::PinLedger::default()),
             pins_copied: AtomicU64::new(0),
             pins_copied_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
@@ -259,13 +248,29 @@ impl CycleInputSource {
         self.queue.as_ref()
     }
 
-    /// Whether the binding is a queued one.
-    #[cfg(feature = "testing")]
-    pub(super) const fn is_queued(&self) -> bool {
-        self.arrivals.is_some()
+    /// Whether this source was created on `set`.
+    pub(crate) fn created_on(&self, set: &HyphaWaitSet) -> bool {
+        self.created_on == set.id()
     }
 
-    /// Drain the subscriber into the history, for `clock`.
+    /// Keep room in the history for a full queue of one publisher plus `arrivals` samples
+    /// that one step takes. A drain on host time makes room for the queues of more publishers.
+    pub(crate) fn reserve_arrivals(&self, arrivals: usize) {
+        self.arrivals.fetch_max(arrivals, std::sync::atomic::Ordering::AcqRel);
+        let queue = self.subscriber.as_deref().map_or(0, |s| s.port.topics_buffer_size());
+        if let Some(history) = self.history.as_ref() {
+            self.reserve(history, queue);
+        }
+    }
+
+    /// Keep room in `history` for `queued` samples plus those one step takes, so a queued
+    /// binding never loses a sample to the history.
+    fn reserve(&self, history: &Mutex<hypha_cycle::CycleHistory>, queued: usize) {
+        let arrivals = self.arrivals.load(std::sync::atomic::Ordering::Acquire);
+        crate::locked(history).ensure_capacity(queued.saturating_add(arrivals));
+    }
+
+    /// Drain this physical subscriber into its shared history, for `clock`.
     pub(crate) fn drain(&self, clock: DrainClock) -> Result<(), Error> {
         #[cfg(feature = "testing")]
         if let Some(queue) = self.queue.as_ref() {
@@ -275,8 +280,8 @@ impl CycleInputSource {
             return if self.history.is_none() { Ok(()) } else { Err(Error::InvalidState) };
         };
         let Some(history) = self.history.as_ref() else {
-            // COVERAGE: `open` builds the history together with the subscriber and no later
-            // code drops either, so a source with a subscriber has a history.
+            // COVERAGE: `check_input_source` builds the history together with the subscriber
+            // and no later code drops either, so a source with a subscriber has a history.
             return Err(Error::InvalidState);
         };
         let sim = clock == DrainClock::Simulated;
@@ -286,34 +291,33 @@ impl CycleInputSource {
         // (replay-flow-control.md §4.2).
         let queued = subscriber.port.queued();
         let limit = queued.saturating_add(1);
-        // In place: the host clock, and an open-loop playback of a queued binding (the cut of a
-        // `Latest` one may pick a sample behind the newest, which the ledger gives back). The
-        // lockstep copies: it holds frames across rounds.
-        let in_place = !sim || (self.open_loop && self.arrivals.is_some());
+        let only_latest_bindings =
+            self.queued_bindings.load(std::sync::atomic::Ordering::Acquire) == 0;
+        // A replay cut admits older samples: a source that a replay cycle reads keeps
+        // every one, also when a host-clock step drains it.
+        let replayed = self.replayed.load(std::sync::atomic::Ordering::Acquire);
+        let keep_newest = only_latest_bindings && !sim && !replayed;
+        // In place: the host clock outside a replay, and an open-loop playback with no
+        // `Latest` binding (its cut may pick a sample behind the newest, which the ledger
+        // gives back). The lockstep copies: it holds frames across rounds.
+        let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
+        let in_place = if sim { self.open_loop && !latest } else { !replayed };
         if in_place {
             self.release_spent(history);
         }
-        // On the host clock a queued binding needs room for the queues and one step. A replay
-        // sizes its history by rule instead (replay-flow-control.md §6.7).
-        let host_room = match self.arrivals {
-            _ if sim => None,
-            Some(arrivals) => Some(queued.saturating_add(arrivals)),
-            // A replay cut admits older samples, so only a step on the host clock can do with
-            // the newest one.
-            None => {
-                self.drain_newest(subscriber, history, limit);
-                return Ok(());
-            }
-        };
+        if keep_newest {
+            self.drain_newest(subscriber, history, limit);
+            return Ok(());
+        }
         // A step reads what was sent before the `/clock` sample of its round: a frame sent
         // at or after it is held for the next round, whichever node ran first.
         let bound =
             if sim { self.visible_before.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
         self.release_held(history, bound);
-        if let Some(room) = host_room {
-            let mut history = crate::locked(history);
-            history.ensure_capacity(room);
-            history.begin_batch();
+        if !sim {
+            // A replay sizes its history by rule instead (replay-flow-control.md §6.7).
+            self.reserve(history, queued);
+            crate::locked(history).begin_batch();
         }
         drain_at_most(limit, || {
             let consume = |frame: hypha_wire::frame::ParsedFrame<'_>| {
@@ -425,22 +429,21 @@ impl CycleInputSource {
         );
     }
 
-    /// Give back the slots of the samples the binding does not read again: a queued one took
-    /// them, and a `Latest` one neither holds them as its value nor reads them next.
+    /// Give back the slots of the samples no binding reads again: every queued binding took
+    /// them, and none is the value of a `Latest` binding or the newest one, which it reads next.
     fn release_spent(&self, history: &Mutex<hypha_cycle::CycleHistory>) {
         let mut pins = crate::locked(&self.pins);
         if pins.is_empty() {
             return;
         }
-        if self.arrivals.is_some() {
-            pins.release_taken();
-            return;
-        }
+        let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
         let newest = crate::locked(history)
             .samples()
             .back()
+            .filter(|_| latest)
             .and_then(|sample| sample.payload.as_pinned().cloned());
-        pins.release_superseded(newest.as_ref());
+        let queued = self.queued_bindings.load(std::sync::atomic::Ordering::Acquire);
+        pins.release_spent(newest.as_ref(), u32::try_from(queued).unwrap_or(u32::MAX));
     }
 
     /// Copy the oldest sample read in place out of its slot, for a receive that finds none
@@ -451,7 +454,7 @@ impl CycleInputSource {
         copied
     }
 
-    /// Say at most every 10 s that the queued binding reads fewer samples than arrive.
+    /// Say at most every 10 s that a queued binding reads fewer samples than arrive.
     fn warn_of_copies(&self) {
         let total = self.pins_copied.load(std::sync::atomic::Ordering::Relaxed);
         let now = crate::subscriber::host_now_nanos(self.clock);
@@ -460,7 +463,7 @@ impl CycleInputSource {
         }
     }
 
-    /// A host drain for a `Latest` binding: only the newest frame is pushed. The
+    /// A host drain for `Latest` bindings only: only the newest frame is pushed. The
     /// frames it replaced count as accepted. The newest frame is kept in hand, and a frame
     /// that replaces it gives its slot back uncopied; at the end a large one is pushed in
     /// place and a smaller one is copied once into the history.
@@ -515,13 +518,130 @@ impl CycleInputSource {
     }
 }
 
-/// The samples one step takes from a queued binding of `options`; `None` for a `Latest` one.
-fn arrivals_of(options: &HyphaCycleBindingOptions) -> Option<usize> {
-    (options.mode != HyphaCycleInputMode::Latest).then_some(options.max_samples_per_iteration)
+/// The samples of `source` whose bytes its history reads in place now, and those a drain
+/// copied out to free a slot. Not part of the C ABI: for the tests of `hypha_ffi`.
+#[doc(hidden)]
+#[must_use]
+pub fn input_source_in_place(source: &HyphaInputSource) -> (usize, u64) {
+    let in_place = crate::locked(&source.inner.pins).in_place();
+    (in_place, source.inner.pins_copied.load(std::sync::atomic::Ordering::Acquire))
 }
 
-/// Drain each input of `cycle` into its history for `clock`, for the dispatcher: before a step
-/// it cuts itself, and on every turn under simulated time.
+/// Creates an input source of `set` that drains `subscriber` alone, or an unwired
+/// input for `None`. The source owns the subscriber from then on; a refusal gives it
+/// back with the error.
+///
+/// # Errors
+/// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
+/// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
+/// history; `InvalidOperation` for a subscriber that is already a source; an error of the
+/// subscriber's claim.
+pub fn input_source_create(
+    set: &HyphaWaitSet,
+    subscriber: Option<Arc<HyphaSubscriber>>,
+) -> Result<Box<HyphaInputSource>, (Error, Option<Arc<HyphaSubscriber>>)> {
+    match check_input_source(set, subscriber.as_deref()) {
+        Ok(history) => {
+            let topic = subscriber.as_ref().map(|own| own.topic.clone()).unwrap_or_default();
+            let inner = CycleInputSource::new(SourceLinks::of(set), subscriber, history, topic);
+            Ok(Box::new(HyphaInputSource { inner: Arc::new(inner) }))
+        }
+        Err(error) => Err((error, subscriber)),
+    }
+}
+
+/// The history of a source that drains `endpoint`, which it claims.
+fn check_input_source(
+    set: &HyphaWaitSet,
+    endpoint: Option<&HyphaSubscriber>,
+) -> Result<Option<Arc<Mutex<hypha_cycle::CycleHistory>>>, Error> {
+    if let Some(endpoint) = endpoint.filter(|endpoint| endpoint.topic.contains('*')) {
+        return Err(crate::last_error::refuse(
+            Error::InvalidTopic,
+            &format!("a cycle input reads named topics, not the pattern '{}'", endpoint.topic),
+        ));
+    }
+    let history = match endpoint {
+        None => None,
+        Some(endpoint) => {
+            // The queue plus one slot, so a drain of a full queue keeps the newest sample of
+            // the drain before it; a topic of several schemas has one queue per stream. In
+            // replay every turn drains the queues, which then hold one chunk of each, and a
+            // `Latest` history keeps it and the newest sample before it
+            // (replay-flow-control.md §6.7). A queued binding adds its `perStep`
+            // (`reserve_arrivals`).
+            let depth = endpoint.port.topics_buffer_size().saturating_add(1);
+            let history = hypha_cycle::CycleHistory::new(depth).ok_or(Error::InvalidArgument)?;
+            Some(Arc::new(Mutex::new(history)))
+        }
+    };
+    let node = Some(set.node_id());
+    if endpoint.is_some_and(|endpoint| endpoint.owner_node != node) {
+        return Err(Error::InvalidArgument);
+    }
+    // The source drains the subscriber alone.
+    if let Some(endpoint) = endpoint {
+        let previous = endpoint.claim(crate::subscriber::MODE_SOURCE)?;
+        let already_a_source = previous == crate::subscriber::MODE_SOURCE;
+        if already_a_source {
+            return Err(Error::InvalidOperation);
+        }
+    }
+    Ok(history)
+}
+
+/// Gives up the caller's handle of an input source; a cycle that binds it keeps it. The
+/// last handle of a source whose `WaitSet` another thread uses is freed at the next safe
+/// point of the holder of that `WaitSet`. It never fails.
+pub fn input_source_release(source: Box<HyphaInputSource>) {
+    let last_owner = Arc::strong_count(&source.inner) == 1;
+    let Some(shared) = source.inner.waitset.upgrade().filter(|_| last_owner) else {
+        drop(source);
+        return;
+    };
+    if let Some(claim) = shared.try_claim() {
+        drop(source);
+        drop(claim);
+    } else {
+        shared.defer(crate::waitset::Deferred::Source(source));
+    }
+}
+
+/// Drops the caller's handle of an input source; a cycle that binds it keeps it.
+///
+/// # Errors
+/// `InvalidState` while another thread uses its `WaitSet` and no cycle binds the source;
+/// the handle comes back with the error.
+pub fn input_source_destroy(
+    source: Box<HyphaInputSource>,
+) -> Result<(), (Error, Box<HyphaInputSource>)> {
+    // A handle that is the last owner frees the receiver and the history. A bound cycle is
+    // another owner, so the handle of a bound source only gives up its share.
+    let last_owner = Arc::strong_count(&source.inner) == 1;
+    if !last_owner {
+        drop(source);
+        return Ok(());
+    }
+    let Some(shared) = source.inner.waitset.upgrade() else {
+        // COVERAGE: the WaitSet is gone only after its node is destroyed, which no test of this
+        // call stages; the C boundary frees such a handle through `input_source_release`.
+        drop(source);
+        return Ok(());
+    };
+    // Claimed, so no other thread uses the `WaitSet` while the receiver and the history are
+    // freed.
+    let Ok(claimed) = shared.claim() else {
+        // COVERAGE: the claim fails only while another thread runs the WaitSet, and a handle
+        // of a `HyphaWaitSet` that is not `Sync` is not given to that thread in a test.
+        return Err((Error::InvalidState, source));
+    };
+    drop(source);
+    drop(claimed);
+    Ok(())
+}
+
+/// Drain each physical source of `cycle` once into its history for `clock`, for the
+/// dispatcher: before a step it cuts itself, and on every turn under simulated time.
 /// `InvalidState` inside a step.
 pub(crate) fn drain_inputs(cycle: &Cycle, clock: DrainClock) -> Result<(), Error> {
     drain_sources(&cycle.step_ref()?.inputs, clock)
@@ -539,9 +659,22 @@ pub(crate) fn check_input_publishers(cycle: &Cycle, now_nanos: u64) {
     }
 }
 
-/// Drain each of `inputs` into its history.
-pub(super) fn drain_sources(inputs: &[CycleInputSource], clock: DrainClock) -> Result<(), Error> {
-    inputs.iter().try_for_each(|input| input.drain(clock))
+/// Drain each physical source once into its history.
+///
+/// Several bindings and cycles can share a source, whose history is their common snapshot.
+pub(super) fn drain_sources(
+    inputs: &[Arc<CycleInputSource>],
+    clock: DrainClock,
+) -> Result<(), Error> {
+    for (index, source) in inputs.iter().enumerate() {
+        let already_drained = inputs
+            .get(..index)
+            .is_some_and(|previous| previous.iter().any(|item| Arc::ptr_eq(item, source)));
+        if !already_drained {
+            source.drain(clock)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

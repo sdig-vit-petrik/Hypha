@@ -59,10 +59,10 @@ class LoanedRawSubscriberHandle
         return static_cast<bool>(this->subscriber);
     }
 
-    /// The handle, which stays owned here; null when none is open.
-    HyphaSubscriber* native() const
+    /// Transfer endpoint ownership to a managed input source.
+    HyphaSubscriber* release()
     {
-        return this->subscriber.get();
+        return this->subscriber.release();
     }
 
     Status status() const

@@ -9,11 +9,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypha_node::cycle::HyphaCycleInputMode::{self, Newest, Queued};
 use hypha_node::cycle::InputVerdict;
-use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaSubscriber};
+use hypha_node::safe::{self, CallbackAction, HyphaInputSource, HyphaPublisher, HyphaSubscriber};
 
 use crate::common::step::{push, sample, value_of};
 use crate::common::{
-    Bus, Cycle, Log, MS, log, receive, run, run_until, send, send_at, set_clock, stepping,
+    Bus, Cycle, Log, MS, log, receive, run, run_until, send, send_at, set_clock, source, stepping,
 };
 
 const SECOND: i64 = 1_000_000_000;
@@ -52,6 +52,7 @@ enum Ask {
 /// output's are read by subscribers of their own, which see each frame's send stamp.
 struct Rig {
     _cycle: Cycle,
+    _source: HyphaInputSource,
     trigger: HyphaPublisher,
     seen_trigger: Arc<HyphaSubscriber>,
     seen_output: Arc<HyphaSubscriber>,
@@ -72,7 +73,7 @@ impl Rig {
         let set = lease.waitset().expect("the WaitSet");
         let (trigger_topic, trigger, seen_trigger) = bus.topic(16);
         let (_, output, seen_output) = bus.topic(16);
-        let input = bus.subscriber(&trigger_topic, 16);
+        let input = source(set, Some(bus.subscriber(&trigger_topic, 16)));
         let steps = Log::default();
         let ask: Arc<Mutex<Option<Ask>>> = Arc::default();
         let (kept, asked) = (Arc::clone(&steps), Arc::clone(&ask));
@@ -100,12 +101,12 @@ impl Rig {
             step.emit(0, &[7]).expect("a message");
             CallbackAction::Continue
         });
-        let index = cycle.bind(set, Some(input), Queued, 1).expect("an input");
+        let index = cycle.bind(set, &input, Queued, 1).expect("an input");
         bus.trigger(set, &cycle, index, "trigger");
         cycle.output(set, output, 1);
         cycle.commit(set);
         drop(lease);
-        Self { _cycle: cycle, trigger, seen_trigger, seen_output, steps, ask, bus }
+        Self { _cycle: cycle, _source: input, trigger, seen_trigger, seen_output, steps, ask, bus }
     }
 
     fn host(label: &str, limit_ms: u64) -> Self {
@@ -378,6 +379,7 @@ fn newest_only(
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(8);
     let publisher = Arc::new(publisher);
+    let input = source(set, Some(subscriber));
     let steps: Log<NewestSeen> = Log::default();
     let (kept, sender) = (Arc::clone(&steps), Arc::clone(&publisher));
     let mut backlog = Some(backlog);
@@ -391,7 +393,7 @@ fn newest_only(
         }
         CallbackAction::Continue
     });
-    let index = cycle.bind(set, Some(subscriber), mode, 8).expect("an input");
+    let index = cycle.bind(set, &input, mode, 8).expect("an input");
     if period_nanos == 0 {
         bus.trigger(set, &cycle, index, "trigger");
     }

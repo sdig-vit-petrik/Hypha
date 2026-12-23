@@ -12,6 +12,7 @@
 #include "hypha/cycle_supervision.h"
 #include "hypha/detail/report.h"
 #include "hypha/node.h"
+#include "hypha/source.h"
 #include "hypha/status.h"
 
 #include <algorithm>
@@ -244,6 +245,67 @@ void CycleRunner::logThrow(const char* what) const noexcept
     } catch (...) {
         return;
     }
+}
+
+namespace {
+
+/// Open a source on @p topic for messages of @p type with subscriber @p options. An empty @p topic
+/// gives a disabled source.
+std::expected<InputSource, Status> openSource(
+    HyphaWaitSet*                 waitset,
+    const std::string&            topic,
+    const MessageType&            type,
+    const HyphaSubscriberOptions& options
+)
+{
+    if (waitset == nullptr) {
+        return std::unexpected(Status::InvalidState);
+    }
+    HyphaSubscriber* subscriber = nullptr;
+    if (!topic.empty()) {
+        const Status topicStatus = validateTopicName(topic);
+        if (topicStatus != Status::Ok) {
+            return std::unexpected(topicStatus);
+        }
+        backend::LoanedRawSubscriberHandle opened =
+            backend::openLoanedSubscriber(topic, type.dataType, type.md5, type.definition, options);
+        if (!opened.isValid()) {
+            return std::unexpected(opened.status());
+        }
+        subscriber = opened.release();
+    }
+    std::expected<backend::UniqueInputSource, ::HyphaStatus> created =
+        backend::createInputSource(waitset, subscriber);
+    if (!created) {
+        return std::unexpected(Status(created.error()));
+    }
+    if (!*created) {
+        return std::unexpected(Status::InvalidState);
+    }
+    return InputSource{std::move(*created), topic.empty()};
+}
+
+}  // namespace
+
+::HyphaStatus
+ensureSource(SourceSlot& slot, std::size_t depth, const MessageType& type, bool& tableRefused)
+{
+    if (slot.source.valid()) {
+        return HYPHA_STATUS_OK;
+    }
+    const std::expected<std::string, Status> resolved = slot.topic.resolve();
+    if (!resolved) {
+        // A bad `topic` in the port's table: a restart cannot fix it.
+        tableRefused = true;
+        return static_cast<::HyphaStatus>(resolved.error());
+    }
+    std::expected<InputSource, Status> opened =
+        openSource(backend::defaultWaitSet(), *resolved, type, backend::subscriberOptions(depth));
+    if (!opened) {
+        return static_cast<::HyphaStatus>(opened.error());
+    }
+    slot.source = std::move(*opened);
+    return HYPHA_STATUS_OK;
 }
 
 InputSupervision::InputSupervision(std::string name, bool readsSource)
@@ -754,38 +816,23 @@ Port::~Port()
     }
 }
 
-::HyphaStatus Port::openInput(
+::HyphaStatus Port::bindInputSource(
     HyphaCycle*                  cycle,
-    const std::string&           topic,
-    const detail::MessageType&   type,
+    HyphaInputSource*            source,
     bool                         queued,
     const detail::InputSettings& settings,
     uint32_t&                    index
 ) const
 {
-    const uint32_t           perStep = settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
     HyphaCycleBindingOptions raw{};
     raw.mode = !queued             ? HYPHA_CYCLE_INPUT_MODE_LATEST
              : settings.newestOnly ? HYPHA_CYCLE_INPUT_MODE_NEWEST
                                    : HYPHA_CYCLE_INPUT_MODE_QUEUED;
     raw.optional = settings.countsForHealth ? 0 : 1;
-    raw.max_samples_per_iteration = queued ? perStep : 0;
-    // The cycle shares the subscriber it binds, and this handle ends with the call.
-    backend::LoanedRawSubscriberHandle subscriber;
-    if (!topic.empty()) {
-        const Status valid = validateTopicName(topic);
-        if (valid != Status::Ok) {
-            return static_cast<::HyphaStatus>(valid);
-        }
-        const std::size_t depth = queued ? perStep : settings.queueSize;
-        subscriber = backend::openLoanedSubscriber(
-            topic, type.dataType, type.md5, type.definition, backend::subscriberOptions(depth)
-        );
-        if (!subscriber.isValid()) {
-            return static_cast<::HyphaStatus>(subscriber.status());
-        }
+    if (queued) {
+        raw.max_samples_per_iteration = settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
     }
-    return hypha_cycle_bind_input(cycle, subscriber.native(), &raw, &index);
+    return hypha_cycle_bind_input(cycle, source, &raw, &index);
 }
 
 void Port::failPerStep(const std::string& output, uint32_t bound)

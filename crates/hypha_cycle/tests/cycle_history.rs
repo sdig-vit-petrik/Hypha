@@ -106,15 +106,17 @@ fn captured_views_share_the_owned_payload() {
 }
 
 #[test]
-fn a_history_is_unlocked_during_the_step_and_each_mode_captures_its_own() {
-    let mut samples = CycleHistory::new(4).expect("valid limits");
-    let _ = samples.push(&[1], 1, 1);
-    let _ = samples.push(&[2], 2, 2);
-    let histories = [samples.clone(), samples].map(|history| Arc::new(Mutex::new(history)));
+fn shared_history_is_unlocked_during_step_and_both_bindings_capture() {
+    let history = Arc::new(Mutex::new(CycleHistory::new(4).expect("valid limits")));
+    {
+        let mut held = history.lock().expect("history lock");
+        let _ = held.push(&[1], 1, 1);
+        let _ = held.push(&[2], 2, 2);
+    }
     let mut runtime = CycleRuntime::new();
     runtime
         .add_binding(
-            Arc::clone(&histories[0]),
+            Arc::clone(&history),
             BindingOptions {
                 mode: CaptureMode::Latest,
                 silence_nanos: 0,
@@ -123,15 +125,14 @@ fn a_history_is_unlocked_during_the_step_and_each_mode_captures_its_own() {
             },
         )
         .expect("latest binding");
-    runtime.add_binding(Arc::clone(&histories[1]), queued(2)).expect("queued binding");
+    runtime.add_binding(Arc::clone(&history), queued(2)).expect("queued binding");
 
     let result = runtime.run_iteration(
         CycleTime { capture_steady_nanos: 3, ..CycleTime::default() },
         || 3,
         Some(0),
         |captures, _| {
-            let unlocked = histories.iter().all(|history| history.try_lock().is_ok());
-            assert!(unlocked, "each history guard must be released before the step");
+            assert!(history.try_lock().is_ok(), "history guard must be released before step");
             assert_eq!(captures[0].samples.len(), 1);
             assert_eq!(captures[0].samples[0].payload.to_vec(), &[2]);
             assert_eq!(captures[1].samples.len(), 2);
@@ -304,10 +305,11 @@ fn a_merged_sample_keeps_a_queued_cursor_and_the_rejected_marks_right() {
     assert_eq!(history.samples().iter().filter(|s| history.is_rejected(s.sequence)).count(), 1);
 }
 
-/// A step takes the sample stamped at its time; a later bound at that time settles less. What
-/// the step took stays taken when a sample of another publisher comes.
+/// Two cycles share a source: a triggered one takes the sample stamped at its time, then a rate
+/// cycle steps at that time and reads only what is stamped before it. What the first took stays
+/// taken when a sample of another publisher comes.
 #[test]
-fn a_lower_bound_does_not_lower_what_an_earlier_step_settled() {
+fn a_step_that_reads_less_does_not_lower_what_an_earlier_step_settled() {
     let mut history = CycleHistory::new(16).expect("valid limits");
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
     let from = |publisher| SampleOrigin { publisher_id: publisher, sequence: 1 };

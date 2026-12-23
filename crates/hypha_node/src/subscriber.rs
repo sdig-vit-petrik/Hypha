@@ -30,7 +30,7 @@ pub(crate) const MODE_UNSET: u8 = 0;
 pub(crate) const MODE_RECEIVE: u8 = 1;
 /// A `WaitSet` attachment dispatches this subscriber's samples.
 pub(crate) const MODE_DISPATCH: u8 = 2;
-/// A cycle input drains this subscriber into its history.
+/// A managed input source drains this subscriber into its history.
 pub(crate) const MODE_SOURCE: u8 = 3;
 /// The node drains this framework input (`/clock`, `/clock_progress`) itself.
 pub(crate) const MODE_FRAMEWORK: u8 = 4;
@@ -204,14 +204,6 @@ impl HyphaSubscriber {
             Err(held) if held == mode => Ok(held),
             Err(_) => Err(Error::InvalidOperation),
         }
-    }
-
-    /// Claim this subscriber for one cycle input, which alone drains it from then on.
-    ///
-    /// Any earlier claim returns `InvalidOperation`.
-    pub(crate) fn claim_for_input(&self) -> Result<(), Error> {
-        let previous = self.claim(MODE_SOURCE)?;
-        if previous == MODE_SOURCE { Err(Error::InvalidOperation) } else { Ok(()) }
     }
 
     /// Claim this subscriber for dispatch by one `WaitSet` registration.

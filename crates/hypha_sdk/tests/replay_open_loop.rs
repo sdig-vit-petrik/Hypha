@@ -195,6 +195,8 @@ fn run_replay_cycle(
         safe::subscribe_typed(&node, &feeder.topic, &identity, settings).expect("subscriber");
     let lease = safe::node_default_waitset(&node).expect("waitset");
     let set = lease.waitset().expect("the lent waitset");
+    let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
+    let source = source.expect("input source");
     let steps = Arc::new(AtomicUsize::new(0));
     let cycle = safe::cycle_create(set, "cycled", 20 * MILLISECOND).expect("cycle created");
     let snapshots = safe::cycle_snapshots(set, cycle).expect("the snapshots of the cycle");
@@ -203,13 +205,14 @@ fn run_replay_cycle(
         max_samples_per_iteration: 64,
         optional: false,
     };
-    safe::cycle_bind_input(set, cycle, Some(subscriber), &bind).expect("input bound");
+    safe::cycle_bind_input(set, cycle, &source, &bind).expect("input bound");
     safe::cycle_commit(set, cycle).expect("cycle committed");
 
     let report = drive(&mut feeder, set, &steps);
     let counted = safe::cycle_state(&snapshots).inputs[0].loss;
     let lost = counted.overflow + counted.sequence;
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
+    assert!(safe::input_source_destroy(source).is_ok(), "source destroyed");
     drop(lease);
     safe::node_destroy(&node);
     Cycled { status: report.status, steps: steps.load(Ordering::Relaxed), lost }
@@ -320,12 +323,15 @@ fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
         max_samples_per_iteration: 4,
         optional: false,
     };
+    let mut sources = Vec::new();
     for topic in [first.topic.clone(), second.topic.clone()] {
         let subscriber =
             safe::subscribe_typed(&node, &topic, &identity, settings()).expect("subscriber");
-        let index =
-            safe::cycle_bind_input(set, cycle, Some(subscriber), &bind).expect("input bound");
+        let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
+        let source = source.expect("input source");
+        let index = safe::cycle_bind_input(set, cycle, &source, &bind).expect("input bound");
         safe::cycle_set_trigger(set, cycle, index).expect("a trigger");
+        sources.push(source);
     }
     safe::cycle_commit(set, cycle).expect("cycle committed");
 
@@ -340,6 +346,9 @@ fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
     let report = run_pulled(set, Some(TURN), &steps);
 
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
+    for source in sources {
+        assert!(safe::input_source_destroy(source).is_ok(), "source destroyed");
+    }
     drop(lease);
     safe::node_destroy(&node);
     (report.status, steps.load(Ordering::Relaxed))

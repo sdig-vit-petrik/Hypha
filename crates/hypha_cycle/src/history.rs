@@ -1,7 +1,7 @@
-//! The bounded sample history a cycle binding reads.
+//! Bounded owned sample history shared by independent cycle bindings.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod pins;
@@ -26,9 +26,9 @@ enum PinState {
 /// pointer to the bytes are done before either: both run between steps.
 pub struct PinnedPayload {
     state: Mutex<PinState>,
-    /// Whether a queued binding took the sample (examined it).
-    taken: AtomicBool,
-    /// One clone for each value of a `Latest` binding the sample is ([`SamplePayload::hold`]).
+    /// The queued bindings that took the sample (examined it), each once.
+    taken: AtomicU32,
+    /// One clone for each `Latest` binding whose value the sample is ([`SamplePayload::hold`]).
     held: Arc<()>,
 }
 
@@ -38,7 +38,7 @@ impl PinnedPayload {
     pub fn new(bytes: Box<dyn PinnedBytes>) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(PinState::InPlace(bytes)),
-            taken: AtomicBool::new(false),
+            taken: AtomicU32::new(0),
             held: Arc::new(()),
         })
     }
@@ -53,9 +53,9 @@ impl PinnedPayload {
         matches!(*self.state(), PinState::InPlace(_))
     }
 
-    /// Whether a queued binding took the sample.
+    /// The queued bindings that took the sample.
     #[must_use]
-    pub fn is_taken(&self) -> bool {
+    pub fn taken(&self) -> u32 {
         self.taken.load(Ordering::Acquire)
     }
 
@@ -163,10 +163,10 @@ impl SamplePayload {
         self.as_pinned().is_some_and(|payload| matches!(*payload.state(), PinState::Released))
     }
 
-    /// Mark the sample as taken by a queued binding; nothing for an owned buffer.
+    /// Count one queued binding that took the sample; nothing for an owned buffer.
     pub fn mark_taken(&self) {
         if let Storage::Pinned(payload) = &self.0 {
-            payload.taken.store(true, Ordering::Release);
+            payload.taken.fetch_add(1, Ordering::AcqRel);
         }
     }
 }
@@ -203,7 +203,7 @@ pub struct SampleOrigin {
 /// One immutable serialized message retained below the ABI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistorySample {
-    /// Sequence used by the queued cursor.
+    /// Sequence used by independent queued cursors.
     pub sequence: u64,
     /// ROS wire payload, without the hypha frame header.
     pub payload: SamplePayload,
@@ -367,8 +367,8 @@ impl CycleHistory {
     }
 
     /// A replay step takes the samples stamped before `bound_nanos`: from now on a sample is
-    /// merged in at its place by stamp only after those. A bound below an earlier one changes
-    /// nothing. Outside a replay it is never called.
+    /// merged in at its place by stamp only after those. Of two cycles that share the history the
+    /// one that read further settles it. Outside a replay it is never called.
     pub fn settle(&mut self, bound_nanos: u64) {
         self.settled_nanos = self.settled_nanos.max(Some(bound_nanos));
     }
@@ -550,7 +550,7 @@ impl CycleHistory {
     }
 
     /// Where a new binding starts: the oldest retained sample from which on no sequence is
-    /// missing and every sample has its bytes. A source that a `Latest` binding reads
+    /// missing and every sample has its bytes. A source that only `Latest` bindings read
     /// leaves gaps ([`Self::count_unstored`]) and gives slots back unread.
     pub(crate) fn first_unbroken(&self) -> u64 {
         self.samples

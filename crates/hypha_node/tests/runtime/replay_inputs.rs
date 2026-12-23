@@ -15,7 +15,7 @@ use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode, InputStat
 use hypha_node::safe::{self, CallbackAction, Error};
 
 use crate::common::step::{push, send_value};
-use crate::common::{Bus, Log, MS, Seen, log, options, run_status, set_clock, stepping};
+use crate::common::{Bus, Log, MS, Seen, log, options, run_status, set_clock, source, stepping};
 
 use HyphaCycleInputMode::{Latest, Queued};
 
@@ -68,8 +68,8 @@ impl From<InputState> for Health {
 }
 
 /// Replay `chunks` into `input` from a first clock at `start` ms; the step at `reject` ms
-/// rejects its newest sample as undecodable.
-fn replay_into(input: Input, start: i64, chunks: &[Chunk], reject: Option<i64>) -> Replayed {
+/// rejects the newest sample of that binding as undecodable.
+fn replay_into(input: Input, start: i64, chunks: &[Chunk], reject: Option<(i64, u32)>) -> Replayed {
     let bus = Bus::simulated("replay_input", start * NANOS);
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
@@ -77,17 +77,22 @@ fn replay_into(input: Input, start: i64, chunks: &[Chunk], reject: Option<i64>) 
     let mut senders = vec![bus.publisher(&topic, 0, 0)];
     let subscriber = bus.subscriber(&topic, input.queue);
     senders.extend((1..input.publishers).map(|_| bus.publisher(&topic, 0, 0)));
+    let reader = source(set, Some(subscriber));
     let seen: Log<Seen> = Log::default();
     let kept = Arc::clone(&seen);
     let cycle = stepping(set, input.period_ms * MS, move |step| {
         push(&kept, Seen::of(step));
-        if reject.is_some_and(|at| step.time.scheduled_nanos == at * NANOS) {
-            let newest = *step.samples(0).last().expect("a sample to reject");
-            safe::image_reject_sample(step.image, 0, newest.sequence).expect("a rejection");
+        if let Some((_, binding)) = reject.filter(|(at, _)| step.time.scheduled_nanos == at * NANOS)
+        {
+            let newest = *step.samples(binding).last().expect("a sample to reject");
+            safe::image_reject_sample(step.image, binding, newest.sequence).expect("a rejection");
         }
         CallbackAction::Continue
     });
-    cycle.bind_with(set, Some(subscriber), input.bind).expect("an input");
+    cycle.bind_with(set, &reader, input.bind).expect("an input");
+    if reject.is_some_and(|(_, binding)| binding == 1) {
+        cycle.bind_with(set, &reader, queued(1)).expect("a co-reader");
+    }
     cycle.commit(set);
     let mut statuses = Vec::new();
     for (samples, close) in chunks {
@@ -368,18 +373,19 @@ fn a_lost_sample_fails_a_replay_step_and_is_counted() {
 }
 
 #[test]
-fn a_rejection_loses_the_sample_before_it_for_latest_when_the_history_dropped_it() {
-    // The step at 200 rejects 190. A history of 9 keeps 180, its value from then on; one of 3
-    // evicted it before the step, for two samples stamped ahead of the clock.
-    let chunks = [(vec![80, 90], 109), (vec![180, 190], 195), (vec![300, 310], 215), (vec![], 310)];
+fn a_rejection_by_a_queued_co_reader_loses_the_sample_before_it_for_latest() {
+    // The step at 200 rejects 190 as the sample of the queued binding on the same source.
+    // A history of 8 keeps 180, which the step at 300 takes; one of 3 evicts it after 200.
+    let chunks = [(vec![80, 90], 109), (vec![180, 190], 210), (vec![300, 305], 310)];
     let input = |queue| Input { bind: LATEST, queue, period_ms: 100, publishers: 1 };
-    for (queue, last_run, lost, last_value) in [(8, OK, 0, Some(18)), (2, GAP, 1, None)] {
-        let (statuses, health, steps) = replay_into(input(queue), 10, &of_one(&chunks), Some(200));
-        assert_eq!(statuses, [OK, OK, OK, last_run], "queue {queue}: {health:?}");
-        assert_eq!((health.lost, health.overrun), (lost, lost), "queue {queue}: {health:?}");
-        let values: Vec<_> = steps.iter().map(|step| step.newest).collect();
-        assert_eq!(values, [Some(9), Some(19), last_value], "queue {queue}");
-    }
+    let (statuses, health, steps) = replay_into(input(8), 10, &of_one(&chunks), Some((200, 1)));
+    assert_eq!((statuses, health.overrun), (vec![OK; 3], 0), "{health:?}");
+    let values = |steps: &[Seen]| steps.iter().map(|step| step.newest).collect::<Vec<_>>();
+    assert_eq!(values(&steps), [Some(9), Some(19), Some(18)]);
+    let (statuses, health, steps) = replay_into(input(2), 10, &of_one(&chunks), Some((200, 1)));
+    assert_eq!(statuses, [OK, OK, GAP], "{health:?}");
+    assert_eq!((health.lost, health.overrun), (1, 1), "180 is lost: {health:?}");
+    assert_eq!(values(&steps), [Some(9), Some(19), None]);
 }
 
 #[test]
@@ -431,16 +437,20 @@ fn a_replay_loss_fails_the_run_unless_the_input_is_advisory_and_is_always_counte
     // (case, binding, the run's status)
     let required = |mode, per_step| options(mode, per_step);
     let advisory = HyphaCycleBindingOptions { optional: true, ..queued(64) };
-    for (case, bind, expected) in [
-        ("a required queued input", required(Queued, 64), GAP),
-        ("a required latest input", required(Latest, 1), GAP),
-        ("an advisory queued input", advisory, OK),
+    // With `co_reader`, a required binding reads the same source behind the first one.
+    for (case, bind, co_reader, expected) in [
+        ("a required queued input", required(Queued, 64), false, GAP),
+        ("a required latest input", required(Latest, 1), false, GAP),
+        ("an advisory queued input", advisory, false, OK),
+        ("an advisory input beside a required one", advisory, true, GAP),
     ] {
         let mut chunks = vec![(vec![(0, 1)], 25)];
         let lines = hypha_log::health().lines_written;
         chunks.push(((1..=16).map(|value| (0, 30 + 10 * value)).collect(), 200));
         let input = Input { bind, queue: 4, period_ms: 20, publishers: 1 };
-        let (statuses, health, _) = replay_into(input, 0, &chunks, None);
+        // No step runs at -1: the co-reader rejects nothing.
+        let reject = co_reader.then_some((-1, 1));
+        let (statuses, health, _) = replay_into(input, 0, &chunks, reject);
         assert_eq!(statuses.last(), Some(&expected), "{case}: {health:?}");
         assert!(health.overrun > 0, "{case}: the losses are counted, never silent");
         assert!(hypha_log::health().lines_written > lines, "{case}: the loss is written");

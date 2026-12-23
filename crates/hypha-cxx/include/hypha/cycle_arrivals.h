@@ -55,7 +55,8 @@ class Arrivals final : public Input<M>
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
               std::string{},
-              detail::settingsOf<detail::InputSettings>(options...)
+              detail::settingsOf<detail::InputSettings>(options...),
+              true
           )
     {
     }
@@ -68,7 +69,8 @@ class Arrivals final : public Input<M>
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
               std::move(name),
-              detail::settingsOf<detail::InputSettings>(options...)
+              detail::settingsOf<detail::InputSettings>(options...),
+              true
           )
     {
     }
@@ -83,7 +85,7 @@ class Arrivals final : public Input<M>
     friend class testing::StepHarness;
 
     Arrivals(Cycle& owner, const std::string& name, detail::InputSettings settings)
-        : Base(owner, Base::portTopic(name, settings), name, settings)
+        : Base(owner, Base::portTopic(name, settings), name, settings, true)
     {
     }
 
@@ -107,7 +109,7 @@ class Arrivals final : public Input<M>
         const size_t budget = this->settings_.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
         this->samples_.reserve(budget);
         this->decoded_.reserve(budget);
-        return this->bindInput(cycle, true);
+        return this->bindSource(cycle, true);
     }
 
 #if defined(HYPHA_FEATURE_TESTING)

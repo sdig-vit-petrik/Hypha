@@ -75,12 +75,12 @@ pub use cycle::{
     hypha_cycle_emission_send, hypha_cycle_emission_set_deadline, hypha_cycle_image_alive,
     hypha_cycle_image_binding, hypha_cycle_image_held, hypha_cycle_image_reject_sample,
     hypha_cycle_image_sample, hypha_cycle_set_class_based, hypha_cycle_set_trigger,
-    hypha_cycle_state,
+    hypha_cycle_state, hypha_input_source_create, hypha_input_source_destroy,
 };
 #[cfg(feature = "replay")]
 pub use cycle::{hypha_cycle_expect_participant, hypha_cycle_set_clock_driver};
 pub use hypha_node::config::HyphaConfig;
-pub use hypha_node::cycle::HyphaStep;
+pub use hypha_node::cycle::{HyphaInputSource, HyphaStep};
 
 pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::node::HyphaNode;

@@ -14,9 +14,9 @@ use hypha_node::cycle::{
     HyphaSupervisionLimits, InputState,
 };
 use hypha_node::safe::{
-    self, CallbackAction, CycleId, CycleSnapshots, Error, HyphaNode, HyphaPublisher,
-    HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity, PublisherSettings,
-    SubscriberIdentity, SubscriberSettings, WaitSetLease,
+    self, CallbackAction, CycleId, CycleSnapshots, Error, HyphaInputSource, HyphaNode,
+    HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
+    PublisherSettings, SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
 use hypha_node::timeline::{CycleClock, HostClock, NodeSetup, TimeMode, Timeline, TimelineSource};
 
@@ -344,6 +344,14 @@ pub(crate) fn receive(subscriber: &HyphaSubscriber) -> Option<(Vec<u8>, u64, u64
     Some((payload, identity.transport_sent_nanos, identity.framework_sent_nanos))
 }
 
+/// An input source of `set` over `subscriber`; `None` is an unwired input.
+pub(crate) fn source(
+    set: &HyphaWaitSet,
+    subscriber: Option<Arc<HyphaSubscriber>>,
+) -> HyphaInputSource {
+    *safe::input_source_create(set, subscriber).map_err(|(error, _)| error).expect("a source")
+}
+
 /// The binding options of a required input in `mode` that takes `per_step` samples a step.
 pub(crate) fn options(mode: HyphaCycleInputMode, per_step: usize) -> HyphaCycleBindingOptions {
     HyphaCycleBindingOptions { mode, max_samples_per_iteration: per_step, optional: false }
@@ -384,25 +392,25 @@ impl Cycle {
             .ok_or(Error::InvalidArgument)
     }
 
-    /// Bind `subscriber` in `mode`, taking `per_step` samples a step; `None` is an unwired input.
+    /// Bind `input` in `mode`, taking `per_step` samples a step.
     pub(crate) fn bind(
         &self,
         set: &HyphaWaitSet,
-        subscriber: Option<Arc<HyphaSubscriber>>,
+        input: &HyphaInputSource,
         mode: HyphaCycleInputMode,
         per_step: usize,
     ) -> Result<u32, Error> {
-        self.bind_with(set, subscriber, options(mode, per_step))
+        self.bind_with(set, input, options(mode, per_step))
     }
 
-    /// Bind `subscriber` with `options`.
+    /// Bind `input` with `options`.
     pub(crate) fn bind_with(
         &self,
         set: &HyphaWaitSet,
-        subscriber: Option<Arc<HyphaSubscriber>>,
+        input: &HyphaInputSource,
         options: HyphaCycleBindingOptions,
     ) -> Result<u32, Error> {
-        safe::cycle_bind_input(set, self.id, subscriber, &options)
+        safe::cycle_bind_input(set, self.id, input, &options)
     }
 
     /// Bind `publisher` as an output of `messages` a step.

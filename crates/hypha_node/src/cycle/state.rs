@@ -104,7 +104,7 @@ pub(crate) struct CycleStep {
     /// Empty for a rate cycle.
     pub(crate) trigger_attachments: Vec<HyphaAttachmentId>,
     pub(crate) runtime: hypha_cycle::CycleRuntime,
-    pub(crate) inputs: Vec<CycleInputSource>,
+    pub(crate) inputs: Vec<Arc<CycleInputSource>>,
     pub(crate) input_options: Vec<HyphaCycleBindingOptions>,
     /// The port name of each input, in binding order, empty for a port without a table.
     pub(crate) port_names: Vec<String>,
@@ -139,6 +139,11 @@ impl Cycle {
 
     pub(crate) fn is_committed(&self) -> bool {
         self.snapshots.committed.load(Ordering::Acquire)
+    }
+
+    /// Whether `source` was created on `set`, this cycle's `WaitSet`.
+    pub(crate) fn owns_source(set: &HyphaWaitSet, source: &CycleInputSource) -> bool {
+        source.created_on(set)
     }
 
     /// The step state, for a call that may change it: `InvalidState` once committed or

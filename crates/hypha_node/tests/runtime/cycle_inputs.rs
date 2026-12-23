@@ -1,14 +1,12 @@
 //! A cycle input on the bus: what the binding view of the last step reports after a run,
-//! and which subscriber a cycle input takes. The capture rules themselves are
+//! and which subscriber may become an input source. The capture rules themselves are
 //! tested in `hypha_cycle` (`tests/cycle_held_capture.rs`, `tests/cycle_work_budget.rs`).
 
-use std::sync::Arc;
-
 use hypha_node::cycle::{HyphaCycleInputMode, InputCapture, InputState, InputVerdict};
-use hypha_node::safe::{self, CallbackAction, Error, HyphaSubscriber};
+use hypha_node::safe::{self, CallbackAction, Error};
 
 use crate::common::step::{Log, push, value_of};
-use crate::common::{Bus, MS, cycle, log, run, run_until, send, stepping, tick};
+use crate::common::{Bus, MS, cycle, log, run, run_until, send, source, stepping, tick};
 
 use HyphaCycleInputMode::{Latest, Queued};
 
@@ -22,9 +20,9 @@ fn view_after_burst(mode: HyphaCycleInputMode, values: u8, bound: usize) -> Inpu
     let set = lease.waitset().expect("the WaitSet");
     let topic = format!("/{}", hypha_testkit::unique_name("burst"));
     let publisher = bus.publisher(&topic, bound, 0);
-    let input = bus.subscriber(&topic, 4);
+    let input = source(set, Some(bus.subscriber(&topic, 4)));
     let cycle = cycle(set, 5 * MS);
-    cycle.bind(set, Some(input), mode, usize::from(values).max(1)).expect("an input");
+    cycle.bind(set, &input, mode, usize::from(values).max(1)).expect("an input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     let large = vec![1_u8; bound];
     let frames: Vec<Vec<u8>> = if values == 0 && bound > 0 {
@@ -79,9 +77,9 @@ fn an_input_that_never_arrived_is_not_ok() {
     let bus = Bus::new("never");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let input = bus.topic(4).2;
+    let input = source(set, Some(bus.topic(4).2));
     let cycle = cycle(set, 5 * MS);
-    cycle.bind(set, Some(input), Latest, 1).expect("an input");
+    cycle.bind(set, &input, Latest, 1).expect("an input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     assert!(run_until(set, || cycle.steps() > 0));
     let never = cycle.binding(0);
@@ -96,9 +94,10 @@ fn view_after_overflow(mode: HyphaCycleInputMode) -> InputState {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(4);
+    let input = source(set, Some(subscriber));
     let cycle = cycle(set, 10 * MS);
     let per_step = if mode == Queued { 64 } else { 1 };
-    cycle.bind(set, Some(subscriber), mode, per_step).expect("an input");
+    cycle.bind(set, &input, mode, per_step).expect("an input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     send(&publisher, &[0]);
     assert!(run_until(set, || cycle.steps() > 0
@@ -133,8 +132,9 @@ fn a_queued_input_drops_the_oldest_excess_at_the_drain() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(4);
+    let input = source(set, Some(subscriber));
     let cycle = cycle(set, 50 * MS);
-    cycle.bind(set, Some(subscriber), Queued, 2).expect("an input");
+    cycle.bind(set, &input, Queued, 2).expect("an input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     for sample in 1..=4_u8 {
         send(&publisher, &[sample]);
@@ -159,14 +159,14 @@ fn read_three_publishers(
     let set = lease.waitset().expect("the WaitSet");
     let topic = format!("/{}", hypha_testkit::unique_name("publishers"));
     let publishers: [_; 3] = std::array::from_fn(|_| bus.publisher(&topic, 0, 0));
-    let input = bus.subscriber(&topic, usize::from(depth));
+    let input = source(set, Some(bus.subscriber(&topic, usize::from(depth))));
     let read = Log::default();
-    let kept = Arc::clone(&read);
+    let kept = std::sync::Arc::clone(&read);
     let cycle = stepping(set, period, move |step| {
         step.samples(0).iter().for_each(|sample| push(&kept, value_of(sample)));
         CallbackAction::Continue
     });
-    let index = cycle.bind(set, Some(input), mode, 16).expect("an input");
+    let index = cycle.bind(set, &input, mode, 16).expect("an input");
     let triggered = period == 0;
     if triggered {
         safe::cycle_set_trigger(set, cycle.id, index).expect("a trigger");
@@ -204,33 +204,29 @@ fn one_drain_reads_every_publisher_in_send_order() {
 }
 
 #[test]
-fn a_cycle_input_takes_one_unclaimed_subscriber_of_named_topics() {
+fn an_input_source_takes_one_unclaimed_subscriber_of_named_topics() {
     let bus = Bus::new("claims");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let reader = cycle(set, 5 * MS);
-    let bind = |subscriber: &Arc<HyphaSubscriber>| {
-        reader.bind(set, Some(Arc::clone(subscriber)), Latest, 1).map(drop)
-    };
     let (_, _, attached) = bus.topic(4);
-    safe::waitset_attach_subscription(set, Arc::clone(&attached)).expect("an attach");
-    assert_eq!(bind(&attached), Err(Error::InvalidOperation), "an attached subscriber");
+    safe::waitset_attach_subscription(set, std::sync::Arc::clone(&attached)).expect("an attach");
+    let refused =
+        safe::input_source_create(set, Some(attached)).map(drop).map_err(|(error, _)| error);
+    assert_eq!(refused, Err(Error::InvalidOperation), "an attached subscriber");
 
-    let (_, _, bound) = bus.topic(4);
-    assert_eq!(bind(&bound), Ok(()));
-    let attach = safe::waitset_attach_subscription(set, Arc::clone(&bound));
-    assert_eq!(attach.map(drop), Err(Error::InvalidOperation), "a bound subscriber");
-    assert_eq!(bind(&bound), Err(Error::InvalidOperation), "one input per subscriber");
-
-    // A refused bind leaves the subscriber unclaimed and adds no input.
-    let (_, _, kept) = bus.topic(4);
-    let refused = reader.bind(set, Some(Arc::clone(&kept)), Queued, 0);
-    assert_eq!(refused, Err(Error::InvalidArgument), "a queued input that takes no sample");
-    assert_eq!(reader.bind(set, Some(kept), Latest, 1), Ok(1), "the next input");
+    let (_, _, sourced) = bus.topic(4);
+    let _input = source(set, Some(std::sync::Arc::clone(&sourced)));
+    let attach = safe::waitset_attach_subscription(set, std::sync::Arc::clone(&sourced));
+    assert_eq!(attach.map(drop), Err(Error::InvalidOperation), "a source's subscriber");
+    let second =
+        safe::input_source_create(set, Some(sourced)).map(drop).map_err(|(error, _)| error);
+    assert_eq!(second, Err(Error::InvalidOperation), "one source per subscriber");
 
     let peer = Bus::peer("claims_peer");
     let (_, _, foreign) = peer.topic(4);
-    assert_eq!(bind(&foreign), Err(Error::InvalidArgument), "another node's subscriber");
+    let refused = safe::input_source_create(set, Some(foreign)).map(drop);
+    let status = refused.map_err(|(error, _)| error);
+    assert_eq!(status, Err(Error::InvalidArgument), "another node's subscriber");
 
     // A node is known by its identity, not its address: a subscriber that outlives its node
     // stays foreign to a node created after, wherever the allocator puts that node (#689).
@@ -240,9 +236,11 @@ fn a_cycle_input_takes_one_unclaimed_subscriber_of_named_topics() {
     let next = Bus::peer("claims_next");
     let next_lease = next.lease();
     let next_set = next_lease.waitset().expect("the WaitSet");
-    let refused = cycle(next_set, 5 * MS).bind(next_set, Some(orphan), Latest, 1);
-    assert_eq!(refused, Err(Error::InvalidArgument), "a subscriber of a dropped node");
+    let refused = safe::input_source_create(next_set, Some(orphan)).map(drop);
+    let status = refused.map_err(|(error, _)| error);
+    assert_eq!(status, Err(Error::InvalidArgument), "a subscriber of a dropped node");
 
     let pattern = bus.subscriber(&format!("/{}/*", hypha_testkit::unique_name("claims")), 4);
-    assert_eq!(bind(&pattern), Err(Error::InvalidTopic), "a pattern");
+    let refused = safe::input_source_create(set, Some(pattern)).map(drop);
+    assert_eq!(refused.map_err(|(error, _)| error), Err(Error::InvalidTopic), "a pattern");
 }

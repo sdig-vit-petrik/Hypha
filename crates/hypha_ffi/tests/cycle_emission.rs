@@ -334,6 +334,11 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
         dropped: AtomicUsize::new(0),
     };
     let cycle = harness.create_cycle();
+    let mut source = ptr::null_mut();
+    assert_eq!(
+        unsafe { hypha_input_source_create(harness.waitset, ptr::null_mut(), &raw mut source) },
+        HyphaStatus::Ok
+    );
     let options = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Latest as u32,
         max_samples_per_iteration: 1,
@@ -341,9 +346,7 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
     };
     let mut index = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_input(cycle, ptr::null_mut(), &raw const options, &raw mut index)
-        },
+        unsafe { hypha_cycle_bind_input(cycle, source, &raw const options, &raw mut index) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
@@ -352,6 +355,7 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
         assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     });
     assert_eq!(allocations, 0, "a frozen image allocated {allocations} times");
+    unsafe { hypha_input_source_destroy(source) };
     harness.destroy(cycle, &[]);
 }
 
@@ -405,6 +409,11 @@ fn a_step_may_read_its_own_state_but_not_its_configuration() {
     };
     let cycle = harness.create_cycle();
     plan.cycle.store(cycle, Ordering::SeqCst);
+    let mut source = ptr::null_mut();
+    assert_eq!(
+        unsafe { hypha_input_source_create(harness.waitset, ptr::null_mut(), &raw mut source) },
+        HyphaStatus::Ok
+    );
     let options = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Latest as u32,
         max_samples_per_iteration: 1,
@@ -412,9 +421,7 @@ fn a_step_may_read_its_own_state_but_not_its_configuration() {
     };
     let mut index = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_input(cycle, ptr::null_mut(), &raw const options, &raw mut index)
-        },
+        unsafe { hypha_cycle_bind_input(cycle, source, &raw const options, &raw mut index) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
@@ -427,5 +434,6 @@ fn a_step_may_read_its_own_state_but_not_its_configuration() {
         [HyphaStatus::Ok, HyphaStatus::InvalidState]
     );
     assert_eq!(health(cycle).iterations, 1);
+    unsafe { hypha_input_source_destroy(source) };
     harness.destroy(cycle, &[]);
 }

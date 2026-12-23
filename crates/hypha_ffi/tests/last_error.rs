@@ -105,8 +105,8 @@ fn refusals() -> Vec<Refusal> {
             hypha_cycle_create(null_mut(), null(), 0, 0, &mut null_mut(), &mut 0)
         }),
         ("cycle commit", || unsafe { hypha_cycle_commit(null_mut()) }),
-        ("cycle input", || unsafe {
-            hypha_cycle_bind_input(null_mut(), null_mut(), null(), &mut 0)
+        ("cycle source", || unsafe {
+            hypha_input_source_create(null_mut(), null_mut(), &mut null_mut())
         }),
         ("image", || unsafe { hypha_cycle_image_sample(0, 0, 0, null_mut()) }),
         ("emission", || unsafe { hypha_cycle_emission_commit(0) }),
@@ -212,9 +212,14 @@ fn step_bind_output(spec: &HyphaStepOutputSpec) -> Seen {
 }
 
 fn bind_input(env: &Env, options: HyphaCycleBindingOptions) -> Seen {
-    let options = &raw const options;
-    let status = unsafe { hypha_cycle_bind_input(env.cycle, null_mut(), options, &mut 0) };
-    seen(status, || {})
+    let mut waitset = null_mut();
+    assert_eq!(unsafe { hypha_node_default_waitset(env.node, &raw mut waitset) }, HyphaStatus::Ok);
+    let mut source = null_mut();
+    let created = unsafe { hypha_input_source_create(waitset, null_mut(), &raw mut source) };
+    assert_eq!(created, HyphaStatus::Ok);
+    let status = unsafe { hypha_cycle_bind_input(env.cycle, source, &raw const options, &mut 0) };
+    // A cycle keeps the source it binds, and a refused source stays the caller's.
+    seen(status, || unsafe { hypha_input_source_destroy(source) })
 }
 
 fn supervision(env: &Env, flags: [u8; 3]) -> Seen {

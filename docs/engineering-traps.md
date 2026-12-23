@@ -274,7 +274,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   holds the same handle: the stop touches only the `WaitSetShared` (`running`, the
   native stop, the failure flag), which the C entry reaches through the raw handle
   without a reference to the `!Sync` `WaitSet`, and the run borrows the `RefCell` fields
-  (`native`, `registrations`, `cycles`) for each of its calls, and none between a work item and its `done`. Every other
+  (`native`, `registrations`, `cycles`, `input_sources`) for each of its calls, and none between a work item and its `done`. Every other
   C entry that names a `WaitSet` or a cycle claims it first (`WaitSetShared::claim`,
   through `hypha_ffi` `waitset_here`, whose result holds the claim until the call
   returns) and returns `InvalidState` when another thread holds it; a run claims it from its first
@@ -282,7 +282,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   compare-and-swap of an owner token, so of a call and a run that start at once exactly
   one gets the `WaitSet` (#83); a call between a work item and its `waitset_done` is inside
   the run's claim. A thread other than the
-  holder never forms `&HyphaWaitSet`. The cycle snapshots are read
+  holder never forms `&HyphaWaitSet`. A Rust path that reaches a `WaitSet` without a C
+  entry (an input source's destroy) claims it
+  itself. The cycle snapshots are read
   through the C handle's `Arc<CycleSnapshots>` alone. A configuration call on the
   run's own thread uses `try_borrow_mut` and reports `InvalidState` instead of panicking when
   a borrow is live. Do not add a field a

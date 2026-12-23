@@ -15,13 +15,13 @@ use std::time::Instant;
 use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
-use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaSubscriber};
+use hypha_node::safe::{self, CallbackAction, HyphaInputSource, HyphaPublisher, HyphaSubscriber};
 use hypha_replay::rules::clock_barrier::{Activity, Participants, Round, next_value, round_state};
 
 use crate::common::step::push;
 use crate::common::{
     Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, Step, clock_publisher, log, publish_clock, receive,
-    repeat_clock, run_status, send_at, stepping, trigger_tables,
+    repeat_clock, run_status, send_at, source, stepping, trigger_tables,
 };
 
 pub(crate) const SECOND: u64 = 1_000_000_000;
@@ -116,8 +116,8 @@ pub(crate) fn on(topic: &str, silence: u64) -> Input<'_> {
 /// One node in the lockstep with a cycle that reads its inputs and writes its outputs.
 pub(crate) struct Stage {
     pub(crate) cycle: Cycle,
-    /// The publisher that declared the topic of each input.
-    _declarers: Vec<HyphaPublisher>,
+    /// Each input's source, and the publisher that declared its topic.
+    _inputs: Vec<(HyphaInputSource, HyphaPublisher)>,
     steps: Log<Record>,
     pairs: Log<(Vec<u64>, Vec<u64>)>,
     pub(crate) bus: Bus,
@@ -171,17 +171,17 @@ impl Stage {
             }
             CallbackAction::Continue
         });
-        let declarers = inputs
+        let inputs = inputs
             .iter()
             .map(|input| {
                 // A publisher opens the topic; the player feeds it later.
                 let declarer = bus.publisher(input.topic, 0, 0);
-                let reader = bus.subscriber(input.topic, input.depth);
-                let index = cycle.bind(set, Some(reader), Queued, input.depth).expect("an input");
+                let reader = source(set, Some(bus.subscriber(input.topic, input.depth)));
+                let index = cycle.bind(set, &reader, Queued, input.depth).expect("an input");
                 if is_trigger(input) {
                     bus.trigger(set, &cycle, index, &format!("trigger_{}", input.silence / MS));
                 }
-                declarer
+                (reader, declarer)
             })
             .collect();
         for publisher in publishers {
@@ -189,7 +189,7 @@ impl Stage {
         }
         cycle.commit(set);
         drop(lease);
-        Self { cycle, _declarers: declarers, steps, pairs, bus }
+        Self { cycle, _inputs: inputs, steps, pairs, bus }
     }
 
     pub(crate) fn steps(&self) -> Vec<Record> {

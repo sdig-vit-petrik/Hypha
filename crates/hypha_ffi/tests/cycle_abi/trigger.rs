@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use super::*;
-use crate::common::cycle::{bind_input, commit, spare_registrations};
+use crate::common::cycle::{bind_input, commit, source, spare_registrations};
 use crate::common::pull::run_until_serving;
 use crate::common::supervision::{bind_trigger, node_with_triggers};
 
@@ -48,9 +48,10 @@ unsafe fn two_triggers(
             .map(|silence_ms| {
                 let (publisher, subscriber) =
                     create_pubsub(node, &format!("/{}", unique("trig")), 8);
-                let index = bind_input(cycle, subscriber, HyphaCycleInputMode::Queued, 1);
-                // The cycle shares the subscriber it binds.
-                hypha_subscriber_destroy(subscriber);
+                let input = source(waitset, subscriber);
+                let index = bind_input(cycle, input, HyphaCycleInputMode::Queued, 1);
+                // The cycle keeps the source it binds.
+                hypha_input_source_destroy(input);
                 let bound = bind_trigger(cycle, node, index, silence_ms);
                 assert_eq!(bound.status, HyphaStatus::Ok, "{}", bound.detail);
                 assert_eq!(hypha_cycle_set_trigger(cycle, index), HyphaStatus::Ok);

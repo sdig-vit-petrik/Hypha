@@ -46,7 +46,8 @@ class Latest final : public Input<M>
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
               std::string{},
-              detail::settingsOf<detail::InputSettings>(options...)
+              detail::settingsOf<detail::InputSettings>(options...),
+              false
           )
     {
     }
@@ -59,7 +60,8 @@ class Latest final : public Input<M>
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
               std::move(name),
-              detail::settingsOf<detail::InputSettings>(options...)
+              detail::settingsOf<detail::InputSettings>(options...),
+              false
           )
     {
     }
@@ -171,8 +173,8 @@ class Latest final : public Input<M>
     {
         const std::string&                       table = this->supervision_.name();
         const std::string                        port = table.empty() ? "source" : table;
-        const std::expected<std::string, Status> topic = this->topic_.resolve();
-        const std::string topicText = topic ? *topic : this->topic_.describe();
+        const std::expected<std::string, Status> topic = this->slot_.topic.resolve();
+        const std::string topicText = topic ? *topic : this->slot_.topic.describe();
         const std::string subject = "hypha: input '" + port + "' (" + topicText + ")";
         const std::string ageMs = std::to_string(this->ageNanos_ / 1'000'000U);
         const bool        stale = this->verdict_ == InputVerdict::Stale;
@@ -193,13 +195,13 @@ class Latest final : public Input<M>
     }
 
     Latest(Cycle& owner, const std::string& name, detail::InputSettings settings)
-        : Base(owner, Base::portTopic(name, settings), name, settings)
+        : Base(owner, Base::portTopic(name, settings), name, settings, false)
     {
     }
 
     ::HyphaStatus bind(HyphaCycle* cycle) override
     {
-        return this->bindInput(cycle, false);
+        return this->bindSource(cycle, false);
     }
 
 #if defined(HYPHA_FEATURE_TESTING)

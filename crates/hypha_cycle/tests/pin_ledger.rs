@@ -33,14 +33,26 @@ fn bytes(pin: &Arc<PinnedPayload>) -> Vec<u8> {
 }
 
 #[test]
-fn a_sample_the_queued_binding_took_gives_its_slot_back_and_reads_as_no_bytes() {
+fn a_sample_every_queued_binding_took_gives_its_slot_back_and_reads_as_no_bytes() {
     let mut ledger = PinLedger::default();
     let pins = pinned(&mut ledger, 2);
     SamplePayload::pinned(Arc::clone(&pins[0])).mark_taken();
-    ledger.release_taken();
+    ledger.release_spent(None, 1);
     assert_eq!(ledger.in_place(), 1);
     assert!(!pins[0].in_place() && bytes(&pins[0]).is_empty(), "released, not copied");
     assert!(pins[1].in_place(), "not taken yet");
+}
+
+#[test]
+fn a_sample_is_spent_only_once_every_queued_binding_took_it() {
+    let mut ledger = PinLedger::default();
+    let pins = pinned(&mut ledger, 1);
+    SamplePayload::pinned(Arc::clone(&pins[0])).mark_taken();
+    ledger.release_spent(None, 2);
+    assert!(pins[0].in_place(), "one of two bindings took it");
+    SamplePayload::pinned(Arc::clone(&pins[0])).mark_taken();
+    ledger.release_spent(None, 2);
+    assert!(!pins[0].in_place());
 }
 
 #[test]
@@ -48,7 +60,8 @@ fn the_newest_sample_stays_for_a_latest_binding_that_reads_it_next() {
     for (newest_is_read, kept) in [(true, true), (false, false)] {
         let mut ledger = PinLedger::default();
         let pins = pinned(&mut ledger, 1);
-        ledger.release_superseded(pins.last().filter(|_| newest_is_read));
+        // No queued binding: every sample is taken by all of them.
+        ledger.release_spent(pins.last().filter(|_| newest_is_read), 0);
         assert_eq!(pins[0].in_place(), kept);
     }
 }
@@ -76,7 +89,7 @@ fn the_value_of_a_latest_binding_keeps_its_bytes_until_a_newer_one_replaces_it()
     ];
     for (byte, sent, captured, rejected, verdict, value) in samples {
         let newest = history.samples().back().and_then(|sample| sample.payload.as_pinned());
-        ledger.release_superseded(newest);
+        ledger.release_spent(newest, 0);
         let pin = PinnedPayload::new(Box::new(Slot(vec![byte])));
         ledger.track(&pin);
         let sequence = history.push_pinned(pin, sent, sent, SampleOrigin::default());
@@ -91,7 +104,7 @@ fn the_value_of_a_latest_binding_keeps_its_bytes_until_a_newer_one_replaces_it()
         assert!(ledger.in_place() <= 3, "the value, the newest and the one before it");
     }
     drop((binding, history));
-    ledger.release_superseded(None);
+    ledger.release_spent(None, 0);
     assert!(ledger.is_empty(), "nothing holds a slot");
 }
 
@@ -117,7 +130,7 @@ fn a_dropped_or_already_copied_sample_leaves_the_ledger() {
     assert!(pins[1].copy_out());
     pins.remove(0);
     assert_eq!(ledger.in_place(), 1);
-    ledger.release_taken();
+    ledger.release_spent(None, 1);
     assert!(pins[1].in_place());
 }
 
