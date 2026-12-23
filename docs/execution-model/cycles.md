@@ -213,7 +213,7 @@ at start with `InvalidArgument` and one log line. A trigger is one of the cycle'
 `Arrivals` inputs (`Cycle::setTrigger(port)`, C ABI `hypha_cycle_set_trigger` on a cycle
 created with period 0). Each call adds one trigger; a repeat adds nothing; order does not
 matter; at most 64. A trigger has its own silence limit, or none (an untimed trigger, section
-6.4, which has no fallback, is never stale and never late for its age).
+6.4, which has no fallback, is never stale and never late).
 
 1. One step per trigger sample. All trigger samples run in one order: framework send
    stamp, then port (the binding index, which is construction order in C++), then arrival
@@ -269,11 +269,13 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      sends at that time arrives a round later (item 5): the fallback runs first, then the
      trigger steps at the same time. With a silence limit equal to the period of that node,
      this happens every period; a limit longer than the period avoids it.
-   - On host time a trigger older than its own limit (exactly at the limit still steps), or
-     stamped before its port's last trigger step, runs no step: it is consumed and counted
-     in `age_rejections_total`. "Before" holds on the wall clock and on the monotonic clock:
-     a wall-clock step back makes no trigger late. A trigger stamped before another port's
-     last step, or before a fallback, steps at that step's time, so step time never goes back.
+   - On host time a trigger older than its own limit (exactly at the limit still steps) runs
+     no step: it is consumed and counted in `age_rejections_total`.
+   - On host time a trigger stamped before the last step, of any port or a fallback, steps at
+     that step's time, so step time never goes back. Two cycles that publish one topic send
+     in any order: an output carries the time its step began (item 2), so the longer step
+     sends the earlier stamp later. A step can therefore hold an older sample than the step
+     before it. A node that wants only newer data compares the payload's `header.stamp`.
    - The send stamp is aged once, on receipt; the silence then runs on the monotonic clock,
      so a wall-clock step moves no fallback. Fallbacks a late turn missed run as one step at
      the latest due time before the next trigger or step deadline (item 8). On simulated time
@@ -295,9 +297,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      `SequenceGap`, and the log names both times.
    - Outside the lockstep (`HYPHA_OPEN_LOOP=1`) two publishers' samples arrive in any
      order (#412). A step at T runs once the clock is at least T. A trigger stamped before
-     another port's last step steps at that step's time, as on host time. One stamped before
-     its own port's last step runs no step and is counted in `age_rejections_total`. Neither
-     stops the run.
+     the last step steps at that step's time, as on host time, and does not stop the run.
 6. Loops: a feedback loop made only of triggered cycles, or a cycle triggered by its own
    output, has no delay element: its instant never settles, and the scheduler stops after
    1000 rounds with an error naming the loop's nodes. Give a loop a delay element: a rate
