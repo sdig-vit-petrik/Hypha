@@ -148,11 +148,11 @@ Each `[[routes]]` entry:
 | `endpoint` | `{ kind = "<bridge>", ... }`: `kind` selects the bridge and any scalar keys (`string`, `int`, `float`, `bool`) pass to it. Built-in bridges: `udp` (`ip`, `port`), `trdp` (`com_id`, `ip`, `period_ms`), `canopen` (`node_id` 1 to 127). Required. |
 | `endianness` | `be` or `le` for the dataset's scalars. Default `be`; CANopen routes require `le`. |
 | `dataset_size` | Dataset bytes, at most 65507. Omit it (and field `offset`s) to byte-pack fields in order, or omit `[[routes.fields]]` altogether to byte-pack every field of a fixed-size `.msg` schema automatically. |
-| `min_len` | Incoming routes with `dataset_size` only: accept payloads of at least `min_len` bytes (`>= dataset_size`) and read the first `dataset_size` bytes. |
+| `min_len` | Incoming routes with `dataset_size` only: accept payloads of at least `min_len` bytes (`>= dataset_size`, at most 65507) and read the first `dataset_size` bytes. Refused on a TRDP and a CANopen route: neither takes more than the dataset. |
 | `silence_ms` | Outgoing routes only: the longest gap between two bus messages; a gap of exactly the limit still holds. 1 ms to one hour. Absent: the value of `[supervision]`. An `out` route with no limit in either place is refused: a dead publisher's last dataset would be sent for ever. |
-| `alive_field` | The `msg` of a field of an outgoing route that changes with each message. An integer field only. It needs a `stagnation_ms` above 0, in the route or in `[supervision]`. |
+| `alive_field` | The `msg` of a field of an outgoing route that changes with each message. An integer only, in the message and in the dataset. It needs a `stagnation_ms` above 0, in the route or in `[supervision]`. |
 | `stagnation_ms` | Outgoing routes with an `alive_field` only: the longest time that field may keep one value; exactly the limit still holds. 1 ms to one hour. Absent: the value of `[supervision]`. |
-| `[routes.integrity]` | `kind = "fcs32"`, `crc_offset`, `coverage` (`before_crc`, `after_crc` or `all_except_crc`), `byte_order` (`le` default, or `be`). Requires `dataset_size`. |
+| `[routes.integrity]` | `kind = "fcs32"`, `crc_offset`, `coverage` (`before_crc`, `after_crc` or `all_except_crc`), `byte_order` (`le` default, or `be`). Requires `dataset_size`. Refused on a CANopen route: only the entries of its fields cross the bus. |
 
 `[[routes.fields]]` is optional. When omitted, the gateway derives the byte-packed dataset
 layout from the ROS 1 `.msg` schema in declaration order (fixed-size messages only, including
@@ -168,7 +168,7 @@ bit fields, scaling, a subset of fields, or transport-specific `address` entries
 | `offset` | The container's first byte. Required when `dataset_size` is set; forbidden on a packed route. |
 | `address` | Optional transport-specific address string (e.g. `"0x2000:01"` for CANopen OD entries, required by the CANopen bridge). |
 | `bit`, `bits` | A bit field inside an integer container (`bits = 1` for `bool`): first bit and width. Requires `dataset_size`. Refused on a CANopen route: an Object Dictionary entry is a whole value. |
-| `scale` | The dataset holds `value / scale`, rounded. Default 1. |
+| `scale` | The dataset holds `value / scale`, rounded. Default 1. Any other scale is computed as a 64-bit float, so an integer above 2^53 loses its last digits. |
 
 A slow route sets its own limit next to the shared one:
 
@@ -194,8 +194,8 @@ the message's MD5 or its ROS serialization.
 
 | Annotation | Meaning |
 |---|---|
-| `##@Padding <type> <name>` | A private field in the dataset, between the field before it and the field after it. It is zero on an outgoing route and has no ROS field. It must have a ROS field after it. |
-| `##@CRC fcs32` | The next field is the checksum. It must be a scalar `uint32`. It holds the CRC-32 of the dataset bytes before it, written in the route's `endianness`. An outgoing route writes it. An incoming route checks it, and refuses the dataset when it does not match (section 5). Only `fcs32` is known. One per message, in the route's own message type (not a nested one). |
+| `##@Padding <type> <name>` | A private field in the dataset, at its place among the fields; it may be the last. It is zero on an outgoing route and has no ROS field. |
+| `##@CRC fcs32` | The next field is the checksum. It must be a scalar `uint32`. It holds the CRC-32 of the dataset bytes before it, at least one, written in the route's `endianness`. An outgoing route writes it. An incoming route checks it, and refuses the dataset when it does not match (section 5). Only `fcs32` is known. One per message, in the route's own message type (not a nested one). |
 
 `##@CRC` needs an auto-packed route: a route with `[[routes.fields]]` is refused.
 

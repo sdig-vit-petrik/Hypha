@@ -238,6 +238,35 @@ type = "u8""#,
 
 const MS: i64 = 1_000_000;
 
+/// The limit compares the message's own value: the noise of a float would keep an integer that
+/// never changes on the fieldbus alive.
+#[test]
+fn an_alive_field_that_is_no_integer_in_the_message_is_refused() {
+    for (field_type, accepted) in [("uint32", true), ("float32", false), ("bool", false)] {
+        let route = common::route(
+            r#"[[routes]]
+name = "speed"
+direction = "out"
+shm_topic = "/speed"
+msg_type = "train_msgs/Speed"
+endpoint = { kind = "udp", ip = "127.0.0.1", port = 1 }
+dataset_size = 1
+alive_field = "speed"
+[[routes.fields]]
+msg = "speed"
+offset = 0
+scale = 0.5
+type = "u8""#,
+        );
+        let schema = common::inline_schema("train_msgs/Speed", &format!("{field_type} speed"));
+        let compiled = Plan::compile(&route, schema);
+        assert_eq!(compiled.is_ok(), accepted, "{field_type}");
+        if let Err(error) = compiled {
+            assert!(error.reason().contains("must be an integer field"), "{error}");
+        }
+    }
+}
+
 const fn health(verdict: InputVerdict, stagnant: bool) -> Health {
     Health { verdict, stagnant, late: matches!(verdict, InputVerdict::Stale) }
 }

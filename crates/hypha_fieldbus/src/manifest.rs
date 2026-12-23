@@ -450,6 +450,9 @@ fn check_min_len(
     if min_len < dataset_size {
         return Err(format!("`min_len` = {min_len} is below `dataset_size` = {dataset_size}"));
     }
+    if min_len > MAX_DATASET_SIZE {
+        return Err(format!("`min_len` = {min_len} is above {MAX_DATASET_SIZE}"));
+    }
     Ok(())
 }
 
@@ -467,11 +470,17 @@ pub(crate) fn check_alive(
         .iter()
         .position(|field| field.msg == alive)
         .ok_or_else(|| format!("`alive_field` = `{alive}` is not a field of the route"))?;
-    let scalar = fields.get(index).map(|field| field.codec.scalar);
-    if scalar.is_some_and(|scalar| scalar.is_float() || scalar == ScalarType::Bool) {
-        return Err(format!("`alive_field` = `{alive}` must be an integer field"));
+    if let Some(field) = fields.get(index) {
+        check_alive_type(alive, field.codec.scalar)?;
     }
     Ok(index)
+}
+
+pub(crate) fn check_alive_type(alive: &str, scalar: ScalarType) -> Result<(), String> {
+    if scalar.is_float() || scalar == ScalarType::Bool {
+        return Err(format!("`alive_field` = `{alive}` must be an integer field"));
+    }
+    Ok(())
 }
 
 fn parse_endpoint(table: &Table, route: &str) -> Result<Endpoint, ConfigError> {
