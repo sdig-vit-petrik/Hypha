@@ -8,10 +8,10 @@ use std::time::Duration;
 use hypha_core::port::{PortError, SchemaSelector, TopicSpec};
 use hypha_wire::schema_record::parse_schema_record;
 
-/// Resolved identities kept per process; an evicted identity is read again from its file.
+/// Entries kept in each cache of a node; an evicted one is read again from its file.
 const MAX_RESOLVED_IDENTITIES: usize = 64;
 
-/// Safe interface implemented by the FFI-selected transport adapter.
+/// The schema lookup of the transport.
 pub trait SchemaTransport {
     /// Query a topic and wait at most `timeout` for its matching schema record.
     ///
@@ -34,7 +34,7 @@ pub enum SchemaFailure {
     InvalidSchema,
     /// A bounded transport resource was exhausted.
     ResourceLimit,
-    /// A mutex or backend operation failed.
+    /// The transport failed.
     Backend,
     /// The transport refused a hash lookup for this reason.
     Transport(PortError),

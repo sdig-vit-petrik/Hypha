@@ -74,10 +74,13 @@ impl fmt::Display for KeepReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NodeAlive { name, pid } => {
-                let name = if name.is_empty() { "a node" } else { name.as_str() };
+                match name.as_str() {
+                    "" => formatter.write_str("a node")?,
+                    name => write!(formatter, "node {name}")?,
+                }
                 match pid {
-                    Some(pid) => write!(formatter, "node {name} of pid {pid} is alive"),
-                    None => write!(formatter, "node {name} is alive"),
+                    Some(pid) => write!(formatter, " of pid {pid} is alive"),
+                    None => formatter.write_str(" is alive"),
                 }
             }
             Self::NodeInaccessible => {
@@ -231,7 +234,7 @@ mod tests {
                 KeepReason::NodeAlive { name: "lidar".into(), pid: Some(7) },
                 "node lidar of pid 7 is alive",
             ),
-            (KeepReason::NodeAlive { name: String::new(), pid: None }, "node a node is alive"),
+            (KeepReason::NodeAlive { name: String::new(), pid: None }, "a node is alive"),
             (KeepReason::NodeInaccessible, "a node of another user, which this user cannot check"),
         ];
         for (reason, expected) in cases {

@@ -112,8 +112,8 @@ pub struct HyphaWaitSetRunReport {
     pub status: i32,
     /// The registration the failure belongs to. Zero when it belongs to none.
     pub attachment: HyphaAttachmentId,
-    /// Callbacks that ran longer than 10 ms of host monotonic time. Each is logged at
-    /// most once per 1 s warning interval.
+    /// Callbacks that ran longer than their budget: `[log] slow_callback_ms`, else the period
+    /// of a timer or a cycle, else 10 ms. Each source is logged at most once per second.
     pub slow_callbacks: u64,
 }
 

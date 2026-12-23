@@ -1,4 +1,4 @@
-//! Schema housekeeping and resolution C ABI.
+//! The schema of a topic: by its hash, or by its type and MD5.
 
 use std::time::Duration;
 
@@ -94,8 +94,8 @@ pub fn schema_lookup(
     if !valid_identity {
         return Err(Error::InvalidTopic);
     }
-    // A synchronous lookup waits for an RPC round trip, which would stall a dispatcher
-    // callback, so it is refused there.
+    // A lookup waits until the record appears, which would stall a callback of a run, so it is
+    // refused there.
     let is_cached = node.schema.cached_definition(topic, data_type, md5).is_some();
     if !is_cached && crate::waitset::in_dispatch() {
         return Err(Error::InvalidState);

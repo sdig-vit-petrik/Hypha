@@ -13,7 +13,7 @@ pub trait PinnedBytes: Send {
     fn bytes(&self) -> &[u8];
 }
 
-/// Where the bytes of a pinned sample are: in place, copied out, or given back unread.
+/// Where the bytes of a pinned sample are: in place, copied out, or given back.
 enum PinState {
     InPlace(Box<dyn PinnedBytes>),
     Copied(Vec<u8>),
@@ -531,7 +531,7 @@ impl CycleHistory {
         self.rejected.contains(&sequence)
     }
 
-    /// Retained samples in arrival order.
+    /// Retained samples in sequence order: as they arrived, and merged by stamp in a replay.
     #[must_use]
     pub fn samples(&self) -> &VecDeque<Arc<HistorySample>> {
         &self.samples

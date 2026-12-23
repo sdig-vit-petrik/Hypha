@@ -2,8 +2,8 @@
 //! gives each item back with [`waitset_done`].
 //!
 //! The first `waitset_next` opens a run and claims the `WaitSet` for the calling thread until
-//! the run ends. A step of a cycle runs inside `waitset_next`; a sample or a timer period is
-//! handed out as a [`Work`] item, which the caller works on and gives to `waitset_done`.
+//! the run ends. A sample, a timer period or a step of a cycle is handed out as a [`Work`]
+//! item, which the caller works on and gives to `waitset_done`.
 //!
 //! `hypha_waitset_request_stop` is idempotent and always records the stop, even before
 //! the run starts; the run consumes it, so a stop never carries into a later run. It
@@ -429,9 +429,8 @@ fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
 
 /// The next item of the run of `set`, or its end. The first call of a run opens it, with
 /// `limit` of host time at most (`None`: until a stop or a failure); a later call reads no
-/// `limit`. A step of a cycle runs inside this call. A sample or a timer period comes as a
-/// [`Work`], which the caller works on on this thread and gives to [`waitset_done`] before
-/// it calls again; a call with an item still open ends the run as failed with
+/// `limit`. A sample, a timer period or a step of a cycle comes as a [`Work`], which the
+/// caller works on on this thread and gives to [`waitset_done`] before it calls again; a call with an item still open ends the run as failed with
 /// `InvalidState`. A run that ends, also by failure, returns its report as [`Next::End`];
 /// the next call opens a new run.
 ///

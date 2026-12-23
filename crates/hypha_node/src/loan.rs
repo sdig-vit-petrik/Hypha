@@ -138,7 +138,7 @@ pub(crate) fn lend_with(
         schema_hash: endpoint.schema_hash,
         publisher_id: endpoint.publisher_id,
         clock: endpoint.clock,
-        sequence_counter: Arc::clone(&endpoint.next_sequence),
+        sequence_counter: Arc::clone(&endpoint.last_sequence),
         transport_sent_nanos: None,
         framework_sent_nanos: None,
         node_left: Arc::clone(&endpoint.node_left),
@@ -156,7 +156,7 @@ pub(crate) fn lend_frame_or_gap(
 ) -> Result<HyphaLoan, Error> {
     lend_with(endpoint, payload_size, fill).inspect_err(|error| {
         if matches!(error, Error::PoolExhausted | Error::LoanLimit) {
-            take_sequence(&endpoint.next_sequence);
+            take_sequence(&endpoint.last_sequence);
         }
     })
 }

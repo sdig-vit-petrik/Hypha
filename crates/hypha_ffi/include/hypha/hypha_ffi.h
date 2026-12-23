@@ -385,9 +385,9 @@ typedef struct HyphaStepCycle HyphaStepCycle;
 
 // A receiving endpoint. Opaque to the caller.
 //
-// It has one delivery style: owning receive (Rust SDK only) or `WaitSet` dispatch. The
-// first claim fixes the style and a detach does not release it; the other style then
-// returns `InvalidOperation` and consumes no sample. A notification is a wake hint, never data.
+// It has one delivery style: owning receive (Rust SDK only), `WaitSet` dispatch or a cycle
+// input. The first claim fixes the style and a detach does not release it; the others then
+// return `InvalidOperation` and consume no sample. A notification is a wake hint, never data.
 typedef struct HyphaSubscriber HyphaSubscriber;
 
 // The `WaitSet` of one node, which owns it. Opaque to the caller.
@@ -869,8 +869,8 @@ typedef struct HyphaWaitSetRunReport {
   int32_t status;
   // The registration the failure belongs to. Zero when it belongs to none.
   HyphaAttachmentId attachment;
-  // Callbacks that ran longer than 10 ms of host monotonic time. Each is logged at
-  // most once per 1 s warning interval.
+  // Callbacks that ran longer than their budget: `[log] slow_callback_ms`, else the period
+  // of a timer or a cycle, else 10 ms. Each source is logged at most once per second.
   uint64_t slow_callbacks;
 } HyphaWaitSetRunReport;
 

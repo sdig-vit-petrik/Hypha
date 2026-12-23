@@ -1,4 +1,4 @@
-//! `WaitSet` construction and the C ABI call that hands out a node's `WaitSet`.
+//! `WaitSet` construction, and the call that hands out a node's `WaitSet`.
 
 use super::{
     Arc, DispatchLimits, Error, HyphaNode, HyphaWaitSet, Registration, Target, Trigger,

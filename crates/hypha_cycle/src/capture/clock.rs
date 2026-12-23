@@ -64,7 +64,8 @@ impl CaptureClock {
         }
     }
 
-    /// An admitted prefix can be indexed directly.
+    /// The end of the retained prefix that this clock admits; `None` when the admitted
+    /// samples are no prefix.
     pub(super) fn admitted_end(self, history: &CycleHistory) -> Option<usize> {
         match self {
             Self::Host { .. } => Some(history.samples().len()),

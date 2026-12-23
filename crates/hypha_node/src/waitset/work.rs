@@ -3,11 +3,10 @@
 //! The dispatcher keeps where its turn stands in a [`RunState`]. [`CallbackDispatcher::advance`]
 //! hands out the next [`WorkItem`] and [`CallbackDispatcher::finish`] takes its answer back,
 //! so a driver may take an item and come back to the turn later. `run::run_next` and
-//! `run::run_done` drive them. A sample or a timer period goes to the caller of
-//! `waitset_next`; [`CallbackDispatcher::run`] runs the step of a cycle inline.
+//! `run::run_done` drive them, and the caller of `waitset_next` does the work of an item.
 //!
 //! An item is one delivered sample, one call of a plain timer, or one step of a cycle, which
-//! `open_step` opens when the item is made, `run` calls the SDK step of, and `finish` ends.
+//! `open_step` opens when the item is made and `finish` ends.
 
 use std::time::Instant;
 
