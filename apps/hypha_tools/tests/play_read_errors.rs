@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 const START: &str = "2026-10-08T12:00:00Z";
@@ -198,20 +198,6 @@ fn spawn_player(path: &Path) -> Child {
         .expect("hypha_play")
 }
 
-/// Waits for the child to exit, and kills it when it is still running after [`EXIT_LIMIT`].
-fn wait_for_exit(child: &mut Child) -> ExitStatus {
-    let mut exit = None;
-    hypha_testkit::wait_until(EXIT_LIMIT, || {
-        exit = child.try_wait().expect("the child status");
-        exit.is_some()
-    });
-    exit.unwrap_or_else(|| {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
-    })
-}
-
 fn read_pipe(pipe: Option<impl Read>) -> String {
     let mut text = String::new();
     if let Some(mut pipe) = pipe {
@@ -226,7 +212,7 @@ fn an_unpublishable_topic_refuses_the_start() {
     write_chunked_recording(&path, false, 1, true);
 
     let mut child = spawn_player(&path);
-    let status = wait_for_exit(&mut child);
+    let status = common::wait_for_exit(&mut child, EXIT_LIMIT);
     let stdout = read_pipe(child.stdout.take());
     let stderr = read_pipe(child.stderr.take());
     std::fs::remove_file(&path).expect("remove the recording");
@@ -249,7 +235,7 @@ fn a_corrupt_chunk_exits_one_after_the_messages_before_it() {
     corrupt_chunk_of_message(&path, 2);
 
     let mut child = spawn_player(&path);
-    let status = wait_for_exit(&mut child);
+    let status = common::wait_for_exit(&mut child, EXIT_LIMIT);
     let stdout = read_pipe(child.stdout.take());
     let stderr = read_pipe(child.stderr.take());
     std::fs::remove_file(&path).expect("remove the recording");

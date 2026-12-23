@@ -12,7 +12,6 @@
 #include <sensor_msgs/PointCloud2.h>
 #include <std_msgs/Float64.h>
 
-#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -156,13 +155,7 @@ class CycleViewFixture : public ::testing::Test
     template <typename Done>
     bool runUntil(Done done)
     {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (!done()) {
-            if (std::chrono::steady_clock::now() >= deadline || !this->node->runFor(1_ms).ok()) {
-                return false;
-            }
-        }
-        return true;
+        return hypha_test::runUntil(*this->node, done);
     }
 
     std::optional<hypha::Node> node;

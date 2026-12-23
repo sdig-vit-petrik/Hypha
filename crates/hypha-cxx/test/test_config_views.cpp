@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+using hypha_test::refusal;
+
 namespace {
 
 class ConfigViewFixture : public ::testing::Test
@@ -57,18 +59,6 @@ class ConfigViewFixture : public ::testing::Test
     std::optional<hypha::Node> node;
     std::filesystem::path      path;
 };
-
-/// The text of the ParameterError that @p read throws, or an empty string.
-template <typename Read>
-std::string refusal(Read read)
-{
-    try {
-        read();
-    } catch (const hypha::ParameterError& error) {
-        return error.what();
-    }
-    return {};
-}
 
 bool contains(const std::string& text, const std::string& part)
 {

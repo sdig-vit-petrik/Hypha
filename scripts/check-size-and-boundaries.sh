@@ -124,8 +124,8 @@ CAPS = {
 
 # Production files above their cap: strict shrink-only ratchet (hard failure on growth).
 PROD_RATCHET = {
-    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1546,
-    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1052,
+    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1545,
+    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1039,
     "apps/hypha_tools/src/load/coordinator.rs": 1048,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 858,
     "apps/hypha_ros_bridge/src/automatic_runtime.rs": 820,
@@ -138,11 +138,9 @@ SOFT_RATCHET = {
     "crates/hypha-cxx/test/test_step_harness.cpp": 1039,
     "crates/hypha-cxx/test/test_cycle_node.cpp": 970,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 784,
-    "apps/hypha_tools/tests/play_flow_control.rs": 759,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
     "crates/hypha_msggen/tests/emit_cpp.rs": 714,
     "crates/hypha_ffi/tests/argument_preamble.rs": 718,
-    "crates/hypha_cycle/src/trigger_schedule/tests.rs": 634,
     # docs (>600)
 }
 
@@ -210,7 +208,7 @@ if errors:
 # The share of top-layer tests and the hypha_ffi test ratio are reported by
 # scripts/repo-health.sh, not gated here (#694).
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 73
+MAX_TEST_SLEEPS = 67
 SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/base/test/test_clock.cpp",
     "crates/hypha_ffi/tests/slow_callback_budget.rs",  # the sleep is the overrun under test

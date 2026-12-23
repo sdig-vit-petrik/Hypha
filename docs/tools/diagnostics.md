@@ -161,7 +161,8 @@ at least one does.
 
 ## What becomes a fault
 
-A developer writes checks (#819). The check's name is the fault code, `CHECK:<name>`. Its
+A developer writes checks (#819); [nodes.md](../cpp-api/nodes.md#27-application-status-hyphacheck)
+says how to write one that helps. The check's name is the fault code, `CHECK:<name>`. Its
 description is the fault's name, and its message is what the technician reads.
 
 | Source | Code | Fault while |
@@ -229,3 +230,29 @@ show.
 The build id is the GNU build id note of the node's executable, read from `/proc/<pid>/exe`
 once per process. The server must be allowed to read that file: run it as the nodes' user or as
 root. `hypha_version` and `abi_revision` are those the server was built with.
+
+## The clients
+
+The answers are made for the web UI at `c3ec5c65` and the Foxglove extension at `00e5372e`, and for
+`spec/openapi.yaml` of `ros2_medkit_clients` at `0245d2c0`. `contract_tests.rs` checks that the
+answers hold the fields that specification requires, with their types. A new kind of answer joins it.
+
+- A field is one that medkit defines. If medkit has none, it is one of SOVD. If neither has one, its
+  name starts with `x-hypha`.
+- `api.rs` and the modules split from it hold the form for medkit. The fault memory and `system.rs`
+  hold none, so another form is one more mapping.
+- Foxglove shows a fault that passed as active.
+- Foxglove offers Publish on a topic that the app subscribes. The server answers 501 and sends nothing.
+
+## What it does not do
+
+| Left out | Why |
+|---|---|
+| A configuration file: fault texts, lists of topics or parameters | It is a second place to edit, and it drifts from the code |
+| A call to report a fault | A check is the one way a node says what is wrong |
+| Writing a parameter | A node reads its parameters once, at start ([features.md](../features.md#5-not-in-hypha)) |
+| Starting an operation, such as a self-test | hypha has none to offer |
+| A recording for each fault | `hypha record --ring` keeps the last seconds and writes them on a trigger ([recording.md](recording.md)) |
+| Users, roles and locks | It binds to loopback; who reaches the port is decided outside |
+| Groups of nodes (`/areas`), other hosts of a vehicle | hypha records no group, and a domain is one host |
+| Strict SOVD under `/sovd/v1` | No client needs it |

@@ -16,13 +16,11 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -96,25 +94,6 @@ class CycleNodeFixture : public ::testing::Test
     std::optional<hypha::Node> node;
     std::filesystem::path      path;
 };
-
-/// Runs short slices of simulated time until @p done holds, or fails after a
-/// generous real-time bound. Ages are real monotonic time, so a fixed sleep
-/// would race the host; polling the observable event does not.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono::seconds bound)
-{
-    const auto deadline = std::chrono::steady_clock::now() + bound;
-    while (!done()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        hypha_test::advance(10_ms);
-        if (!node.runFor(1_ms).ok()) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return true;
-}
 
 struct Observed
 {
@@ -455,17 +434,13 @@ TEST_F(CycleNodeFixture, PortsStartInDeclarationOrderAndPublishOutputs)
     for (auto& publisher : publishers) {
         ASSERT_TRUE(publisher.publish(Float64{1.0}));
     }
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&sum, &count, &arrivals]() {
-            const auto total = sum.newest();
-            const auto usable = count.newest();
-            const auto seen = arrivals.newest();
-            return total && usable && seen && total->data == 3.0 && usable->data == 3.0
-                && seen->data == 1.0;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&sum, &count, &arrivals]() {
+        const auto total = sum.newest();
+        const auto usable = count.newest();
+        const auto seen = arrivals.newest();
+        return total && usable && seen && total->data == 3.0 && usable->data == 3.0
+            && seen->data == 1.0;
+    }));
 }
 
 TEST_F(CycleNodeFixture, MissingTopicParameterNamesThePortInTheError)
@@ -486,13 +461,9 @@ TEST_F(CycleNodeFixture, ADisabledPortStartsAndNeverHasAValue)
     OptionalAbsent port;
     port.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(port.start(nodeRef).has_value());
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return port.steps >= 3;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&port]() {
+        return port.steps >= 3;
+    }));
     EXPECT_NE(port.verdict, hypha::InputVerdict::Usable);
     EXPECT_TRUE(port.valueThrew);
     EXPECT_FALSE(port.absent.has());
@@ -505,13 +476,9 @@ TEST_F(TopicStateFixture, ADisabledOutputPortStartsAndDropsWhatItIsGiven)
     port.setRate(hypha::Hz(100.0));
     const auto started = port.start(nodeRef);
     ASSERT_TRUE(started.has_value()) << started.error();
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return port.steps >= 3;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&port]() {
+        return port.steps >= 3;
+    }));
     EXPECT_FALSE(port.output.enabled()) << "three steps sent on it and none failed";
 }
 
@@ -560,24 +527,16 @@ TEST_F(CycleNodeFixture, AStaleValueStaysReadableThroughLastKnownAndIsNotUsable)
     ASSERT_TRUE(held.start(nodeRef).has_value());
 
     ASSERT_TRUE(publisher.publish(Float64{1.0}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&observed]() {
-            return observed.verdict == hypha::InputVerdict::Usable;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&observed]() {
+        return observed.verdict == hypha::InputVerdict::Usable;
+    }));
     EXPECT_TRUE(observed.usable);
     ASSERT_TRUE(observed.value.has_value());
     EXPECT_DOUBLE_EQ(*observed.value, 1.0);
 
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&observed]() {
-            return observed.verdict == hypha::InputVerdict::Stale;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&observed]() {
+        return observed.verdict == hypha::InputVerdict::Stale;
+    }));
     // The value outlives its limit: lastKnown() reads it, *port refuses it, and it is
     // neither usable nor fresh.
     EXPECT_FALSE(observed.usable);
@@ -610,22 +569,14 @@ TEST_F(CycleNodeFixture, UnchangedHeldValueIsDecodedOnce)
 
     countedDecodes = 0;
     ASSERT_TRUE(publisher.publish(CountedValue{2.0}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&counted]() {
-            return counted.verdict == hypha::InputVerdict::Usable;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&counted]() {
+        return counted.verdict == hypha::InputVerdict::Usable;
+    }));
     EXPECT_GT(countedDecodes, 0);
 
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&counted]() {
-            return counted.verdict == hypha::InputVerdict::Stale;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&counted]() {
+        return counted.verdict == hypha::InputVerdict::Stale;
+    }));
     const int decodesAfterStale = countedDecodes;
 
     for (int step = 0; step < 10; ++step) {
@@ -744,14 +695,10 @@ TEST_F(CycleNodeFixture, LevelTwoCycleRunsPortsBuiltFromAParameterList)
     ASSERT_TRUE(first.publish(Float64{1.0}));
     ASSERT_TRUE(second.publish(Float64{2.0}));
     ASSERT_TRUE(third.publish(Float64{3.0}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&out]() {
-            const auto latest = out.newest();
-            return latest && latest->data == 6.0;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&out]() {
+        const auto latest = out.newest();
+        return latest && latest->data == 6.0;
+    }));
 }
 
 TEST_F(CycleNodeFixture, TwoLevelTwoCyclesAtDifferentRatesShareOneState)
@@ -953,13 +900,9 @@ TEST_F(CycleNodeFixture, AUsableValueIsDecodedOnceWhileItStaysUsable)
 
     countedDecodes = 0;
     ASSERT_TRUE(publisher.publish(CountedValue{3.0}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&counted]() {
-            return counted.verdict == hypha::InputVerdict::Usable;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&counted]() {
+        return counted.verdict == hypha::InputVerdict::Usable;
+    }));
     // Later steps within the 200 ms silence limit see the same value: no new decode.
     for (int step = 0; step < 5; ++step) {
         hypha_test::advance(10_ms);
