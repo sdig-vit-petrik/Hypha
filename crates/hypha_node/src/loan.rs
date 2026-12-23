@@ -234,8 +234,8 @@ impl HyphaLoan {
         };
         // The transport adds the latch flag and assigns the sequence number inside its
         // delivery lock, so ring order always matches sequence order (#743).
-        // COVERAGE: the transport refuses a sealed frame only for a fault of its own tables or
-        // rings, which no test causes; the sequence number is then given back.
+        // COVERAGE: the transport refuses a frame only when the loan has no slot, which no test
+        // causes. The lost frame takes its number here, so the subscribers count it.
         if let Err(cause) = inner
             .send_frame_sequenced(metadata, self.flags, || take_sequence(&self.sequence_counter))
         {
