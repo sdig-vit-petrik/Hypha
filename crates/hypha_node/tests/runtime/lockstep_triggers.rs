@@ -1,6 +1,7 @@
 //! Triggered nodes in the replay lockstep: fallbacks at deterministic times, ties between
 //! two triggers in port order, loops, a rewind and a trigger port's overflow. The trigger
 //! schedule is tested in `hypha_cycle` (`trigger_schedule`).
+#![expect(clippy::arithmetic_side_effects, reason = "test arithmetic on small known values")]
 
 use hypha_node::safe::Error;
 
