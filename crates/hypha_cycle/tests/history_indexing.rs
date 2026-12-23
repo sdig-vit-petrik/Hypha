@@ -181,6 +181,24 @@ fn a_queued_binding_added_behind_a_gap_takes_each_new_sample_once() {
     assert_eq!(capture.counters.overrun_total, 0);
 }
 
+/// With no queued binding, the slot of a sample goes back unread and leaves it without bytes. A
+/// queued binding added later starts after it.
+#[test]
+fn a_queued_binding_added_behind_a_released_sample_reads_only_samples_with_bytes() {
+    let mut history = CycleHistory::new(8).expect("history");
+    for byte in [1, 2, 3] {
+        let pin = PinnedPayload::new(Box::new(Slot(vec![byte])));
+        history.push_pinned(std::sync::Arc::clone(&pin), 1, 1, SampleOrigin::default());
+        assert!(byte > 2 || pin.release());
+    }
+    let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("capture");
+    let options =
+        BindingOptions { max_samples_per_iteration: 8, ..queued(QueueOverflowPolicy::Carry) };
+    capture.capture(&history, options, 100);
+    let read: Vec<_> = capture.samples.iter().map(|sample| sample.payload.to_vec()).collect();
+    assert_eq!(read, [[3]]);
+}
+
 /// A sample read in place that is evicted gives its slot in the history to a copied one;
 /// the pin keeps the bytes for whoever else holds it.
 #[test]
