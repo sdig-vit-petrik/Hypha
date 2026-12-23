@@ -181,6 +181,29 @@ fn a_queued_binding_added_behind_a_gap_takes_each_new_sample_once() {
     assert_eq!(capture.counters.overrun_total, 0);
 }
 
+/// A drain reads the queue of one publisher after the other.
+#[test]
+fn the_samples_of_a_drain_are_kept_in_send_order_behind_those_of_the_drain_before() {
+    let mut history = CycleHistory::new(8).expect("history");
+    // (publisher, sent, its sequence); two samples sent at one instant keep their order.
+    let drains = [
+        vec![(1, 50, 0)],
+        vec![(1, 10, 1), (1, 30, 2), (1, 30, 3), (2, 20, 0), (2, 30, 1), (2, 40, 2)],
+    ];
+    for drain in drains {
+        history.begin_batch();
+        for (publisher_id, sent, sequence) in drain {
+            history.push_from(&[], sent, 0, SampleOrigin { publisher_id, sequence });
+        }
+    }
+    let kept: Vec<_> = history
+        .samples()
+        .iter()
+        .map(|sample| (sample.origin.publisher_id, sample.origin.sequence))
+        .collect();
+    assert_eq!(kept, [(1, 0), (1, 1), (2, 0), (1, 2), (1, 3), (2, 1), (2, 2)]);
+}
+
 /// With no queued binding, the slot of a sample goes back unread and leaves it without bytes. A
 /// queued binding added later starts after it.
 #[test]
