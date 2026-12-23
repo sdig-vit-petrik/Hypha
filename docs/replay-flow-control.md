@@ -363,7 +363,8 @@ that set changes:
 
 A participant whose reported clock does not rise for `--timeout` (default 5 s wall time) while the
 player waits for it stops the replay, whether it went quiet or keeps answering the resent `/clock`
-with a clock it never raises. The error names every node the player still waits for, each as
+with a clock it never raises. A participant that has reached the value cannot raise its clock: its
+time counts from the start of each round. The error names every node the player still waits for, each as
 `never reported`, `stopped reporting: its last clock was <c> ns` or `reports <c> ns but does not
 advance to <v> ns`, and ends with the advice that only cycle nodes take part in the lockstep and
 that a system the lockstep cannot run plays in the open loop, with `HYPHA_OPEN_LOOP=1`. A value
