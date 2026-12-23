@@ -26,8 +26,9 @@ const PERIOD: u64 = 20 * MS;
 
 #[test]
 fn a_clock_jump_runs_every_deadline_once_in_slices_of_at_most_1024_steps() {
-    // (the jump, the runs it may take) 300 periods run in one turn, 3000 over several.
-    for (jump, runs) in [(6 * SECOND, 1), (60 * SECOND, 100)] {
+    // 300 periods fit in one slice of a fast host, 3000 in none. How many slices a jump takes
+    // depends on the speed of the host (50 ms each), so the test does not count them.
+    for jump in [6 * SECOND, 60 * SECOND] {
         let bus = Bus::simulated("replay_jump", 0);
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
@@ -35,11 +36,7 @@ fn a_clock_jump_runs_every_deadline_once_in_slices_of_at_most_1024_steps() {
         cycle.commit(set);
         set_clock(jump);
         let expected = usize::try_from(jump / 20 / NANOS).expect("a count");
-        for _ in 0..runs {
-            if log(&seen).len() < expected {
-                run(set, 5 * MS);
-            }
-        }
+        assert!(run_until(set, || log(&seen).len() >= expected), "the jump of {jump} ns ends");
         let steps = log(&seen);
         assert_eq!(steps.len(), expected, "every deadline of {jump} ns runs once");
         let at_own_deadline =
@@ -107,9 +104,9 @@ fn a_replay_step_judges_and_cuts_its_input_by_data_time() {
         cycle.commit(set);
         send_value(&publisher, newest.unwrap_or(7), stamp * NANOS);
         set_clock(SECOND);
-        run(set, 5 * MS);
-        let at_deadline = log(&seen).into_iter().find(|step| step.scheduled == SECOND);
-        let at_deadline = at_deadline.expect("the 1.0 s deadline ran");
+        let at_deadline = || log(&seen).into_iter().find(|step| step.scheduled == SECOND);
+        assert!(run_until(set, || at_deadline().is_some()), "the 1.0 s deadline ran");
+        let at_deadline = at_deadline().expect("the step at 1.0 s");
         assert_eq!(
             (at_deadline.verdict, at_deadline.newest),
             (verdict, newest),
