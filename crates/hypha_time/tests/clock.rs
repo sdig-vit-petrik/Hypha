@@ -8,8 +8,8 @@ use std::time::Duration as StdDuration;
 
 use hypha_time::{Duration, Time};
 use hypha_time::{
-    advance_sim_time, disable_sim_time, enable_sim_time, is_sim_time, now, set_sim_time,
-    steady_now, wall_now,
+    advance_sim_time, disable_sim_time, enable_sim_time, enable_sim_time_placeholder, is_sim_time,
+    now, scheduling_now, set_sim_time, sim_time_has_value, steady_now, wall_now,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -48,6 +48,8 @@ impl Drop for ClockFixture {
 fn falls_back_to_monotonic_with_no_source() {
     let _fixture = ClockFixture::new();
     assert!(!is_sim_time());
+    let (before, reading, after) = (steady_now(), scheduling_now(), steady_now());
+    assert!(before <= reading && reading <= after, "scheduling reads the steady clock");
 
     let first = now();
     thread::sleep(StdDuration::from_millis(5));
@@ -64,22 +66,32 @@ fn installed_source_drives_now() {
 
     assert!(advance_sim_time(Duration::from_secs(2)));
     assert!((now().seconds() - 102.0).abs() < 1e-12);
+
+    assert!(set_sim_time(Time::from_nanos(7)), "a replay may move it back");
+    assert_eq!((now(), scheduling_now()), (Time::from_nanos(7), Time::from_nanos(7)));
 }
 
 #[test]
-fn simulated_time_does_not_advance_on_its_own() {
-    let fixture = ClockFixture::new();
-    fixture.simulated_at(Time::from_nanos(50_000_000_000));
-
-    let before = now();
-    thread::sleep(StdDuration::from_millis(20));
-    assert_eq!(now(), before);
+fn a_placeholder_is_no_value_until_the_first_set_or_advance() {
+    let _fixture = ClockFixture::new();
+    let first: [fn() -> bool; 2] =
+        [|| set_sim_time(Time::ZERO), || advance_sim_time(Duration::ZERO)];
+    for move_clock in first {
+        assert!(enable_sim_time_placeholder(Time::ZERO));
+        assert!(!sim_time_has_value());
+        assert!(move_clock());
+        assert!(sim_time_has_value());
+    }
+    assert!(enable_sim_time(Time::ZERO));
+    assert!(sim_time_has_value(), "a chosen start is a value");
 }
 
 #[test]
-fn simulated_time_starts_at_zero_meaning_unknown() {
+fn simulated_time_may_start_at_zero_and_stay_there() {
     let fixture = ClockFixture::new();
     fixture.simulated_at(Time::ZERO);
+    assert!(set_sim_time(Time::ZERO));
+    assert!(advance_sim_time(Duration::ZERO));
     assert!(now().is_zero());
 }
 
