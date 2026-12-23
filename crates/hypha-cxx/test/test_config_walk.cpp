@@ -5,6 +5,8 @@
 #include "hypha/config.h"
 #include "hypha/hypha.h"
 
+#include "test_types.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
