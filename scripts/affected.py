@@ -87,8 +87,8 @@ KANI = (
     "crates/hypha_time/src/proofs.rs",
     "scripts/kani.sh",
 )
-# The path by which a Rust test starts a C++ peer that ./build.sh --tests builds.
-CXX_PEER = "/../../build/crates/hypha-cxx/"
+# The path by which a Rust test finds a C++ program that ./build.sh --tests builds.
+CXX_PEER = "/../../build"
 # The Cargo features that a package's tests need: the step harness of hypha_node is built only
 # with `testing`, and `-p hypha_node` alone does not turn it on.
 TEST_FEATURES = {"hypha_node": " --features testing"}
