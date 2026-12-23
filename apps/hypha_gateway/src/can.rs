@@ -5,7 +5,7 @@
 
 use hypha_fieldbus::Route;
 use hypha_fieldbus::field::Endianness;
-use hypha_fieldbus::manifest::Direction;
+use hypha_fieldbus::manifest::{Direction, Integrity};
 
 use crate::bridge::Bridge;
 use crate::endpoints::{EndpointManager, RouteId};
@@ -90,6 +90,13 @@ fn od_entries(route: &Route) -> Result<Vec<OdEntry>, String> {
     }
     if route.fields.is_empty() {
         return Err("a CANopen route requires `[[routes.fields]]` with `address`".to_owned());
+    }
+    // Only the entries cross the bus: no checksum of the dataset, and no byte beyond it.
+    if route.integrity != Integrity::None {
+        return Err("a CANopen route takes no `[routes.integrity]`".to_owned());
+    }
+    if route.min_len.is_some() {
+        return Err("a CANopen route takes no `min_len`".to_owned());
     }
     let mut entries: Vec<OdEntry> = Vec::with_capacity(route.fields.len());
     for field in &route.fields {

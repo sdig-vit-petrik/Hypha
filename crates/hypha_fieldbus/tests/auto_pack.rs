@@ -113,7 +113,7 @@ endianness = "be"
 
 #[test]
 fn private_padding_shifts_auto_packed_dataset_fields_but_not_ros_wire_offsets() {
-    let definition = "uint8 first\n##@Padding uint16 reserve\nuint32 second";
+    let definition = "uint8 first\n##@Padding uint16 reserve\nuint32 second\n##@Padding uint8 last";
     let schema = common::inline_schema("pad_msgs/Padded", definition);
     // The gateway opens a stream with this text: it must hand the annotation on.
     assert_eq!(schema.definition, definition);
@@ -129,13 +129,13 @@ endianness = "le"
 "#,
     );
     let mut plan = Plan::compile(&route, schema).expect("compiles padded route");
-    assert_eq!(plan.dataset_size(), 7);
+    assert_eq!(plan.dataset_size(), 8);
     assert_eq!(plan.message_len(), 5);
 
     let ros_message = [0x12, 0x78, 0x56, 0x34, 0x12];
-    let mut dataset = [0xFF; 7];
-    assert_eq!(plan.execute_tx(&ros_message, &mut dataset, 0), Ok(7));
-    assert_eq!(dataset, [0x12, 0, 0, 0x78, 0x56, 0x34, 0x12]);
+    let mut dataset = [0xFF; 8];
+    assert_eq!(plan.execute_tx(&ros_message, &mut dataset, 0), Ok(8));
+    assert_eq!(dataset, [0x12, 0, 0, 0x78, 0x56, 0x34, 0x12, 0]);
 
     let mut decoded = [0xFF; 5];
     assert_eq!(plan.execute_rx(&dataset, &mut decoded), Ok(5));
@@ -244,6 +244,24 @@ byte_order = "le"
     let schema = common::inline_schema("crc_msgs/Padded", definition);
     let error = Plan::compile(&circular, schema).expect_err("the message CRC covers it");
     assert!(error.reason().contains("lies before the `##@CRC` field"), "{error}");
+}
+
+/// The checksum covers the bytes before its field: with none, it would hold for any dataset.
+#[test]
+fn a_message_crc_that_covers_no_byte_is_refused() {
+    let route = common::route(
+        r#"[[routes]]
+name = "checksummed"
+direction = "in"
+shm_topic = "/checksummed"
+msg_type = "crc_msgs/First"
+endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
+"#,
+    );
+    let definition = "##@CRC fcs32\nuint32 checksum\nuint8 value";
+    let schema = common::inline_schema("crc_msgs/First", definition);
+    let error = Plan::compile(&route, schema).expect_err("no byte lies before the checksum");
+    assert!(error.reason().contains("covers no byte"), "{error}");
 }
 
 #[test]

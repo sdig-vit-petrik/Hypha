@@ -20,7 +20,9 @@ use hypha_wire::crc32::crc32_parts;
 
 use crate::error::{ConfigError, TranslateError, invalid};
 use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped};
-use crate::manifest::{Integrity, Route, RouteField, check_alive, check_layout, crc_ranges};
+use crate::manifest::{
+    Integrity, Route, RouteField, check_alive, check_alive_type, check_layout, crc_ranges,
+};
 use crate::ros::{RosProgram, Slots, packed_fields};
 use crate::schema::RosSchema;
 use hypha_cycle::port_limits::limit_nanos;
@@ -272,6 +274,12 @@ impl Plan {
                 Some(TransferOp { ros_offset, ros_scalar, slot, codec, mode })
             })
             .collect();
+        // The supervision compares the message's value, which `scale` may round to one raw value.
+        let alive_op = raw_ops.iter().find(|op| Some(op.slot) == alive_field);
+        if let Some((name, op)) = route.alive_field.as_deref().zip(alive_op) {
+            check_alive_type(name, op.ros_scalar)
+                .map_err(|reason| invalid(format!("{context}: {reason}")))?;
+        }
         let ops = coalesce_ops(raw_ops);
         let written_len = ros.written_len();
         Ok(Self {
@@ -456,6 +464,12 @@ fn message_crc_plan(
                 field.name
             ))
         })?;
+    if mapped.codec.offset == 0 {
+        return Err(invalid(format!(
+            "{context}: the `##@CRC` field `{}` is the first of the dataset, so it covers no byte",
+            field.name
+        )));
+    }
     let end = mapped
         .codec
         .offset

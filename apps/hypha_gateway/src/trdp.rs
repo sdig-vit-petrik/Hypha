@@ -169,6 +169,9 @@ impl Bridge for TrdpBridge {
         if ip.is_empty() {
             return Err(refuse("endpoint: `ip` must not be empty"));
         }
+        if route.min_len.is_some() {
+            return Err(refuse("a TRDP route takes no `min_len`: a longer telegram is refused"));
+        }
         if self.ports.iter().any(|port| port.com_id == com_id) {
             return Err(refuse(&format!("ComId {com_id} is already open")));
         }

@@ -209,6 +209,41 @@ fn the_trdp_bridge_publishes_each_telegram_once_and_puts_a_fresh_dataset() -> Re
     Ok(())
 }
 
+/// A key that a bridge cannot serve refuses the route: a checksum would reach no CANopen peer,
+/// and neither bus carries more than the dataset. No route opens a node, a port or an endpoint.
+#[test]
+fn a_bridge_refuses_the_keys_its_bus_cannot_serve() -> Result<(), String> {
+    let integrity =
+        "[routes.integrity]\nkind = \"fcs32\"\ncrc_offset = 4\ncoverage = \"before_crc\"\n";
+    let entry = "[[routes.fields]]\nmsg = \"door_id\"\noffset = 0\ntype = \"u16\"\naddress = \"0x2100:01\"\n";
+    let can = "kind = \"canopen\", node_id = 5";
+    let trdp = "kind = \"trdp\", com_id = 1001, ip = \"239.1.1.1\", period_ms = 100";
+    let rows = [
+        (can, format!("endianness = \"le\"\ndataset_size = 8\n{integrity}{entry}"), "integrity"),
+        (can, format!("endianness = \"le\"\ndataset_size = 8\nmin_len = 8\n{entry}"), "min_len"),
+        (trdp, format!("min_len = 8\n{FIELDS}"), "min_len"),
+    ];
+    let gateway = join("gateway")?;
+    let mut endpoints = EndpointManager::new(&gateway);
+    let can_stack = Rc::new(RefCell::new(CanStack::default()));
+    let trdp_stack = Rc::new(RefCell::new(TrdpStack::default()));
+    let mut can_bridge = CanBridge::new(Box::new(FakeCan(Rc::clone(&can_stack))));
+    let mut trdp_bridge = TrdpBridge::new(Box::new(FakeTrdp(Rc::clone(&trdp_stack))));
+    for (endpoint, layout, key) in rows {
+        let text = common::route("refused", "in", &topic("refused"), endpoint, &layout);
+        let manifest = common::manifest(&text)?;
+        let route = manifest.routes.first().ok_or("no route")?;
+        let bridge: &mut dyn Bridge =
+            if endpoint == can { &mut can_bridge } else { &mut trdp_bridge };
+        let refused = bridge.add(&mut endpoints, route).expect_err(key);
+        assert_eq!(refused.cause, Cause::Config, "{refused}");
+        assert!(refused.reason.contains(key), "{refused}");
+    }
+    assert!(can_stack.borrow().opened.is_empty() && trdp_stack.borrow().opened.is_empty());
+    assert_eq!(endpoints.size(), 0);
+    Ok(())
+}
+
 /// The fake CANopen stack: the entries by index and subindex, and what it saw.
 #[derive(Default)]
 struct CanStack {

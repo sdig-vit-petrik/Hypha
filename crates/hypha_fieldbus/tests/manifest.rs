@@ -275,6 +275,10 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         .replace("dataset_size = 8", "dataset_size = 8\nmin_len = 4");
     let error = parse_manifest(&min_len_short).expect_err("min_len below dataset_size");
     assert!(error.reason().contains("`min_len` = 4 is below `dataset_size` = 8"), "{error}");
+
+    let min_len_long = min_len_short.replace("min_len = 4", "min_len = 65508");
+    let error = parse_manifest(&min_len_long).expect_err("min_len no datagram reaches");
+    assert!(error.reason().contains("`min_len` = 65508 is above 65507"), "{error}");
 }
 
 #[test]
