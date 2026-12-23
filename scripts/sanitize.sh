@@ -64,8 +64,15 @@ if [[ "$(uname)" == Linux ]]; then
   # Cargo gives RUSTFLAGS only to the code it builds for --target. A build script, a
   # procedural macro and the message generator run on the build machine and stay plain;
   # crates/hypha_msggen/CMakeLists.txt drops these variables for the generator.
+  rust_flags="-Zsanitizer=$sanitizer"
+  # On aarch64 a sanitizer calls the atomic helpers of compiler_builtins while it starts.
+  # Those are instrumented here and read its shadow memory, which does not exist yet: every
+  # process would end with SIGSEGV. Without the helpers the atomics are inline.
+  if [[ "$rust_target" == aarch64-* ]]; then
+    rust_flags+=" -Ctarget-feature=-outline-atomics"
+  fi
   instrumented() {
-    env RUSTUP_TOOLCHAIN="$toolchain" RUSTFLAGS="-Zsanitizer=$sanitizer" \
+    env RUSTUP_TOOLCHAIN="$toolchain" RUSTFLAGS="$rust_flags" \
       CARGO_UNSTABLE_BUILD_STD=std CARGO_TARGET_DIR="$PWD/$target_dir" CARGO_INCREMENTAL=0 "$@"
   }
 
