@@ -116,14 +116,14 @@ fn arrivals_read_each_large_frame_in_place_and_give_the_slot_back_once_taken() {
 #[test]
 fn a_burst_past_the_borrow_budget_copies_the_oldest_out() {
     let rig = Rig::new(Bus::new("in_place_burst"), Queued);
-    for value in [7, 8, 9] {
+    for value in [6, 7, 8, 9] {
         rig.send(value);
     }
     rig.run_until_read(9);
     let (_, copied) = rig.in_place();
-    assert!(copied >= 1, "two frames fill the budget: the oldest was copied out ({copied})");
+    assert!(copied >= 2, "two frames fill the budget: the two oldest were copied out ({copied})");
     let values: Vec<u8> = rig.reads().into_iter().flat_map(|read| read.0).collect();
-    assert_eq!(values, [7, 8, 9], "every frame is read, once");
+    assert_eq!(values, [6, 7, 8, 9], "every frame is read, once");
 }
 
 #[test]

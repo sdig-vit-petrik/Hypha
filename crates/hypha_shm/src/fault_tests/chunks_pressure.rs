@@ -366,6 +366,11 @@ fn an_idle_publisher_admits_a_refused_subscriber_and_shrinks_at_the_housekeeping
     assert_eq!(late.waiting_publishers(), 0, "admitted with no send");
     drop(late);
     advance(&clock, SECOND);
+    let growth = publisher.hold_growth();
+    transport.housekeep();
+    assert_eq!(publisher.regions().len(), 1, "with no admission due, a tick waits for no growth");
+    drop(growth);
+    advance(&clock, SECOND);
     transport.housekeep();
     assert_eq!(publisher.chunks().len(), 1, "the departed subscriber's chunk went");
     assert!(publisher.regions().is_empty(), "and its region");

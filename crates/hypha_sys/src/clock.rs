@@ -33,6 +33,7 @@ pub fn process_cpu_time(pid: i32) -> Option<std::time::Duration> {
     let mut used = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: `used` is a valid `timespec` for the call to fill.
     if unsafe { libc::clock_gettime(clock, &raw mut used) } != 0 {
+        // COVERAGE: only a process that ends between the two calls leads here.
         return None;
     }
     let seconds = u64::try_from(used.tv_sec).ok()?;
@@ -61,5 +62,6 @@ mod tests {
         assert!(process_cpu_time(own).is_some());
         assert_eq!(process_cpu_time(0), None);
         assert_eq!(process_cpu_time(-1), None);
+        assert_eq!(process_cpu_time(i32::MAX), None, "above the largest pid of Linux");
     }
 }

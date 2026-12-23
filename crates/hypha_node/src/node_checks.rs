@@ -234,11 +234,26 @@ fn verdict_row(check: &Declared, verdict: CheckVerdict) -> (u8, String) {
             let text = match declaration.freshness {
                 Freshness::EveryStep => format!("not set in a step of '{}'", declaration.cycle),
                 Freshness::Silence { nanos } => format!("not set for {} ms", nanos / 1_000_000),
+                // COVERAGE: `judge` never finds a check that holds stale; the arm completes
+                // the match.
                 Freshness::Holds => String::new(),
             };
             (NodeCheck::STALE, text)
         }
     }
+}
+
+/// The log line of a check whose verdict changed to `verdict`, and its severity.
+fn transition_line(check: &Declared, verdict: CheckVerdict) -> (log::Level, String) {
+    let (level, message) = verdict_row(check, verdict);
+    let (severity, word) = match level {
+        NodeCheck::OK => (log::Level::Info, "OK"),
+        NodeCheck::WARN => (log::Level::Warn, "WARN"),
+        NodeCheck::ERROR => (log::Level::Warn, "ERROR"),
+        NodeCheck::STALE => (log::Level::Warn, "STALE"),
+        _ => (log::Level::Info, "NOT_SET"),
+    };
+    (severity, format!("hypha: check '{}': {word} {message}", check.declaration.name))
 }
 
 /// The verdict of one check now.
@@ -287,21 +302,8 @@ fn log_transitions(node: &HyphaNode, due: impl Fn(&CheckDeclaration) -> bool) {
             continue;
         }
         check.logged = verdict;
-        let (level, message) = verdict_row(check, verdict);
-        let name = &check.declaration.name;
-        let word = match level {
-            NodeCheck::OK => "OK",
-            NodeCheck::WARN => "WARN",
-            NodeCheck::ERROR => "ERROR",
-            NodeCheck::STALE => "STALE",
-            _ => "NOT_SET",
-        };
-        let severity = if level == NodeCheck::OK || level == NodeCheck::NOT_SET {
-            log::Level::Info
-        } else {
-            log::Level::Warn
-        };
-        log::log!(target: "hypha", severity, "hypha: check '{name}': {word} {message}");
+        let (severity, line) = transition_line(check, verdict);
+        log::log!(target: "hypha", severity, "{line}");
     }
 }
 

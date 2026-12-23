@@ -63,6 +63,25 @@ fn equal_stamps_are_no_inversion() {
     assert_eq!(history.timestamp_inversions, 1, "10 before 5 is still retained");
 }
 
+/// In a batch, samples go in send order on the host clock. A wall clock that stepped back
+/// between two sends stamps the later one lower: the pair is counted, whichever comes first.
+#[test]
+fn a_wall_clock_that_steps_back_leaves_an_inversion_in_a_batch() {
+    let origin = |publisher_id| SampleOrigin { publisher_id, sequence: 0 };
+    // (sent on the host clock, stamped, publisher)
+    let earlier = (1, 20, 1);
+    let later = (2, 10, 2);
+    for arrivals in [[earlier, later], [later, earlier]] {
+        let mut history = CycleHistory::new(4).expect("a history");
+        history.begin_batch();
+        for (sent, stamp, publisher) in arrivals {
+            history.push_from(&[1], sent, stamp, origin(publisher));
+        }
+        assert_eq!(stamps(&history), [20, 10], "in send order: {arrivals:?}");
+        assert_eq!(history.timestamp_inversions, 1, "{arrivals:?}");
+    }
+}
+
 #[test]
 fn a_history_grows_to_the_depth_asked_for_and_never_shrinks() {
     let mut history = CycleHistory::new(2).expect("a history");
