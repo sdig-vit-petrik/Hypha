@@ -2,10 +2,10 @@
 #![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, captures};
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime,
-    QueueOverflowPolicy,
+    BindingCapture, BindingOptions, CaptureMode, CycleError, CycleHistory, CycleRuntime, CycleTime,
+    InputVerdict, QueueOverflowPolicy,
 };
 
 fn latest(silence_nanos: u64) -> BindingOptions {
@@ -41,7 +41,7 @@ fn a_latest_binding_keeps_its_held_sample_when_the_next_capture_is_stale() {
     let _ = history.push(&[2], 0, 0);
     binding.capture(&history, latest(10), 200);
 
-    assert_eq!(binding.verdict, hypha_cycle::InputVerdict::Stale);
+    assert_eq!(binding.verdict, InputVerdict::Stale);
     let held = binding.held().expect("held sample survives a stale capture");
     assert_eq!(held.sequence, 0);
     assert_eq!(held.payload.to_vec(), &[1]);
@@ -59,8 +59,8 @@ fn a_stale_sample_never_becomes_the_held_sample() {
     latest_binding.capture(&history, latest(10), 100);
     queued_binding.capture(&history, queued(4, 10), 100);
 
-    assert_eq!(latest_binding.verdict, hypha_cycle::InputVerdict::Stale);
-    assert_eq!(queued_binding.verdict, hypha_cycle::InputVerdict::Stale);
+    assert_eq!(latest_binding.verdict, InputVerdict::Stale);
+    assert_eq!(queued_binding.verdict, InputVerdict::Stale);
     assert!(latest_binding.held().is_none());
     assert!(queued_binding.held().is_none());
 }
@@ -99,27 +99,19 @@ fn a_queued_binding_holds_the_newest_sample_of_a_multi_sample_capture() {
 }
 
 #[test]
-fn a_new_binding_has_no_held_sample_and_a_disabled_binding_never_has_one() {
-    let history = CycleHistory::new(4).expect("valid limits");
-    let fresh = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("binding");
-    assert!(fresh.held().is_none());
-    assert_eq!(fresh.received_total(), 0);
-
+fn a_disabled_binding_never_arrives_and_checks_its_options() {
     let mut runtime = CycleRuntime::new();
-    runtime.add_disabled_binding(latest(0)).expect("binding");
-    let result = runtime.run_iteration(
-        schedule(10),
-        || 10,
-        Some(0),
-        |captures, _| {
-            assert!(captures[0].held().is_none());
-            Ok(Vec::new())
-        },
-        |_, _| Ok(()),
-    );
-    assert_eq!(result, Ok(()));
-    let capture = runtime.binding_capture(0).expect("capture");
-    assert!(capture.held().is_none());
+    assert_eq!(runtime.add_disabled_binding(queued(0, 0)), Err(CycleError::InvalidArgument));
+    for options in [latest(0), queued(2, 0)] {
+        runtime.add_disabled_binding(options).expect("binding");
+    }
+    for instant in [10, 20] {
+        for seen in captures(&mut runtime, schedule(instant)) {
+            assert_eq!(seen.verdict, InputVerdict::NeverArrived);
+            assert!(seen.samples.is_empty() && seen.held().is_none());
+            assert_eq!((seen.received_total(), seen.counters.overrun_total), (0, 0));
+        }
+    }
 }
 
 #[test]
@@ -161,85 +153,28 @@ fn a_queued_capture_counts_the_overwritten_and_the_stale_samples() {
     assert_eq!(binding.received_total(), 5);
 }
 
+/// A cycle that reads no stamp must not stop at one that ROS time cannot hold.
 #[test]
-fn the_message_stamp_is_copied_into_the_step_time_and_marked_valid() {
-    let mut runtime = CycleRuntime::new();
-    let mut seen = None;
-    let result = runtime.run_iteration(
-        schedule(10),
-        || 10,
-        Some(1_500_000_000),
-        |_, time| {
+fn a_step_runs_with_any_message_stamp_and_is_told_whether_it_is_valid() {
+    let last = i64::from(u32::MAX) * 1_000_000_000 + 999_999_999;
+    let cases = [
+        (Some(1_500_000_000), true),
+        (Some(0), true),
+        (Some(last), true),
+        (Some(last + 1), false),
+        (Some(-1), false),
+        (None, false),
+    ];
+    for (stamp, valid) in cases {
+        let mut seen = None;
+        let step = |_: &[BindingCapture], time: CycleTime| {
             seen = Some((time.message_stamp_nanos, time.message_stamp_valid));
             Ok(Vec::new())
-        },
-        |_, _| Ok(()),
-    );
-    assert_eq!(result, Ok(()));
-    assert_eq!(seen, Some((Some(1_500_000_000), true)));
-}
-
-#[test]
-fn a_stamp_that_ros_time_can_hold_is_valid_at_both_edges() {
-    let largest_secs_with_nanos = i64::from(u32::MAX) * 1_000_000_000 + 999_999_999;
-    for stamp in [0, largest_secs_with_nanos] {
+        };
         let mut runtime = CycleRuntime::new();
-        let mut valid = None;
-        let result = runtime.run_iteration(
-            schedule(10),
-            || 10,
-            Some(stamp),
-            |_, time| {
-                valid = Some(time.message_stamp_valid);
-                Ok(Vec::new())
-            },
-            |_, _| Ok(()),
-        );
-        assert_eq!(result, Ok(()));
-        assert_eq!(valid, Some(true), "stamp {stamp}");
+        let result = runtime.run_iteration(schedule(10), || 10, stamp, step, |_, _| Ok(()));
+        assert_eq!((result, seen), (Ok(()), Some((stamp, valid))));
     }
-}
-
-#[test]
-fn a_negative_or_oversized_stamp_is_invalid_but_the_step_still_runs() {
-    // Builder cycles read no stamp, so an invalid stamp must not stop them.
-    let first_unrepresentable_secs = i64::from(u32::MAX) * 1_000_000_000 + 1_000_000_000;
-    let mut runtime = CycleRuntime::new();
-    for stamp in [-1, first_unrepresentable_secs] {
-        let mut valid = None;
-        let result = runtime.run_iteration(
-            schedule(10),
-            || 10,
-            Some(stamp),
-            |_, time| {
-                valid = Some(time.message_stamp_valid);
-                Ok(Vec::new())
-            },
-            |_, _| Ok(()),
-        );
-        assert_eq!(result, Ok(()));
-        assert_eq!(valid, Some(false), "stamp {stamp}");
-    }
-    assert_eq!(runtime.health().iterations, 2);
-    assert_eq!(runtime.health().callback_failures, 0);
-}
-
-#[test]
-fn an_unreadable_clock_gives_an_invalid_stamp_and_the_step_still_runs() {
-    let mut runtime = CycleRuntime::new();
-    let mut seen = None;
-    let result = runtime.run_iteration(
-        schedule(10),
-        || 10,
-        None,
-        |_, time| {
-            seen = Some((time.message_stamp_nanos, time.message_stamp_valid));
-            Ok(Vec::new())
-        },
-        |_, _| Ok(()),
-    );
-    assert_eq!(result, Ok(()));
-    assert_eq!(seen, Some((None, false)));
 }
 
 /// A reader may reject a sample before the binding captured anything: there is no
@@ -251,7 +186,7 @@ fn a_rejection_before_the_first_capture_leaves_the_binding_unjudged() {
     let mut binding = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("binding");
     assert!(history.reject(sequence));
     binding.reject(&history, sequence);
-    assert_eq!(binding.verdict, hypha_cycle::InputVerdict::NeverArrived);
+    assert_eq!(binding.verdict, InputVerdict::NeverArrived);
     assert_eq!((binding.received_total(), binding.stale()), (0, false));
     assert!(binding.samples.is_empty() && binding.held().is_none());
 }

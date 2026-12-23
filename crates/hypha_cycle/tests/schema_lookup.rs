@@ -1,246 +1,113 @@
-//! Schema lookup validation, caching and the identity bound.
+//! Schema lookup: what of the transport's answer is accepted, and what is kept. The bound of
+//! the caches: the tests in `src/schema.rs`.
 #![cfg(test)]
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use hypha_core::port::{PortError, SchemaSelector, TopicSpec};
-use hypha_wire::schema_record::write_schema_record;
-
 use hypha_cycle::{ResolvedIdentity, SchemaFailure, SchemaState, SchemaTransport};
+use hypha_wire::schema_record::write_schema_record;
 
 const MD5: &str = "fdb28210bfa9d7c91146260178d9a584";
 const TYPE: &str = "std_msgs/Float64";
 
+type Answer = Result<Option<Vec<u8>>, PortError>;
+
+/// Gives `answers` in order and keeps what it was asked.
 struct FakeTransport {
-    answers: Mutex<VecDeque<Result<Option<Vec<u8>>, PortError>>>,
-    requests: Mutex<Vec<SchemaSelector>>,
+    answers: RefCell<VecDeque<Answer>>,
+    requests: RefCell<Vec<SchemaSelector>>,
 }
 
 impl FakeTransport {
-    fn new(answers: Vec<Result<Option<Vec<u8>>, PortError>>) -> Self {
-        Self { answers: Mutex::new(answers.into()), requests: Mutex::new(Vec::new()) }
-    }
-
-    fn requests(&self) -> usize {
-        self.requests.lock().map_or(0, |requests| requests.len())
+    fn new(answers: impl IntoIterator<Item = Answer>) -> Self {
+        let answers = RefCell::new(answers.into_iter().collect());
+        Self { answers, requests: RefCell::default() }
     }
 }
 
 impl SchemaTransport for FakeTransport {
-    fn lookup_schema(
-        &self,
-        _topic: &str,
-        selector: SchemaSelector,
-        _timeout: Duration,
-    ) -> Result<Option<Vec<u8>>, PortError> {
-        self.requests.lock().map_err(|_| PortError::Disconnected)?.push(selector);
-        self.answers.lock().map_err(|_| PortError::Disconnected)?.pop_front().unwrap_or(Ok(None))
+    fn lookup_schema(&self, _: &str, selector: SchemaSelector, _: Duration) -> Answer {
+        self.requests.borrow_mut().push(selector);
+        self.answers.borrow_mut().pop_front().unwrap_or(Ok(None))
     }
 }
 
-fn record_for(md5: &str) -> Vec<u8> {
+fn record(data_type: &str, definition: &str) -> Vec<u8> {
     let mut bytes = vec![0; 128];
-    let written = write_schema_record(&mut bytes, TYPE, md5, "float64 data").expect("valid record");
+    let written = write_schema_record(&mut bytes, data_type, MD5, definition).expect("fits");
     bytes.truncate(written);
     bytes
 }
 
-fn record() -> Vec<u8> {
-    record_for(MD5)
-}
-
-fn spec_for(md5: &str) -> TopicSpec {
-    TopicSpec::new("/values").with_type(TYPE).with_md5(md5)
-}
-
-fn spec() -> TopicSpec {
-    spec_for(MD5)
+fn lookup(
+    state: &SchemaState,
+    transport: &FakeTransport,
+    data_type: &str,
+) -> Result<String, SchemaFailure> {
+    let spec = TopicSpec::new("/values").with_type(data_type).with_md5(MD5);
+    state.lookup(transport, &spec, Duration::ZERO)
 }
 
 #[test]
-fn lookup_validates_and_caches_the_definition() {
-    let transport = FakeTransport::new(vec![Ok(Some(record()))]);
+fn a_definition_is_kept_for_its_type_and_an_identity_for_its_hash() {
     let state = SchemaState::default();
-    assert_eq!(
-        state.lookup(&transport, &spec(), Duration::from_millis(1)),
-        Ok("float64 data".into())
-    );
-    assert_eq!(
-        state.lookup(&transport, &spec(), Duration::from_millis(1)),
-        Ok("float64 data".into())
-    );
-    assert_eq!(transport.requests(), 1);
-    assert_eq!(state.cached_definition("/values", TYPE, MD5), Some("float64 data".into()));
-}
-
-#[test]
-fn lookup_names_unavailable_resource_and_invalid_responses() {
-    let invalid_record = vec![0, 1, 2];
+    let float = || Ok(Some(record(TYPE, "float64 data")));
     let transport =
-        FakeTransport::new(vec![Ok(None), Err(PortError::ResourceLimit), Ok(Some(invalid_record))]);
-    let state = SchemaState::default();
-    assert_eq!(state.lookup(&transport, &spec(), Duration::ZERO), Err(SchemaFailure::NotAvailable));
-    assert_eq!(
-        state.lookup(&transport, &spec(), Duration::ZERO),
-        Err(SchemaFailure::ResourceLimit)
-    );
-    assert_eq!(
-        state.lookup(&transport, &spec(), Duration::ZERO),
-        Err(SchemaFailure::InvalidSchema)
-    );
-}
-
-#[test]
-fn lookup_refuses_a_record_with_a_different_identity() {
-    let mut bytes = vec![0; 128];
-    let written = write_schema_record(&mut bytes, "std_msgs/String", MD5, "string data")
-        .expect("valid record");
-    bytes.truncate(written);
-    let transport = FakeTransport::new(vec![Ok(Some(bytes))]);
-    let state = SchemaState::default();
-    assert_eq!(
-        state.lookup(&transport, &spec(), Duration::ZERO),
-        Err(SchemaFailure::InvalidSchema)
-    );
-}
-
-#[test]
-fn hash_resolution_caches_identity() {
-    let transport = FakeTransport::new(vec![Ok(Some(record()))]);
-    let state = SchemaState::default();
+        FakeTransport::new([float(), Ok(Some(record("std_msgs/String", "string data"))), float()]);
     let hash = hypha_wire::schema_hash_from_md5(MD5).expect("a valid MD5");
-    let expected = ResolvedIdentity {
+    let identity = ResolvedIdentity {
         data_type: TYPE.into(),
         md5: MD5.into(),
         definition: "float64 data".into(),
     };
-    assert_eq!(
-        state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
-        Ok(Some(expected.clone()))
-    );
-    assert_eq!(state.resolve_hash(&transport, "/values", hash, Duration::ZERO), Ok(Some(expected)));
-    assert_eq!(transport.requests(), 1);
-}
-
-#[test]
-fn hash_cache_evicts_oldest_identity_after_its_fixed_bound() {
-    let state = SchemaState::default();
-    let transport = FakeTransport::new((0_u64..514).map(|_| Ok(Some(record()))).collect());
-    for hash in 1_u64..=513 {
-        assert!(state.resolve_hash(&transport, "/values", hash, Duration::ZERO).is_ok());
+    assert_eq!(state.cached_definition("/values", TYPE, MD5), None);
+    assert_eq!(state.cached_identity("/values", hash), None);
+    for _ in 0..2 {
+        assert_eq!(lookup(&state, &transport, TYPE), Ok("float64 data".into()));
+        assert_eq!(lookup(&state, &transport, "std_msgs/String"), Ok("string data".into()));
+        let resolved = state.resolve_hash(&transport, "/values", hash, Duration::ZERO);
+        assert_eq!(resolved, Ok(Some(identity.clone())));
     }
-    assert_eq!(transport.requests(), 513);
-    assert!(state.resolve_hash(&transport, "/values", 1, Duration::ZERO).is_ok());
-    assert_eq!(transport.requests(), 514);
-    assert!(state.resolve_hash(&transport, "/values", 513, Duration::ZERO).is_ok());
-    assert_eq!(transport.requests(), 514);
+    let md5 = || SchemaSelector::Md5(MD5.to_owned());
+    assert_eq!(*transport.requests.borrow(), [md5(), md5(), SchemaSelector::Hash(hash)]);
+    assert_eq!(state.cached_definition("/values", TYPE, MD5), Some("float64 data".into()));
+    assert_eq!(state.cached_identity("/values", hash), Some(identity));
+    assert_eq!(state.cached_definition("/other", TYPE, MD5), None);
 }
 
+/// A caller of [`SchemaState::lookup`] learns whether a bounded resource ran out, one of
+/// [`SchemaState::resolve_hash`] the transport's own cause.
 #[test]
-fn hash_resolution_names_unavailable_resource_and_invalid_responses() {
-    let invalid_record = vec![0, 1, 2];
-    let transport =
-        FakeTransport::new(vec![Ok(None), Err(PortError::ResourceLimit), Ok(Some(invalid_record))]);
-    let state = SchemaState::default();
-    let hash = hypha_wire::schema_hash_from_md5(MD5).expect("a valid MD5");
-    assert_eq!(state.resolve_hash(&transport, "/values", hash, Duration::ZERO), Ok(None));
-    assert_eq!(
-        state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
-        Err(SchemaFailure::Transport(PortError::ResourceLimit))
-    );
-    assert_eq!(
-        state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
-        Err(SchemaFailure::InvalidSchema)
-    );
-}
+fn an_answer_without_the_schema_is_refused_and_not_kept() {
+    use SchemaFailure::{Backend, InvalidSchema, NotAvailable, ResourceLimit, Transport};
 
-#[test]
-fn definition_cache_evicts_oldest_definition_after_its_fixed_bound() {
-    let md5s: Vec<String> = (0_u128..513).map(|n| format!("{n:032x}")).collect();
-    let oldest = md5s.first().expect("513 digests").clone();
-    let mut answers: Vec<Result<Option<Vec<u8>>, PortError>> =
-        md5s.iter().map(|md5| Ok(Some(record_for(md5)))).collect();
-    answers.push(Ok(Some(record_for(&oldest))));
-    let transport = FakeTransport::new(answers);
-    let state = SchemaState::default();
-    for md5 in &md5s {
-        assert!(state.lookup(&transport, &spec_for(md5), Duration::ZERO).is_ok());
+    let failed = |cause, failure| (Err(cause), failure, Err(Transport(cause)));
+    let cases = [
+        (Ok(None), NotAvailable, Ok(None)),
+        (Ok(Some(vec![0, 1, 2])), InvalidSchema, Err(InvalidSchema)),
+        failed(PortError::PoolExhausted, ResourceLimit),
+        failed(PortError::LoanLimit, ResourceLimit),
+        failed(PortError::BorrowLimit, ResourceLimit),
+        failed(PortError::ResourceLimit, ResourceLimit),
+        failed(PortError::Disconnected, Backend),
+        failed(PortError::Timeout, Backend),
+        failed(PortError::Backend(5), Backend),
+    ];
+    for (answer, failure, resolved) in cases {
+        let answers =
+            || FakeTransport::new([answer.clone(), Ok(Some(record(TYPE, "float64 data")))]);
+        let (state, transport) = (SchemaState::default(), answers());
+        assert_eq!(lookup(&state, &transport, TYPE), Err(failure), "{answer:?}");
+        assert!(lookup(&state, &transport, TYPE).is_ok(), "{answer:?} was kept");
+
+        let transport = answers();
+        let resolve = || state.resolve_hash(&transport, "/values", 7, Duration::ZERO);
+        assert_eq!(resolve(), resolved, "{answer:?}");
+        assert!(matches!(resolve(), Ok(Some(_))), "{answer:?} was kept");
     }
-    assert_eq!(transport.requests(), 513);
-    assert!(state.lookup(&transport, &spec_for(&oldest), Duration::ZERO).is_ok());
-    assert_eq!(transport.requests(), 514);
-}
-
-#[test]
-fn invalid_answer_is_not_cached_so_a_later_valid_answer_is_accepted() {
-    let transport = FakeTransport::new(vec![Ok(Some(vec![0, 1, 2])), Ok(Some(record()))]);
-    let state = SchemaState::default();
-    assert_eq!(
-        state.lookup(&transport, &spec(), Duration::ZERO),
-        Err(SchemaFailure::InvalidSchema)
-    );
-    assert_eq!(state.lookup(&transport, &spec(), Duration::ZERO), Ok("float64 data".into()));
-    assert_eq!(transport.requests(), 2);
-}
-
-#[test]
-fn cache_hit_with_a_different_type_asks_the_transport_again() {
-    let mut string_bytes = vec![0; 128];
-    let written = write_schema_record(&mut string_bytes, "std_msgs/String", MD5, "string data")
-        .expect("valid record");
-    string_bytes.truncate(written);
-    let transport = FakeTransport::new(vec![Ok(Some(record())), Ok(Some(string_bytes))]);
-    let state = SchemaState::default();
-    assert_eq!(state.lookup(&transport, &spec(), Duration::ZERO), Ok("float64 data".into()));
-    let string_spec = TopicSpec::new("/values").with_type("std_msgs/String").with_md5(MD5);
-    assert_eq!(state.lookup(&transport, &string_spec, Duration::ZERO), Ok("string data".into()));
-    assert_eq!(transport.requests(), 2);
-}
-
-/// The transport causes that mean a bounded resource ran out, and some that do not.
-const RESOURCE_LIMITS: [PortError; 4] = [
-    PortError::PoolExhausted,
-    PortError::LoanLimit,
-    PortError::BorrowLimit,
-    PortError::ResourceLimit,
-];
-const OTHER_CAUSES: [PortError; 3] =
-    [PortError::Disconnected, PortError::Timeout, PortError::Backend(5)];
-
-#[test]
-fn a_hash_lookup_passes_every_cause_on() {
-    let hash = 7;
-    for cause in RESOURCE_LIMITS.into_iter().chain(OTHER_CAUSES) {
-        let transport = FakeTransport::new(vec![Err(cause)]);
-        let state = SchemaState::default();
-        assert_eq!(
-            state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
-            Err(SchemaFailure::Transport(cause)),
-            "{cause:?}"
-        );
-    }
-}
-
-#[test]
-fn a_definition_lookup_names_a_resource_cause_and_any_other_a_backend_failure() {
-    for cause in RESOURCE_LIMITS {
-        let state = SchemaState::default();
-        let transport = FakeTransport::new(vec![Err(cause)]);
-        assert_eq!(
-            state.lookup(&transport, &spec(), Duration::ZERO),
-            Err(SchemaFailure::ResourceLimit),
-            "{cause:?}"
-        );
-    }
-    for cause in OTHER_CAUSES {
-        let state = SchemaState::default();
-        let transport = FakeTransport::new(vec![Err(cause)]);
-        assert_eq!(
-            state.lookup(&transport, &spec(), Duration::ZERO),
-            Err(SchemaFailure::Backend),
-            "{cause:?}"
-        );
-    }
+    let other_type = FakeTransport::new([Ok(Some(record("std_msgs/String", "string data")))]);
+    assert_eq!(lookup(&SchemaState::default(), &other_type, TYPE), Err(InvalidSchema));
 }

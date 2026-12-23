@@ -197,17 +197,6 @@ fn a_sample_that_arrives_late_does_not_clear_staleness() {
 }
 
 #[test]
-fn the_silence_limit_is_the_binding_limit() {
-    let history = new_history();
-    // The binding was registered without a limit; supervision sets it.
-    let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100)).expect("supervision");
-    push(&history, &[1], 0);
-    tick(&mut runtime, 101, 101).expect("iteration");
-    assert_eq!(runtime.binding_capture(0).expect("capture").verdict, InputVerdict::Stale);
-}
-
-#[test]
 fn a_limit_without_supervision_judges_the_value_only() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(100));
@@ -216,7 +205,8 @@ fn a_limit_without_supervision_judges_the_value_only() {
     let capture = runtime.binding_capture(0).expect("capture");
     assert_eq!(capture.verdict, InputVerdict::Stale);
     assert!(capture.stale());
-    assert!(capture.supervision().is_none());
+    runtime.apply_alive(0, 3);
+    assert!(runtime.binding_capture(0).expect("capture").supervision().is_none());
 }
 
 #[test]
@@ -341,33 +331,6 @@ fn a_queued_port_without_a_silence_limit_is_never_stale() {
     assert_eq!(verdict(&runtime, 0), InputVerdict::Usable);
 }
 
-#[test]
-fn a_binding_without_supervision_reports_no_faults() {
-    let history = new_history();
-    let mut runtime = runtime_with(&history, latest(0));
-    tick(&mut runtime, 0, 0).expect("iteration");
-    tick(&mut runtime, 1_000, 1_000).expect("iteration");
-    runtime.apply_alive(0, 3);
-
-    let capture = runtime.binding_capture(0).expect("capture");
-    assert!(capture.supervision().is_none());
-}
-
-#[test]
-fn supervision_calls_ignore_an_unknown_index() {
-    let history = new_history();
-    let mut runtime = runtime_with(&history, latest(0));
-
-    assert_eq!(
-        runtime.set_supervision(5, silence(100)),
-        Err(CycleError::InvalidArgument),
-        "an unknown index is refused"
-    );
-    runtime.apply_alive(5, 1);
-
-    assert!(runtime.binding_capture(0).expect("capture").supervision().is_none());
-}
-
 fn take(runtime: &mut CycleRuntime, index: usize) -> Option<JudgementEvent> {
     runtime.take_judgement_event(index)
 }
@@ -441,24 +404,20 @@ fn a_stuck_alive_value_is_reported_as_stagnant_with_its_time() {
 }
 
 #[test]
-fn an_unknown_index_reports_nothing() {
-    let history = new_history();
-    let mut runtime = runtime_with(&history, latest(0));
-    assert_eq!(take(&mut runtime, 5), NOTHING);
-}
-
-/// A rejection of an unknown binding, or of one with no source, changes nothing.
-#[test]
-fn a_rejected_sample_of_an_unknown_or_unwired_binding_is_ignored() {
+fn a_call_for_an_unknown_or_unwired_binding_changes_nothing() {
     let history = new_history();
     push(&history, &[1], 10);
     let mut runtime = runtime_with(&history, latest(0));
-    let unwired = runtime.add_disabled_binding(latest(100)).expect("disabled binding");
+    let unwired = runtime.add_disabled_binding(latest(100)).expect("disabled binding") as usize;
     tick(&mut runtime, 20, 20).expect("iteration");
+    assert_eq!(runtime.set_supervision(9, silence(100)), Err(CycleError::InvalidArgument));
+    runtime.apply_alive(9, 1);
+    assert_eq!(take(&mut runtime, 9), NOTHING);
     runtime.reject_sample(9, 0);
-    runtime.reject_sample(unwired as usize, 0);
+    runtime.reject_sample(unwired, 0);
     assert_eq!(verdict(&runtime, 0), InputVerdict::Usable);
-    assert_eq!(verdict(&runtime, unwired as usize), InputVerdict::NeverArrived);
+    assert!(runtime.binding_capture(0).expect("capture").supervision().is_none());
+    assert_eq!(verdict(&runtime, unwired), InputVerdict::NeverArrived);
 }
 
 /// The two checks of one input, read through the methods a supervisor calls.

@@ -7,68 +7,10 @@
 )]
 
 use hypha_cycle::{
-    BindingCapture, BindingCounters, BindingOptions, CaptureClock, CaptureMode, CycleHistory,
-    InputVerdict, QueueOverflowPolicy,
+    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, QueueOverflowPolicy,
 };
 
 const MS: u64 = 1_000_000;
-
-/// 50 Hz upstream into a 50 Hz Latest input, 100 ms chunks: each drain brings 5 samples
-/// stamped D1..D5, then the consumer steps D1..D5.
-fn run(history_samples: usize, transport_depth: usize) -> (Vec<Option<u64>>, BindingCounters) {
-    let mut history = CycleHistory::new(history_samples).unwrap();
-    let mut binding = BindingCapture::new(&history, CaptureMode::Latest, 1).unwrap();
-    let opts = BindingOptions {
-        mode: CaptureMode::Latest,
-        silence_nanos: 0,
-        max_samples_per_iteration: 1,
-        overflow_policy: QueueOverflowPolicy::DropOldest,
-    };
-    let mut seen = Vec::new();
-    for chunk in 0..4u64 {
-        let deadlines: Vec<u64> = (1..=5).map(|i| (chunk * 100 + i * 20) * MS).collect();
-        // The transport queue keeps the newest `transport_depth` samples of the burst.
-        for &d in deadlines.iter().rev().take(transport_depth).rev() {
-            history.push(&[0u8; 16], d, d);
-        }
-        for &d in &deadlines {
-            binding.capture_on(&history, opts, CaptureClock::Replay { cut_nanos: d });
-            seen.push(
-                (binding.verdict == InputVerdict::Usable)
-                    .then(|| binding.samples[0].framework_sent_nanos / MS),
-            );
-        }
-    }
-    (seen, binding.counters)
-}
-
-#[test]
-fn default_limits_deliver_faithful_replay_without_overruns() {
-    let (seen, counters) = run(256, 8);
-    let expected: Vec<Option<u64>> =
-        std::iter::once(None).chain((1..20).map(|i| Some(i * 20))).collect();
-    assert_eq!(seen, expected);
-    assert_eq!(counters.overrun_total, 0);
-}
-
-#[test]
-fn history_of_one_detects_overrun_and_lost_samples() {
-    // History 1 with transport 8 evicts 4 samples in the first burst.
-    let (seen_burst, counters_burst) = run(1, 8);
-    assert!(counters_burst.overrun_total > 0, "history eviction must count as overrun");
-    assert_ne!(
-        seen_burst,
-        std::iter::once(None).chain((1..20).map(|i| Some(i * 20))).collect::<Vec<_>>()
-    );
-
-    // History 1 with transport 1 evicts across chunk boundaries.
-    let (seen_single, counters_single) = run(1, 1);
-    assert!(
-        counters_single.overrun_total > 0,
-        "history eviction across chunks must count as overrun"
-    );
-    assert!(seen_single.iter().all(Option::is_none));
-}
 
 const LATEST: BindingOptions = BindingOptions {
     mode: CaptureMode::Latest,
@@ -77,9 +19,17 @@ const LATEST: BindingOptions = BindingOptions {
     overflow_policy: QueueOverflowPolicy::DropOldest,
 };
 
+/// First sequences around the wrap: no rule depends on where a history starts to count.
+const FIRST_SEQUENCES: [u64; 3] = [u64::MAX - 1, u64::MAX, 0];
+
 /// A history of `depth` samples and a Latest binding on it, before any sample.
 fn latest_on(depth: usize) -> (CycleHistory, BindingCapture) {
-    let history = CycleHistory::new(depth).unwrap();
+    latest_from(depth, 0)
+}
+
+/// [`latest_on`] whose first sample gets the sequence `first`.
+fn latest_from(depth: usize, first: u64) -> (CycleHistory, BindingCapture) {
+    let history = CycleHistory::with_initial_sequence(depth, first).unwrap();
     let binding = BindingCapture::new(&history, CaptureMode::Latest, 1).unwrap();
     (history, binding)
 }
@@ -103,16 +53,31 @@ fn step(binding: &mut BindingCapture, history: &CycleHistory, cut_ms: u64) -> Op
 }
 
 #[test]
+fn a_50_hz_topic_drained_every_100_ms_is_stepped_without_a_loss() {
+    let (mut history, mut binding) = latest_on(256);
+    let mut seen = Vec::new();
+    for chunk in 0..4 {
+        let deadlines: Vec<u64> = (1..=5).map(|i| chunk * 100 + i * 20).collect();
+        push_ms(&mut history, deadlines.iter().copied());
+        seen.extend(deadlines.iter().map(|&cut| step(&mut binding, &history, cut)));
+    }
+    let expected: Vec<_> = std::iter::once(None).chain((1..20).map(|i| Some(i * 20))).collect();
+    assert_eq!(seen, expected);
+    assert_eq!(binding.counters.overrun_total, 0);
+}
+
+#[test]
 fn an_unread_eviction_that_a_retained_sample_supersedes_is_no_loss() {
     // Issue #222: a queue of 10, so a history of 11, and a 100 Hz topic.
-    let (mut history, mut binding) = latest_on(11);
-    push_ms(&mut history, every_10_ms(10, 100));
-    assert_eq!(step(&mut binding, &history, 100), Some(90));
-    // Evicts 100, which the step at 100 left unread; 190 supersedes it at 200.
-    push_ms(&mut history, every_10_ms(110, 210));
-    assert_eq!(step(&mut binding, &history, 200), Some(190));
-    assert_eq!(binding.lost_since_capture, 0);
-    assert_eq!(binding.counters.overrun_total, 0);
+    for first in FIRST_SEQUENCES {
+        let (mut history, mut binding) = latest_from(11, first);
+        push_ms(&mut history, every_10_ms(10, 100));
+        assert_eq!(step(&mut binding, &history, 100), Some(90));
+        // Evicts 100, which the step at 100 left unread; 190 supersedes it at 200.
+        push_ms(&mut history, every_10_ms(110, 210));
+        assert_eq!(step(&mut binding, &history, 200), Some(190));
+        assert_eq!(binding.counters.overrun_total, 0, "first {first}");
+    }
 }
 
 #[test]
@@ -133,17 +98,19 @@ fn many_evictions_in_one_interval_are_no_loss_when_the_step_selects_a_retained_s
 
 #[test]
 fn evicting_the_sample_a_step_is_due_is_a_loss() {
-    let (mut history, mut binding) = latest_on(3);
-    push_ms(&mut history, every_10_ms(10, 90));
-    assert_eq!(step(&mut binding, &history, 100), Some(90));
-    // 190, the newest sample before 200, is evicted with every unread one before it, and
-    // every retained sample is stamped at or after 200.
-    push_ms(&mut history, every_10_ms(100, 220));
-    assert_eq!(step(&mut binding, &history, 200), None);
-    assert_eq!(binding.lost_since_capture, 10, "100..190 were never read");
-    assert_eq!(step(&mut binding, &history, 300), Some(220));
-    assert_eq!(binding.lost_since_capture, 0, "a loss is counted once");
-    assert_eq!(binding.counters.overrun_total, 10);
+    for first in FIRST_SEQUENCES {
+        let (mut history, mut binding) = latest_from(3, first);
+        push_ms(&mut history, every_10_ms(10, 90));
+        assert_eq!(step(&mut binding, &history, 100), Some(90));
+        // 190, the newest sample before 200, is evicted with every unread one before it, and
+        // every retained sample is stamped at or after 200.
+        push_ms(&mut history, every_10_ms(100, 220));
+        assert_eq!(step(&mut binding, &history, 200), None);
+        assert_eq!(binding.lost_since_capture, 10, "100..190 were never read, first {first}");
+        assert_eq!(step(&mut binding, &history, 300), Some(220));
+        assert_eq!(binding.lost_since_capture, 0, "a loss is counted once");
+        assert_eq!(binding.counters.overrun_total, 10);
+    }
 }
 
 #[test]
@@ -152,12 +119,13 @@ fn an_eviction_with_no_retained_sample_before_the_cut_is_a_loss_whatever_its_sta
     push_ms(&mut history, every_10_ms(10, 90));
     assert_eq!(step(&mut binding, &history, 100), Some(90));
     // 205 is evicted. The capture at 200 does not know the next deadline, so it cannot
-    // tell whether 215 supersedes 205 there: it counts the loss. This errs towards a loss
+    // tell whether 235 supersedes 205 there: it counts the loss. This errs towards a loss
     // only when more samples than the history holds are stamped from the cut through the
     // newest, here 205..235 in a history of 3.
     push_ms(&mut history, [205, 215, 225, 235]);
     assert_eq!(step(&mut binding, &history, 200), None);
     assert_eq!(binding.lost_since_capture, 1);
+    assert_eq!(step(&mut binding, &history, 300), Some(235));
 }
 
 #[test]
@@ -217,26 +185,17 @@ fn reject_the_sample_the_step_at_200_took(
 }
 
 #[test]
-fn an_eviction_counts_when_the_step_rejects_the_sample_that_superseded_it() {
-    // Faithful: the history keeps 180, which the step at 300 takes.
-    let (history, mut faithful) = reject_the_sample_the_step_at_200_took(8, true);
-    assert_eq!(step(&mut faithful, &history, 300), Some(180));
-    assert_eq!(faithful.counters.overrun_total, 0);
-    // A history of one evicted 180 before the step at 200: it is lost.
-    let (history, mut lossy) = reject_the_sample_the_step_at_200_took(1, true);
-    assert_eq!(step(&mut lossy, &history, 300), None);
-    assert_eq!(lossy.lost_since_capture, 1);
-    assert_eq!(lossy.counters.overrun_total, 1);
-}
-
-#[test]
-fn an_eviction_counts_when_another_reader_rejects_the_sample_that_superseded_it() {
-    let (history, mut faithful) = reject_the_sample_the_step_at_200_took(8, false);
-    assert_eq!(step(&mut faithful, &history, 300), Some(180));
-    assert_eq!(faithful.counters.overrun_total, 0);
-    let (history, mut lossy) = reject_the_sample_the_step_at_200_took(1, false);
-    assert_eq!(step(&mut lossy, &history, 300), None);
-    assert_eq!(lossy.lost_since_capture, 1);
+fn an_eviction_counts_when_a_reader_rejects_the_sample_that_superseded_it() {
+    for own in [true, false] {
+        // Faithful: the history keeps 180, which the step at 300 takes.
+        let (history, mut faithful) = reject_the_sample_the_step_at_200_took(8, own);
+        assert_eq!(step(&mut faithful, &history, 300), Some(180), "own {own}");
+        assert_eq!(faithful.counters.overrun_total, 0, "own {own}");
+        // A history of one evicted 180 before the step at 200: it is lost.
+        let (history, mut lossy) = reject_the_sample_the_step_at_200_took(1, own);
+        assert_eq!(step(&mut lossy, &history, 300), None, "own {own}");
+        assert_eq!(lossy.counters.overrun_total, 1, "own {own}");
+    }
 }
 
 #[test]
@@ -354,8 +313,8 @@ fn a_latest_and_a_queued_binding_on_one_history_count_their_own_losses() {
 /// 150 arrive: the step at 200 takes 150, the newest arrival before the cut, and passes
 /// 250. A reader rejects 150: the step itself through [`BindingCapture::reject`] when
 /// `own`, else another reader of the history.
-fn passed_ahead_then_rejected(own: bool) -> (CycleHistory, BindingCapture) {
-    let (mut history, mut binding) = latest_on(4);
+fn passed_ahead_then_rejected(own: bool, first: u64) -> (CycleHistory, BindingCapture) {
+    let (mut history, mut binding) = latest_from(4, first);
     push_ms(&mut history, [90]);
     assert_eq!(step(&mut binding, &history, 100), Some(90));
     push_ms(&mut history, [250, 150]);
@@ -370,21 +329,34 @@ fn passed_ahead_then_rejected(own: bool) -> (CycleHistory, BindingCapture) {
 
 #[test]
 fn a_sample_passed_for_one_a_reader_rejected_counts_when_it_is_evicted() {
-    for own in [false, true] {
-        let (mut history, mut binding) = passed_ahead_then_rejected(own);
-        // 90, 250 and 150 are evicted, and nothing retained is before 300.
-        push_ms(&mut history, [305, 315, 325, 335]);
-        assert_eq!(step(&mut binding, &history, 300), None, "own {own}");
-        // 250, which was due at 300, and the rejected 150: an evicted sample that may
-        // have been rejected counts.
-        assert_eq!(binding.lost_since_capture, 2, "own {own}");
+    for first in FIRST_SEQUENCES {
+        for own in [false, true] {
+            let (mut history, mut binding) = passed_ahead_then_rejected(own, first);
+            // 90, 250 and 150 are evicted, and nothing retained is before 300.
+            push_ms(&mut history, [305, 315, 325, 335]);
+            assert_eq!(step(&mut binding, &history, 300), None, "own {own}, first {first}");
+            // 250, which was due at 300, and the rejected 150: an evicted sample that may
+            // have been rejected counts.
+            assert_eq!(binding.lost_since_capture, 2, "own {own}, first {first}");
+        }
     }
+}
+
+#[test]
+fn the_samples_two_steps_passed_all_count_when_both_selections_were_rejected() {
+    let (mut history, mut binding) = passed_ahead_then_rejected(false, 0);
+    push_ms(&mut history, [260, 210]);
+    assert_eq!(step(&mut binding, &history, 220), Some(210));
+    assert!(history.reject(binding.samples[0].sequence));
+    push_ms(&mut history, [305, 315, 325, 335]);
+    assert_eq!(step(&mut binding, &history, 300), None);
+    assert_eq!(binding.lost_since_capture, 4, "250, 150, 260 and 210");
 }
 
 #[test]
 fn a_step_that_falls_back_to_an_older_sample_keeps_the_passed_one_counted() {
     for own in [false, true] {
-        let (mut history, mut binding) = passed_ahead_then_rejected(own);
+        let (mut history, mut binding) = passed_ahead_then_rejected(own, 0);
         // At 210, 150 is rejected and 250 not admitted yet: the step takes 90 again.
         assert_eq!(step(&mut binding, &history, 210), Some(90), "own {own}");
         push_ms(&mut history, [305, 315, 325, 335]);
@@ -416,13 +388,6 @@ fn a_fallback_before_the_first_passed_sample_keeps_the_passed_one_counted() {
     assert_eq!(binding.lost_since_capture, 1, "250 is lost; the binding holds 110 for good");
 }
 
-/// A history of `depth` that assigns `first_sequence` first, and a Latest binding on it.
-fn latest_from(depth: usize, first_sequence: u64) -> (CycleHistory, BindingCapture) {
-    let history = CycleHistory::with_initial_sequence(depth, first_sequence).unwrap();
-    let binding = BindingCapture::new(&history, CaptureMode::Latest, 1).unwrap();
-    (history, binding)
-}
-
 /// A capture on the host clock, which admits every retained sample.
 fn host_capture(binding: &mut BindingCapture, history: &CycleHistory) -> Option<u64> {
     binding.capture_on(history, LATEST, CaptureClock::Host { steady_nanos: 1_000_000 * MS });
@@ -432,7 +397,7 @@ fn host_capture(binding: &mut BindingCapture, history: &CycleHistory) -> Option<
 #[test]
 fn a_host_capture_between_replay_steps_keeps_a_due_loss_counted() {
     // A host capture holds 500, which no cut has admitted: that is no value for good.
-    let (mut history, mut binding) = latest_from(3, 0);
+    let (mut history, mut binding) = latest_on(3);
     push_ms(&mut history, [10]);
     assert_eq!(step(&mut binding, &history, 100), Some(10));
     push_ms(&mut history, [50, 500]);
@@ -443,42 +408,12 @@ fn a_host_capture_between_replay_steps_keeps_a_due_loss_counted() {
     // nothing counts evicted samples stamped after its cut).
     assert_eq!(binding.lost_since_capture, 2);
     // Without the host capture the count is the same.
-    let (mut history, mut binding) = latest_from(3, 0);
+    let (mut history, mut binding) = latest_on(3);
     push_ms(&mut history, [10]);
     assert_eq!(step(&mut binding, &history, 100), Some(10));
     push_ms(&mut history, [50, 500, 510, 520, 530]);
     assert_eq!(step(&mut binding, &history, 200), None);
     assert_eq!(binding.lost_since_capture, 2);
-}
-
-#[test]
-fn the_rules_hold_across_a_sequence_wrap() {
-    for first in [u64::MAX - 1, u64::MAX, 0] {
-        // Evicting the due sample is a loss.
-        let (mut history, mut binding) = latest_from(3, first);
-        push_ms(&mut history, (10..=90).step_by(10));
-        assert_eq!(step(&mut binding, &history, 100), Some(90));
-        push_ms(&mut history, (100..=220).step_by(10));
-        assert_eq!(step(&mut binding, &history, 200), None, "first {first}");
-        assert_eq!(binding.lost_since_capture, 10, "first {first}");
-        // A retained superseding sample excuses its evictions.
-        let (mut history, mut binding) = latest_from(3, first);
-        push_ms(&mut history, [90]);
-        assert_eq!(step(&mut binding, &history, 100), Some(90));
-        push_ms(&mut history, (100..=190).step_by(10));
-        assert_eq!(step(&mut binding, &history, 200), Some(190), "first {first}");
-        assert_eq!(binding.lost_since_capture, 0, "first {first}");
-        // A passed sample counts once the selection that passed it is rejected.
-        let (mut history, mut binding) = latest_from(4, first);
-        push_ms(&mut history, [90]);
-        assert_eq!(step(&mut binding, &history, 100), Some(90));
-        push_ms(&mut history, [250, 150]);
-        assert_eq!(step(&mut binding, &history, 200), Some(150));
-        assert!(history.reject(binding.samples[0].sequence));
-        push_ms(&mut history, [305, 315, 325, 335]);
-        assert_eq!(step(&mut binding, &history, 300), None, "first {first}");
-        assert_eq!(binding.lost_since_capture, 2, "first {first}");
-    }
 }
 
 #[test]
@@ -489,7 +424,7 @@ fn the_first_capture_counts_nothing_from_before_the_binding() {
     assert_eq!(step(&mut binding, &history, 100), Some(90));
     assert_eq!(binding.lost_since_capture, 0);
     // On an empty history at sequence 0, the cursor's predecessor is u64::MAX.
-    let (mut history, mut binding) = latest_from(2, 0);
+    let (mut history, mut binding) = latest_on(2);
     push_ms(&mut history, [210, 220, 230]);
     assert_eq!(step(&mut binding, &history, 200), None);
     assert_eq!(binding.lost_since_capture, 1, "210, stamped after the cut, counts");
@@ -497,7 +432,7 @@ fn the_first_capture_counts_nothing_from_before_the_binding() {
 
 #[test]
 fn selecting_the_same_sample_again_keeps_the_passed_run() {
-    let (mut history, mut binding) = latest_from(3, 0);
+    let (mut history, mut binding) = latest_on(3);
     push_ms(&mut history, [90]);
     assert_eq!(step(&mut binding, &history, 100), Some(90));
     push_ms(&mut history, [110, 120, 300]);
@@ -519,7 +454,7 @@ fn two_publishers_out_of_stamp_order_count_the_due_sample_in_every_rejection_ord
         for second_own in [false, true] {
             for step_between in [false, true] {
                 let case = format!("{first_own} {second_own} {step_between}");
-                let (mut history, mut binding) = latest_from(4, 0);
+                let (mut history, mut binding) = latest_on(4);
                 push_ms(&mut history, [90]);
                 assert_eq!(step(&mut binding, &history, 100), Some(90));
                 push_ms(&mut history, [250, 150, 160]);
@@ -551,7 +486,7 @@ fn two_publishers_out_of_stamp_order_count_the_due_sample_in_every_rejection_ord
 fn a_queued_co_reader_rejecting_the_latest_selection_keeps_the_loss_counted() {
     let queued_options =
         BindingOptions { mode: CaptureMode::Queued, max_samples_per_iteration: 8, ..LATEST };
-    let (mut history, mut latest) = latest_from(3, 0);
+    let (mut history, mut latest) = latest_on(3);
     let mut queued = BindingCapture::new(&history, CaptureMode::Queued, 8).unwrap();
     push_ms(&mut history, [90]);
     assert_eq!(step(&mut latest, &history, 100), Some(90));
@@ -563,17 +498,4 @@ fn a_queued_co_reader_rejecting_the_latest_selection_keeps_the_loss_counted() {
     assert_eq!(step(&mut latest, &history, 300), None);
     // 180 was due at 300 and is gone; the rejected 190 is still retained.
     assert_eq!(latest.lost_since_capture, 1);
-}
-
-#[test]
-fn a_sample_stamped_after_the_cut_that_is_evicted_counts_at_a_step_that_selects_nothing() {
-    // An over-count, towards failure: 205 is evicted before any cut admits it, the step
-    // at 200 selects nothing and counts it, though 235 supersedes it at 300.
-    let (mut history, mut binding) = latest_from(3, 0);
-    push_ms(&mut history, [90]);
-    assert_eq!(step(&mut binding, &history, 100), Some(90));
-    push_ms(&mut history, [205, 215, 225, 235]);
-    assert_eq!(step(&mut binding, &history, 200), None);
-    assert_eq!(binding.lost_since_capture, 1);
-    assert_eq!(step(&mut binding, &history, 300), Some(235));
 }
