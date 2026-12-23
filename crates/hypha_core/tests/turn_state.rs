@@ -9,9 +9,10 @@ use hypha_core::port::dispatch::{
 };
 use hypha_time::Time;
 
-/// Records each call and drains every attachment at its first event.
+/// Records each call and drains every attachment at its first event, or none when `busy`.
 #[derive(Default)]
 struct Recorder {
+    busy: bool,
     events: Vec<AttachmentId>,
     intervals: Vec<(AttachmentId, u64)>,
 }
@@ -19,7 +20,7 @@ struct Recorder {
 impl Dispatcher for Recorder {
     fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome {
         self.events.push(attachment);
-        EventOutcome::Drained
+        if self.busy { EventOutcome::MoreWork } else { EventOutcome::Drained }
     }
 
     fn on_interval(&mut self, attachment: AttachmentId, missed: u64) -> Progression {
@@ -48,6 +49,16 @@ fn every_registration_starts_ready_except_an_idle_one_and_a_reset_state_starts_a
     state.reset(0);
     assert_eq!(state.dispatch_turn(&[], 4, &mut recorder), None);
     assert!(!state.has_pending_work());
+}
+
+#[test]
+fn a_turn_ends_at_its_budget_and_the_next_one_goes_on_with_the_next_registration() {
+    let mut state = TurnState::new(2);
+    let mut recorder = Recorder { busy: true, ..Recorder::default() };
+    for events in [[10, 20, 10], [20, 10, 20]] {
+        assert_eq!(state.dispatch_turn(&IDS, 3, &mut recorder), None);
+        assert_eq!(std::mem::take(&mut recorder.events), events);
+    }
 }
 
 /// A walk names the registration of an interval only until its event is handed out.
