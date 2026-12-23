@@ -168,7 +168,8 @@ int32_t hypha_gateway_endpoint_open(
 bool hypha_gateway_endpoint_close(HyphaGatewayHost* host, uint64_t id);
 /* The bytes of the route's dataset, 0 for an unknown id. */
 size_t hypha_gateway_endpoint_dataset_size(const HyphaGatewayHost* host, uint64_t id);
-/* Incoming route: translate the dataset into one message and publish it. */
+/* Incoming route: translate the dataset into one message and publish it. The route counts a
+ * dataset that the plan or the bus refuses. */
 int32_t hypha_gateway_endpoint_publish(
     HyphaGatewayHost* host, uint64_t id, const uint8_t* dataset, size_t size
 );

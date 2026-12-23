@@ -38,6 +38,8 @@ pub enum Refusal {
     Message(TranslateError),
     /// The bus gave a message that could not be read.
     Receive,
+    /// The bus did not take a message, for want of memory for example.
+    Publish,
     /// The bridge refused an input of its fieldbus side.
     Fieldbus,
 }
@@ -54,7 +56,7 @@ pub struct Refusals {
     pub range: u64,
     /// Inputs that end inside a field, or have bytes after the message.
     pub malformed: u64,
-    /// Bus messages that could not be read.
+    /// Bus messages that could not be read, and messages the bus did not take.
     pub bus: u64,
     /// Refusals the bridge counted on its fieldbus side.
     pub fieldbus: u64,
@@ -66,7 +68,7 @@ impl Refusals {
     fn count(&mut self, refusal: Refusal) {
         let counter = match refusal {
             Refusal::Crc(_) => &mut self.crc,
-            Refusal::Receive => &mut self.bus,
+            Refusal::Receive | Refusal::Publish => &mut self.bus,
             Refusal::Fieldbus => &mut self.fieldbus,
             Refusal::Dataset(error) | Refusal::Message(error) => match error {
                 TranslateError::SizeMismatch { .. } => &mut self.size,
@@ -105,7 +107,7 @@ pub enum PublishError {
     NotIncoming,
     /// The plan refused the dataset. The route counted it.
     Dataset(TranslateError),
-    /// The bus refused the message.
+    /// The bus refused the message. The route counted it.
     Transport,
 }
 
@@ -146,12 +148,15 @@ impl Endpoint {
         }
     }
 
-    /// Keep the newest waiting bus message of an outgoing route.
+    /// Keep the newest waiting bus message of an outgoing route. A frame that cannot be read
+    /// is counted and passed over. A transport that fails takes no frame, so the errors of one
+    /// drain are bounded.
     fn drain(&mut self) {
-        let Port::Subscriber { subscriber, inbox, fresh } = &mut self.port else {
-            return;
-        };
+        let mut errors = 0..MAX_QUEUE;
         loop {
+            let Port::Subscriber { subscriber, inbox, fresh } = &mut self.port else {
+                return;
+            };
             match subscriber.try_receive() {
                 Ok(Some(sample)) => {
                     if let Some(bytes) = sample.bytes() {
@@ -165,7 +170,9 @@ impl Endpoint {
                 Ok(None) => return,
                 Err(_) => {
                     self.refuse(Refusal::Receive);
-                    return;
+                    if errors.next().is_none() {
+                        return;
+                    }
                 }
             }
         }
@@ -284,7 +291,7 @@ impl<'bus> EndpointManager<'bus> {
     ///
     /// # Errors
     /// [`PublishError::Dataset`] for a refused dataset (counted),
-    /// [`PublishError::Transport`] when the bus refuses the message, and
+    /// [`PublishError::Transport`] when the bus refuses the message (counted), and
     /// [`PublishError::NotIncoming`] for an unknown or outgoing route.
     pub fn publish(&mut self, id: RouteId, dataset: &[u8]) -> Result<(), PublishError> {
         let endpoint = self.find_mut(id).ok_or(PublishError::NotIncoming)?;
@@ -309,6 +316,7 @@ impl<'bus> EndpointManager<'bus> {
             }
         };
         if !publisher.publish(message) {
+            endpoint.refuse(Refusal::Publish);
             return Err(PublishError::Transport);
         }
         endpoint.counters.forwarded = endpoint.counters.forwarded.saturating_add(1);
