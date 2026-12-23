@@ -97,9 +97,10 @@ fn an_input_that_never_arrived_stays_never_arrived_past_its_limit() {
         assert_eq!(capture.age_nanos, LIMIT + 1, "{mode:?}: the age counts from the start");
     }
     let mut absent = BindingCapture::absent(CaptureMode::Latest, 1).expect("capture");
-    absent.capture_absent(options(CaptureMode::Latest, LIMIT), host(5));
-    absent.capture_absent(options(CaptureMode::Latest, LIMIT), host(5 + LIMIT + 1));
-    assert_eq!(absent.verdict, InputVerdict::NeverArrived);
+    for (now, stale) in [(5, false), (5 + LIMIT, false), (5 + LIMIT + 1, true)] {
+        absent.capture_absent(options(CaptureMode::Latest, LIMIT), host(now));
+        assert_eq!((absent.verdict, absent.stale()), (InputVerdict::NeverArrived, stale), "{now}");
+    }
 }
 
 #[test]

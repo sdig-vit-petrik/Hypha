@@ -197,6 +197,23 @@ fn a_sample_that_arrives_late_does_not_clear_staleness() {
 }
 
 #[test]
+fn a_rejected_sample_makes_the_port_stale_when_the_value_before_it_is() {
+    let history = new_history();
+    let mut runtime = runtime_with(&history, latest(0));
+    runtime.set_supervision(0, silence(100)).expect("supervision");
+    push(&history, &[1], 0);
+    tick(&mut runtime, 0, 0).expect("iteration");
+    push(&history, &[2], 150);
+    tick(&mut runtime, 150, 150).expect("iteration");
+    assert_eq!(faults(&runtime, 0), 0);
+
+    let newest = runtime.binding_capture(0).expect("capture").samples[0].sequence;
+    assert!(history.lock().expect("history").reject(newest));
+    runtime.reject_sample(0, newest);
+    assert_eq!(faults(&runtime, 0), FAULT_STALE, "the value sent at 0 is 150 old");
+}
+
+#[test]
 fn a_limit_without_supervision_judges_the_value_only() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(100));

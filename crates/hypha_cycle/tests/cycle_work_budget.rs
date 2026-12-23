@@ -6,7 +6,7 @@ mod common;
 use common::captures;
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime,
-    QueueOverflowPolicy,
+    PinnedBytes, PinnedPayload, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
 
@@ -71,4 +71,27 @@ fn two_bindings_of_one_history_drop_or_carry_on_their_own() {
     assert_eq!([seen[0].work_limit_drops, seen[1].work_limit_drops], [1, 0]);
     let seen = step(&mut runtime);
     assert_eq!([payloads(&seen[0]), payloads(&seen[1])], [vec![], vec![2]]);
+}
+
+/// The bytes of a sample in its transport slot.
+struct Slot;
+
+impl PinnedBytes for Slot {
+    fn bytes(&self) -> &[u8] {
+        &[]
+    }
+}
+
+/// A slot goes back once every queued binding took its sample ([`hypha_cycle::PinLedger`]).
+#[test]
+fn a_dropped_sample_counts_as_taken_so_its_slot_goes_back() {
+    let mut history = CycleHistory::new(4).expect("history");
+    let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 1).expect("binding");
+    let pins = [(); 3].map(|()| PinnedPayload::new(Box::new(Slot)));
+    for pin in &pins {
+        history.push_pinned(Arc::clone(pin), 1, 1, SampleOrigin::default());
+    }
+    binding.capture(&history, queued(1, QueueOverflowPolicy::DropOldest), 2);
+    assert_eq!((binding.work_limit_drops, binding.samples.len()), (2, 1));
+    assert_eq!(pins.map(|pin| pin.taken()), [1, 1, 1]);
 }

@@ -248,7 +248,7 @@ fn a_long_sim_jump_is_admitted_over_capped_calls_in_order() {
         assert!(events.len() <= MAX_EVENTS_PER_ADMIT);
         calls += 1;
         all.extend(events);
-        if !s.capped() {
+        if !s.sliced() {
             break;
         }
     }
@@ -564,7 +564,7 @@ mod causal_interleaving {
                     }
                 }
                 self.events.extend(out);
-                if !self.schedule.capped() {
+                if !self.schedule.sliced() {
                     return;
                 }
             }

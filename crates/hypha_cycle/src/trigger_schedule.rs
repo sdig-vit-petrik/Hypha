@@ -464,12 +464,6 @@ impl TriggerSchedule {
         self.ran.map_or(first, |ran| ran.max(first))
     }
 
-    /// Whether the last admission stopped at [`MAX_EVENTS_PER_ADMIT`] with events due.
-    #[must_use]
-    pub fn capped(&self) -> bool {
-        self.capped
-    }
-
     /// The next fallback deadline on the schedule's clock, `None` before the first
     /// evaluation and for a schedule with no limit.
     #[must_use]

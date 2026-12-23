@@ -78,6 +78,20 @@ fn a_step_sends_all_its_messages_in_order_or_none() {
 }
 
 #[test]
+fn a_step_longer_than_its_period_is_an_overrun() {
+    let mut runtime = CycleRuntime::new();
+    // (duration, period, overruns so far); a cycle without a period has none.
+    let steps = [(10, 10, 0), (11, 10, 1), (50, 0, 1), (12, 10, 2)];
+    for (count, (duration, period, overruns)) in (1..).zip(steps) {
+        runtime.record_step(duration, period);
+        let health = runtime.health();
+        let seen = (health.steps, health.last_step_nanos, health.overruns);
+        assert_eq!(seen, (count, duration, overruns));
+    }
+    assert_eq!(runtime.health().max_step_nanos, 50);
+}
+
+#[test]
 fn a_failed_send_ends_the_iteration_after_the_messages_before_it() {
     let mut runtime = runtime(2, 2, 8);
     let staged = [(1, 1), (0, 1), (1, 1)];
