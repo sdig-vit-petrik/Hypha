@@ -281,8 +281,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      each fallback runs, at the last trigger stamp plus multiples of the limit, so replays
      repeat them.
 4. Wake-up: each trigger wakes the `WaitSet` when its publisher notifies, and the
-   `WaitSet` wakes at the next fallback or step deadline (item 8). A cycle input names one
-   topic: a subscriber of a pattern is refused (`InvalidTopic`). On simulated time the wake
+   `WaitSet` wakes at the next fallback or step deadline (item 8). On simulated time the wake
    follows a cycle timer (section 11.1).
 5. Simulated time in the lockstep: a step at T runs when the clock is at least T. The
    scheduler raises `/clock` to T only after it settled every value before T, and a step

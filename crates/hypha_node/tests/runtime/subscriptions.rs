@@ -41,18 +41,6 @@ fn a_subscriber_keeps_the_delivery_style_it_was_first_used_with() {
     attach_subscription(set, attached, |_| CallbackAction::Continue);
 }
 
-/// A subscriber of a pattern has no listener, so no sample of it could wake a run: a wake on
-/// its data is refused.
-#[test]
-fn a_data_wake_of_a_pattern_subscriber_is_refused() {
-    let bus = Bus::new("data_wake_pattern");
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let pattern = bus.subscriber(&format!("/{}/*", hypha_testkit::unique_name("pattern")), 4);
-    let refused = safe::waitset_attach_data_wake(set, &[&pattern]);
-    assert_eq!(refused, Err(Error::InvalidArgument));
-}
-
 #[test]
 fn a_reader_of_one_stream_refuses_a_pattern_and_a_stream_that_does_not_exist() {
     let bus = Bus::new("stream_reader");

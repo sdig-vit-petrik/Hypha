@@ -31,7 +31,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::port::{PUBLISHER_LOANED_SAMPLES, PortError, TopicSpec};
-use hypha_shm::waitset::Pace;
 use hypha_shm::{Loan, MAX_BORROWED_SAMPLES, Publisher, Sample, Steady, Subscriber, Transport};
 use hypha_wire::frame::{FrameMetadata, verify};
 use proptest::collection::vec;
@@ -331,7 +330,7 @@ impl Case {
         let steady = Steady::new(move || {
             hypha_time::Time::from_nanos(i64::try_from(clock.load(Ordering::Acquire)).unwrap_or(-1))
         });
-        Transport::with_clock(&format!("{}_{}", self.name, self.sessions), steady, Pace::Host)
+        Transport::with_clock(&format!("{}_{}", self.name, self.sessions), steady)
             .expect("a session: /dev/shm must be writable")
     }
 

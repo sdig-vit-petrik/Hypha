@@ -5,7 +5,7 @@
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
-use hypha_core::port::dispatch::{AttachmentId, Dispatcher, EventOutcome, Progression, Trigger};
+use hypha_core::port::dispatch::{AttachmentId, Dispatcher, EventOutcome, Trigger};
 use hypha_core::port::{PayloadCapacity, PortError, SchemaSelector, TopicSpec};
 use hypha_shm::{Transport, lookup_schema};
 use hypha_testkit::unique_name;
@@ -135,9 +135,6 @@ impl Dispatcher for Spy {
         self.0 = self.0.saturating_add(1);
         EventOutcome::Drained
     }
-    fn on_interval(&mut self, _: AttachmentId, _: u64) -> Progression {
-        Progression::Continue
-    }
 }
 
 struct SendOnce<'a> {
@@ -164,9 +161,6 @@ impl Dispatcher for SendOnce<'_> {
             .expect("send");
         }
         EventOutcome::Drained
-    }
-    fn on_interval(&mut self, _: AttachmentId, _: u64) -> Progression {
-        Progression::Continue
     }
 }
 

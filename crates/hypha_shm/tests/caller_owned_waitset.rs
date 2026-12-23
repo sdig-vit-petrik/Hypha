@@ -13,9 +13,9 @@ use hypha_core::port::{
     dispatch::{AttachmentId, MAX_REGISTRATIONS, StopReason},
 };
 use hypha_shm::waitset::{
-    Answer, Call, Dispatcher, EventOutcome, Next, Pace, Progression, Trigger, WaitSet,
+    Answer, Call, Dispatcher, EventOutcome, Next, Progression, Trigger, WaitSet,
 };
-use hypha_shm::{Steady, Subscriber, Transport};
+use hypha_shm::{Subscriber, Transport};
 use hypha_testkit::unique_name;
 
 const BUDGET: u32 = 64;
@@ -24,19 +24,20 @@ const BUDGET: u32 = 64;
 struct CountingDispatcher {
     endpoints: Vec<(AttachmentId, Subscriber)>,
     data: Vec<Vec<u8>>,
-    intervals: u64,
+    /// The calls that found no sample: one at the start of a run, then one per period.
+    empty: u64,
     stop_after_data: usize,
-    stop_after_intervals: u64,
+    stop_after_empty: u64,
 }
 
 impl CountingDispatcher {
-    fn new(stop_after_data: usize, stop_after_intervals: u64) -> Self {
+    fn new(stop_after_data: usize, stop_after_empty: u64) -> Self {
         Self {
             endpoints: Vec::new(),
             data: Vec::new(),
-            intervals: 0,
+            empty: 0,
             stop_after_data,
-            stop_after_intervals,
+            stop_after_empty,
         }
     }
 
@@ -44,14 +45,11 @@ impl CountingDispatcher {
         self.endpoints.push((attachment, endpoint));
     }
 
-    fn enough(&self) -> Progression {
+    /// `Stop` once the run did enough work, else `otherwise`.
+    fn enough_or(&self, otherwise: EventOutcome) -> EventOutcome {
         let data_done = self.stop_after_data > 0 && self.data.len() >= self.stop_after_data;
-        let intervals_done =
-            self.stop_after_intervals > 0 && self.intervals >= self.stop_after_intervals;
-        if data_done || intervals_done {
-            return Progression::Stop;
-        }
-        Progression::Continue
+        let empty_done = self.stop_after_empty > 0 && self.empty >= self.stop_after_empty;
+        if data_done || empty_done { EventOutcome::Stop } else { otherwise }
     }
 }
 
@@ -60,22 +58,17 @@ impl Dispatcher for CountingDispatcher {
         let Some(entry) = self.endpoints.iter_mut().find(|(id, _)| *id == attachment) else {
             return EventOutcome::Drained;
         };
-        let received = match entry.1.try_receive() {
-            Ok(Some(sample)) => sample,
-            Ok(None) => return EventOutcome::Drained,
-            Err(cause) => return EventOutcome::Fail(cause),
-        };
-        self.data.push(received.payload().to_vec());
-        match self.enough() {
-            Progression::Stop => EventOutcome::Stop,
-            Progression::Fail(cause) => EventOutcome::Fail(cause),
-            Progression::Continue => EventOutcome::MoreWork,
+        match entry.1.try_receive() {
+            Ok(Some(sample)) => {
+                self.data.push(sample.payload().to_vec());
+                self.enough_or(EventOutcome::MoreWork)
+            }
+            Ok(None) => {
+                self.empty = self.empty.saturating_add(1);
+                self.enough_or(EventOutcome::Drained)
+            }
+            Err(cause) => EventOutcome::Fail(cause),
         }
-    }
-
-    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
-        self.intervals = self.intervals.saturating_add(1);
-        self.enough()
     }
 }
 
@@ -120,12 +113,13 @@ fn a_periodic_subscription_ticks_without_any_publisher() {
     let attachment =
         waitset.attach(listener, Trigger::Periodic(Duration::from_millis(10))).expect("attach");
 
-    let mut dispatcher = CountingDispatcher::new(0, 3);
+    // The call at the start of the run, then three periods.
+    let mut dispatcher = CountingDispatcher::new(0, 4);
     dispatcher.own(attachment, subscriber);
     let report = waitset.run(BUDGET, &mut dispatcher);
 
     assert_eq!(report.reason, StopReason::Requested);
-    assert!(dispatcher.intervals >= 3, "the interval must tick without a publisher");
+    assert_eq!(dispatcher.empty, 4, "the period must tick without a publisher");
 }
 
 #[test]
@@ -185,21 +179,20 @@ fn two_waitsets_run_on_two_application_threads() {
         waitset_b.attach(listener_b, Trigger::Periodic(Duration::from_millis(10))).expect("b");
 
     let worker = std::thread::spawn(move || {
-        let mut dispatcher = CountingDispatcher::new(0, 2);
+        let mut dispatcher = CountingDispatcher::new(0, 3);
         dispatcher.own(attachment_b, subscriber_b);
         let report = waitset_b.run(BUDGET, &mut dispatcher);
-        (report.reason, dispatcher.intervals)
+        (report.reason, dispatcher.empty)
     });
 
-    let mut dispatcher = CountingDispatcher::new(0, 2);
+    let mut dispatcher = CountingDispatcher::new(0, 3);
     dispatcher.own(attachment_a, subscriber_a);
     let report_a = waitset_a.run(BUDGET, &mut dispatcher);
-    let (reason_b, intervals_b) = worker.join().expect("join");
+    let (reason_b, empty_b) = worker.join().expect("join");
 
     assert_eq!(report_a.reason, StopReason::Requested);
     assert_eq!(reason_b, StopReason::Requested);
-    assert!(dispatcher.intervals >= 2);
-    assert!(intervals_b >= 2);
+    assert_eq!((dispatcher.empty, empty_b), (3, 3), "each run made its own calls");
 }
 
 /// Count the threads of this process through the operating system.
@@ -266,10 +259,6 @@ struct EndingTick {
 impl Dispatcher for EndingTick {
     fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
         EventOutcome::Drained
-    }
-
-    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
-        Progression::Continue
     }
 
     fn on_tick(&mut self) -> Progression {
@@ -344,10 +333,6 @@ impl Dispatcher for GraphWakeDisp {
         EventOutcome::Stop
     }
 
-    fn on_interval(&mut self, _: AttachmentId, _: u64) -> Progression {
-        Progression::Continue
-    }
-
     fn next_deadline(&mut self, _: hypha_time::Time) -> Option<hypha_time::Time> {
         if let Some(barrier) = self.started.take() {
             barrier.wait();
@@ -407,21 +392,17 @@ fn graph_event_wakes(waitset: &mut WaitSet, run: &str) {
     assert_eq!(woke.load(Ordering::SeqCst), 1, "remaining graph listener woke the WaitSet");
 }
 
-/// Counts the turns of a run and the periodic calls of each, and stops after `turns` turns.
+/// Counts the turns of a run and the calls of its registrations, and stops after `turns` turns.
 struct Turns {
     stop_after: u32,
     ticks: u32,
-    intervals: Vec<u64>,
+    events: u32,
 }
 
 impl Dispatcher for Turns {
     fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
+        self.events = self.events.saturating_add(1);
         EventOutcome::Drained
-    }
-
-    fn on_interval(&mut self, _attachment: AttachmentId, missed: u64) -> Progression {
-        self.intervals.push(missed);
-        Progression::Continue
     }
 
     fn on_tick(&mut self) -> Progression {
@@ -430,36 +411,14 @@ impl Dispatcher for Turns {
     }
 }
 
-/// At the manual pace a run reads no clock and never enters the native wait: each turn ticks
-/// every periodic registration once, whatever its period, and no tick is missed.
+/// The count follows the native waits a run enters: one that has nothing to do waits for a
+/// ring until another thread stops it.
 #[test]
-fn a_manual_waitset_ticks_each_periodic_registration_once_a_turn_and_never_waits() {
-    let steady = Steady::new(|| hypha_time::Time::ZERO);
-    assert_eq!(format!("{steady:?}"), "Steady", "a source prints its name, not its closure");
-    let transport =
-        Transport::with_clock(&unique_name("waitset_manual_rx"), steady, Pace::Manual).expect("rx");
-    let mut waitset = transport.waitset("manual_ctl").expect("waitset");
-    for period in [Duration::from_secs(3600), Duration::from_millis(1)] {
-        waitset.attach(Vec::new(), Trigger::Periodic(period)).expect("attach");
-    }
-    let mut dispatcher = Turns { stop_after: 3, ticks: 0, intervals: Vec::new() };
-    let report = waitset.run(BUDGET, &mut dispatcher);
-
-    assert_eq!(report.reason, StopReason::Requested);
-    assert_eq!(dispatcher.intervals, vec![0; 6], "two registrations, three turns, none missed");
-    assert_eq!(transport.native_waits(), 0, "a manual run entered the native wait");
-    let limited = waitset.run_for(BUDGET, Duration::from_secs(1), &mut dispatcher);
-    assert_eq!(limited.error, Some(PortError::InvalidState), "a limit is time, and there is none");
-}
-
-/// At the host pace the count follows the native waits a run enters: one that has nothing
-/// to do waits for a ring until another thread stops it.
-#[test]
-fn a_host_waitset_counts_the_native_wait_it_enters() {
+fn a_waitset_counts_the_native_wait_it_enters() {
     let transport = Transport::with_name(&unique_name("waitset_host_rx")).expect("rx");
     let mut waitset = transport.waitset("host_ctl").expect("waitset");
     let stop = waitset.stop_handle();
-    let mut dispatcher = Turns { stop_after: u32::MAX, ticks: 0, intervals: Vec::new() };
+    let mut dispatcher = Turns { stop_after: u32::MAX, ticks: 0, events: 0 };
     let report = std::thread::scope(|scope| {
         scope.spawn(|| {
             while transport.native_waits() == 0 {
@@ -478,9 +437,8 @@ fn a_host_waitset_counts_the_native_wait_it_enters() {
 /// the next turn.
 #[test]
 fn a_wake_registration_attached_to_an_open_run_starts_idle() {
-    let steady = Steady::new(|| hypha_time::Time::ZERO);
     let name = unique_name("waitset_open_run");
-    let transport = Transport::with_clock(&name, steady, Pace::Manual).expect("transport");
+    let transport = Transport::with_name(&name).expect("transport");
     let spec = TopicSpec::new(&format!("/{name}")).with_type("hypha_test/Data");
     let (idle, eager) = (
         transport.subscribe(&spec).expect("a subscriber"),
@@ -528,7 +486,7 @@ fn a_wake_registration_whose_flag_is_up_is_called_before_the_run_sleeps() {
         let first = attach(&mut waitset).expect("attach");
         let loan = publisher.loan(1).expect("a loan");
         loan.send_frame(sealed_send::metadata(), 0).expect("a send raises the flag");
-        let limit = Some(std::time::Instant::now() + Duration::from_secs(1));
+        let limit = Some(Duration::from_secs(1));
         let (mut run, attached) = if open_run {
             waitset.detach(first).expect("detach with the flag up");
             let run = waitset.start_run(BUDGET, limit);

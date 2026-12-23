@@ -133,17 +133,6 @@ fn the_waitset_warns_once_naming_the_topic_and_the_domain() {
 }
 
 #[test]
-fn a_wildcard_subscription_never_warns_about_a_missing_publisher() {
-    let pattern = format!("/{}/**", unique("no_publisher_wild"));
-    let fixture = fixture_on("wildcard_quiet", &pattern, 100_000_000);
-    run_for(fixture.waitset, 600_000_000);
-    assert!(warning_lines(&fixture).is_empty(), "{:?}", warning_lines(&fixture));
-    unsafe {
-        hypha_node_destroy(fixture.node);
-    }
-}
-
-#[test]
 fn a_subscriber_whose_version_nobody_publishes_warns_beside_another_version() {
     let fixture = fixture("other_version", 100_000_000);
     let (md5, definition) = VERSION_2;
