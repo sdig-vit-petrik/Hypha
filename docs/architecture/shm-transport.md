@@ -41,7 +41,8 @@ On macOS the root is `/tmp`: plain files on the disk's file system, mapped share
 layout. `com.apple.tmp_cleaner` deletes, daily at midnight, files of `/tmp` whose access,
 modification and change times are all over 3 days old, so a domain idle that long loses files.
 A new directory takes the group of `/tmp` (`wheel`), so only the UID of a domain directory is
-checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the file, not a range.
+checked. `preallocate` uses `fcntl(F_PREALLOCATE)`, which reserves past the end of a file: a file is
+reserved before it is sized.
 
 ```text
 /dev/shm/hypha-d/
@@ -145,7 +146,7 @@ generation when reused.
 ### 6.1 Files of a port
 
 A port is its control-segment entry, its slot chunks and its regions, one file each. A file is made
-under `t<port>-<n>.new`: sized, reserved whole with `posix_fallocate`, written, mapped, then renamed
+under `t<port>-<n>.new`: reserved whole with `posix_fallocate`, written, mapped, then renamed
 into place and closed, so a port holds no file descriptor. No page is written or read before it is
 reserved (`SHM-D1`).
 

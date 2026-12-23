@@ -315,18 +315,19 @@ pub fn page_size() -> u64 {
 /// a later write into a mapping of them cannot fail for want of space (no SIGBUS on a full
 /// file system).
 ///
-/// On macOS the reservation is of `len` bytes for the file, not of that range: `fcntl`
-/// `F_PREALLOCATE` has no position inside a file that is sized already. The sum of the
-/// reservations of a file is the sum of its ranges, which the callers reserve once each.
+/// On macOS the blocks back the range only in a file that ends at `offset`: `fcntl`
+/// `F_PREALLOCATE` has no position inside a file, and puts them past its end. In a file that
+/// is sized already, a write into the range takes new blocks beside them.
 ///
 /// # Errors
-/// The failure of `posix_fallocate` or `F_PREALLOCATE`, `ENOSPC` when the file system is full.
+/// The failure of `posix_fallocate` or `F_PREALLOCATE`: `ENOSPC` when the file system is full,
+/// and `FileTooLarge` for a range that no file can hold.
 pub fn preallocate(file: &File, offset: u64, len: u64) -> std::io::Result<()> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
-    let end = offset.checked_add(len).ok_or_else(invalid)?;
-    let _ = libc::off_t::try_from(end).map_err(|_| invalid())?;
-    let start = libc::off_t::try_from(offset).map_err(|_| invalid())?;
-    let bytes = libc::off_t::try_from(len).map_err(|_| invalid())?;
+    let too_large = || std::io::Error::from(std::io::ErrorKind::FileTooLarge);
+    let end = offset.checked_add(len).ok_or_else(too_large)?;
+    let _ = libc::off_t::try_from(end).map_err(|_| too_large())?;
+    let start = libc::off_t::try_from(offset).map_err(|_| too_large())?;
+    let bytes = libc::off_t::try_from(len).map_err(|_| too_large())?;
     reserve(file, start, bytes)
 }
 
@@ -394,11 +395,11 @@ mod tests {
         preallocate(&file, 0, page).expect("a page already there");
         assert_eq!(file.metadata().expect("metadata").len(), page * 2, "never shortened");
         let refused = preallocate(&file, u64::MAX, 1).expect_err("an offset past the signed range");
-        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(refused.kind(), std::io::ErrorKind::FileTooLarge);
         let max_offset = u64::try_from(libc::off_t::MAX).expect("positive off_t limit");
         let overflow =
             preallocate(&file, max_offset, 1).expect_err("a range past the signed limit");
-        assert_eq!(overflow.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(overflow.kind(), std::io::ErrorKind::FileTooLarge);
         std::fs::remove_file(path).expect("remove");
     }
 

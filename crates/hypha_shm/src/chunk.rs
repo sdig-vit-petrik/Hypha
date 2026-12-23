@@ -78,12 +78,16 @@ pub(crate) struct Refused {
 
 impl Refused {
     /// The refusal of a file operation `what` that failed with `cause`: a resource limit when
-    /// the volume, the memory or the descriptors ran out, else a backend error.
+    /// the volume, the memory or the descriptors ran out or no file can be that large, else a
+    /// backend error.
     pub(crate) fn of(what: &str, cause: &std::io::Error) -> Self {
-        use std::io::ErrorKind::{OutOfMemory, QuotaExceeded, StorageFull, WouldBlock};
-        let limited =
-            matches!(cause.kind(), StorageFull | QuotaExceeded | OutOfMemory | WouldBlock)
-                || cause.raw_os_error().is_some_and(is_emfile);
+        use std::io::ErrorKind::{
+            FileTooLarge, OutOfMemory, QuotaExceeded, StorageFull, WouldBlock,
+        };
+        let limited = matches!(
+            cause.kind(),
+            StorageFull | QuotaExceeded | FileTooLarge | OutOfMemory | WouldBlock
+        ) || cause.raw_os_error().is_some_and(is_emfile);
         let error = if limited {
             PortError::ResourceLimit
         } else {
@@ -237,24 +241,13 @@ fn prepare<T>(
     #[cfg(test)]
     crate::registry::count::note_reservation();
     let bytes = u64::try_from(len).unwrap_or(u64::MAX);
-    // A size the file system cannot hold at all is a resource limit, as a full one is.
-    file.set_len(bytes).map_err(|cause| {
-        Refused::limit(format!(
-            "cannot size a port file of {len} bytes in {}: {cause}; free {}",
-            stream.display(),
-            crate::domain::SHARED_MEMORY_ROOT
-        ))
+    hypha_sys::shm::preallocate(&file, 0, bytes).map_err(|cause| {
+        let root = crate::domain::SHARED_MEMORY_ROOT;
+        let what =
+            format!("cannot reserve {len} bytes of {root} for a file in {}", stream.display());
+        Refused::of(&what, &cause)
     })?;
     crate::registry::step();
-    hypha_sys::shm::preallocate(&file, 0, bytes).map_err(|cause| {
-        // COVERAGE: the volume took the size above but has no room for it, which only a full
-        // `/dev/shm` does; a test refuses the make before this call (`refuse_makes`), and only
-        // the ignored `t3_tmpfs` fills a volume. The port is refused as a resource limit.
-        Refused::of(
-            &format!("cannot reserve {len} bytes of {}", crate::domain::SHARED_MEMORY_ROOT),
-            &cause,
-        )
-    })?; // COVERAGE: the error return of the call above
     for &(index, value) in header {
         let at = u64::try_from(index.saturating_mul(WORD)).unwrap_or(u64::MAX);
         file.write_all_at(&value.to_le_bytes(), at)

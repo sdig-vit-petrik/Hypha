@@ -178,7 +178,7 @@ and their queue, for example `hypha topic pool --payload 65536 --subscribers 16`
 - **A full volume stops a join, never a send.** A publisher whose base chunk finds no room is
   refused with `ResourceLimit` and a line that names the stream. A subscriber whose queue finds no
   room waits: every subscriber already admitted keeps every frame, the publisher logs `the
-  publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm: …`, at most
+  publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm …`, at most
   once a minute, with the bytes each waiting queue needs, and tries again after 1, 2, 4, 8, 16, then
   every 32 s. The subscriber logs once after 2 s and reports it in `waitingPublishers`; `hypha
   topic list -v` shows `(n waiting)`.
@@ -289,7 +289,7 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 | `hypha_shm: cannot open the registry lock: Permission denied (os error 13)` at node creation | a container runs with another `user:` | give every container of the domain the same numeric `user:` |
 | `no publisher connected to topic '<t>' in domain '<d>' after <n> ms` | the publisher is not running, runs in another domain, is on another `hypha-shm`, or sends another type or version of the type (another MD5) | check `HYPHA_DOMAIN` and that every container mounts the same `hypha-shm`; `hypha topic list -v` shows the types and MD5s published on the topic |
 | `<n> topics of another hypha build are in this domain: they are not visible to this build` | containers run hypha builds from before and after the streams of #209 | use one hypha build in all containers; reset the bus |
-| `the publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm: …` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its subscribers' queues; a waiting subscriber is admitted at the next try |
+| `the publisher cannot admit subscriber slot <j>: cannot reserve <n> bytes of /dev/shm …` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its subscribers' queues; a waiting subscriber is admitted at the next try |
 | a process of the container is killed by the OOM killer | the container's memory limit does not hold its ports' shared memory and its processes' peak | size the limit by `architecture/shm-transport.md` §6.5 (Sizing a container) |
 | `topic '<t>': a queue of <n> samples is refused` (`InvalidArgument`) | a subscriber asks for a queue deeper than 256 | use a depth of 1 to 256, or 0 for the default 32 |
 | `topic '<t>' holds the 64 subscribers a topic admits` (`ResourceLimit`) | the stream has 64 subscribers | close a subscriber; tools and bridges count too |
