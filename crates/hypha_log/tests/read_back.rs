@@ -35,6 +35,7 @@ fn the_enabled_sink_with_the_lowest_level_is_read() -> TestResult {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "a scale test: a megabyte file takes Miri up to ten minutes")]
 fn entries_are_read_over_a_roll() -> TestResult {
     in_own_process("entries_are_read_over_a_roll", entries_are_read_over_a_roll_body)
 }
