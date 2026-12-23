@@ -68,12 +68,6 @@ impl RunReport {
         Self { reason: StopReason::Deadline, error: None, attachment: None }
     }
 
-    /// Building the native attachments failed before any callback ran.
-    #[must_use]
-    pub const fn setup_failed(error: PortError) -> Self {
-        Self { reason: StopReason::SetupFailed, error: Some(error), attachment: None }
-    }
-
     /// The run failed after it started.
     #[must_use]
     pub const fn runtime_failed(error: PortError, attachment: Option<AttachmentId>) -> Self {

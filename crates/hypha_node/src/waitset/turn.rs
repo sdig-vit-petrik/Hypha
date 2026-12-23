@@ -8,6 +8,7 @@ use crate::node::HyphaNode;
 use crate::status::Error;
 use crate::subscriber::{BackendSample, HyphaSubscriber};
 use crate::timeline::{FrameworkInput, FrameworkSample};
+use hypha_core::dispatch::BATCH_SIZE;
 
 /// The turn of one `WaitSet` run, lent to the node's timeline before and after its timers.
 pub struct Turn<'t, 'a> {
@@ -74,7 +75,7 @@ impl CallbackDispatcher<'_> {
             // while it drains; a held lock would drain nothing this turn.
             return Ok(None);
         };
-        let mut turn = BatchTurn::new(self.core.batch_size);
+        let mut turn = BatchTurn::new(BATCH_SIZE);
         let mut last = None;
         loop {
             let step = match subscriber.receive_validated() {
@@ -101,7 +102,7 @@ impl CallbackDispatcher<'_> {
             }
         }
         if turn.is_full() {
-            // COVERAGE: a batch fills only when `batch_size` frames of one framework input are
+            // COVERAGE: a batch fills only when `BATCH_SIZE` frames of one framework input are
             // queued in one turn, which no test sends.
             self.core.framework_backlog = true;
         }

@@ -29,13 +29,13 @@ pub use run::{
 };
 
 use std::cell::{Ref, RefCell, RefMut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) use crate::backend::waitset::Progression;
 use crate::backend::waitset::{Answer, Call, EventOutcome, Trigger, WaitSet};
-use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
+use hypha_core::dispatch::{BatchStep, BatchTurn};
 use hypha_core::port::dispatch::{AttachmentId, StopReason};
 
 use crate::node::HyphaNode;
@@ -77,8 +77,6 @@ pub struct HyphaWaitSet {
     cycles: RefCell<Cycles>,
     /// The id the next cycle takes. Starts at one and only grows.
     next_cycle: std::cell::Cell<crate::cycle::CycleId>,
-    limits: DispatchLimits,
-    input_sources: RefCell<Vec<Weak<crate::cycle::CycleInputSource>>>,
     /// The run in progress, between two of its calls (`run::run_next`, `run::run_done`).
     open_run: RefCell<Option<run::OpenRun>>,
     /// The identity of this `WaitSet` in the process.
@@ -293,13 +291,6 @@ impl HyphaWaitSet {
     /// The cycles, for a configuration call. `InvalidState` inside a call of the run.
     pub(crate) fn cycles_mut(&self) -> Result<RefMut<'_, Cycles>, Error> {
         self.cycles.try_borrow_mut().map_err(|_| Error::InvalidState)
-    }
-
-    /// The input sources created on this `WaitSet`, for a configuration call.
-    pub(crate) fn input_sources_mut(
-        &self,
-    ) -> Result<RefMut<'_, Vec<Weak<crate::cycle::CycleInputSource>>>, Error> {
-        self.input_sources.try_borrow_mut().map_err(|_| Error::InvalidState)
     }
 
     /// Attach `listeners` to the native set. `InvalidState` inside a call of the run.

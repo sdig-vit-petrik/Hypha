@@ -109,13 +109,6 @@ impl CallbackAction {
     pub const fn continues(self) -> bool {
         matches!(self, Self::Continue | Self::ContinueAfter(_))
     }
-
-    /// Whether a step that answered this sends its outputs: only a clean continue does. A
-    /// step that failed, stopped, or continued after a failure sends none (FSR-38).
-    #[must_use]
-    pub const fn sends_outputs(self) -> bool {
-        matches!(self, Self::Continue)
-    }
 }
 
 impl From<hypha_core::frame_validation::FrameRejection> for Error {

@@ -1,15 +1,14 @@
 //! The wait word of a `WaitSet` (`docs/architecture/shm-transport.md` section 7): a futex on Linux,
 //! `os_sync_wait_on_address` on macOS (14.4 or later).
 //!
-//! A [`Bell`] is a mapped page of a file that the `WaitSet`'s owner and every sender map. Its
-//! first 32-bit word counts rings; the second says the owner has gone. A sender
-//! [`rings`](Bell::ring): one atomic increment and one wake call. The owner reads
-//! [`current`](Bell::current) first, then looks for work, then
-//! [`waits`](Bell::wait) with the value it read: a ring after the read changes the word, so
-//! the wait returns at once and no ring is lost.
+//! A [`BellTable`] is a file that every `WaitSet` and every sender of a domain map, with one
+//! slot for each `WaitSet`. A sender [`rings`](BellTable::ring) a slot: one atomic increment
+//! and one wake call. The owner of the slot reads [`current`](BellTable::current) first, then
+//! looks for work, then [`waits`](BellTable::wait) with the value it read: a ring after the
+//! read changes the word, so the wait returns at once and no ring is lost.
 //!
 //! A process stop must end a wait that no sender rings (a signal handler runs on any thread).
-//! A bell that [`enrolls`](Bell::enroll_for_stop) is rung by [`ring_all`], which the SIGINT
+//! A slot that [`enrolls`](BellTable::enroll_for_stop) is rung by [`ring_all`], which the SIGINT
 //! and SIGTERM handler and a node's shutdown call.
 //!
 //! The wait and the wake are the only operating-system calls here, each in one private
@@ -27,16 +26,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use crate::shm::{RawMapping, page_size};
+use crate::shm::RawMapping;
 
-/// The byte offset of the ring counter.
+/// The byte offset of the ring counter in a slot.
 const SEQUENCE: usize = 0;
 
-/// The byte offset of the closed flag.
-const CLOSED: usize = 4;
+/// The byte offset of the flags in a slot.
+const FLAGS: usize = 4;
 
-/// The bytes of a bell the words use.
-const USED: usize = 8;
+/// The byte offset of the 64-bit fields in a slot.
+const FIELDS: usize = 8;
 
 /// How many bells of one process can enroll for [`ring_all`].
 const ENROLLED: usize = 256;
@@ -49,7 +48,7 @@ static WAITERS: [AtomicUsize; ENROLLED] = [const { AtomicUsize::new(0) }; ENROLL
 /// zero, before it unmaps its word.
 static RINGING: AtomicUsize = AtomicUsize::new(0);
 
-/// What ended a [`Bell::wait`].
+/// What ended a [`BellTable::wait`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waited {
     /// The word had changed already, or a ring woke the wait.
@@ -58,117 +57,6 @@ pub enum Waited {
     TimedOut,
     /// A signal interrupted the wait.
     Interrupted,
-}
-
-/// A mapped wait word.
-#[derive(Debug)]
-pub struct Bell {
-    raw: RawMapping,
-    /// The slot of [`WAITERS`] that holds this bell's counter, once it enrolled.
-    enrolled: Option<usize>,
-}
-
-impl Bell {
-    /// Map the page at the start of `file`, shared. The file must be one page long at least.
-    ///
-    /// # Errors
-    /// The `mmap` failure, or `InvalidInput` for a file shorter than a page.
-    pub fn map(file: &File) -> std::io::Result<Self> {
-        let page = usize::try_from(page_size())
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-        if page < USED {
-            // COVERAGE: `USED` is a few words and every page size of a supported host is 4 KiB or
-            // more, so no test can make a page smaller.
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-        }
-        Ok(Self { raw: RawMapping::map(file, 0, page, true)?, enrolled: None })
-    }
-
-    /// Have [`ring_all`] ring this bell until it drops: a process stop wakes its waiter.
-    ///
-    /// # Errors
-    /// `QuotaExceeded` when [`ENROLLED`] bells of this process are enrolled already.
-    pub fn enroll_for_stop(&mut self) -> std::io::Result<()> {
-        if self.enrolled.is_some() {
-            return Ok(());
-        }
-        let address = std::ptr::from_ref(self.word(SEQUENCE)).expose_provenance();
-        let free = WAITERS.iter().position(|slot| {
-            slot.compare_exchange(0, address, Ordering::SeqCst, Ordering::SeqCst).is_ok()
-        });
-        self.enrolled =
-            Some(free.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::QuotaExceeded))?);
-        Ok(())
-    }
-
-    /// The 32-bit word at byte `offset`; `offset` is [`SEQUENCE`] or [`CLOSED`].
-    fn word(&self, offset: usize) -> &AtomicU32 {
-        #[expect(
-            clippy::cast_ptr_alignment,
-            reason = "the mapping starts on a page and both offsets are multiples of 4"
-        )]
-        let address = self.raw.start.as_ptr().wrapping_add(offset).cast::<AtomicU32>();
-        // SAFETY: `map` made the mapping a page long, at least `USED` bytes, and both offsets
-        // end inside it; the mapping starts on a page, so the address is aligned for
-        // `AtomicU32`; every bit pattern is a valid `AtomicU32`; no other view of this mapping
-        // exists, so every access to it is a 32-bit atomic; the borrow ends before the
-        // mapping drops.
-        unsafe { &*address }
-    }
-
-    /// The ring counter: read it before looking for work, and pass it to [`Self::wait`].
-    #[must_use]
-    pub fn current(&self) -> u32 {
-        self.word(SEQUENCE).load(Ordering::Acquire)
-    }
-
-    /// Count a ring and wake the waiter. One atomic increment and one system call.
-    ///
-    /// # Errors
-    /// The failure of the wake call.
-    pub fn ring(&self) -> std::io::Result<()> {
-        let sequence = self.word(SEQUENCE);
-        sequence.fetch_add(1, Ordering::AcqRel);
-        os::wake(sequence)
-    }
-
-    /// Wait until the counter differs from `seen`, a ring wakes the wait, or `timeout`
-    /// passes (`None`: no limit). `seen` is the value [`Self::current`] gave before the
-    /// caller looked for work.
-    ///
-    /// A signal whose handler restarts system calls (`SA_RESTART`) does not end a wait with
-    /// no timeout; give a timeout where a signal must be seen.
-    ///
-    /// # Errors
-    /// The failure of the wait call, other than an interrupting signal.
-    pub fn wait(&self, seen: u32, timeout: Option<Duration>) -> std::io::Result<Waited> {
-        os::wait(self.word(SEQUENCE), seen, timeout)
-    }
-
-    /// Say that the owner is open (`false`) or has gone (`true`). A sender that reads a gone
-    /// owner stops ringing.
-    pub fn set_closed(&self, closed: bool) {
-        self.word(CLOSED).store(u32::from(closed), Ordering::Release);
-    }
-
-    /// True once the owner said it has gone.
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
-        self.word(CLOSED).load(Ordering::Acquire) != 0
-    }
-}
-
-impl Drop for Bell {
-    fn drop(&mut self) {
-        let Some(slot) = self.enrolled.and_then(|index| WAITERS.get(index)) else { return };
-        slot.store(0, Ordering::SeqCst);
-        // A `ring_all` that read the address may still be using it; the mapping goes after.
-        // COVERAGE: the loop runs only while another thread is inside `ring_all` with this bell's
-        // address; a test would need a stop signal to land in that window.
-        while RINGING.load(Ordering::SeqCst) != 0 {
-            std::hint::spin_loop();
-        }
-    }
 }
 
 /// Bytes of the header and of each slot in a [`BellTable`]: one 64-byte cache line each.
@@ -266,7 +154,7 @@ impl BellTable {
     /// Flags word of `slot`.
     #[must_use]
     pub fn slot_flags(&self, slot: usize) -> Option<&AtomicU32> {
-        self.word_u32(self.slot_offset(slot)?.checked_add(CLOSED)?)
+        self.word_u32(self.slot_offset(slot)?.checked_add(FLAGS)?)
     }
 
     /// Metadata `AtomicU64` word `field` (`0` = generation, `1` = owner node) of `slot`.
@@ -275,7 +163,7 @@ impl BellTable {
         if field >= 2 {
             return None;
         }
-        let base = self.slot_offset(slot)?.checked_add(USED)?;
+        let base = self.slot_offset(slot)?.checked_add(FIELDS)?;
         self.word_u64(base.checked_add(field.checked_mul(size_of::<AtomicU64>())?)?)
     }
 
@@ -301,7 +189,10 @@ impl BellTable {
         os::wake(sequence)
     }
 
-    /// Wait on `slot`'s ring counter while it holds `seen`, up to `timeout`.
+    /// Wait on `slot`'s ring counter while it holds `seen`, up to `timeout` (`None`: no limit).
+    ///
+    /// A signal whose handler restarts system calls (`SA_RESTART`) does not end a wait with
+    /// no timeout; give a timeout where a signal must be seen.
     ///
     /// # Errors
     /// `InvalidInput` if `slot` is out of range, or the OS wait failure.
@@ -375,7 +266,7 @@ pub fn ring_all(from_handler: bool) {
     RINGING.fetch_sub(1, Ordering::SeqCst);
 }
 
-/// Ring the counter word at `address`, which a [`Bell`] enrolled.
+/// Ring the counter word at `address`, which a slot of a [`BellTable`] enrolled.
 fn ring_address(address: usize, from_handler: bool) {
     let word = std::ptr::with_exposed_provenance::<AtomicU32>(address);
     // SAFETY: `address` is the counter word of a mapped bell, aligned. The bell leaves
@@ -568,24 +459,9 @@ mod os {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
     use std::time::Duration;
 
-    use super::{Bell, Waited};
-
-    fn bell_file(label: &str) -> (std::path::PathBuf, File) {
-        let path =
-            std::env::temp_dir().join(format!("hypha_sys_bell_{label}_{}", std::process::id()));
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)
-            .expect("create");
-        file.set_len(crate::shm::page_size()).expect("size");
-        (path, file)
-    }
+    use super::Waited;
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -601,46 +477,6 @@ mod tests {
             let limit = timespec_of(timeout);
             assert_eq!((limit.tv_sec, limit.tv_nsec), (seconds, nanos));
         }
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
-    fn a_wait_on_the_current_value_times_out_and_one_on_an_old_value_returns_at_once() {
-        let (path, file) = bell_file("values");
-        let bell = Bell::map(&file).expect("map");
-        let seen = bell.current();
-        assert_eq!(bell.wait(seen, Some(Duration::ZERO)).expect("wait"), Waited::TimedOut);
-        assert_eq!(bell.wait(seen, Some(Duration::from_nanos(1))).expect("wait"), Waited::TimedOut);
-        bell.ring().expect("ring");
-        assert_eq!(bell.current(), seen.wrapping_add(1), "a ring counts once");
-        assert_eq!(bell.wait(seen, None).expect("wait"), Waited::Rung, "a ring since `seen`");
-        assert_eq!(
-            bell.wait(bell.current(), Some(Duration::ZERO)).expect("wait"),
-            Waited::TimedOut
-        );
-        std::fs::remove_file(path).expect("remove");
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
-    fn the_closed_flag_is_shared_and_can_be_cleared() {
-        let (path, file) = bell_file("closed");
-        let owner = Bell::map(&file).expect("map");
-        let sender = Bell::map(&file).expect("map the same file again");
-        assert!(!sender.is_closed(), "a new file is open");
-        owner.set_closed(true);
-        assert!(sender.is_closed());
-        owner.set_closed(false);
-        assert!(!sender.is_closed());
-        std::fs::remove_file(path).expect("remove");
-    }
-
-    #[test]
-    fn a_file_shorter_than_a_page_is_refused() {
-        let (path, file) = bell_file("short");
-        file.set_len(16).expect("shrink");
-        assert!(Bell::map(&file).is_err());
-        std::fs::remove_file(path).expect("remove");
     }
 
     #[test]
@@ -662,6 +498,7 @@ mod tests {
         file.set_len(u64::try_from(len).expect("len")).expect("resize");
 
         assert!(super::BellTable::map(&file, 0).is_err(), "zero slots refused");
+        assert!(super::BellTable::map(&file, 5).is_err(), "a file too short for its slots");
         let table = Arc::new(super::BellTable::map(&file, 4).expect("map"));
         assert_eq!(table.slots(), 4);
         assert!(table.header_u64(8).is_none());
@@ -682,26 +519,15 @@ mod tests {
         assert_eq!(table.wait(2, seen, Some(Duration::ZERO)).expect("wait"), Waited::TimedOut);
         table.ring(2).expect("ring");
         assert_eq!(table.current(2), Some(seen.wrapping_add(1)));
-        assert_eq!(table.wait(2, seen, None).expect("wait"), Waited::Rung);
+        assert_eq!(table.wait(2, seen, None).expect("wait"), Waited::Rung, "a ring since `seen`");
+        let now = table.current(2).expect("current");
+        assert_eq!(table.wait(2, now, Some(Duration::ZERO)).expect("wait"), Waited::TimedOut);
 
         let enrolled = table.enroll_for_stop(2).expect("enroll");
         let before = table.current(2).expect("before");
         super::ring_all(false);
         assert_eq!(table.current(2), Some(before.wrapping_add(1)));
         drop(enrolled);
-        std::fs::remove_file(path).expect("remove");
-    }
-
-    /// A bell enrolls once: asking again takes no second place of the process's few.
-    #[test]
-    #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
-    fn a_bell_enrolled_again_takes_no_second_place() {
-        let (path, file) = bell_file("enroll_again");
-        let mut bell = Bell::map(&file).expect("map");
-        for _ in 0..300 {
-            bell.enroll_for_stop().expect("the bell holds its place");
-        }
-        drop(bell);
         std::fs::remove_file(path).expect("remove");
     }
 

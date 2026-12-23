@@ -1,7 +1,6 @@
 //! Tests for `PortError` values and traits, and the setup-failure run report.
 
 use hypha_core::port::PortError;
-use hypha_core::port::dispatch::{RunReport, StopReason};
 
 fn assert_copy<T: Copy>() {}
 fn assert_error<T: core::error::Error>() {}
@@ -43,12 +42,4 @@ fn port_error_formats_each_variant() {
     for (error, expected) in cases {
         assert_eq!(error.to_string(), expected);
     }
-}
-
-/// A setup failure keeps the port error that caused it (#193).
-#[test]
-fn a_setup_failure_report_keeps_the_port_error() {
-    let report = RunReport::setup_failed(PortError::InvalidTopic);
-    assert_eq!(report.reason, StopReason::SetupFailed);
-    assert_eq!((report.error, report.attachment), (Some(PortError::InvalidTopic), None));
 }
