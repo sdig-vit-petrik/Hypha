@@ -44,6 +44,12 @@ CASES = [
         ["cargo nextest run --locked -p hypha_ffi", "cargo clippy"],
     ),
     (
+        # A deleted test file is no target that could run.
+        "crates/hypha_ffi/tests/a_file_that_is_gone.rs",
+        ["cargo nextest run --locked -p hypha_ffi"],
+        ["cargo nextest run --locked -p hypha_ffi --test a_file_that_is_gone"],
+    ),
+    (
         # A module of the topic-split test target tests/cycle_abi.rs.
         "crates/hypha_ffi/tests/cycle_abi/emission.rs",
         ["cargo nextest run --locked -p hypha_ffi --test cycle_abi"],

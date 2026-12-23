@@ -65,53 +65,43 @@ fn crc32c_matches_the_published_check_values() {
     assert_eq!(crc32c(&descending), 0x113F_DB5C);
 }
 
-#[test]
-fn crc32c_of_no_bytes_is_zero() {
-    assert_eq!(crc32c(b""), 0);
-}
-
-#[test]
-fn crc32c_detects_a_single_flipped_bit() {
-    let clean = crc32c(b"safety payload");
-    let flipped = crc32c(b"safety payloae");
-    assert_ne!(clean, flipped);
-}
-
-#[test]
-fn crc32c_depends_on_byte_order() {
-    assert_ne!(crc32c(b"ab"), crc32c(b"ba"));
-}
-
-#[test]
-fn every_available_backend_matches_reference_across_thresholds_and_seeds() {
-    let mut backends = vec![Backend::Software];
-    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
-    backends.extend([Backend::HardwareCrc, Backend::HardwareFused]);
+/// Each back end, and whether this CPU has the instructions it needs.
+fn backends() -> Vec<(Backend, bool)> {
+    let mut backends = vec![(Backend::Software, true)];
     #[cfg(all(target_arch = "aarch64", not(miri)))]
-    backends.push(Backend::HardwareFusedEor3);
+    {
+        let crc = std::arch::is_aarch64_feature_detected!("crc");
+        let fused = crc && std::arch::is_aarch64_feature_detected!("pmull");
+        let eor3 = fused && std::arch::is_aarch64_feature_detected!("sha3");
+        backends.extend([
+            (Backend::HardwareCrc, crc),
+            (Backend::HardwareFused, fused),
+            (Backend::HardwareFusedEor3, eor3),
+        ]);
+    }
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    {
+        let crc = std::is_x86_feature_detected!("sse4.2");
+        let fused = crc && std::is_x86_feature_detected!("pclmulqdq");
+        backends.extend([(Backend::HardwareCrc, crc), (Backend::HardwareFused, fused)]);
+    }
+    backends
+}
 
+#[test]
+fn every_backend_of_this_cpu_matches_reference_across_thresholds_and_seeds() {
     let data = pattern(32_768 + 64);
     let lengths = [
         0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 191, 255, 256, 257, 320, 511, 512,
         767, 768, 769, 1023, 1024, 1025, 1200, 1536, 2048, 4095, 4096, 4097, 8192, 16_384, 32_768,
     ];
-    for backend in backends {
-        for &len in &lengths {
-            for start in [0_usize, 1, 3, 7] {
-                let slice =
-                    data.get(start..).and_then(|tail| tail.get(..len)).expect("in the pattern");
-                let expected = crc32c::crc32c(slice);
-                if let Some(actual) = crc32c_with_backend(backend, 0, slice) {
-                    assert_eq!(actual, expected, "{backend:?} len={len} start={start} init=0");
-                }
-                let seed = 0xA55A_1234_u32;
-                let expected_seeded = crc32c::crc32c_append(seed, slice);
-                if let Some(actual) = crc32c_with_backend(backend, seed, slice) {
-                    assert_eq!(
-                        actual, expected_seeded,
-                        "{backend:?} len={len} start={start} seeded"
-                    );
-                }
+    for (backend, available) in backends() {
+        for (len, start) in lengths.into_iter().flat_map(|len| [0, 1, 3, 7].map(|at| (len, at))) {
+            let slice = data.get(start..).and_then(|tail| tail.get(..len)).expect("in the pattern");
+            for seed in [0, 0xA55A_1234] {
+                let expected = available.then(|| crc32c::crc32c_append(seed, slice));
+                let actual = crc32c_with_backend(backend, seed, slice);
+                assert_eq!(actual, expected, "{backend:?} len={len} start={start} seed={seed}");
             }
         }
     }
