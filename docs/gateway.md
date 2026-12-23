@@ -215,7 +215,8 @@ checked, and the checksum of `[routes.integrity]` must lie after the annotated o
 ## 5. What a bridge refuses and counts
 
 An incoming dataset is refused, counted and never published when its size is wrong, its
-CRC fails, or a value does not fit its message field. A TRDP telegram longer than the dataset
+CRC fails, or a value does not fit its message field. It is counted, too, when the bus does not
+take the message. A TRDP telegram longer than the dataset
 is refused before any byte is read; a telegram with the sequence counter of the previous one
 is not published again. A TRDP sink that timed out publishes nothing, so the subscribers'
 own input supervision sees the silence.
@@ -236,7 +237,8 @@ message is older than `silence_ms`, else `Usable`) and no stagnation. Stagnation
 apart from the verdict, so a silent input can be stagnant too. The age of a message counts
 from the gateway cycle that took it, not from its send time. It is measured on the monotonic
 clock, or on simulated time while `/clock` runs, so a step of the wall clock does not change it. A bus message that the plan refuses drops the dataset: the route
-sends nothing until the next accepted message. A TRDP
+sends nothing until the next accepted message. A frame that cannot be read is counted and passed
+over. A TRDP
 source stops sending while it is not, so the peer's timeout fires. On a CANopen bus fault
 the bridge reads and writes nothing and drops each outgoing route's cached dataset; after
 recovery it writes again once a new bus message arrives.
@@ -286,7 +288,7 @@ endpoint: the kind and its parameters, such as `udp ip=127.0.0.1 port=5001`.
 | `refused_crc` | Datasets whose CRC did not match: the one of `[routes.integrity]` or of `##@CRC`. |
 | `refused_range` | Inputs with a value its target cannot hold. |
 | `refused_malformed` | Inputs that end inside a field or have bytes after the message. |
-| `refused_bus` | Bus messages that could not be read. |
+| `refused_bus` | Bus messages that could not be read, and messages that the bus did not take. |
 | `refused_fieldbus` | Refusals the bridge counted on its fieldbus side, such as a UDP datagram of no route's length. |
 | `last_refusal`, `last_refusal_age_ms` | The newest refusal in words, and its age. Present after the first refusal. |
 | `crc_computed`, `crc_received` | The two CRC values, when the newest refusal is a CRC mismatch. |
