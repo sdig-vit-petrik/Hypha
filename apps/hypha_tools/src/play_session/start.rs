@@ -66,7 +66,7 @@ impl Session<'_> {
                 noticed = Some(missing);
             }
             if now.saturating_duration_since(last_send) >= CLOCK_RESEND_INTERVAL {
-                self.publish_clock_frame(log_time)?;
+                self.send_clock(log_time)?;
                 last_send = now;
             }
             self.idle(CONTROL_POLL_INTERVAL)?;
@@ -117,7 +117,7 @@ impl Session<'_> {
             if self.replay_started.is_none() {
                 self.warn_of_lockstep_nodes()?;
             }
-            self.publish_clock_frame(start)?;
+            self.send_clock(start)?;
             self.replay_started.get_or_insert_with(Instant::now);
             self.schedule.reanchor(start, Instant::now());
             return Ok(Flow::Go);

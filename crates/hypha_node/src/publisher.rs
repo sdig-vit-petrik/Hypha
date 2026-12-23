@@ -231,10 +231,12 @@ pub fn publisher_min_subscriber_buffer(publisher: &HyphaPublisher) -> usize {
 }
 
 /// Encode directly into a stack-owned loan. Failed writes release it unsent. A pool
-/// with no free buffer drops the sample.
+/// with no free buffer drops the sample. With `stands_since` the sample stands since that
+/// time ([`HyphaLoan::stand_since`](crate::loan::HyphaLoan::stand_since)).
 pub(crate) fn send_frame_with(
     publisher: &HyphaPublisher,
     payload_len: usize,
+    stands_since: Option<u64>,
     write: impl FnOnce(&mut [u8]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut loan =
@@ -247,6 +249,9 @@ pub(crate) fn send_frame_with(
         return Err(Error::Backend);
     }
     write(payload)?;
+    if let Some(nanos) = stands_since {
+        loan.stand_since(nanos);
+    }
     loan.send_frame()?;
     Ok(())
 }

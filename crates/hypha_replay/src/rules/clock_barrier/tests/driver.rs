@@ -20,6 +20,11 @@ fn driver(expected: &[&str], now: Instant) -> DriverSchedule {
     DriverSchedule::new(options(expected), now).unwrap()
 }
 
+/// A sample of `value` with a send time of its own.
+fn announce(value: i64) -> DriverAction {
+    DriverAction::Announce { value, repeats: None }
+}
+
 #[test]
 fn new_refuses_a_non_positive_period_timeout_or_factor() {
     let now = Instant::now();
@@ -41,7 +46,7 @@ fn new_refuses_a_non_positive_period_timeout_or_factor() {
 fn the_start_value_goes_out_with_no_step_and_the_first_step_is_one_period_later() {
     let now = Instant::now();
     let mut schedule = driver(&["a"], now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(now), announce(0));
     schedule.sent(0, 5, now);
     assert_eq!(schedule.next(now), DriverAction::Wait);
     schedule.observe("a", 0, 5, now);
@@ -52,13 +57,13 @@ fn the_start_value_goes_out_with_no_step_and_the_first_step_is_one_period_later(
 fn no_step_runs_while_an_expected_participant_never_reports() {
     let t0 = Instant::now();
     let mut schedule = driver(&["a"], t0);
-    assert_eq!(schedule.next(t0), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(t0), announce(0));
     schedule.sent(0, 1, t0);
     let mut now = t0;
     while now < t0 + NAMED_START_TIMEOUT {
         let action = schedule.next(now);
         assert!(
-            matches!(action, DriverAction::Wait | DriverAction::Announce { value: 0 }),
+            matches!(action, DriverAction::Wait | DriverAction::Announce { value: 0, .. }),
             "{action:?} at {:?}",
             now - t0
         );
@@ -77,7 +82,7 @@ fn no_step_runs_while_an_expected_participant_never_reports() {
 fn the_driver_waits_for_every_required_participant() {
     let now = Instant::now();
     let mut schedule = driver(&["a", "b"], now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(now), announce(0));
     schedule.sent(0, 5, now);
     schedule.observe("a", 0, 5, now);
     assert_eq!(schedule.next(now), DriverAction::Wait);
@@ -95,7 +100,7 @@ fn a_report_below_the_value_makes_the_driver_send_it_again() {
     schedule.sent(10, 5, now);
     // It answered the sample, and still holds steps below the value: a new round.
     schedule.observe("a", 0, 6, now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 10 });
+    assert_eq!(schedule.next(now), announce(10));
     schedule.sent(10, 8, now);
     assert_eq!(schedule.next(now), DriverAction::Wait, "its answer to the new round is awaited");
     schedule.observe("a", 10, 9, now);
@@ -108,7 +113,7 @@ fn a_participant_that_sent_in_the_round_makes_the_driver_send_the_value_again() 
     let mut schedule = driver(&["a"], now);
     schedule.sent(0, 1, now);
     schedule.observe_activity("a", 0, 1, activity(NO_NEXT_EVENT, 1), now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(now), announce(0));
     schedule.sent(0, 2, now);
     schedule.observe_activity("a", 0, 2, activity(NO_NEXT_EVENT, 0), now);
     assert_eq!(schedule.next(now), DriverAction::Step { deadline: 10 }, "a quiet round settles");
@@ -121,16 +126,16 @@ fn the_driver_announces_the_events_of_its_participants_before_its_own_step() {
     schedule.sent(0, 1, now);
     // The driver's period is 10; the participant has a deadline at 4, then at 8.
     schedule.observe_activity("a", 0, 1, activity(4, 0), now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 4 });
+    assert_eq!(schedule.next(now), announce(4));
     schedule.sent(4, 2, now);
     schedule.observe_activity("a", 4, 2, activity(8, 0), now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 8 });
+    assert_eq!(schedule.next(now), announce(8));
     schedule.sent(8, 3, now);
     schedule.observe_activity("a", 8, 3, activity(12, 0), now);
     assert_eq!(schedule.next(now), DriverAction::Step { deadline: 10 }, "then its own step");
     schedule.sent(10, 4, now);
     schedule.observe_activity("a", 10, 4, activity(12, 0), now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 12 });
+    assert_eq!(schedule.next(now), announce(12));
 }
 
 #[test]
@@ -144,7 +149,7 @@ fn a_value_that_never_settles_fails_the_driver_and_names_the_participants() {
         // It sends in every round, and its clock never rises: a loop with no delay.
         schedule.observe_activity("a", 0, floor, activity(NO_NEXT_EVENT, 1), now);
         last = schedule.next(now);
-        if last != (DriverAction::Announce { value: 0 }) {
+        if last != (announce(0)) {
             break;
         }
         floor += 1;
@@ -166,7 +171,7 @@ fn an_ack_before_the_floor_does_not_count() {
 fn a_late_participant_becomes_required_from_its_first_report() {
     let now = Instant::now();
     let mut schedule = driver(&["a"], now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(now), announce(0));
     schedule.sent(0, 1, now);
     schedule.observe("a", 0, 1, now);
     for deadline in [10, 20] {
@@ -176,7 +181,7 @@ fn a_late_participant_becomes_required_from_its_first_report() {
     }
     // It joins below the value: the driver sends the value again until it is there.
     schedule.observe("c", 10, 1, now);
-    assert_eq!(schedule.next(now), DriverAction::Announce { value: 20 });
+    assert_eq!(schedule.next(now), announce(20));
     schedule.sent(20, 2, now);
     schedule.observe("a", 20, 2, now);
     schedule.observe("c", 20, 2, now);
@@ -189,12 +194,45 @@ fn an_unacknowledged_value_is_resent_every_interval() {
     let mut schedule = driver(&["a"], t0);
     schedule.sent(0, 5, t0);
     assert_eq!(schedule.next(t0 + 199 * MS), DriverAction::Wait);
-    assert_eq!(schedule.next(t0 + 200 * MS), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(t0 + 200 * MS), announce(0));
     schedule.sent(0, 9, t0 + 200 * MS);
     assert_eq!(schedule.next(t0 + 399 * MS), DriverAction::Wait);
     // A resend keeps the first floor: an answer to the first sample still counts.
     schedule.observe("a", 0, 5, t0 + 399 * MS);
     assert_eq!(schedule.next(t0 + 399 * MS), DriverAction::Step { deadline: 10 });
+}
+
+#[test]
+fn a_resend_in_a_round_repeats_the_send_time_of_the_newest_sample() {
+    let t0 = Instant::now();
+    let mut schedule = driver(&["a"], t0);
+    schedule.sent(0, 1, t0);
+    schedule.observe("a", 0, 1, t0);
+    assert_eq!(schedule.next(t0), DriverAction::Step { deadline: 10 });
+    schedule.sent(10, 5, t0);
+    let repeat = |sent| DriverAction::Announce { value: 10, repeats: Some(sent) };
+    assert_eq!(schedule.next(t0 + 200 * MS), repeat(5));
+    schedule.sent(10, 5, t0 + 200 * MS);
+    schedule.observe_activity("a", 10, 5, activity(NO_NEXT_EVENT, 1), t0 + 300 * MS);
+    assert_eq!(
+        schedule.next(t0 + 300 * MS),
+        announce(10),
+        "a new round has a send time of its own"
+    );
+    schedule.sent(10, 9, t0 + 300 * MS);
+    assert_eq!(schedule.next(t0 + 500 * MS), repeat(9));
+}
+
+#[test]
+fn a_participant_is_silent_only_from_the_start_of_the_round() {
+    let t0 = Instant::now();
+    let mut schedule = driver(&["fast", "slow"], t0);
+    schedule.sent(0, 1, t0);
+    schedule.observe("fast", 0, 1, t0);
+    schedule.observe_activity("slow", 0, 1, activity(NO_NEXT_EVENT, 1), t0 + 999 * MS);
+    assert_eq!(schedule.next(t0 + 999 * MS), announce(0));
+    schedule.sent(0, 2, t0 + 999 * MS);
+    assert_eq!(schedule.next(t0 + 1_000 * MS), DriverAction::Wait, "it was asked 1 ms ago");
 }
 
 #[test]
@@ -232,7 +270,7 @@ fn a_real_time_factor_paces_the_steps() {
     let options =
         DriverOptions { period_nanos: 10_000_000, real_time_factor: Some(1.0), ..options(&["a"]) };
     let mut schedule = DriverSchedule::new(options, t0).unwrap();
-    assert_eq!(schedule.next(t0), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(t0), announce(0));
     schedule.sent(0, 1, t0);
     schedule.observe("a", 0, 1, t0);
     assert_eq!(schedule.next(t0 + 9 * MS), DriverAction::Wait);
@@ -374,7 +412,7 @@ fn an_open_loop_driver_steps_at_its_rate_and_waits_for_no_one() {
         ..options(&[])
     };
     let mut schedule = DriverSchedule::new(options, t0).unwrap();
-    assert_eq!(schedule.next(t0), DriverAction::Announce { value: 0 });
+    assert_eq!(schedule.next(t0), announce(0));
     schedule.sent(0, 1, t0);
     // No participant ever reports; the rate is 1.0 with no factor set.
     assert_eq!(schedule.next(t0 + MS * 9), DriverAction::Wait);

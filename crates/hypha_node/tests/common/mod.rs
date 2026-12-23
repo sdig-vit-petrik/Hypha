@@ -280,11 +280,25 @@ pub(crate) fn clock_publisher(bus: &Bus) -> HyphaPublisher {
 
 /// Publish `/clock` at `nanos`, as the ROS `secs` and `nsecs` pair.
 pub(crate) fn publish_clock(clock: &HyphaPublisher, nanos: u64) {
+    send_clock(clock, nanos, None);
+}
+
+/// [`publish_clock`] as the repeat of a sample: with its send time `sent_nanos`.
+pub(crate) fn repeat_clock(clock: &HyphaPublisher, nanos: u64, sent_nanos: u64) {
+    send_clock(clock, nanos, Some(sent_nanos));
+}
+
+fn send_clock(clock: &HyphaPublisher, nanos: u64, sent_nanos: Option<u64>) {
     let secs = u32::try_from(nanos / 1_000_000_000).expect("secs");
     let nsecs = u32::try_from(nanos % 1_000_000_000).expect("nsecs");
     let mut payload = secs.to_le_bytes().to_vec();
     payload.extend_from_slice(&nsecs.to_le_bytes());
-    send(clock, &payload);
+    let mut loan = safe::publisher_loan_frame(clock, payload.len()).expect("a loan");
+    loan.payload_mut().expect("the loan's bytes").copy_from_slice(&payload);
+    if let Some(sent_nanos) = sent_nanos {
+        loan.stand_since(sent_nanos);
+    }
+    safe::loan_send(loan, -1).expect("a send");
 }
 
 /// The next frame `subscriber` holds: its payload, and its transport and framework send

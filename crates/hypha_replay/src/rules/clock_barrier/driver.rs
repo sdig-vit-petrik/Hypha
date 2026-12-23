@@ -42,6 +42,10 @@ pub enum DriverAction {
     Announce {
         /// The clock value awaited, in nanoseconds.
         value: i64,
+        /// The send time of the sample this one repeats, which it carries again; `None` for
+        /// a sample with a send time of its own. A step reads what was sent before the
+        /// sample of its round, so a repeat must not move that time.
+        repeats: Option<u64>,
     },
     /// Nothing to do this turn.
     Wait,
@@ -71,6 +75,7 @@ struct Awaited {
     newest_floor: u64,
     /// The next sample of the value opens a new round.
     opens_round: bool,
+    /// When the newest round began: its participants are silent from then on.
     sent_at: Instant,
     last_send: Instant,
 }
@@ -189,6 +194,7 @@ impl DriverSchedule {
             Some(awaited) if awaited.value == value => {
                 if std::mem::take(&mut awaited.opens_round) {
                     awaited.newest_floor = floor_nanos;
+                    awaited.sent_at = now;
                 }
                 awaited.last_send = now;
             }
@@ -219,7 +225,7 @@ impl DriverSchedule {
 
     fn next_among(&mut self, required: &[String], now: Instant) -> DriverAction {
         let Some(awaited) = self.awaited else {
-            return DriverAction::Announce { value: self.options.start_nanos };
+            return DriverAction::Announce { value: self.options.start_nanos, repeats: None };
         };
         if !self.options.lockstep {
             return self.open_loop_step(awaited, now);
@@ -248,7 +254,7 @@ impl DriverSchedule {
                 if let Some(awaited) = self.awaited.as_mut() {
                     awaited.opens_round = true;
                 }
-                return DriverAction::Announce { value: awaited.value };
+                return DriverAction::Announce { value: awaited.value, repeats: None };
             }
             RoundKind::Waiting => {}
         }
@@ -276,7 +282,11 @@ impl DriverSchedule {
             return DriverAction::Fail { silent: unheard, last_clock_nanos: None };
         }
         if now.saturating_duration_since(awaited.last_send) >= CLOCK_RESEND_INTERVAL {
-            return DriverAction::Announce { value: awaited.value };
+            // A node that a backward clock restarted joins on a later sample only, and no step
+            // runs at the start value: a name still unheard there gets a send time of its own.
+            let joining = pending().any(|node| is_unheard(&node));
+            let repeats = (!joining).then_some(awaited.newest_floor);
+            return DriverAction::Announce { value: awaited.value, repeats };
         }
         DriverAction::Wait
     }
@@ -302,8 +312,9 @@ impl DriverSchedule {
         let end = u64::try_from(step).unwrap_or(u64::MAX);
         let next = next_value(&self.participants, required, value, end);
         if next < end && next > value {
-            return i64::try_from(next)
-                .map_or(DriverAction::Exhausted, |value| DriverAction::Announce { value });
+            return i64::try_from(next).map_or(DriverAction::Exhausted, |value| {
+                DriverAction::Announce { value, repeats: None }
+            });
         }
         let action = self.step_after(self.stepped, now);
         if let DriverAction::Step { deadline } = action {

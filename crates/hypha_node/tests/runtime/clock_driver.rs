@@ -5,9 +5,12 @@
 //! [`crate::lockstep_chain`]; a step identifies a sample by its publisher sequence.
 #![expect(clippy::arithmetic_side_effects, reason = "test arithmetic on small known values")]
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
+use hypha_core::message::DecodeOwned as _;
+use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaInputSource, HyphaPublisher};
@@ -337,6 +340,8 @@ fn two_samples_of_one_instant_from_two_rounds_step_in_round_order_in_any_turn_or
 #[test]
 fn a_participant_that_stops_fails_the_driver() {
     let run = one_stage(Kind::Echo, None, PERIOD);
+    let clock = run.driver.bus.reader("/clock", CLOCK_MD5, 64);
+    let progress = run.driver.bus.reader("/clock_progress", ReplayProgress::SCHEMA_HASH, DEPTH);
     run.run(10, false);
     // Only the driver runs from here: its participant falls silent past the timeout.
     let began = Instant::now();
@@ -345,6 +350,13 @@ fn a_participant_that_stops_fails_the_driver() {
         status = run.driver.run(50 * MS);
     }
     assert_eq!(status, hypha_node::status::Error::Timeout as i32);
+    // What a step reads is cut at the send time of its round's sample: a repeat keeps it.
+    let reports = std::iter::from_fn(|| receive(&progress));
+    let (report, _, _) = reports.last().expect("the participant's last report");
+    let answered = ReplayProgress::decode_from(&report).expect("a report").clock_sent_nanos;
+    let sent = std::iter::from_fn(|| receive(&clock)).map(|(_, sent, _)| sent);
+    let unanswered: BTreeSet<u64> = sent.filter(|&sent| sent > answered).collect();
+    assert_eq!(unanswered.len(), 1, "a round has one send time: {unanswered:?}");
 }
 
 #[test]

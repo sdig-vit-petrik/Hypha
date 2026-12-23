@@ -173,7 +173,7 @@ fn send_progress(
     let publisher = reporter.publisher.as_ref().ok_or(Error::Backend)?;
     let name = hypha_node::node::node_name(node);
     let payload_len = runtime::progress_payload_len(name).ok_or(Error::TooLarge)?;
-    publisher.send_with(payload_len, |payload| {
+    publisher.send_with(payload_len, None, |payload| {
         runtime::encode_progress(payload, name, read, activity).map_err(|_| Error::InvalidFrame)
     })?;
     reporter.sent_reported = sent_total;

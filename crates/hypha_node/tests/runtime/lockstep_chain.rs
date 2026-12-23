@@ -21,7 +21,7 @@ use hypha_replay::rules::clock_barrier::{Activity, Participants, Round, next_val
 use crate::common::step::push;
 use crate::common::{
     Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, Step, clock_publisher, log, publish_clock, receive,
-    run_status, send_at, source, stepping, trigger_tables,
+    repeat_clock, run_status, send_at, source, stepping, trigger_tables,
 };
 
 pub(crate) const SECOND: u64 = 1_000_000_000;
@@ -525,4 +525,35 @@ fn a_pair_sent_by_one_upstream_step_is_matched_in_the_step_of_its_trigger_sample
             }
         }
     }
+}
+
+/// What a cycle that steps on `/rs_b` held of it and of its partner `/rs_a` at one deadline
+/// of the two rate cycles that send them, when `/rs_a` comes from a slow node: the player
+/// repeats its `/clock` sample `repeats` times before that node runs.
+fn pair_beside_a_slow_node(repeats: usize) -> Vec<(Vec<u64>, Vec<u64>)> {
+    let mut chain = Chain::new();
+    let a = chain.rate("rs_a", Kind::Relay, "/rs_in", "/rs_a");
+    let b = chain.rate("rs_b", Kind::Relay, "/rs_in", "/rs_b");
+    let pair =
+        chain.add("rs_pair", Kind::Pair, &[on("/rs_b", SILENCE), on("/rs_a", 0)], &["/rs_out"], 0);
+    chain.feed("/rs_in", 1);
+    chain.advance(BASE, &[a, b, pair]);
+    let sent = chain.tick(BASE + PERIOD);
+    chain.stage(b).run(2 * MS);
+    chain.stage(pair).run(2 * MS);
+    for _ in 0..repeats {
+        repeat_clock(&chain.clock, BASE + PERIOD, sent);
+        chain.stage(pair).run(2 * MS);
+    }
+    chain.stage(a).run(2 * MS);
+    chain.settled = Some(BASE + PERIOD);
+    chain.advance(BASE + PERIOD, &[a, b, pair]);
+    log(&chain.stage(pair).pairs)
+}
+
+#[test]
+fn a_clock_sample_repeated_in_a_round_does_not_change_what_a_step_reads() {
+    let reference = pair_beside_a_slow_node(0);
+    assert_eq!(reference, [(vec![1], vec![1])], "both samples of the round are in one step");
+    assert_eq!(pair_beside_a_slow_node(2), reference);
 }
