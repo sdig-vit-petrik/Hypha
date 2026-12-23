@@ -45,6 +45,37 @@ fn a_triggered_cycle_falls_back_at_deterministic_times() {
     }
 }
 
+/// The steps of a cycle triggered each period, with a silence limit of `limit`: the period
+/// of each, and whether it held a sample. The triggers come from the player, or with `node`
+/// from a rate cycle, whose node runs last with `node_last`.
+fn steps_at_the_limit(limit: u64, node: bool, node_last: bool) -> Vec<(u64, bool)> {
+    let mut chain = Chain::new();
+    let cycle = chain.add("fl_cycle", Kind::Echo, &[on("/fl_mid", limit)], &["/fl_out"], 0);
+    let mut order = vec![cycle];
+    if node {
+        let upstream = chain.rate("fl_up", Kind::Echo, "/fl_in", "/fl_mid");
+        order.insert(usize::from(node_last), upstream);
+    } else {
+        chain.feed("/fl_mid", 5);
+    }
+    (0..5).for_each(|period| chain.advance(BASE + period * PERIOD, &order));
+    let steps = chain.stage(cycle).steps();
+    steps.iter().map(|s| ((s.scheduled.unsigned_abs() - BASE) / PERIOD, s.seen.is_some())).collect()
+}
+
+/// A trigger at the fallback time replaces the fallback only when it was sent before the
+/// clock reached that time (`docs/execution-model/cycles.md` §6.6, item 3).
+#[test]
+fn a_trigger_that_a_node_sends_at_the_fallback_time_steps_after_the_fallback() {
+    let each = |periods: std::ops::Range<u64>| periods.map(|period| (period, true));
+    let both = (1..5).flat_map(|period| [(period, false), (period, true)]);
+    for node_last in [false, true] {
+        assert!(steps_at_the_limit(PERIOD, false, node_last).into_iter().eq(each(0..5)));
+        assert!(steps_at_the_limit(PERIOD, true, node_last).into_iter().eq(both.clone()));
+        assert!(steps_at_the_limit(2 * PERIOD, true, node_last).into_iter().eq(each(1..5)));
+    }
+}
+
 /// The output of a cycle that steps on the outputs of two rate stages, which read one
 /// player input and so tie at every deadline; `mux_first` runs it before them.
 fn two_trigger_output(chunk: u64, mux_first: bool) -> Vec<(u64, u64)> {

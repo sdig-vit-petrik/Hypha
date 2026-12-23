@@ -244,12 +244,12 @@ impl TriggerSchedule {
 
     /// Write to `out` the events that run now, in order: the pending samples of every
     /// port in merge order, `pending` holding one list per port, with the fallbacks due
-    /// before each, which a trigger at the fallback time preempts.
+    /// before each, which a pending trigger at the fallback time preempts.
     ///
     /// Host time coalesces the fallbacks due before the next trigger into one, and a late
-    /// sample is [`TriggerEvent::Late`]. Simulated time runs each fallback once no
-    /// upstream can still send a trigger at its time; a trigger stamped before the event
-    /// that runs before it is `OutOfOrder`.
+    /// sample is [`TriggerEvent::Late`]. Simulated time runs each fallback once the clock
+    /// reaches it, so a trigger that an upstream sends at that time steps after it; a
+    /// trigger stamped before the event that runs before it is `OutOfOrder`.
     ///
     /// # Errors
     /// [`ScheduleError::Ports`] when `pending` does not hold one list per port,
