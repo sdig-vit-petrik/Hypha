@@ -456,6 +456,8 @@ impl<'bus> Session<'bus> {
         self.halted_at = None;
         self.restart_requested = false;
         self.current_msg = 0;
+        // A restart leaves its last chunk open, with the messages it had sent.
+        self.in_chunk.clear();
     }
 }
 

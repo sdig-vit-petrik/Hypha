@@ -122,6 +122,7 @@ impl Session<'_> {
                     self.participants.begin_round();
                     newest_floor = self.send_clock(log_time)?;
                     last_send = now;
+                    wait.begin_round(now);
                     continue;
                 }
                 Round::Waiting(waiting) => waiting,
