@@ -114,16 +114,6 @@ struct HandleRelease<HyphaSubscriber>
     }
 };
 
-/// A destroy never fails. A shared holder owns the source.
-template <>
-struct HandleRelease<HyphaInputSource>
-{
-    static void release(HyphaInputSource* handle) noexcept
-    {
-        hypha_input_source_destroy(handle);
-    }
-};
-
 #if defined(HYPHA_FEATURE_TESTING)
 /// A headless cycle of a testing::StepHarness.
 template <>
@@ -136,7 +126,6 @@ struct HandleRelease<HyphaStepCycle>
 };
 #endif
 
-using UniqueInputSource = UniqueHandle<HyphaInputSource>;
 using UniqueLoan = UniqueHandle<HyphaLoan>;
 using UniquePublisher = UniqueHandle<HyphaPublisher>;
 using UniqueSubscriber = UniqueHandle<HyphaSubscriber>;

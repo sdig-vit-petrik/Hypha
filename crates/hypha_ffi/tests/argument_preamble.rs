@@ -256,13 +256,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_cycle_commit => |_live| { assert_eq!(unsafe { hypha_cycle_commit(null_mut()) }, INVALID) }
     hypha_cycle_destroy => |_live| { unsafe { hypha_cycle_destroy(null_mut()) } }
-    hypha_input_source_create => |_live| {
-        assert_eq!(
-            unsafe { hypha_input_source_create(null_mut(), null_mut(), &mut null_mut()) },
-            INVALID
-        );
-    }
-    hypha_input_source_destroy => |_live| { unsafe { hypha_input_source_destroy(null_mut()) } }
     hypha_node_state => |live| {
         let mut length = 0_usize;
         assert_eq!(unsafe { hypha_node_state(null(), null_mut(), 0, &raw mut length) }, INVALID);

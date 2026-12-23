@@ -14,7 +14,7 @@ use hypha_node::safe::{self, CallbackAction, Error, HyphaPublisher, HyphaSubscri
 use crate::common::step::send_value;
 use crate::common::{
     Bus, CLOCK_MD5, HANG_LIMIT, Log, MS, Seen, clock_publisher, log, publish_clock, receive,
-    recording, run, run_status, send, source, stepping,
+    recording, run, run_status, send, stepping,
 };
 
 const SECOND: u64 = 1_000_000_000;
@@ -123,9 +123,8 @@ fn a_chunk_that_expires_no_deadline_is_drained_before_it_is_acknowledged() {
     let set = lease.waitset().expect("the WaitSet");
     // A queue of 4, and a queued input whose history holds 4 + 16.
     let (_, publisher, subscriber) = node.bus.topic(4);
-    let input = source(set, Some(subscriber));
     let (cycle, seen) = recording(set, PERIOD);
-    cycle.bind(set, &input, Queued, 16).expect("an input");
+    cycle.bind(set, Some(subscriber), Queued, 16).expect("an input");
     cycle.commit(set);
     drop(lease);
     node.ack(BASE);

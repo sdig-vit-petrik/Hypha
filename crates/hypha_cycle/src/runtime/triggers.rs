@@ -1,7 +1,6 @@
 //! The trigger ports of a cycle's runtime: which bindings step a triggered cycle, their
 //! pending stamps for the schedule, and the samples the schedule passes without a step.
 
-use super::helpers::shares_history;
 use super::{CycleError, CycleRuntime};
 use crate::{Passed, TriggerPorts};
 
@@ -12,8 +11,7 @@ impl CycleRuntime {
     ///
     /// # Errors
     /// Returns `CycleError::InvalidArgument` unless the binding exists, is queued and has a
-    /// source, and no other trigger reads its history, where each sample would step
-    /// twice; `CycleError::ResourceLimit` past [`TriggerPorts::CAPACITY`] triggers.
+    /// source; `CycleError::ResourceLimit` past [`TriggerPorts::CAPACITY`] triggers.
     pub fn set_trigger(&mut self, index: usize) -> Result<(), CycleError> {
         let slot = self.bindings.get(index).ok_or(CycleError::InvalidArgument)?;
         if slot.options.mode != crate::CaptureMode::Queued || slot.history.is_none() {
@@ -22,14 +20,6 @@ impl CycleRuntime {
         let Err(position) = self.triggers.binary_search(&index) else {
             return Ok(());
         };
-        let shared = self
-            .triggers
-            .iter()
-            .filter_map(|&trigger| self.bindings.get(trigger))
-            .any(|trigger| shares_history(trigger, slot));
-        if shared {
-            return Err(CycleError::InvalidArgument);
-        }
         if self.triggers.len() >= TriggerPorts::CAPACITY {
             return Err(CycleError::ResourceLimit);
         }
