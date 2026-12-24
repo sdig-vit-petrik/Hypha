@@ -136,7 +136,7 @@ pub(crate) unsafe fn cycle_with_input_mode(
     let mut waitset = ptr::null_mut();
     assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
 
-    let mut source = ptr::null_mut();
+    let mut subscriber = ptr::null_mut();
     if enabled {
         let topic = c_text(&format!("/{}", unique("supervised_input")));
         let data_type = c_text(DATA_TYPE);
@@ -146,7 +146,6 @@ pub(crate) unsafe fn cycle_with_input_mode(
             no_publisher_warning_after_nanos: 0,
             ..Default::default()
         };
-        let mut subscriber = ptr::null_mut();
         assert_eq!(
             unsafe {
                 hypha_subscribe_typed(
@@ -165,15 +164,6 @@ pub(crate) unsafe fn cycle_with_input_mode(
             },
             HyphaStatus::Ok
         );
-        assert_eq!(
-            unsafe { hypha_input_source_create(waitset, subscriber, &raw mut source) },
-            HyphaStatus::Ok
-        );
-    } else {
-        assert_eq!(
-            unsafe { hypha_input_source_create(waitset, ptr::null_mut(), &raw mut source) },
-            HyphaStatus::Ok
-        );
     }
 
     let cycle = unsafe { super::cycle::create(waitset, name, 10_000_000) };
@@ -181,10 +171,12 @@ pub(crate) unsafe fn cycle_with_input_mode(
         HyphaCycleBindingOptions { mode: mode as u32, max_samples_per_iteration: 1, optional: 0 };
     let mut index = u32::MAX;
     assert_eq!(
-        unsafe { hypha_cycle_bind_input(cycle, source, &raw const bind_options, &raw mut index) },
+        unsafe {
+            hypha_cycle_bind_input(cycle, subscriber, &raw const bind_options, &raw mut index)
+        },
         HyphaStatus::Ok
     );
-    // The cycle keeps the source it binds.
-    unsafe { hypha_input_source_destroy(source) };
+    // The cycle shares the subscriber it binds; null does nothing.
+    unsafe { hypha_subscriber_destroy(subscriber) };
     cycle
 }

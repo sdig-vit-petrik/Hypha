@@ -12,8 +12,8 @@ use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
 use crate::common::step::{push, sample, value_of};
 use crate::common::{
-    Bus, Log, MS, Step, cycle, log, receive, run, run_until, send, set_clock, source, stepping,
-    tick, trigger_tables,
+    Bus, Log, MS, Step, cycle, log, receive, run, run_until, send, set_clock, stepping, tick,
+    trigger_tables,
 };
 
 use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
@@ -104,8 +104,7 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
         push(&kept, (held, step.binding(0).ok().and_then(|view| view.capture)));
         CallbackAction::Continue
     });
-    let input = source(set, Some(subscriber));
-    cycle.bind(set, &input, Latest, 1).expect("an input");
+    cycle.bind(set, Some(subscriber), Latest, 1).expect("an input");
     cycle.commit(set);
     assert!(run_until(set, || !log(&ticks).is_empty()));
     for value in [10, 50] {
@@ -499,9 +498,8 @@ fn a_host_tick_of_a_triggered_cycle_fails_before_its_step_runs() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, _, subscriber) = bus.topic(4);
-    let input = source(set, Some(subscriber));
     let triggered = cycle(set, 0);
-    let index = triggered.bind(set, &input, Queued, 1).expect("an input");
+    let index = triggered.bind(set, Some(subscriber), Queued, 1).expect("an input");
     bus.trigger(set, &triggered, index, "trigger_100");
     triggered.commit(set);
     assert_eq!(tick(set, triggered.id), CallbackAction::Fail(Error::InvalidArgument));
@@ -515,13 +513,12 @@ fn every_rejected_sample_counts_as_undecodable_for_its_input() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(4);
-    let input = source(set, Some(subscriber));
     let rejecting = stepping(set, MS, |step| {
         let held = safe::image_held(step.image, 0).expect("a held sample");
         safe::image_reject_sample(step.image, 0, held.sequence).expect("a rejection");
         CallbackAction::Continue
     });
-    rejecting.bind(set, &input, Latest, 1).expect("an input");
+    rejecting.bind(set, Some(subscriber), Latest, 1).expect("an input");
     rejecting.commit(set);
     // The first rejection writes the log line; the second, so soon after, only counts.
     for value in [1, 2] {

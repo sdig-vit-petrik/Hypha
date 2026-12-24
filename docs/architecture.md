@@ -201,8 +201,7 @@ that runs it, the native stop, the requested failure) is `WaitSetShared`, an `Ar
 `WaitSet` holds: `hypha_waitset_request_stop` and `_request_failure` reach it through
 the raw handle and form no reference to the `!Sync` `WaitSet`, every other call that
 names a `WaitSet` or a cycle asks it first and is refused with `InvalidState` there
-while the `WaitSet` runs on another thread, and an input source names its `WaitSet` by
-a `Weak` of it. The run's thread may attach, detach and configure between two calls of a run, or inside an item: no call of the run holds a cell then, the native run loop notices the change when `next` begins, and the registrations that stayed keep their state. The C cycle handle is an `hypha_ffi` struct `{ waitset, id, snapshots }`:
+while the `WaitSet` runs on another thread. The run's thread may attach, detach and configure between two calls of a run, or inside an item: no call of the run holds a cell then, the native run loop notices the change when `next` begins, and the registrations that stayed keep their state. The C cycle handle is an `hypha_ffi` struct `{ waitset, id, snapshots }`:
 `hypha_cycle_state` reads its `Arc<CycleSnapshots>` alone,
 from any thread. A C callback and its context are owned by
 an `hypha_ffi` struct whose drop releases the context once. Below the entry points the ownership
@@ -210,9 +209,9 @@ graph is safe Rust, and each relationship exists once:
 
 | Owner | Owns | Through |
 |---|---|---|
-| The caller (C) | `HyphaWaitSet`, `HyphaPublisher`, `HyphaInputSource`, `HyphaLoan` | `Box` handed out by `Box::into_raw`, taken back by the destroy call |
+| The caller (C) | `HyphaWaitSet`, `HyphaPublisher`, `HyphaLoan` | `Box` handed out by `Box::into_raw`, taken back by the destroy call |
 | The caller (C), shared with every `WaitSet` on the node | `HyphaNode` | `Arc` handed out by `Arc::into_raw`; `hypha_node_default_waitset` takes a share (`node::share_node`), so a `WaitSet` reaches its node without a back-pointer |
-| The caller (C), shared with a subscription registration or an input source | `HyphaSubscriber` | `Arc` handed out by `Arc::into_raw`; `hypha_waitset_attach_subscription` takes a second owner for the registration, `hypha_input_source_create` takes over the caller's owner |
+| The caller (C), shared with a subscription registration or a cycle input | `HyphaSubscriber` | `Arc` handed out by `Arc::into_raw`; `hypha_waitset_attach_subscription` takes a second owner for the registration, and `hypha_cycle_bind_input` one for the input |
 | `HyphaNode` | its default `WaitSet`, the framework subscribers of simulated time | `Mutex<WaitSetSlot>` (the `WaitSet`, lent to one Rust `WaitSetLease` at a time, which gives it back), `Mutex<Option<Box<_>>>` |
 | `HyphaWaitSet` | its registrations, then its cycles (declared in that order, so a registration never outlives the cycle it names) | `RefCell<Vec<Registration>>`, `RefCell<Vec<Cycle>>`: every call holds `&HyphaWaitSet`, each call of a run borrows them for its length only, and a call from another thread during a run touches only its `Arc<WaitSetShared>` |
 | A subscription registration | a share of the subscriber it drains | `Arc<HyphaSubscriber>`, released at the detach or the `WaitSet`'s destruction |
@@ -220,8 +219,8 @@ graph is safe Rust, and each relationship exists once:
 | The caller (C), for a cycle | `HyphaCycle`, the handle of one cycle | `Box` handed out by `Box::into_raw` at `hypha_cycle_create`, freed by `hypha_cycle_destroy`; it holds a `Weak` of the `WaitSet`, so a destroy after the node's own only frees it |
 | The work item a run has open | the sample of a subscription, or the step of a cycle, until `hypha_waitset_done` | the `Work` that `hypha_waitset_next` returned, kept in a slot of the calling thread, keyed by `WaitSet`; `HyphaWork` is plain data that points into it; a step is named by its token, which a thread-local registry of `hypha_ffi` resolves to the cycle |
 | A cycle (`Cycle`) | its step state, a share of its snapshots | `step: RefCell<CycleStep>`, borrowed for one image or emission call, one phase of a step or one configuration call; `Arc<CycleSnapshots>` (name, period, `committed`, the health snapshots behind `Mutex`), shared once with the C handle, is what another thread may read meanwhile |
-| `CycleStep` | the bound sources, the bound publishers, the staged emissions | `Vec<Arc<CycleInputSource>>`, `Vec<CycleOutput>` with `Box<HyphaPublisher>` |
-| `CycleInputSource` | its receiver and its history | `Option<Arc<HyphaSubscriber>>` (the caller's owner, taken over at creation), `Option<Arc<Mutex<CycleHistory>>>` (the history is shared with every binding that reads the source) |
+| `CycleStep` | the inputs, the bound publishers, the staged emissions | `Vec<CycleInputSource>`, `Vec<CycleOutput>` with `Box<HyphaPublisher>` |
+| `CycleInputSource` | its receiver and its history | `Option<Arc<HyphaSubscriber>>` (a share beside the caller's), `Option<Arc<Mutex<CycleHistory>>>` (shared with the one binding that reads it) |
 
 One back-pointer remains, a C contract rather than Rust ownership: the C cycle handle
 holds the address of its `WaitSet`, which owns the cycle and frees the handle with it,
@@ -485,7 +484,6 @@ callback (`RawSubscriber::try_receive`), through the safe functions of `hypha_no
 |---|---|---|
 | `HyphaNode` | handwritten | The session shuts the node down before it destroys it, and only after the cycles are released. |
 | `HyphaCycle` | handwritten | A failed destroy keeps the cycle and stops the shutdown. The registry reports the status. |
-| `HyphaInputSource` | handwritten | A failed destroy is logged to standard error. A shared holder owns the source. |
 | `SubscriberHandle`, `TimerHandle` | handwritten | They are not C handles. They detach the executor registration before they free the shared state. |
 
 Other readers stay handwritten when their input or output is a byte buffer

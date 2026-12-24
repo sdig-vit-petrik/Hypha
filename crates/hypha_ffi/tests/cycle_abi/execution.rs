@@ -2,9 +2,7 @@
 //! a registration call it makes is refused while the handle stays with the caller.
 
 use super::*;
-use crate::common::cycle::{
-    bind_input, bind_output, binding, commit, health, image_binding, source,
-};
+use crate::common::cycle::{bind_input, bind_output, binding, commit, health, image_binding};
 use crate::common::emit_message;
 use crate::common::pull::run_until_serving;
 
@@ -90,8 +88,7 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         let pending = super::common::cycle::create(rig.waitset, "pending", 10_000_000);
         let context = Context { seen: Mutex::new(Seen::default()), pending, publisher: spare };
         let cycle = super::common::cycle::create(rig.waitset, "exec", 10_000_000);
-        let input = source(rig.waitset, rig.subscriber);
-        bind_input(cycle, input, HyphaCycleInputMode::Latest, 1);
+        bind_input(cycle, rig.subscriber, HyphaCycleInputMode::Latest, 1);
         bind_output(cycle, output, 1);
         commit(cycle);
         send_payload(rig.publisher, &[10, 20, 30, 40]);
@@ -124,7 +121,7 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         assert_eq!(binding(cycle, 0).capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
         hypha_cycle_destroy(cycle);
         hypha_cycle_destroy(pending);
-        hypha_input_source_destroy(input);
+        hypha_subscriber_destroy(rig.subscriber);
         hypha_subscriber_destroy(sub_out);
         hypha_subscriber_destroy(sub_spare);
         hypha_publisher_destroy(rig.publisher);

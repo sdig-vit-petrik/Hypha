@@ -510,20 +510,6 @@ createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, 
     return created;
 }
 
-std::expected<UniqueInputSource, ::HyphaStatus>
-createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber)
-{
-    HyphaInputSource*   created = nullptr;
-    const ::HyphaStatus status = hypha_input_source_create(waitset, subscriber, &created);
-    if (status != HYPHA_STATUS_OK) {
-        if (subscriber != nullptr) {
-            hypha_subscriber_destroy(subscriber);
-        }
-        return std::unexpected(status);
-    }
-    return UniqueInputSource(created);
-}
-
 hypha::InputState toInputState(const HyphaInputState& raw)
 {
     hypha::InputState state{};

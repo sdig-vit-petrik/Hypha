@@ -39,12 +39,12 @@ at the boundary and the call is reported as having had no effect. A fault inside
 the Rust library is not a status: a Rust panic aborts the process, so no call
 continues after one.
 
-The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
+The cycle calls (`hypha_cycle_*`) give these causes:
 
 | Status | Cause |
 |---|---|
 | `InvalidArgument` | A malformed pointer, option or index. |
-| `InvalidOperation` | A competing receive style on a managed source. |
+| `InvalidOperation` | A subscriber that another cycle input, a registration or an owning receive drains, at the bind of an input. |
 | `InvalidState` | An attachment conflict, a topology change during a run. An emission reservation left open or committed with none open. |
 | `ResourceLimit` | A fixed resource limit, an allocation failure for an emission, or a publisher whose loan count is below an output's messages per step at bind. |
 | `TooLarge` | An emission above the maximum payload of its publisher. |
@@ -107,8 +107,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   also after the node's destruction. A destroy returns `void`, accepts null and never fails:
   it frees the handle, and the cycle leaves its `WaitSet` at once, or, while another thread
   uses the `WaitSet` or the caller works on a step of the cycle, at the next safe point of the
-  thread that holds the `WaitSet`. `hypha_input_source_destroy` and
-  `hypha_step_cycle_destroy` follow the same shape.
+  thread that holds the `WaitSet`. `hypha_step_cycle_destroy` follows the same shape.
 - A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and

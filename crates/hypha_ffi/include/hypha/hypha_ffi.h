@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 49
+#define HYPHA_ABI_REVISION 50
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -353,9 +353,6 @@ typedef struct HyphaCycle HyphaCycle;
 typedef struct HyphaGraph HyphaGraph;
 #endif
 
-// An owned managed input source. Opaque to callers.
-typedef struct HyphaInputSource HyphaInputSource;
-
 // A borrowed buffer. Opaque to the caller.
 //
 // It is released by `hypha_loan_send` or by `hypha_loan_drop`. Losing the pointer
@@ -395,11 +392,10 @@ typedef struct HyphaSubscriber HyphaSubscriber;
 // One thread at a time uses it: between runs any thread, during a run the thread that
 // opened it with its first `hypha_waitset_next`. During a run another thread may call
 // `hypha_waitset_request_stop`, `hypha_waitset_request_failure` and `hypha_cycle_state`; any
-// other call that names this `WaitSet`, one of its cycles or input sources returns
-// `InvalidState` on that thread and changes nothing. On the run's
-// own thread the caller may attach, detach, and create, configure or destroy a cycle or an
-// input source, between two calls of `hypha_waitset_next` and while it holds an item; the
-// change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
+// other call that names this `WaitSet` or one of its cycles returns
+// `InvalidState` on that thread and changes nothing. On the run's own thread the caller may
+// attach, detach, and create, configure or destroy a cycle, between two calls of
+// `hypha_waitset_next` and while it holds an item; the change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
 // `InvalidState`. Each call claims the `WaitSet` for the calling thread, and a run holds the
 // claim from its first `hypha_waitset_next` to its end, so a call or a run that another
 // thread starts meanwhile returns `InvalidState` (#83).
@@ -1394,16 +1390,25 @@ HyphaStatus hypha_cycle_create(struct HyphaWaitSet *waitset,
                                struct HyphaCycle **out,
                                uint64_t *out_id);
 
-// Bind one source to an uncommitted cycle with `options`, read for the call, and write
-// its input index to `out_index` (from zero in declaration order, apart from outputs).
-// The cycle keeps the source's subscriber and history until it is destroyed; the caller
-// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet`, an
-// unknown mode, or an `optional` that is not 0 or 1. `InvalidState`: a committed cycle.
+// Bind an input to an uncommitted cycle with `options`, read for the call, and write its
+// index to `out_index` (from zero in declaration order, apart from outputs; zero first, so
+// that a refusal leaves zero). The input alone drains `subscriber` into a bounded history. A
+// null `subscriber` binds an unwired input, which captures as `NeverArrived`. The cycle
+// shares the subscriber until its destruction; the caller's `hypha_subscriber_destroy` frees
+// only its own handle, and the caller keeps the handle whatever the result.
+//
+// `InvalidArgument`: a null `cycle`, `options` or `out_index`, a subscriber of another node,
+// an unknown mode, a queued input that takes no sample a step, or an `optional` that is not 0
+// or 1. `InvalidTopic`: a subscriber of a pattern (`/*/state`). `InvalidOperation`: a
+// subscriber that a cycle input or a registration took, also when it is gone by now, or that
+// an owning receive claimed. `InvalidState`: a committed cycle, or another thread inside a
+// call or a run on the `WaitSet`.
 //
 // # Safety
-// `cycle`, `source`, `options`, and `out_index` must be live pointers.
+// `cycle` is live. `subscriber` is null or a live handle from `hypha_subscribe_typed`.
+// `options` points to an initialised value, and `out_index` is writable.
 HyphaStatus hypha_cycle_bind_input(struct HyphaCycle *cycle,
-                                   struct HyphaInputSource *source,
+                                   struct HyphaSubscriber *subscriber,
                                    const struct HyphaCycleBindingOptions *options,
                                    uint32_t *out_index);
 
@@ -1445,9 +1450,8 @@ HyphaStatus hypha_cycle_bind_output(struct HyphaCycle *cycle,
 // in send-stamp order, a tie in binding order. Each call adds one trigger, a repeat adds
 // nothing, and the order of the calls has no meaning; a trigger drops no arrival.
 // Commit requires each trigger's silence limit to be positive; after the shortest limit
-// without a step a fallback step runs. `InvalidArgument`: null cycle, unknown, latest or
-// unwired binding, or a binding whose source another trigger reads. `ResourceLimit`:
-// more than 64 triggers. `InvalidState`: committed cycle.
+// without a step a fallback step runs. `InvalidArgument`: null cycle, or an unknown, latest or
+// unwired binding. `ResourceLimit`: more than 64 triggers. `InvalidState`: committed cycle.
 //
 // # Safety
 // `cycle` is null or a live handle.
@@ -1476,47 +1480,20 @@ HyphaStatus hypha_cycle_set_class_based(struct HyphaCycle *cycle,
 // `cycle` must be a live handle.
 HyphaStatus hypha_cycle_commit(struct HyphaCycle *cycle);
 
-// Destroy a cycle: free the handle now, and release its publishers and source references,
-// and drop its open step, if any. Null does nothing. A destroy never fails and the handle is
-// never valid afterwards. When the `WaitSet` is free the cycle leaves it at once. When
-// another thread is inside a call or a run on the `WaitSet`, or the caller works on a step of
-// the cycle (an open item, between `hypha_waitset_next` and `hypha_waitset_done`), the cycle
-// leaves it at the next safe point of the thread that holds the `WaitSet`: the start of its
-// next `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run. Until
-// then a step the caller works on stays valid, and that thread's `hypha_waitset_next` hands out
-// no further step of the cycle. After the node's destruction the cycle is gone already, and
-// this frees the handle alone. Destroying a clock driver turns process simulated time off.
+// Destroy a cycle: free the handle now, and release its publishers and its shares of the
+// bound subscribers, and drop its open step, if any. Null does nothing. A destroy never fails
+// and the handle is never valid afterwards. When the `WaitSet` is free the cycle leaves it at
+// once. When another thread is inside a call or a run on the `WaitSet`, or the caller works on
+// a step of the cycle (an open item, between `hypha_waitset_next` and `hypha_waitset_done`),
+// the cycle leaves it at the next safe point of the thread that holds the `WaitSet`: the start
+// of its next `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run.
+// Until then a step the caller works on stays valid, and that thread's `hypha_waitset_next`
+// hands out no further step of the cycle. After the node's destruction the cycle is gone
+// already, and this frees the handle alone. Destroying a clock driver turns process simulated time off.
 //
 // # Safety
 // `cycle` is null or a handle from `hypha_cycle_create` that is not destroyed yet.
 void hypha_cycle_destroy(struct HyphaCycle *cycle);
-
-// Open a managed receiver that stores accepted message bytes in bounded shared
-// history. Success transfers `subscriber`; failure leaves it to the caller. A null
-// `subscriber` makes an unwired input, which captures as `NeverArrived`.
-//
-// `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
-// `InvalidTopic`: a subscriber of a pattern (`/*/state`).
-// `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
-// receive, or belongs to another input source. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
-// The caller destroys the handle with `hypha_input_source_destroy`.
-//
-// # Safety
-// `waitset` must be live, `subscriber` null or live, and `out` writable.
-HyphaStatus hypha_input_source_create(struct HyphaWaitSet *waitset,
-                                      struct HyphaSubscriber *subscriber,
-                                      struct HyphaInputSource **out);
-
-// Release the source handle. Null does nothing. A destroy never fails and the handle is never
-// valid afterwards. A cycle that binds the source keeps its subscriber and history alive until
-// that cycle is destroyed, so the handle of a bound source is released at any time. For a source
-// no cycle binds, a `WaitSet` that another thread is inside frees the receiver and the history
-// at the next safe point of the thread that holds the `WaitSet`: the start of its next
-// `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run.
-//
-// # Safety
-// `source` is null or a live source handle.
-void hypha_input_source_destroy(struct HyphaInputSource *source);
 
 // Decide how a process ends after `failure` ended `phase`, and log the error that escaped
 // a phase (`node failed in <phase>: <what>`, at level error, module `hypha`).
