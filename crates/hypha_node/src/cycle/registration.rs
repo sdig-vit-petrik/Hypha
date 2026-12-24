@@ -80,9 +80,8 @@ pub(super) fn capture_options(
 ///
 /// # Errors
 /// `InvalidArgument` for a cycle `set` does not hold, a subscriber of another node or a queued
-/// input that takes no sample a step; `InvalidTopic` for a subscriber of a pattern
-/// (`/*/state`); `InvalidOperation` for a subscriber another input, a registration or an owning
-/// receive drains; `InvalidState` for a committed cycle.
+/// input that takes no sample a step; `InvalidOperation` for a subscriber another input, a
+/// registration or an owning receive drains; `InvalidState` for a committed cycle.
 pub fn cycle_bind_input(
     set: &HyphaWaitSet,
     cycle: CycleId,

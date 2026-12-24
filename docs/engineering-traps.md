@@ -43,10 +43,10 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - **A queue of large messages is held to 64 MiB.** A subscriber's queue in a port is
   `min(depth, max(1, 64 MiB / sample))` (`qos::effective_queue`); a deeper queue is not reserved
   and a full one drops, counted. The publisher warns at each admission of such a queue.
-- **A subscriber that names no MD5 never creates a stream.** A publisher, or a subscriber of a
-  literal topic with an MD5, creates the stream when none exists. A subscriber that names no
-  MD5, or a wildcard, is refused with `NotAvailable` until a stream exists, so a tool that
-  subscribes first waits until `BusNode::list_topics` lists the topic.
+- **A subscriber that names no MD5 never creates a stream.** A publisher, or a subscriber
+  with an MD5, creates the stream when none exists. A subscriber that names no MD5 is refused
+  with `NotAvailable` until a stream exists, so a tool that subscribes first waits until
+  `BusNode::list_topics` lists the topic.
 - macOS has no `/dev/shm`, and the transport still works. `hypha_shm` keeps a domain under
   `/tmp/hypha[-<domain>]` there, as plain files mapped shared. Do not read the absent
   `/dev/shm` as a broken environment: bus-backed tests run normally. Look for stale
@@ -69,30 +69,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   in the process that kills it. A test that kills one and inspects the registry
   can therefore be reaped early by another process's node creation in its domain,
   one reason every nextest process runs in a domain of its own (below).
-- A wildcard subscription follows topics created later, at the registry epoch. Matching
-  lists every stream of the machine, so the cost grows with the machine, not with the
-  subscription. A receive therefore reads the domain's listing epoch (one atomic load of
-  `registry.lock`) and matches the pattern again only when the epoch moved since the last
-  match and no writer holds it (an odd epoch waits for the next poll). A receive whose
-  epoch stood still does no discovery, not on a timer either: repeated at 50 ms it took
-  most of a core in a node with 40 publishers and in `hypha top`. The epoch moves with
-  every change of the registry, so a burst of node starts costs a match for each change.
-  A matching stream joins as at creation. One that refuses the subscriber (all 64 slots
-  taken) is logged once and skipped for the life of the subscription: a retry takes the registry
-  lock, which moves the epoch, so it would run at every poll. A failed enumeration, or a
-  registry lock that times out, keeps the streams read so far and is tried again when the
-  epoch moves next. The creation itself still fails on a refusal, because a partial
-  subscription at creation would silently follow only some matching topics. A joined
-  stream stays while the subscriber holds its entry, so the set only grows; a publisher
-  that leaves is handled as for a literal subscription. A literal topic that names no
-  MD5 reads the streams that exist at creation and joins no later one.
-  `hypha_core::port::topic_matches_pattern` owns the matching
-  rules and reaches the Rust tools as `hypha::topic_matches_pattern`, so no node
-  writes a second matcher. `hypha_core::port::is_valid_topic_pattern` owns which
-  patterns are accepted: a `*` must be a whole segment, and `**` only the last
-  one. `open_subscriber` refuses any other pattern with `InvalidTopic`.
-  `crates/hypha_shm/tests/wildcard_topic_lifecycle.rs` and the unit tests of
-  `hypha_shm::subscriber` hold the contract, including the count of matches.
+- A subscription names one topic. A tool that reads the topics of a pattern lists the streams
+  when the graph changes and subscribes to each (`hypha_sdk::StreamFollower`). Listing reads
+  every stream of the machine, so it runs on a graph event and never on a timer: repeated at
+  50 ms it took most of a core in `hypha top`. `hypha_core::port::topic_matches_pattern` owns
+  the matching rules and reaches the tools as `hypha_sdk::topic_matches_pattern`, so no tool
+  writes a second matcher.
 - A reclaim that fails for the node's own dead run stops the node from starting
   (`Backend`, code 41), because the run still holds the name's ports. A dead CLI tool
   node's failed reclaim is logged at `Error` with its name and pid, and the new node still

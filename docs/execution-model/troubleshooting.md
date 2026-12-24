@@ -23,7 +23,6 @@ destroyed.
 - Nothing runs until a `WaitSet` runs, including latched delivery to a late subscriber.
 - A subscription, timer or cycle created from a callback joins at the next work item, not in
   the one that created it.
-- A wildcard subscription wakes about 1000 times a second (section 8).
 - A publisher or output writes `header.seq` and nothing else. hypha neither writes nor checks
   `header.stamp`; the convention is framework time on simulated time, Unix wall time otherwise
   ([cpp-api.md](../cpp-api.md) §3).

@@ -87,7 +87,6 @@ pub struct HyphaSubscriberOptions {
     /// default, 32. A depth above 256 is `HYPHA_STATUS_INVALID_ARGUMENT`.
     pub depth: usize,
     /// Warn once after this many nanoseconds without a connected publisher. Zero disables it.
-    /// A wildcard pattern never warns.
     pub no_publisher_warning_after_nanos: u64,
 }
 

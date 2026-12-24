@@ -16,7 +16,7 @@ namespace hypha::backend {
 /// The one place a C ABI subscriber is opened.
 ::HyphaStatus subscribeOnNode(
     HyphaNode*                        node,
-    const std::string&                pattern,
+    const std::string&                topic,
     const std::optional<std::string>& dataType,
     const std::string&                md5,
     const std::string&                definition,
@@ -26,7 +26,7 @@ namespace hypha::backend {
 
 /// Open a subscriber that no WaitSet drives. An empty @p md5 expects no schema.
 LoanedRawSubscriberHandle openLoanedSubscriber(
-    const std::string&            pattern,
+    const std::string&            topic,
     const std::string&            dataType,
     const std::string&            md5,
     const std::string&            definition,
@@ -43,7 +43,7 @@ RawPublisherHandle publishRaw(
 
 /// Attach a callback subscriber. An empty @p dataType means an untyped subscriber.
 std::expected<SubscriberHandle, Status> attachSubscription(
-    const std::string&                           pattern,
+    const std::string&                           topic,
     std::function<void(const hypha::RawSample&)> callback,
     const std::optional<std::string>&            dataType,
     const std::string&                           md5,

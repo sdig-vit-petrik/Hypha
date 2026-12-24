@@ -181,9 +181,8 @@ impl CycleInputSource {
     /// unwired for `None`. A refusal leaves the subscriber unclaimed.
     ///
     /// # Errors
-    /// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
-    /// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
-    /// history; `InvalidOperation` for a subscriber that something else drains.
+    /// `InvalidArgument` for a subscriber of another node or a queue too deep for a history;
+    /// `InvalidOperation` for a subscriber that something else drains.
     pub(super) fn open(
         set: &HyphaWaitSet,
         subscriber: Option<Arc<HyphaSubscriber>>,
@@ -194,12 +193,6 @@ impl CycleInputSource {
             return Ok(Self::new(links, options, None, None, String::new()));
         };
         let topic = endpoint.topic.clone();
-        if topic.contains('*') {
-            return Err(crate::last_error::refuse(
-                Error::InvalidTopic,
-                &format!("a cycle input reads named topics, not the pattern '{topic}'"),
-            ));
-        }
         if endpoint.owner_node != Some(set.node_id()) {
             return Err(Error::InvalidArgument);
         }

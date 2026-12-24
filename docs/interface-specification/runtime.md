@@ -79,7 +79,7 @@ is below `input_count`, the call returns `TooLarge`, sets `head->input_count` an
 nothing else: call again with room for that many. Any wrong `size` is `InvalidArgument`,
 and nothing is written.
 
-## Service limits and wildcards
+## Service limits
 
 Every stream has one shape (`hypha_core::port::qos`), and no endpoint configures it. A
 stream admits 64 publishers (`MAX_PUBLISHERS`) and 64 subscribers (`MAX_SUBSCRIBERS`). Each
@@ -121,18 +121,9 @@ with the domain stopped: an endpoint that meets a segment of another build is re
 `Backend` (status 6), and the log names the segment and `hypha clean`. A process of
 abi.revision 44 and one of 46 cannot share a domain.
 
-A wildcard subscriber attaches only to streams that already exist: of each topic its
-pattern matches, the stream of its MD5, or every stream of the topic when it names none.
-It never creates one. It joins a matching stream created later at a receive after the
-registry epoch moved, and matches the pattern at no other receive: matching lists every
-stream on the machine, so the cost grows with the whole machine rather than with the
-subscription. A stream that refuses it after creation is logged and skipped. A subscriber
-of a topic that names no MD5 reads the streams that exist at creation. The rules are in
-`docs/engineering-traps.md`.
-
-The matching rule is `hypha_core::port::topic_matches_pattern`,
-which the Rust SDK re-exports as `hypha_sdk::topic_matches_pattern`, so a node that lists
-topics itself selects the same set; the C ABI carries no copy of it.
+A subscription names one topic. A tool that reads the topics of a pattern lists the streams
+and filters them with `hypha_core::port::topic_matches_pattern`, which the Rust SDK re-exports
+as `hypha_sdk::topic_matches_pattern`; the C ABI carries no copy of it.
 
 ## Streams
 
@@ -146,9 +137,8 @@ own subscriber queues and publisher slots, and wakes only its own subscribers.
 | Endpoint | Stream |
 |---|---|
 | Publisher | the stream of its MD5 |
-| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. On a literal topic it creates the stream when no publisher has |
+| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. It creates the stream when no publisher has |
 | Subscriber that names no MD5 (`subscribe_raw` of `hypha_sdk`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
-| Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none, and those created later; read every 1 ms |
 
 A topic name is at most 238 bytes after its `/` (`hypha_core::port::MAX_TOPIC_NAME_BYTES`):
 a stream's service name adds 17 bytes, and stays within 255. An endpoint that names an MD5
@@ -169,7 +159,7 @@ domain reclaims a dead node: it then removes every record whose stream is gone. 
 computes the MD5 from the definition, not the type name) share a stream, as
 their bytes are the same. A node of another hypha build does not see a stream it did not
 write: two release lines do not share a domain (release-policy.md §2). A listing of the
-streams (a wildcard or a subscription without an MD5) that meets streams of such a build
+streams (as of a subscription without an MD5) that meets streams of such a build
 warns once per process: `hypha: <n> streams of another hypha build are in this domain: they
 are not visible to this build; run one hypha build per domain`.
 
