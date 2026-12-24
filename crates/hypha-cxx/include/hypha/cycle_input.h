@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file
-/// Input: the state that Latest and Arrivals share: topic, settings and supervision.
+/// Input: the state that Latest and Arrivals share: source, settings and supervision.
 
 #include "hypha/backend/cycle.h"
 #include "hypha/backend/session.h"
@@ -12,7 +12,7 @@
 #include "hypha/cycle_supervision.h"
 #include "hypha/detail/report.h"
 #include "hypha/options.h"
-#include "hypha/topic.h"
+#include "hypha/source.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -133,7 +133,7 @@ class Input : public Port
     ///        port that the parameter file wires, as a start would.
     bool enabled() const
     {
-        return this->enabled_;
+        return this->slot_.source.enabled() || this->headlessEnabled_;
     }
 
     /// @brief The state of this binding, all of it from this step in step(), else from the
@@ -145,12 +145,27 @@ class Input : public Port
 
   protected:
     /// @brief A port on @p topic. @p name is its table, empty for none.
-    Input(Cycle& owner, detail::TopicSource topic, std::string name, detail::InputSettings settings)
-        : Port(owner)
-        , topic_(std::move(topic))
-        , settings_(settings)
-        , supervision_(std::move(name), !this->topic_.fromParam())
+    Input(
+        Cycle&                owner,
+        detail::TopicSource   topic,
+        std::string           name,
+        detail::InputSettings settings,
+        bool                  queued
+    )
+        : Port(owner), settings_(settings), supervision_(std::move(name), !topic.fromParam())
     {
+        this->slot_.topic = std::move(topic);
+        this->depth_ = queueDepth(settings, queued);
+    }
+
+    /// @brief The queue of a port: perStep() when @p queued, else queueSize(), whose zero is
+    ///        the library's default.
+    static std::size_t queueDepth(const detail::InputSettings& settings, bool queued)
+    {
+        if (!queued) {
+            return settings.queueSize;
+        }
+        return settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
     }
 
     static detail::TopicSource
@@ -161,7 +176,7 @@ class Input : public Port
 
     std::string describeFailure() const override
     {
-        return this->supervision_.describe(this->topic_);
+        return this->supervision_.describe(this->slot_.topic);
     }
 
     void endStep() override
@@ -173,27 +188,19 @@ class Input : public Port
         this->supervision_.endStep();
     }
 
-    /// @brief Open the topic of the port and bind it, then its supervision, to @p cycle.
-    ::HyphaStatus bindInput(HyphaCycle* cycle, bool queued)
+    ::HyphaStatus bindSource(HyphaCycle* cycle, bool queued)
     {
-        const std::expected<std::string, Status> topic = this->topic_.resolve();
-        // A bad `topic` in the port's table: a restart cannot fix it.
-        this->tableRefused_ = !topic.has_value();
-        if (!topic) {
-            return static_cast<::HyphaStatus>(topic.error());
+        this->tableRefused_ = false;
+        const ::HyphaStatus opened = this->ensureSource();
+        if (opened != HYPHA_STATUS_OK) {
+            return opened;
         }
-        const ::HyphaStatus bound = this->openInput(
-            cycle,
-            *topic,
-            {codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>()},
-            queued,
-            this->settings_,
-            this->index_
+        const ::HyphaStatus bound = this->bindInputSource(
+            cycle, this->slot_.source.native(), queued, this->settings_, this->index_
         );
         if (bound != HYPHA_STATUS_OK) {
             return bound;
         }
-        this->enabled_ = !topic->empty();
         const bool          alive = static_cast<bool>(this->alive_);
         const ::HyphaStatus checked =
             this->supervision_.bind(cycle, this->index_, this->settings_, alive);
@@ -216,21 +223,21 @@ class Input : public Port
         const std::string& name = this->supervision_.name();
         spec.port_name = name.data();
         spec.port_name_len = name.size();
-        spec.from_param = this->topic_.fromParam() ? 1 : 0;
-        spec.optional_topic = this->topic_.paramOptional ? 1 : 0;
+        spec.from_param = this->slot_.topic.fromParam() ? 1 : 0;
+        spec.optional_topic = this->slot_.topic.paramOptional ? 1 : 0;
         spec.unsupervised = this->settings_.unsupervised ? 1 : 0;
         uint8_t             enabled = 0;
         const ::HyphaStatus status = binder.bindInput(cycle, &spec, &this->index_, &enabled);
         if (status != HYPHA_STATUS_OK) {
             binder.throwConfigError(status, "hypha: input bind failed");
         }
-        this->enabled_ = enabled != 0;
+        this->headlessEnabled_ = enabled != 0;
         this->supervision_.bindHeadless(cycle, this->index_);
     }
 
     void unbindHeadless() noexcept override
     {
-        this->enabled_ = false;
+        this->headlessEnabled_ = false;
         this->supervision_.unbindHeadless();
     }
 #endif
@@ -242,7 +249,7 @@ class Input : public Port
 
     const detail::TopicSource* topicSource() const override
     {
-        return &this->topic_;
+        return &this->slot_.topic;
     }
 
     std::optional<uint64_t> aliveOf(const M& message) const
@@ -275,9 +282,20 @@ class Input : public Port
         return HYPHA_STATUS_OK;
     }
 
+    /// @brief The first bind opens the source of the port.
+    ::HyphaStatus ensureSource()
+    {
+        return detail::ensureSource(
+            this->slot_,
+            this->depth_,
+            {codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>()},
+            this->tableRefused_
+        );
+    }
+
     std::string portText() const
     {
-        const detail::TopicSource& topic = this->topic_;
+        const detail::TopicSource& topic = this->slot_.topic;
         return this->supervision_.describe(topic) + " on " + topic.describe();
     }
 
@@ -295,11 +313,12 @@ class Input : public Port
     friend class testing::StepHarness;
     friend class testing::McapReplay;
 
-    detail::TopicSource   topic_;
+    detail::SourceSlot    slot_;
     detail::InputSettings settings_;
+    std::size_t           depth_{0};
     InputVerdict          verdict_{InputVerdict::NeverArrived};
     bool                  tableRefused_{false};
-    bool                  enabled_{false};
+    bool                  headlessEnabled_{false};
     // Assigned, not designated: GCC's -Wmissing-field-initializers rejects a
     // nested designated initializer that names one member of HyphaInputState.
     HyphaInputState                   facts_{[] {

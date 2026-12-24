@@ -60,14 +60,6 @@ struct StepFailure : std::runtime_error
     ::HyphaStatus status;
 };
 
-/// @brief The identity of the messages of a port: its ROS type name, definition hash and text.
-struct MessageType
-{
-    const char* dataType;
-    const char* md5;
-    const char* definition;
-};
-
 }  // namespace detail
 
 /// @brief The base of every cycle port: Latest, Arrivals, Output and a port an application
@@ -141,13 +133,9 @@ class Port
     /// @brief Fail the step of an output past perStep(@p bound), naming the busiest trigger.
     [[noreturn]] void failPerStep(const std::string& output, uint32_t bound);
 
-    /// @brief Bind an input that reads @p topic, for messages of @p type, to @p cycle; an empty
-    ///        topic binds a disabled input. The queue of its subscriber holds perStep() when
-    ///        @p queued, else queueSize(), whose zero is the library's default.
-    ::HyphaStatus openInput(
+    ::HyphaStatus bindInputSource(
         HyphaCycle*                  cycle,
-        const std::string&           topic,
-        const detail::MessageType&   type,
+        HyphaInputSource*            source,
         bool                         queued,
         const detail::InputSettings& settings,
         uint32_t&                    index

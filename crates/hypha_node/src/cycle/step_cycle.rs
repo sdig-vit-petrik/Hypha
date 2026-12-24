@@ -18,7 +18,9 @@ use super::registration::capture_options;
 use super::source::{CycleInputSource, DrainClock, MemoryQueue, SourceLinks};
 use super::state::{CycleOutput, CycleSnapshots, CycleStep, binding_state};
 use super::tick::{Losses, StepEnv, begin_step, end_step, step_access};
-use super::types::{DeadlineRequest, InputState, StepCall, StepInputSpec, StepOutputSpec};
+use super::types::{
+    DeadlineRequest, HyphaCycleInputMode, InputState, StepCall, StepInputSpec, StepOutputSpec,
+};
 use crate::config::HyphaConfig;
 use crate::param_topic::{HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, optional_enabled};
 use crate::status::{CallbackAction, Error};
@@ -95,15 +97,6 @@ fn step_env<'a>(
     }
 }
 
-/// The source of enabled input `index`.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown binding; `InvalidState` for a disabled input.
-fn enabled_input(inputs: &[CycleInputSource], index: usize) -> Result<&CycleInputSource, Error> {
-    let source = inputs.get(index).ok_or(Error::InvalidArgument)?;
-    if source.history.is_none() { Err(Error::InvalidState) } else { Ok(source) }
-}
-
 impl HyphaStepCycle {
     /// Bind an input port to this cycle; returns `(binding_index, enabled)`.
     ///
@@ -130,12 +123,12 @@ impl HyphaStepCycle {
         } else {
             (None, runtime.add_disabled_binding(options).map_err(Error::from)?)
         };
-        let links = SourceLinks::detached();
-        let mut source = CycleInputSource::new(links, &spec.options, None, history, String::new());
+        let mut source =
+            CycleInputSource::new(SourceLinks::detached(), None, history, String::new());
         if enabled {
             source = source.with_queue(MemoryQueue::default());
         }
-        self.step.inputs.push(source);
+        self.step.inputs.push(Arc::new(source));
         self.step.input_options.push(spec.options);
         self.step.port_names.push(spec.port_name.to_owned());
         self.step.supervision.push(RefCell::default());
@@ -202,6 +195,19 @@ impl HyphaStepCycle {
         }
     }
 
+    /// The source of enabled input `index`, and whether its binding is queued.
+    ///
+    /// # Errors
+    /// `InvalidArgument` for an unknown binding; `InvalidState` for a disabled input.
+    fn enabled_input(&self, index: usize) -> Result<(Arc<CycleInputSource>, bool), Error> {
+        let source = Arc::clone(self.step.inputs.get(index).ok_or(Error::InvalidArgument)?);
+        if source.history.is_none() {
+            return Err(Error::InvalidState);
+        }
+        let options = self.step.input_options.get(index).ok_or(Error::InvalidArgument)?;
+        Ok((source, options.mode != HyphaCycleInputMode::Latest))
+    }
+
     /// Drop what a test delivered to input `index` and no step has taken: a state it sets
     /// replaces it.
     fn drop_queued(&self, index: usize) {
@@ -221,8 +227,7 @@ impl HyphaStepCycle {
         sent_nanos: u64,
         silence_nanos: u64,
     ) -> Result<(), Error> {
-        let source = enabled_input(&self.step.inputs, index)?;
-        let queued = source.is_queued();
+        let (source, queued) = self.enabled_input(index)?;
         let queue = source.queue().ok_or(Error::InvalidState)?;
         let history = source.history.as_ref().ok_or(Error::InvalidState)?;
         self.step.runtime.set_binding_silence(index, silence_nanos).map_err(Error::from)?;
@@ -255,7 +260,7 @@ impl HyphaStepCycle {
         sent_nanos: i64,
     ) -> Result<i64, Error> {
         let index = hypha_cycle::widen(binding);
-        enabled_input(&self.step.inputs, index)?;
+        self.enabled_input(index)?;
         let silence_nanos = self.input_silence_nanos(binding)?;
         let silence_u64 = u64::try_from(silence_nanos).map_err(|_| Error::InvalidArgument)?;
         // A test may state a send time before the epoch ("ten hours before now"): it reads as 0.
@@ -275,14 +280,13 @@ impl HyphaStepCycle {
         payloads: &[&[u8]],
     ) -> Result<InputState, Error> {
         let index = hypha_cycle::widen(binding);
-        enabled_input(&self.step.inputs, index)?;
+        let (source, queued) = self.enabled_input(index)?;
         self.drop_queued(index);
         self.feed(index, payloads, 0, 0)?;
-        let source = enabled_input(&self.step.inputs, index)?;
         // Stamped at the epoch, the samples are due at once: the view shows them.
         source.drain(DrainClock::Step(0))?;
-        let history = source.history.as_ref().filter(|_| !source.is_queued());
-        let held = history.and_then(|history| crate::locked(history).samples().back().cloned());
+        let history = source.history.as_ref().ok_or(Error::InvalidState)?;
+        let held = (!queued).then(|| crate::locked(history).samples().back().cloned()).flatten();
         self.step.runtime.preview_binding_usable(index, held).map_err(Error::from)?;
         self.binding_view_of(index)
     }
@@ -293,7 +297,7 @@ impl HyphaStepCycle {
     /// `InvalidArgument` for an unknown binding; `InvalidState` for a disabled input.
     pub fn set_input_stale(&mut self, binding: u32) -> Result<InputState, Error> {
         let index = hypha_cycle::widen(binding);
-        enabled_input(&self.step.inputs, index)?;
+        self.enabled_input(index)?;
         self.drop_queued(index);
         self.step.runtime.force_binding_stale(index).map_err(Error::from)?;
         self.binding_view_of(index)
@@ -323,7 +327,7 @@ impl HyphaStepCycle {
         stagnant: bool,
     ) -> Result<InputState, Error> {
         let index = hypha_cycle::widen(binding);
-        enabled_input(&self.step.inputs, index)?;
+        self.enabled_input(index)?;
         self.step.runtime.set_binding_stagnant(index, stagnant).map_err(Error::from)?;
         self.binding_view_of(index)
     }
@@ -331,7 +335,7 @@ impl HyphaStepCycle {
     /// Current binding view of input `index`.
     fn binding_view_of(&self, index: usize) -> Result<InputState, Error> {
         let capture = self.step.runtime.binding_capture(index).ok_or(Error::InvalidArgument)?;
-        let input = self.step.inputs.get(index);
+        let input = self.step.inputs.get(index).map(Arc::as_ref);
         let options = self.step.input_options.get(index);
         Ok(binding_state(capture, input, options, false, capture.supervision()))
     }

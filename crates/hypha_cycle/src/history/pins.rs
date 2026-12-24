@@ -2,8 +2,7 @@
 //!
 //! A source reads a large sample in its subscriber's slot instead of copying it into the
 //! history. The subscriber has few slots: a drain first gives back the slots of the samples
-//! its binding does not read again, and copies the oldest out when a receive finds no slot
-//! free.
+//! no binding reads again, and copies the oldest out when a receive finds no slot free.
 
 use std::sync::{Arc, Weak};
 
@@ -33,28 +32,17 @@ impl PinLedger {
         self.pins.is_empty()
     }
 
-    /// Give back the slot of each sample a queued binding took.
-    pub fn release_taken(&mut self) {
-        self.release(PinnedPayload::is_taken);
-    }
-
-    /// Give back the slot of each sample a `Latest` binding does not read again: it does not
-    /// hold it as its value, and it is not `newest`, which it reads next when nothing newer
-    /// arrives.
-    pub fn release_superseded(&mut self, newest: Option<&Arc<PinnedPayload>>) {
-        self.release(|pin| {
-            let is_newest = newest.is_some_and(|newest| std::ptr::eq(Arc::as_ptr(newest), pin));
-            !pin.is_held() && !is_newest
-        });
-    }
-
-    /// Give back the slot of each sample in place that is `spent`, and forget every sample
-    /// that is not in place any more.
-    fn release(&mut self, spent: impl Fn(&PinnedPayload) -> bool) {
+    /// Give back the slot of each sample no binding reads again: every one of the `queued`
+    /// bindings took it, no `Latest` binding holds it as its value, and it is not `newest`,
+    /// the sample a `Latest` binding reads next when nothing newer arrives.
+    pub fn release_spent(&mut self, newest: Option<&Arc<PinnedPayload>>, queued: u32) {
         self.pins.retain(|pin| {
-            pin.upgrade()
-                .filter(|pin| pin.in_place())
-                .is_some_and(|pin| !(spent(&pin) && pin.release()))
+            let Some(pin) = pin.upgrade().filter(|pin| pin.in_place()) else {
+                return false;
+            };
+            let is_newest = newest.is_some_and(|newest| Arc::ptr_eq(newest, &pin));
+            let spent = pin.taken() >= queued && !pin.is_held() && !is_newest;
+            !(spent && pin.release())
         });
     }
 

@@ -2,8 +2,8 @@
 
 use super::work::RunState;
 use super::{
-    Answer, AttachmentId, Call, CallbackWarnings, HyphaNode, HyphaWaitSet, Instant, Progression,
-    Registration, Target, Turn, Wake,
+    Answer, AttachmentId, Call, CallbackWarnings, EventOutcome, HyphaNode, HyphaWaitSet, Instant,
+    Progression, Registration, Target, Turn, Wake,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
@@ -33,6 +33,8 @@ pub(super) struct DispatchCore {
     /// on the next turn, which starts at once, since no new sample may come to wake it.
     pub(super) framework_backlog: bool,
     pub(super) slow_callbacks: u64,
+    /// Whether the run did anything: see [`super::run::waitset_run_acted`].
+    pub(super) acted: bool,
     pub(super) due: Vec<Due>,
     /// The index in `due` of the item that comes next.
     pub(super) due_index: usize,
@@ -47,6 +49,7 @@ impl DispatchCore {
     pub(super) fn reset(&mut self) {
         self.framework_backlog = false;
         self.slow_callbacks = 0;
+        self.acted = false;
         self.due.clear();
         self.due_index = 0;
         self.state = RunState::default();
@@ -144,7 +147,7 @@ impl CallbackDispatcher<'_> {
         }
         let timeline = &*self.node.timeline;
         let mark = timeline.begin_turn(&mut Turn::new(self))?;
-        let now = self.node.scheduling_now();
+        let now = hypha_time::scheduling_now();
         self.list_due(now)?;
         self.core.due_index = 0;
         self.core.state.begin_due(now.nanos());
@@ -297,6 +300,8 @@ pub(super) enum OpenCall {
     Timers,
     /// The drain of a subscription, for an event.
     Event,
+    /// The drain of a polled subscription, for its periodic wake.
+    Interval,
 }
 
 impl CallbackDispatcher<'_> {
@@ -311,6 +316,18 @@ impl CallbackDispatcher<'_> {
             Call::Event(attachment) => {
                 self.begin_drain(attachment).map(|()| OpenCall::Event).map_err(Answer::Event)
             }
+            // A polled subscription reads its queue here; a timer's wake only ends the wait.
+            Call::Interval { attachment, .. } => {
+                let is_polled_subscription = self.find(attachment).is_some_and(|registration| {
+                    matches!(registration.target, Target::Subscription { .. })
+                });
+                if !is_polled_subscription {
+                    return Err(Answer::Progress(Progression::Continue));
+                }
+                self.begin_drain(attachment)
+                    .map(|()| OpenCall::Interval)
+                    .map_err(|outcome| Answer::Progress(polled(outcome)))
+            }
             Call::Tick => Err(Answer::Progress(self.tick())),
         }
     }
@@ -321,6 +338,7 @@ impl CallbackDispatcher<'_> {
             OpenCall::Timers => Answer::Progress(self.end_timers(decision)),
             // A drain's items continue the run: its answer is acted on once it ends.
             OpenCall::Event => Answer::Event(self.end_drain()),
+            OpenCall::Interval => Answer::Progress(polled(self.end_drain())),
         }
     }
 
@@ -357,6 +375,18 @@ impl CallbackDispatcher<'_> {
             .filter_map(|r| r.target.wake().filter(|_| host_timers)?.next_wake())
             .min()
             .map(hypha_time::Time::from_nanos)
+    }
+}
+
+/// The answer of a polled subscription's drain, as its periodic wake gives it.
+fn polled(outcome: EventOutcome) -> Progression {
+    match outcome {
+        EventOutcome::Drained | EventOutcome::MoreWork => Progression::Continue,
+        // COVERAGE: the generic drain after each wake reads a polled queue first in
+        // all but a race: a sample must land between this poll and that drain, which a
+        // test cannot stage; the poll would then stop or fail the run itself.
+        EventOutcome::Stop => Progression::Stop,
+        EventOutcome::Fail(cause) => Progression::Fail(cause),
     }
 }
 

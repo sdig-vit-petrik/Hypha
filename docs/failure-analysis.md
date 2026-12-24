@@ -318,7 +318,7 @@ read-only map of a recording. The tools are outside the item.
 | FM-95 | An access to a mapping waits for a page | A swapped-out page; the first touch of a slot | The thread waits for the kernel. The delay shows as FM-16, FM-32 or FM-33. | — | R (cycle input, period), U (plain subscriber) | AoU-24 |
 | FM-96 | A mapping shows wrong bytes | Memory fault; kernel defect; a stray write | In a frame, the CRC refuses it (FM-10). In the slot masks, rings and tables, nothing detects it (FM-23). | `hypha_core/frame_validation` | C (frame), U (control part) | AoU-09, AoU-28, O-1 |
 | FM-97 | A subscriber writes into a payload or another subscriber's region | A defect in the subscriber's process | The write faults and ends that subscriber (FM-40). The publisher and the other subscribers keep working. A process that maps the file writable on its own is not stopped (details below). | FSR-27, SHM-D2; `hypha_ffi/payload_write_isolation`, §3.10 | F (subscriber) | AoU-12 |
-| FM-98 | The registry lock is not granted | Its holder is stopped, hangs or is traced | The waiter gives up after 2 s. The open or the graph change fails with backend code 20 and a log line. No loan, send or receive waits for this lock (details below). | §3.10 | R | AoU-16 |
+| FM-98 | The registry lock is not granted | Its holder is stopped, hangs or is traced | The waiter gives up after 2 s. The open or the graph change fails with backend code 20 and a log line. Of loans, sends and receives, only the receive of a wildcard subscription can wait for this lock (details below). | §3.10 | R | AoU-16 |
 | FM-99 | A node's file lock outlives it, or is lost while it lives | Kernel defect; `/dev/shm` is not local | A dead node seen as alive keeps its ports and slots until a node of its name starts. A live node seen as dead can lose its ports to another node, and a second node can take its name (FM-42 fails). | §3.10 | U | AoU-23 |
 | FM-100 | A wake-up fails | The kernel refuses the wake call; or the bell is gone, because its `WaitSet` ended or its handle is damaged | A callback or a triggered cycle gets the sample late (details below). A cycle at a fixed rate is not affected. | §3.10 | R (refused call), U (bell gone) | AoU-21 |
 | FM-101 | A wake-up is lost silently or arrives late | Kernel defect; load | The subscriber's pending flag stays raised. The reader takes the sample when its `WaitSet` next wakes, at the latest at the housekeeping tick (1 s). A cycle input is `Stale` past its `silence_ms`. | — | R (cycle input), U (callback, until the next wake-up) | AoU-21 |
@@ -344,6 +344,9 @@ or the region of another subscriber.
 
 - A loan and a receive look for dead nodes every 5 s, and need the lock to remove one. They try
   the lock once. When another holder has it, they go on and try again a second later.
+- A receive of a wildcard subscription joins each new topic that matches. It waits for the lock
+  then, at most 2 s. When it does not get the lock, it goes on and tries again at the next
+  receive.
 
 #### FM-100: details
 
@@ -420,6 +423,7 @@ The tables cite this section where a unit test shows the row.
   - `unit:hypha_shm::fault_tests::kill::a_subscriber_killed_at_any_step_leaves_no_slot_held`
   - `unit:hypha_shm::fault_tests::storm::peers_killed_at_any_moment_cost_the_survivors_nothing`
   - `unit:hypha_shm::fault_tests::crash::a_node_that_dies_at_any_step_is_reclaimed_whole`
+  - `unit:hypha_shm::subscriber::tests::a_wildcard_joins_a_later_stream_after_a_registry_writer_died`
 - FM-50
   - `unit:hypha_shm::fault_tests::chunks_process::t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send` (by hand, O-10)
 - FM-51
@@ -460,7 +464,7 @@ The tables cite this section where a unit test shows the row.
   - `unit:hypha_shm::fault_tests::chunks::frames_sent_while_an_admission_is_refused_are_owed_to_a_subscriber_that_was_there`
 - FM-115
   - `unit:hypha_shm::subscriber::tests::a_chunk_that_cannot_be_mapped_fails_the_receive_and_is_tried_each_second`
-  - `unit:hypha_shm::subscriber::tests::a_stream_that_cannot_be_mapped_keeps_no_other_stream_waiting`
+  - `unit:hypha_shm::subscriber::tests::a_stream_that_cannot_be_mapped_keeps_no_other_stream_of_a_wildcard_waiting`
 - FM-116
   - `unit:hypha_shm::fault_tests::chunks::a_reader_that_holds_samples_forever_stops_alone`
 - FM-117

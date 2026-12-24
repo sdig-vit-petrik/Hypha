@@ -376,7 +376,7 @@ inline void McapReplay::refuseFeed(const Port& port) const
 template <typename M>
 std::string McapReplay::topicOf(const Input<M>& port) const
 {
-    const hypha::detail::TopicSource&        source = port.topic_;
+    const hypha::detail::TopicSource&        source = port.slot_.topic;
     const std::expected<std::string, Status> resolved = source.resolve();
     if (resolved.has_value()) {
         return *resolved;

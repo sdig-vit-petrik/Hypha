@@ -135,5 +135,5 @@ hypha's own topics are bounded: `/clock` and `/clock_progress` by their size, an
 A deeper queue, such as an IMU at `queueSize(200)`:
 [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#105-queue-depth). Pool size:
 [engineering-traps.md](../engineering-traps.md). Overflow and frame checks:
-[interface-specification.md](../interface-specification/runtime.md#service-limits).
+[interface-specification.md](../interface-specification/runtime.md#service-limits-and-wildcards).
 Reference: `<hypha/options.h>`, and `<hypha/status.h>` for `Status`, `require()` and `ConfigError`.

@@ -60,7 +60,7 @@ namespace {
     const HyphaDelivery& delivery = work.sample;
     if (delivery.payload == nullptr) {
         subscription->notAFrame.note(
-            "dropping a sample on '" + subscription->topic + "': payload is not an hypha frame"
+            "dropping a sample on '" + subscription->pattern + "': payload is not an hypha frame"
         );
         return HYPHA_STATUS_OK;
     }
@@ -78,7 +78,7 @@ namespace {
         subscription->callback(sample);
     } catch (...) {
         subscription->callbackFailures.note(
-            "a subscription callback on '" + subscription->topic + "' threw; the run failed"
+            "a subscription callback on '" + subscription->pattern + "' threw; the run failed"
         );
         return HYPHA_STATUS_PANIC;
     }

@@ -127,12 +127,12 @@ To react to each message as it arrives, create a subscriber with a callback,
 `node.subscribe<M>(port | hypha::Topic{"/x"}, callback, options...)`, and run the node
 (`examples/sensor_pipeline/src/cloud_processor.cpp` binds two member functions with `hypha::bind`). A bare string
 names `[ports.inputs.<port>]` (section 9). Options: `hypha::queueSize(n)`, the depth of its
-queue (section 7), and, for a port, `hypha::optionalTopic` (section 5.3). The callback is optional. Each sample wakes
-the run (execution-model.md §7). A name with `*` is refused with `InvalidTopic`. A cycle input port warns about
+queue (section 7), and, for a port, `hypha::optionalTopic` (section 5.3). The callback is optional. A literal topic wakes the run per
+sample; a `*` pattern is polled every 1 ms (execution-model.md §7-8). A cycle input port warns about
 a missing publisher like a subscriber, once per topic. Literal topic versus port name, and porting a
 ROS 1 node to an `ApplicationNode`:
 [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#103-literal-topic-or-port-name). Reference:
-`hypha/subscriber.h` (type check, the no-publisher warning), `hypha/node.h`.
+`hypha/subscriber.h` (type check, patterns, the no-publisher warning), `hypha/node.h`.
 
 Several types on one topic. A topic carries one stream per message type and version (its MD5).
 `subscribe<A>("/x")` and `subscribe<B>("/x")`, a `Latest<A>` and an `Arrivals<B>` on one port name,
@@ -179,7 +179,7 @@ auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onClo
 A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
 `visitArrivalsInOrder()`, to its stamp function and its visitor), and
 `Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`). On
-host time, and for an `Arrivals` port in an open-loop playback, the input keeps a
+host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
 message of 64 KiB or more in the subscriber's slot. In the lockstep, or for a smaller message, the
 step reads the input's copy, in place all the same. A
 `std::shared_ptr<const M>` converts to a `ViewPtr<M>` over the message's own array, so a test that
@@ -303,7 +303,7 @@ A bridge, a test or a benchmark that cannot name its types at compile time sends
 and bytes with `hypha::rawPublisher` (`<hypha/raw_publisher.h>`):
 `examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` reads
 them with `subscribeRawOfType`. A node whose types are compiled in publishes with
-`Publisher<M>`.
+`Publisher<M>`. A pattern subscription is the tools' (`hypha_sdk`); the C++ SDK has none.
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so
   `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone.

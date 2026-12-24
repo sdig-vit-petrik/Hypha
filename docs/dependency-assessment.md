@@ -90,6 +90,7 @@ What an inspection of a loan, a send and a receive on an open port found:
   and, at most once a second, for the housekeeping.
 - A loan and a receive look for dead nodes every 5 s. They open the node files, and try the
   registry lock without waiting for it ([failure-analysis.md](failure-analysis.md) FM-98).
+- The receive of a wildcard subscription can wait for the registry lock, at most 2 s (FM-98).
 
 Otherwise a call waits for the registry lock only when it creates or destroys a node, an
 endpoint or a `WaitSet`, or reads the list of nodes and topics.

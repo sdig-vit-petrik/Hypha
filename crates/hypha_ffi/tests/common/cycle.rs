@@ -69,14 +69,28 @@ pub(crate) unsafe fn tick(
     unsafe { cycle_tick_close(cycle, step, answer) }
 }
 
-/// Bind `subscriber` to `cycle` as a required input in `mode` taking `per_step` samples; the
-/// caller keeps the handle.
+/// An input source of `waitset` over `subscriber`; null is an unwired input.
 ///
 /// # Safety
-/// `cycle` and `subscriber` are live.
+/// `waitset` is live; `subscriber` is null or a live handle, which the source takes.
+pub(crate) unsafe fn source(
+    waitset: *mut HyphaWaitSet,
+    subscriber: *mut HyphaSubscriber,
+) -> *mut HyphaInputSource {
+    let mut source = ptr::null_mut();
+    // SAFETY: the handles are live, as the caller promises.
+    let status = unsafe { hypha_input_source_create(waitset, subscriber, &raw mut source) };
+    assert_eq!(status, HyphaStatus::Ok);
+    source
+}
+
+/// Bind `source` to `cycle` as a required input in `mode` taking `per_step` samples.
+///
+/// # Safety
+/// `cycle` and `source` are live.
 pub(crate) unsafe fn bind_input(
     cycle: *mut HyphaCycle,
-    subscriber: *mut HyphaSubscriber,
+    source: *mut HyphaInputSource,
     mode: HyphaCycleInputMode,
     per_step: usize,
 ) -> u32 {
@@ -88,7 +102,7 @@ pub(crate) unsafe fn bind_input(
     let mut index = u32::MAX;
     let status =
         // SAFETY: the handles are live, as the caller promises.
-        unsafe { hypha_cycle_bind_input(cycle, subscriber, &raw const options, &raw mut index) };
+        unsafe { hypha_cycle_bind_input(cycle, source, &raw const options, &raw mut index) };
     assert_eq!(status, HyphaStatus::Ok);
     index
 }

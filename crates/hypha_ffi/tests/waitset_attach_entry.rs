@@ -13,6 +13,8 @@ use crate::common::pull::{attach_subscription, attach_timer, next};
 use crate::common::replay::create_waitset;
 use crate::common::unique;
 
+use std::ptr;
+
 use hypha_ffi::waitset::*;
 use hypha_ffi::*;
 
@@ -105,7 +107,7 @@ fn an_attach_inside_a_run_is_accepted_for_a_timer_and_a_subscription() {
 }
 
 #[test]
-fn a_subscriber_one_registration_dispatches_or_a_cycle_binds_is_refused() {
+fn a_subscriber_one_registration_dispatches_or_an_input_source_holds_is_refused() {
     let node = create_node(&unique("entry_claimed"));
     let waitset = unsafe { create_waitset(node) };
     let (publisher, subscriber) = pubsub(node, "entry_dispatched");
@@ -114,24 +116,21 @@ fn a_subscriber_one_registration_dispatches_or_a_cycle_binds_is_refused() {
     assert_eq!(status, HyphaStatus::InvalidState, "one registration dispatches a subscriber");
     assert_eq!(id, 0, "a refused attach fills no id");
 
-    let (bound_publisher, bound) = pubsub(node, "entry_bound");
-    // SAFETY: the handles are live, and the cycle shares the subscriber.
-    let cycle = unsafe {
-        let cycle = common::cycle::create(waitset, "entry_reader", 10_000_000);
-        common::cycle::bind_input(cycle, bound, HyphaCycleInputMode::Latest, 1);
-        cycle
-    };
-    let (status, id) = unsafe { attach_subscription(waitset, bound) };
-    assert_eq!(status, HyphaStatus::InvalidOperation, "a cycle input's subscriber is not attached");
+    let (sourced_publisher, sourced) = pubsub(node, "entry_sourced");
+    let mut source = ptr::null_mut();
+    // SAFETY: the handles are live; the source takes over the caller's subscriber handle.
+    let created = unsafe { hypha_input_source_create(waitset, sourced, &raw mut source) };
+    assert_eq!(created, HyphaStatus::Ok);
+    let (status, id) = unsafe { attach_subscription(waitset, sourced) };
+    assert_eq!(status, HyphaStatus::InvalidOperation, "a source's subscriber is not attached");
     assert_eq!(id, 0, "a refused attach fills no id");
 
     // SAFETY: every handle is live and destroyed once, the node last.
     unsafe {
-        hypha_cycle_destroy(cycle);
-        hypha_subscriber_destroy(bound);
+        hypha_input_source_destroy(source);
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
-        hypha_publisher_destroy(bound_publisher);
+        hypha_publisher_destroy(sourced_publisher);
         hypha_node_destroy(node);
     }
 }

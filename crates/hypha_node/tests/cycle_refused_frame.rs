@@ -72,12 +72,14 @@ fn a_refused_frame_is_counted_and_never_reaches_the_step_of_either_drain() {
 
         let lease = safe::node_default_waitset(&node).expect("the default WaitSet");
         let set = lease.waitset().expect("the WaitSet");
+        let input = safe::input_source_create(set, Some(Arc::clone(&reader)))
+            .map_err(|(error, _)| error)
+            .expect("a source");
         let (verdicts, steps) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicU64::new(0)));
         let cycle = safe::cycle_create(set, "refused", 10_000_000).expect("a cycle");
         let options =
             HyphaCycleBindingOptions { mode, max_samples_per_iteration: 1, optional: false };
-        let shared = Some(Arc::clone(&reader));
-        safe::cycle_bind_input(set, cycle, shared, &options).expect("an input");
+        safe::cycle_bind_input(set, cycle, &input, &options).expect("an input");
         safe::cycle_commit(set, cycle).expect("a commit");
 
         let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");

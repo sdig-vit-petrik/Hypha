@@ -421,7 +421,7 @@ mod tests {
     use crate::fault_tests::{send, spec};
     use crate::registry::{Access, BACKEND_REGISTRY, NodeFile, Registry, node_path};
     use crate::test_log::{install, logged};
-    use crate::waitset::{Dispatcher, EventOutcome, Trigger};
+    use crate::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
     use crate::{Subscriber, Transport};
 
     /// Gives every slot of a bell table back when it drops. A test that fills the table of the
@@ -503,6 +503,9 @@ mod tests {
                 Ok(None) => EventOutcome::Drained,
                 Err(cause) => EventOutcome::Fail(cause),
             }
+        }
+        fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
+            Progression::Continue
         }
     }
 

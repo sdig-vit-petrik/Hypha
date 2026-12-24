@@ -36,7 +36,7 @@ pub enum PayloadCapacity {
 /// One topic, and what it promises.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicSpec {
-    /// A flat topic name.
+    /// A flat topic name, or a wildcard pattern for a subscription.
     pub name: String,
     /// The subscriber's queue depth; `None` takes the default
     /// ([`crate::port::qos::DEFAULT_QUEUE`]).
@@ -222,8 +222,7 @@ fn segments(text: &str) -> impl Iterator<Item = &str> {
     text.split('/').filter(|segment| !segment.is_empty())
 }
 
-/// True when `topic` is matched by `pattern`, a filter of a tool: a subscription names one
-/// topic.
+/// True when `topic` is matched by a subscription `pattern`.
 ///
 /// `*` stands for exactly one segment, a trailing `**` for the remaining segments, and
 /// `**` alone matches every topic. Empty segments are ignored.
@@ -249,6 +248,23 @@ pub fn topic_matches_pattern(pattern: &str, topic: &str) -> bool {
         .take(prefix_length)
         .zip(segments(topic))
         .all(|(expected, actual)| expected == "*" || expected == actual)
+}
+
+/// True when `pattern` is a subscription pattern that [`topic_matches_pattern`]
+/// can follow.
+///
+/// A `*` must be a whole segment, or `**` as the last segment. A pattern with no
+/// segment, or any other `*`, is refused.
+#[must_use]
+pub fn is_valid_topic_pattern(pattern: &str) -> bool {
+    let segment_count = segments(pattern).count();
+    let has_segment = segment_count > 0;
+    let last_index = segment_count.saturating_sub(1);
+    let stars_are_well_placed = segments(pattern).enumerate().all(|(index, segment)| {
+        let is_last = index == last_index;
+        !segment.contains('*') || segment == "*" || (segment == "**" && is_last)
+    });
+    has_segment && stars_are_well_placed
 }
 
 /// The topic namespaces under `/hypha/` that hypha's own tools publish in. Every other

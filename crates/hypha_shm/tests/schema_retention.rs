@@ -113,6 +113,36 @@ fn different_schema_identities_are_served_independently() {
 }
 
 #[test]
+fn wildcard_data_subscription_does_not_discover_schema_services() {
+    let transport = Transport::with_name(&unique_name("schema_wildcard")).expect("transport");
+    let prefix = format!("/{}", unique_name("wildcard_scope"));
+    let topic = format!("{prefix}/topic");
+    let pattern = format!("{prefix}/**");
+    let spec = TopicSpec::new(&topic)
+        .with_type("std_msgs/String")
+        .with_md5("d9d213e8c146065ec958333c617eb1a6")
+        .with_definition("uint32 value");
+    let publisher = transport.publish(&spec).expect("publisher");
+    let wildcard = transport
+        .subscribe(
+            &TopicSpec::new(&pattern)
+                .with_type("std_msgs/String")
+                .keeping(2)
+                .reading_every_schema(),
+        )
+        .expect("wildcard subscriber");
+    assert!(wildcard.try_receive().expect("wildcard discovery").is_none());
+    let mut loan = publisher.loan(1).expect("loan");
+    if let Some(byte) = loan.as_mut_bytes().get_mut(0) {
+        *byte = 7;
+    }
+    loan.send_frame(sealed_send::metadata(), 0).expect("send");
+    let sample = wildcard.try_receive().expect("wildcard receive").expect("data sample");
+    assert_eq!(sample.topic(), topic);
+    assert!(wildcard.try_receive().expect("wildcard empty").is_none());
+}
+
+#[test]
 fn malformed_schema_identity_is_rejected_before_endpoint_creation() {
     let transport = Transport::with_name(&unique_name("schema_validation")).expect("transport");
     let topic = format!("/{}", unique_name("validation_topic"));

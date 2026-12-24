@@ -116,6 +116,28 @@ pub fn waitset_turns(node: &HyphaNode) -> u64 {
     node.turns.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How many native waits the `WaitSets` of `node` entered. A `WaitSet` of a node whose host
+/// clock does not sleep ([`crate::timeline::HostClock::sleeps`]) enters none.
+#[must_use]
+pub fn waitset_native_waits(node: &HyphaNode) -> u64 {
+    node.transport.native_waits()
+}
+
+/// The earliest time, in nanoseconds of the clock the timers of `set` read, at which a
+/// registration of `set` next steps with no sample: the next deadline of a timer, a timer
+/// cycle or a fallback of a triggered cycle. `None` when none has one. A caller that
+/// advances a virtual clock moves it to this time.
+///
+/// # Errors
+/// `InvalidState` inside a call of the run of `set`.
+pub fn waitset_next_wake(set: &HyphaWaitSet) -> Result<Option<i64>, Error> {
+    let registrations = set.registrations.try_borrow().map_err(|_| Error::InvalidState)?;
+    Ok(registrations
+        .iter()
+        .filter_map(|registration| registration.target.wake()?.next_wake())
+        .min())
+}
+
 /// Lend the default `WaitSet` of `node`, created on first use, to the caller until the
 /// lease drops. One lease at a time.
 ///
@@ -171,6 +193,11 @@ pub(crate) fn attach_framework_input(
 ) -> Result<(), Error> {
     let subscriber = crate::locked(subscriber_mutex);
     let listeners = subscriber.port.open_listeners().map_err(Error::from)?;
+    if listeners.is_empty() {
+        // COVERAGE: a framework input subscribes to a literal topic, which has a listener per
+        // stream; only a wildcard has none, and the input is then refused with InvalidState.
+        return Err(Error::InvalidState);
+    }
     attach_framework(waitset, listeners, Trigger::Event, Target::WakeOnly)
 }
 

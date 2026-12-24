@@ -1,4 +1,4 @@
-//! Deterministic capture of one binding over its history.
+//! Deterministic per-binding capture over shared history.
 
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use super::{CycleHistory, HistorySample, Supervision};
 pub enum CaptureMode {
     /// Select the newest retained sample through the capture high-water mark.
     Latest,
-    /// Consume each retained sample once through a cursor.
+    /// Consume each retained sample once through an independent cursor.
     Queued,
 }
 

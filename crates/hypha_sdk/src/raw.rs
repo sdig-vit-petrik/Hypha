@@ -10,7 +10,7 @@ use discovery::{list_topic_ports, open_graph_watch};
 /// True when `name` is a CLI tool node name, `_hyphacli_<tool>`. Any number of
 /// processes run under one such name, and the tools do not show them.
 pub use hypha_node::safe::is_cli_node_name;
-/// True when `topic` is matched by the filter `pattern`: `*` is one
+/// True when `topic` is matched by the subscription `pattern`: `*` is one
 /// segment, a trailing `**` the remaining ones, `**` alone every topic.
 pub use hypha_node::safe::topic_matches_pattern;
 pub use publisher::RawPublisher;
@@ -164,13 +164,16 @@ impl BusNode {
         Ok(ffi::node_name(&self.node).to_owned())
     }
 
-    /// Subscribes to `topic`.
+    /// Subscribes to a literal topic or a wildcard pattern (`"**"`).
     ///
-    /// It names no schema, so it reads every stream of the topic, one per schema, that exists
-    /// when it is created, and joins no later one ([`crate::StreamFollower`] does, also for
-    /// the topics that match a pattern). It is refused (`NotAvailable`) when nobody has opened
-    /// the topic yet. A `depth` of zero keeps the default queue, [`crate::DEFAULT_QUEUE`]
-    /// samples; a depth above [`crate::MAX_QUEUE`] is refused.
+    /// A `*` must be a whole segment, and `**` must be the last one. It names no schema, so
+    /// it reads every stream of each matching topic, one per schema. A wildcard reads the
+    /// streams that exist when it is created and joins each matching stream created later,
+    /// at a later read; with no match yet it is still accepted. A literal topic reads the
+    /// streams that exist when it is created and joins no later one; it is refused
+    /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps the
+    /// default queue, [`crate::DEFAULT_QUEUE`] samples; a depth above [`crate::MAX_QUEUE`]
+    /// is refused.
     ///
     /// The subscriber reads a publisher's frames from its admission on: frames sent before
     /// do not reach it and are not counted as loss. The admission is at once, unless the
@@ -179,8 +182,12 @@ impl BusNode {
     /// other subscribe call of a `BusNode` follows the same rule.
     /// # Errors
     /// Returns a message when the library refuses the subscription.
-    pub fn subscribe_raw(&self, topic: &str, depth: usize) -> Result<RawSubscriber, String> {
-        self.subscribe_raw_with_options(topic, SubscriberOptions::default().keeping(depth))
+    pub fn subscribe_raw(
+        &self,
+        topic_pattern: &str,
+        depth: usize,
+    ) -> Result<RawSubscriber, String> {
+        self.subscribe_raw_with_options(topic_pattern, SubscriberOptions::default().keeping(depth))
     }
 
     /// Subscribes with explicit options (the queue depth), as
@@ -190,10 +197,10 @@ impl BusNode {
     /// Returns a message when the library refuses the subscription.
     pub fn subscribe_raw_with_options(
         &self,
-        topic: &str,
+        topic_pattern: &str,
         options: SubscriberOptions,
     ) -> Result<RawSubscriber, String> {
-        subscribe_on(&self.node, topic, "", "", options)
+        subscribe_on(&self.node, topic_pattern, "", "", options)
     }
 
     /// Subscribes to the stream of `md5` on the topic: messages of `data_type` with that
@@ -204,15 +211,15 @@ impl BusNode {
     /// Returns a message when the library refuses the subscription.
     pub fn subscribe_raw_with_schema(
         &self,
-        topic: &str,
+        topic_pattern: &str,
         data_type: &str,
         md5: &str,
         options: SubscriberOptions,
     ) -> Result<RawSubscriber, String> {
-        subscribe_on(&self.node, topic, data_type, md5, options)
+        subscribe_on(&self.node, topic_pattern, data_type, md5, options)
     }
 
-    /// Subscribes to the one stream of `schema_hash` on `topic`, which the caller
+    /// Subscribes to the one stream of `schema_hash` on the literal `topic`, which the caller
     /// knows from [`BusNode::list_topics`]: no MD5 is needed, so a stream whose publisher gave
     /// no definition is read too. A stream that does not exist is `NotAvailable`.
     ///

@@ -57,14 +57,14 @@ fn dropping_the_oldest_keeps_the_newest_and_counts_apart_from_an_eviction() {
 }
 
 #[test]
-fn a_binding_drops_or_carries_by_its_own_policy() {
+fn two_bindings_of_one_history_drop_or_carry_on_their_own() {
     let mut history = CycleHistory::new(16).expect("history");
     history.push(&[1], 1, 1);
     history.push(&[2], 1, 1);
+    let history = Arc::new(Mutex::new(history));
     let mut runtime = CycleRuntime::new();
     for policy in [QueueOverflowPolicy::DropOldest, QueueOverflowPolicy::Carry] {
-        let history = Arc::new(Mutex::new(history.clone()));
-        runtime.add_binding(history, queued(1, policy)).expect("binding");
+        runtime.add_binding(Arc::clone(&history), queued(1, policy)).expect("binding");
     }
     let seen = step(&mut runtime);
     assert_eq!([payloads(&seen[0]), payloads(&seen[1])], [[2], [1]]);
@@ -82,7 +82,7 @@ impl PinnedBytes for Slot {
     }
 }
 
-/// A slot goes back once the queued binding took its sample ([`hypha_cycle::PinLedger`]).
+/// A slot goes back once every queued binding took its sample ([`hypha_cycle::PinLedger`]).
 #[test]
 fn a_dropped_sample_counts_as_taken_so_its_slot_goes_back() {
     let mut history = CycleHistory::new(4).expect("history");
@@ -93,5 +93,5 @@ fn a_dropped_sample_counts_as_taken_so_its_slot_goes_back() {
     }
     binding.capture(&history, queued(1, QueueOverflowPolicy::DropOldest), 2);
     assert_eq!((binding.work_limit_drops, binding.samples.len()), (2, 1));
-    assert_eq!(pins.map(|pin| pin.is_taken()), [true; 3]);
+    assert_eq!(pins.map(|pin| pin.taken()), [1, 1, 1]);
 }
