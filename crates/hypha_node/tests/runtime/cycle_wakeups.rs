@@ -7,7 +7,7 @@ use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaWaitSet};
 
 use crate::common::{
     Bus, Cycle, HANG_LIMIT, MS, clock_publisher, cycle, cycle_answering, publish_clock, run,
-    run_pulled, run_until, send, set_clock, source, trigger_tables,
+    run_pulled, run_until, send, set_clock, trigger_tables,
 };
 
 use HyphaCycleInputMode::{Latest, Queued};
@@ -19,9 +19,9 @@ fn idle_50_hz(
     set: &HyphaWaitSet,
     answer: impl FnMut(u64) -> CallbackAction + Send + 'static,
 ) -> Cycle {
-    let input = source(set, Some(bus.topic(4).2));
+    let input = bus.topic(4).2;
     let cycle = cycle_answering(set, 20 * MS, answer);
-    cycle.bind(set, &input, Latest, 1).expect("an input");
+    cycle.bind(set, Some(input), Latest, 1).expect("an input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     cycle
 }
@@ -97,8 +97,7 @@ fn triggers(
         .iter()
         .map(|ms| {
             let (_, publisher, subscriber) = bus.topic(8);
-            let input = source(set, Some(subscriber));
-            let index = cycle.bind(set, &input, Queued, 1).expect("an input");
+            let index = cycle.bind(set, Some(subscriber), Queued, 1).expect("an input");
             bus.trigger(set, cycle, index, &format!("trigger_{ms}"));
             publisher
         })

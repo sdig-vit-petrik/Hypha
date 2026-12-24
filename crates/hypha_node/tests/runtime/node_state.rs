@@ -9,7 +9,7 @@ use hypha_node::safe::{
     msgs::hypha_msgs::{NodeState, RequiredInput},
 };
 
-use crate::common::{Bus, MS, cycle, run, run_until, send, set_clock, source};
+use crate::common::{Bus, MS, cycle, run, run_until, send, set_clock};
 
 /// The verdicts of the node's input rows, by topic.
 fn verdicts(state: &NodeState) -> Vec<(&str, u8)> {
@@ -22,9 +22,8 @@ fn a_required_input_never_arrived_until_a_step_judges_it() {
     let (topic, publisher, subscriber) = bus.topic(4);
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let input = source(set, Some(subscriber));
     let cycle = cycle(set, 5 * MS);
-    cycle.bind(set, &input, Latest, 1).expect("a required input");
+    cycle.bind(set, Some(subscriber), Latest, 1).expect("a required input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     // No step has judged the input yet, though the `WaitSet` is lent: it never arrived.
     let unread = safe::node_state(&bus.node);
@@ -47,9 +46,8 @@ fn an_input_that_arrived_is_not_waiting_while_the_waitset_is_lent() {
     let (topic, publisher, subscriber) = bus.topic(4);
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let input = source(set, Some(subscriber));
     let cycle = cycle(set, 5 * MS);
-    cycle.bind(set, &input, Latest, 1).expect("a required input");
+    cycle.bind(set, Some(subscriber), Latest, 1).expect("a required input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     send(&publisher, &[1]);
     assert!(run_until(set, || cycle.steps() > 0
@@ -69,11 +67,9 @@ fn the_record_and_the_state_agree_on_a_gap_a_drop_and_a_stale_input() {
     let set = lease.waitset().expect("the WaitSet");
     let (_, speed, speed_subscriber) = bus.topic(4);
     let (_, queue, queue_subscriber) = bus.topic(4);
-    let (speed_input, queue_input) =
-        (source(set, Some(speed_subscriber)), source(set, Some(queue_subscriber)));
     let cycle = cycle(set, 10 * MS);
-    cycle.bind(set, &speed_input, Latest, 1).expect("the supervised input");
-    cycle.bind(set, &queue_input, Queued, 2).expect("the queued input");
+    cycle.bind(set, Some(speed_subscriber), Latest, 1).expect("the supervised input");
+    cycle.bind(set, Some(queue_subscriber), Queued, 2).expect("the queued input");
     bus.supervise(set, &cycle, 0, "speed", (true, false)).expect("the silence limit");
     cycle.commit(set);
     // Slices of 10 ms of simulated time until `done` holds, at most 300.

@@ -47,9 +47,8 @@ pub use config::HyphaConfig;
 pub use cycle::{
     CycleHealth, CycleState, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
     HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP, HyphaClockDriverOptions,
-    HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleTime, HyphaInputSource,
-    HyphaInputSupervisionRequest, HyphaStep, HyphaSupervisionLimits, InputCapture, InputState,
-    InputVerdict, Loss, Transport,
+    HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleTime, HyphaInputSupervisionRequest,
+    HyphaStep, HyphaSupervisionLimits, InputCapture, InputState, InputVerdict, Loss, Transport,
 };
 
 pub use loan::HyphaLoan;

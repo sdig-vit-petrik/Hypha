@@ -203,7 +203,7 @@ impl CycleRuntime {
         }
     }
 
-    /// Add a live source binding, starting its cursor at current retained data.
+    /// Add a binding that reads `history` alone, starting its cursor at current retained data.
     ///
     /// # Errors
     ///
@@ -445,57 +445,41 @@ impl CycleRuntime {
         slot.capture.next_transport_sent_nanos(&crate::locked(slot.history.as_ref()?))
     }
 
-    /// Capture every binding. A shared history is locked once, so all read one snapshot.
-    /// With `sent_through`, the queued inputs that are no trigger take the samples sent up
-    /// to it ([`Self::firing_sent_nanos`]).
+    /// Capture every binding. With `sent_through`, the queued inputs that are no trigger take
+    /// the samples sent up to it ([`Self::firing_sent_nanos`]).
     fn capture_bindings(
         &mut self,
         clock: CaptureClock,
         sent_through: Option<u64>,
         time: CycleTime,
     ) -> Result<(), CycleError> {
-        for first in 0..self.bindings.len() {
-            let (earlier, rest) = self.bindings.split_at_mut(first);
-            let Some((head, later)) = rest.split_first_mut() else {
-                // COVERAGE: `first` is below the length, so `rest` is not empty.
-                break;
-            };
-            let Some(history) = head.history.clone() else {
-                head.capture.capture_absent(head.options, clock);
-                head.capture.supervise(time.scheduled_nanos);
+        for (index, slot) in self.bindings.iter_mut().enumerate() {
+            let BindingSlot { capture, history, options, forced_stale } = slot;
+            let options = *options;
+            let Some(history) = history else {
+                capture.capture_absent(options, clock);
+                capture.supervise(time.scheduled_nanos);
                 continue;
             };
-            let reads = |slot: &BindingSlot| {
-                slot.history.as_ref().is_some_and(|other| Arc::ptr_eq(other, &history))
-            };
-            if earlier.iter().any(reads) {
-                continue;
-            }
-            let mut guard = crate::locked(&history);
-            settle_history(&mut guard, clock);
-            let group = std::iter::once(head).chain(later).enumerate();
-            for (offset, other) in group.filter(|(_, slot)| reads(slot)) {
-                let index = first.saturating_add(offset);
-                let options = other.options;
-                let capture = &mut other.capture;
-                if let Some(port) = self.triggers.iter().position(|&trigger| trigger == index) {
-                    let step = time.trigger_step.ok_or(CycleError::InvalidArgument)?;
-                    capture.capture_trigger(&guard, options, step.fires(port), clock);
-                    // The schedule found the port silent; the capture clock may read a
-                    // little earlier than the schedule's.
-                    if step.is_due(port) {
-                        capture.mark_stale(options.silence_nanos);
-                    }
-                } else if options.mode == super::CaptureMode::Queued {
-                    capture.capture_arrivals(&guard, options, clock, sent_through);
-                } else {
-                    capture.capture_on(&guard, options, clock);
+            let mut history = crate::locked(history);
+            settle_history(&mut history, clock);
+            if let Some(port) = self.triggers.iter().position(|&trigger| trigger == index) {
+                let step = time.trigger_step.ok_or(CycleError::InvalidArgument)?;
+                capture.capture_trigger(&history, options, step.fires(port), clock);
+                // The schedule found the port silent; the capture clock may read a
+                // little earlier than the schedule's.
+                if step.is_due(port) {
+                    capture.mark_stale(options.silence_nanos);
                 }
-                if other.forced_stale {
-                    other.capture.force_stale();
-                }
-                other.capture.supervise(time.scheduled_nanos);
+            } else if options.mode == super::CaptureMode::Queued {
+                capture.capture_arrivals(&history, options, clock, sent_through);
+            } else {
+                capture.capture_on(&history, options, clock);
             }
+            if *forced_stale {
+                capture.force_stale();
+            }
+            capture.supervise(time.scheduled_nanos);
         }
         Ok(())
     }

@@ -6,7 +6,6 @@
 //! comes from ([`StepEnv`]).
 
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use hypha_cycle::{
@@ -62,7 +61,7 @@ impl<'a> StepEnv<'a> {
 
 /// The state of a cycle that one step reads and changes.
 pub(super) struct StepFrame<'a> {
-    pub(super) inputs: &'a [Arc<CycleInputSource>],
+    pub(super) inputs: &'a [CycleInputSource],
     pub(super) input_options: &'a [super::HyphaCycleBindingOptions],
     pub(super) supervision: &'a mut [RefCell<SupervisionCopy>],
     /// The loans the step holds, by token (`emission_lend`); empty between steps.
@@ -509,7 +508,7 @@ pub fn cycle_tick(
 
 /// Apply what the finished step changed in the supervision of its inputs: the samples it
 /// rejected as undecodable, then its alive updates. `rejected` hears each input
-/// that rejected a sample, with how many no other port of its source had rejected before.
+/// that rejected a sample, with how many its history had not marked before.
 pub(super) fn apply_supervision(
     runtime: &mut CycleRuntime,
     copies: &mut [RefCell<SupervisionCopy>],
@@ -535,7 +534,7 @@ pub(super) fn apply_supervision(
 /// line for the first such sample of an input, then at most once per 10 s.
 fn note_undecodable(
     cycle_name: &str,
-    inputs: &[Arc<CycleInputSource>],
+    inputs: &[CycleInputSource],
     port_names: &[String],
     index: usize,
     newly: u64,
@@ -569,7 +568,7 @@ pub(super) fn input_subject(cycle_name: &str, port: &str, topic: &str) -> String
 /// Log each judgement change of a wired input in the finished step, once.
 fn log_judgement_events(
     cycle_name: &str,
-    inputs: &[Arc<CycleInputSource>],
+    inputs: &[CycleInputSource],
     port_names: &[String],
     input_options: &[super::HyphaCycleBindingOptions],
     runtime: &mut CycleRuntime,
@@ -594,10 +593,9 @@ fn log_judgement_events(
 /// Report the replay losses of one finished step, one line per topic, and fail
 /// the step when it lost any sample and `losses` says so.
 ///
-/// A transport sequence gap counts once per source, however many cycles read it. The
-/// failure does not wait for the rate-limited log line.
+/// The failure does not wait for the rate-limited log line.
 fn report_replay_fidelity(
-    inputs: &[Arc<CycleInputSource>],
+    inputs: &[CycleInputSource],
     input_options: &[super::types::HyphaCycleBindingOptions],
     runtime: &CycleRuntime,
     cut_nanos: u64,
@@ -628,12 +626,9 @@ fn report_replay_fidelity(
         drop(fidelity);
         // An advisory input does not count for the node (#402): its losses are warned of,
         // as a TF input's are, whose buffer keeps the newest transforms anyway.
-        // The transport's losses, seen here once for all bindings, count for a required one.
-        let advisory =
-            options.optional && !(new_losses > lost && source.required.load(Ordering::Acquire));
-        lost_any |= new_losses > 0 && !advisory;
+        lost_any |= new_losses > 0 && !options.optional;
         match (line, losses) {
-            (Some(text), Losses::Fail) if advisory => {
+            (Some(text), Losses::Fail) if options.optional => {
                 log::warn!(target: "hypha", "hypha: {text}; the input is advisory, so the run goes on");
             }
             (Some(text), Losses::Fail) => log::error!(target: "hypha", "hypha: {text}"),
@@ -778,7 +773,7 @@ fn abi_time(time: CycleTime) -> HyphaCycleTime {
 
 fn store_health(
     snapshots: &CycleSnapshots,
-    inputs: &[Arc<CycleInputSource>],
+    inputs: &[CycleInputSource],
     runtime: &CycleRuntime,
     is_replay: bool,
 ) {
@@ -786,7 +781,7 @@ fn store_health(
     let last_step = &mut *last_step;
     last_step.health = runtime.health();
     for (index, item) in last_step.inputs.iter_mut().enumerate() {
-        let input = inputs.get(index).map(Arc::as_ref);
+        let input = inputs.get(index);
         if let Some(input) = input {
             super::state::read_source(item, input);
         }

@@ -16,10 +16,9 @@ use hypha_ffi::{
     cycle_tick_open, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
     hypha_cycle_bind_input, hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create,
     hypha_cycle_destroy, hypha_cycle_emission_commit, hypha_cycle_emission_reserve,
-    hypha_cycle_image_sample, hypha_input_source_create, hypha_input_source_destroy,
-    hypha_loan_send, hypha_node_create, hypha_node_default_waitset, hypha_node_destroy,
-    hypha_publish, hypha_publisher_destroy, hypha_publisher_loan_frame, hypha_subscribe_typed,
-    hypha_subscriber_destroy, hypha_waitset_next,
+    hypha_cycle_image_sample, hypha_loan_send, hypha_node_create, hypha_node_default_waitset,
+    hypha_node_destroy, hypha_publish, hypha_publisher_destroy, hypha_publisher_loan_frame,
+    hypha_subscribe_typed, hypha_subscriber_destroy, hypha_waitset_next,
 };
 use hypha_node::safe::subscriber_receive;
 use hypha_testkit::unique_name;
@@ -116,7 +115,6 @@ fn pubsub(node: *mut HyphaNode, label: &str) -> (*mut HyphaPublisher, *mut Hypha
 struct Harness {
     node: *mut HyphaNode,
     cycle: *mut HyphaCycle,
-    source: *mut hypha_ffi::HyphaInputSource,
     input: *mut HyphaPublisher,
     output: *mut HyphaSubscriber,
 }
@@ -144,11 +142,6 @@ impl Harness {
         let (input, input_subscriber) = pubsub(node, "bench_cycle_in");
         let (output_publisher, output) = pubsub(node, "bench_cycle_out");
 
-        let mut source = ptr::null_mut();
-        // SAFETY: `waitset` and `input_subscriber` are live; success takes the subscriber.
-        let sourced =
-            unsafe { hypha_input_source_create(waitset, input_subscriber, &raw mut source) };
-        assert_eq!(sourced, HyphaStatus::Ok, "input source");
         let cycle_name = c_text("bench_relay");
         let mut cycle = ptr::null_mut();
         let mut cycle_id = 0_u64;
@@ -170,17 +163,20 @@ impl Harness {
             optional: 0,
         };
         let mut index = 0_u32;
-        // SAFETY: `cycle` and `source` are live; `binding` and `index` are locals.
-        let bound =
-            unsafe { hypha_cycle_bind_input(cycle, source, &raw const binding, &raw mut index) };
+        // SAFETY: `cycle` and `input_subscriber` are live; `binding` and `index` are locals.
+        let bound = unsafe {
+            hypha_cycle_bind_input(cycle, input_subscriber, &raw const binding, &raw mut index)
+        };
         assert_eq!(bound, HyphaStatus::Ok, "input binding");
+        // SAFETY: the handle is live, and the cycle shares the subscriber it binds.
+        unsafe { hypha_subscriber_destroy(input_subscriber) };
         // SAFETY: `cycle` and `output_publisher` are live; success takes the publisher.
         let bound = unsafe { hypha_cycle_bind_output(cycle, output_publisher, 1, &raw mut index) };
         assert_eq!(bound, HyphaStatus::Ok, "output binding");
         // SAFETY: `cycle` is live.
         let committed = unsafe { hypha_cycle_commit(cycle) };
         assert_eq!(committed, HyphaStatus::Ok, "commit");
-        Self { node, cycle, source, input, output }
+        Self { node, cycle, input, output }
     }
 
     /// Publish `value` on the input, tick once, and take the one output message.
@@ -215,10 +211,8 @@ impl Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        // SAFETY: each handle is live and destroyed once, the cycle before its source.
+        // SAFETY: each handle is live and destroyed once.
         unsafe { hypha_cycle_destroy(self.cycle) };
-        // SAFETY: as above.
-        unsafe { hypha_input_source_destroy(self.source) };
         // SAFETY: as above.
         unsafe { hypha_subscriber_destroy(self.output) };
         // SAFETY: as above.
@@ -293,19 +287,18 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(IDLE_INPUTS);
-    let mut endpoints = Vec::with_capacity(inputs);
+    let mut publishers = Vec::with_capacity(inputs);
     for _ in 0..inputs {
         let (publisher, subscriber) = pubsub(node, "bench_sim_in");
-        let mut source = ptr::null_mut();
-        // SAFETY: `waitset` and `subscriber` are live; success takes the subscriber.
-        let sourced = unsafe { hypha_input_source_create(waitset, subscriber, &raw mut source) };
-        assert_eq!(sourced, HyphaStatus::Ok, "input source");
         let mut index = 0_u32;
-        // SAFETY: `cycle` and `source` are live; `binding` and `index` are locals.
-        let bound =
-            unsafe { hypha_cycle_bind_input(cycle, source, &raw const binding, &raw mut index) };
+        // SAFETY: `cycle` and `subscriber` are live; `binding` and `index` are locals.
+        let bound = unsafe {
+            hypha_cycle_bind_input(cycle, subscriber, &raw const binding, &raw mut index)
+        };
         assert_eq!(bound, HyphaStatus::Ok, "input binding");
-        endpoints.push((publisher, source));
+        // SAFETY: the handle is live, and the cycle shares the subscriber it binds.
+        unsafe { hypha_subscriber_destroy(subscriber) };
+        publishers.push(publisher);
     }
     // SAFETY: `cycle` is live.
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok, "commit");
@@ -318,11 +311,9 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
             assert_eq!((ran, work.kind, work.report.status), (HyphaStatus::Ok, HYPHA_WORK_END, 0));
         });
     });
-    // SAFETY: each handle is live and destroyed once, the cycle before its sources.
+    // SAFETY: each handle is live and destroyed once.
     unsafe { hypha_cycle_destroy(cycle) };
-    for (publisher, source) in endpoints {
-        // SAFETY: as above.
-        unsafe { hypha_input_source_destroy(source) };
+    for publisher in publishers {
         // SAFETY: as above.
         unsafe { hypha_publisher_destroy(publisher) };
     }

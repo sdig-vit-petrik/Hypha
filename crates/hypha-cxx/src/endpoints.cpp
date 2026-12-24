@@ -304,7 +304,7 @@ void SubscriberHandle::release()
 
 ::HyphaStatus subscribeOnNode(
     HyphaNode*                        node,
-    const std::string&                pattern,
+    const std::string&                topic,
     const std::optional<std::string>& dataType,
     const std::string&                md5,
     const std::string&                definition,
@@ -316,8 +316,8 @@ void SubscriberHandle::release()
     const size_t typeLength = dataType.has_value() ? dataType->size() : 0;
     return hypha_subscribe_typed(
         node,
-        pattern.data(),
-        pattern.size(),
+        topic.data(),
+        topic.size(),
         typeName,
         typeLength,
         md5.data(),
@@ -330,7 +330,7 @@ void SubscriberHandle::release()
 }
 
 LoanedRawSubscriberHandle openLoanedSubscriber(
-    const std::string&            pattern,
+    const std::string&            topic,
     const std::string&            dataType,
     const std::string&            md5,
     const std::string&            definition,
@@ -343,7 +343,7 @@ LoanedRawSubscriberHandle openLoanedSubscriber(
     }
     HyphaSubscriber* subscriber = nullptr;
     const Status     status = subscribeOnNode(
-        node, pattern, std::optional<std::string>(dataType), md5, definition, options, &subscriber
+        node, topic, std::optional<std::string>(dataType), md5, definition, options, &subscriber
     );
     if (status != HYPHA_STATUS_OK) {
         return LoanedRawSubscriberHandle(status);
@@ -363,7 +363,7 @@ RawPublisherHandle publishRaw(
 }
 
 std::expected<SubscriberHandle, Status> attachSubscription(
-    const std::string&                           pattern,
+    const std::string&                           topic,
     std::function<void(const hypha::RawSample&)> callback,
     const std::optional<std::string>&            dataType,
     const std::string&                           md5,
@@ -376,10 +376,10 @@ std::expected<SubscriberHandle, Status> attachSubscription(
         return std::unexpected(Status::InvalidState);
     }
     std::shared_ptr<ffi::Subscription> held = std::make_shared<ffi::Subscription>();
-    held->pattern = pattern;
+    held->topic = topic;
     held->callback = std::move(callback);
     const Status status =
-        subscribeOnNode(node, pattern, dataType, md5, definition, options, held->subscriber.put());
+        subscribeOnNode(node, topic, dataType, md5, definition, options, held->subscriber.put());
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(status);
     }
@@ -400,7 +400,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     if (registerStatus != HYPHA_STATUS_OK) {
         held->subscriber.reset();
         hypha::detail::error(
-            "subscription '" + pattern + "' was refused by the WaitSet: status "
+            "subscription '" + topic + "' was refused by the WaitSet: status "
             + std::to_string(registerStatus.asInt())
         );
         return std::unexpected(registerStatus);
@@ -508,20 +508,6 @@ createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, 
         return std::unexpected(status);
     }
     return created;
-}
-
-std::expected<UniqueInputSource, ::HyphaStatus>
-createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber)
-{
-    HyphaInputSource*   created = nullptr;
-    const ::HyphaStatus status = hypha_input_source_create(waitset, subscriber, &created);
-    if (status != HYPHA_STATUS_OK) {
-        if (subscriber != nullptr) {
-            hypha_subscriber_destroy(subscriber);
-        }
-        return std::unexpected(status);
-    }
-    return UniqueInputSource(created);
 }
 
 hypha::InputState toInputState(const HyphaInputState& raw)

@@ -12,16 +12,16 @@ use std::time::Duration;
 use hypha_node::cycle::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
 use hypha_node::safe::{
-    self, CallbackAction, CycleId, Error, HyphaInputSource, HyphaSubscriber, HyphaWaitSet,
-    HyphaWaitSetRunReport, Next, WaitSetShared,
+    self, CallbackAction, CycleId, Error, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport,
+    Next, WaitSetShared,
 };
 
 use crate::common::step::{
     Log, attach_subscription_with_set, attach_timer, log, push, try_attach_timer,
 };
 use crate::common::{
-    Bus, HANG_LIMIT, MS, cycle, options, run, run_pulled, send, source, supervise_port,
-    trigger_tables, try_cycle,
+    Bus, HANG_LIMIT, MS, cycle, options, run, run_pulled, send, supervise_port, trigger_tables,
+    try_cycle,
 };
 
 type Outcome = Result<(), Error>;
@@ -63,27 +63,16 @@ fn rate_cycle(set: &HyphaWaitSet) -> CycleId {
 /// A triggered cycle with one supervised input, and its binding index.
 fn with_supervised_input(bus: &Bus, set: &HyphaWaitSet) -> (CycleId, u32) {
     let triggered = cycle(set, 0);
-    let input = source(set, Some(subscriber(bus)));
-    let index = triggered.bind(set, &input, Queued, 1).expect("an input");
+    let input = subscriber(bus);
+    let index = triggered.bind(set, Some(input), Queued, 1).expect("an input");
     (triggered.id, index)
-}
-
-/// A call that destroys the handle `held` of an input source; a refusal gives it back.
-fn destroy_handle(mut held: Option<Box<HyphaInputSource>>) -> Call {
-    call(move |_| {
-        let source = held.take().ok_or(Error::InvalidArgument)?;
-        safe::input_source_destroy(source).map_err(|(error, back)| {
-            held = Some(back);
-            error
-        })
-    })
 }
 
 const DRIVER: HyphaClockDriverOptions =
     HyphaClockDriverOptions { start_nanos: 0, timeout_nanos: 1_000_000_000, real_time_factor: 0.0 };
 
 #[rustfmt::skip]
-const ROWS: [Row; 19] = [
+const ROWS: [Row; 16] = [
     Row { call: "attach a timer", prepare: |_, _| call(|set| try_attach_timer(set, 10 * MS, continues).map(drop)),
         idle: OK },
     Row { call: "attach a subscription", prepare: |bus, _| {
@@ -103,30 +92,16 @@ const ROWS: [Row; 19] = [
             let name = hypha_testkit::unique_name("late");
             call(move |set| try_cycle(set, &name, 10 * MS, continues).map(drop))
         }, idle: OK },
-    Row { call: "create an unwired input source", prepare: |_, _| {
-            call(|set| safe::input_source_create(set, None).map(drop).map_err(|(error, _)| error))
-        }, idle: OK },
-    Row { call: "create an input source of a subscriber", prepare: |bus, _| {
-            let subscriber = subscriber(bus);
+    Row { call: "bind an input", prepare: |bus, set| {
+            let (id, subscriber) = (rate_cycle(set), subscriber(bus));
             call(move |set| {
-                let created = safe::input_source_create(set, Some(Arc::clone(&subscriber)));
-                created.map(drop).map_err(|(error, _)| error)
+                let shared = Some(Arc::clone(&subscriber));
+                safe::cycle_bind_input(set, id, shared, &options(Latest, 1)).map(drop)
             })
         }, idle: OK },
-    Row { call: "destroy the last handle of an input source", prepare: |_, set| {
-            destroy_handle(safe::input_source_create(set, None).ok())
-        }, idle: OK },
-    // The cycle is another owner: the handle only gives up its share, and it may go in a run.
-    Row { call: "destroy the handle of an input source a cycle binds", prepare: |_, set| {
-            let (id, input) = (rate_cycle(set), safe::input_source_create(set, None).ok());
-            let input = input.inspect(|input| {
-                safe::cycle_bind_input(set, id, input, &options(Latest, 1)).expect("an input");
-            });
-            destroy_handle(input)
-        }, idle: OK },
-    Row { call: "bind an input", prepare: |_, set| {
-            let (id, input) = (rate_cycle(set), source(set, None));
-            call(move |set| safe::cycle_bind_input(set, id, &input, &options(Latest, 1)).map(drop))
+    Row { call: "bind an unwired input", prepare: |_, set| {
+            let id = rate_cycle(set);
+            call(move |set| safe::cycle_bind_input(set, id, None, &options(Latest, 1)).map(drop))
         }, idle: OK },
     Row { call: "bind an output", prepare: |bus, set| {
             let (id, mut held) = (rate_cycle(set), Some(Box::new(bus.topic(4).1)));
@@ -256,7 +231,7 @@ fn a_step_left_open_at_the_end_of_its_run_leaves_nothing_to_the_next_step() {
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(4);
     let cycle = cycle(set, MS);
-    cycle.bind(set, &source(set, Some(subscriber)), Latest, 1).expect("an input");
+    cycle.bind(set, Some(subscriber), Latest, 1).expect("an input");
     cycle.commit(set);
     let held = |reject: bool| {
         safe::cycle_step_access(set, cycle.id, |image, _| {

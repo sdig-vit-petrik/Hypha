@@ -12,7 +12,6 @@ each send. How the topic is read decides whether that wakes anything:
 | Callback subscription (`subscribe`, `subscribeRawOfType`, Rust `WaitSet::attach_subscription`) | Yes: the `WaitSet` opens a listener. |
 | A triggered cycle's triggers | Yes: the `WaitSet` listens on each trigger topic. |
 | A rate cycle's inputs | No: drained at the tick, with no listener. |
-| A wildcard pattern | No event service spans a pattern; it is polled (section 8). |
 
 A publisher with no listening reader signals nobody; each topic costs one small event
 service. A wake never disturbs a rate cycle's schedule.
@@ -26,17 +25,6 @@ notifications (so an unread event cannot spin the loop) and takes a bounded batc
 notification is a wake hint, not a count: the queue is authoritative. Nothing polls, so a
 sample whose notification was lost waits for the next one; the failure is logged. There is no relay thread: the thread in `run()` waits on
 the listener.
-
-## 8. Wildcard subscriptions
-
-A wildcard pattern has no single event service, so its callback subscription is polled
-every 1 ms: about 1000 wakes a second and up to 1 ms latency. A literal topic does not wake
-an idle run, so nodes that must stay idle subscribe to literal topics. A node of rate cycles
-wakes only at its rates and timers; with nothing due, a wait lasts at most 1 s.
-
-The poll also joins topics created after the subscription: when the registry epoch has
-moved since the last poll, it matches the pattern again (`docs/engineering-traps.md`). A poll
-whose epoch stood still reads one word and matches nothing.
 
 ## 9. Waiting
 

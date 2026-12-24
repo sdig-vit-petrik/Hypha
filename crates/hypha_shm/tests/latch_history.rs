@@ -4,7 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypha_core::port::TopicSpec;
-use hypha_shm::{Pace, Publisher, Steady, Subscriber, Transport};
+use hypha_shm::{Publisher, Steady, Subscriber, Transport};
 use hypha_wire::frame::FrameMetadata;
 
 fn unique_topic(label: &str) -> String {
@@ -310,7 +310,8 @@ fn a_subscriber_takes_its_creation_stamp_from_the_steady_source_of_its_session()
     let created = 1_000;
     let steady = Steady::new(move || hypha_time::Time::from_nanos(created));
     let name = unique_topic("stamp_source").replace('/', "");
-    let transport = Transport::with_clock(&name, steady, Pace::Host).expect("transport");
+    assert_eq!(format!("{steady:?}"), "Steady", "a source prints its name, not its closure");
+    let transport = Transport::with_clock(&name, steady).expect("transport");
     let spec = TopicSpec::new(&unique_topic("stamp_source")).with_type("hypha_test/Data");
     let mut publisher = transport.publish(&spec).expect("publish");
     let mut subscriber = transport.subscribe(&spec).expect("subscribe");

@@ -30,7 +30,7 @@ pub(crate) const MODE_UNSET: u8 = 0;
 pub(crate) const MODE_RECEIVE: u8 = 1;
 /// A `WaitSet` attachment dispatches this subscriber's samples.
 pub(crate) const MODE_DISPATCH: u8 = 2;
-/// A managed input source drains this subscriber into its history.
+/// A cycle input drains this subscriber into its history.
 pub(crate) const MODE_SOURCE: u8 = 3;
 /// The node drains this framework input (`/clock`, `/clock_progress`) itself.
 pub(crate) const MODE_FRAMEWORK: u8 = 4;
@@ -206,6 +206,14 @@ impl HyphaSubscriber {
         }
     }
 
+    /// Claim this subscriber for one cycle input, which alone drains it from then on.
+    ///
+    /// Any earlier claim returns `InvalidOperation`.
+    pub(crate) fn claim_for_input(&self) -> Result<(), Error> {
+        let previous = self.claim(MODE_SOURCE)?;
+        if previous == MODE_SOURCE { Err(Error::InvalidOperation) } else { Ok(()) }
+    }
+
     /// Claim this subscriber for dispatch by one `WaitSet` registration.
     ///
     /// Another style returns `InvalidOperation`, a second registration `InvalidState`.
@@ -296,8 +304,7 @@ pub struct SubscriberSettings {
     pub no_publisher_warning_after_nanos: u64,
 }
 
-/// Subscribe on `node` to `topic` (a literal topic or a wildcard pattern). See
-/// `hypha_subscribe_typed`.
+/// Subscribe on `node` to `topic`. See `hypha_subscribe_typed`.
 ///
 /// # Errors
 /// `InvalidSchema` for an invalid MD5 or a definition without type and MD5,
@@ -334,13 +341,13 @@ pub fn subscribe_typed(
     open(node, spec, &settings, Own { data_type, md5, schema_hash: expected_schema_hash })
 }
 
-/// Subscribe on `node` to the one stream of `schema_hash` on the literal `topic`, which the
+/// Subscribe on `node` to the one stream of `schema_hash` on `topic`, which the
 /// subscriber names no MD5 for: a reader that follows the streams a listing shows, such as
 /// a tool, reads each by its hash whether or not its schema is known. It reads no other
 /// stream, and a frame on it that names another hash is refused as in any typed subscriber.
 ///
 /// # Errors
-/// `InvalidTopic` for a refused name or a pattern, `NotAvailable` when the stream does not
+/// `InvalidTopic` for a refused name, `NotAvailable` when the stream does not
 /// exist, and the transport's error otherwise.
 pub fn subscribe_stream(
     node: &HyphaNode,
@@ -349,9 +356,6 @@ pub fn subscribe_stream(
     settings: SubscriberSettings,
 ) -> Result<Arc<HyphaSubscriber>, Error> {
     let resolved = node.resolve_name(topic)?;
-    if resolved.contains('*') {
-        return Err(Error::InvalidTopic);
-    }
     let spec = TopicSpec::new(resolved.as_str()).reading_stream(schema_hash);
     open(node, spec, &settings, Own { data_type: "", md5: "", schema_hash: Some(schema_hash) })
 }
@@ -405,23 +409,12 @@ fn open(
         attached: AtomicBool::new(false),
         validator: FrameValidator::new(expected_schema_hash),
         no_publisher_watch: NoPublisherWatch::new(
-            no_publisher_delay(&name, settings.no_publisher_warning_after_nanos),
+            Duration::from_nanos(settings.no_publisher_warning_after_nanos),
             node.host_clock().instant(),
         ),
         rejection_report: hypha_time::Throttle::new(REJECTION_REPORT_NANOS),
         transport_failing: AtomicBool::new(false),
     }))
-}
-
-/// The delay before the no-publisher warning of a subscription on `topic`.
-///
-/// A wildcard pattern with no match at creation never warns.
-fn no_publisher_delay(topic: &str, warning_after_nanos: u64) -> Duration {
-    let is_pattern = topic.contains('*');
-    if is_pattern {
-        return Duration::ZERO;
-    }
-    Duration::from_nanos(warning_after_nanos)
 }
 
 pub(crate) fn host_now_nanos(clock: &dyn crate::timeline::HostClock) -> u64 {

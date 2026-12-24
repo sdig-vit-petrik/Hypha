@@ -38,7 +38,7 @@ args=()
 for package in "${packages[@]}"; do
   args+=(-p "$package")
 done
-sdk_tests='kind(lib) | binary(endpoint_options) | binary(topic_pattern_matching)'
+sdk_tests='kind(lib) | binary(endpoint_options)'
 sdk_tests+=' | (binary(clock) & test(=the_clock_reads_the_host_clock_until_simulated_time_is_enabled))'
 # hypha_shm: the lock-free ring, the slot masks and the layout; its other modules map
 # files, which Miri cannot.

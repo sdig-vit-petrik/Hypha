@@ -78,25 +78,20 @@ fn a_queue_deeper_than_one_batch_is_drained_over_several_turns_in_order() {
     assert_eq!(log(&delivered), (1..=QUEUED).collect::<Vec<_>>());
 }
 
-/// Run a wildcard subscription whose callback answers `answer` to its one sample.
-fn wildcard_run(label: &str, answer: CallbackAction) -> HyphaWaitSetRunReport {
-    let bus = Bus::new(label);
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let prefix = hypha_testkit::unique_name("wild");
-    // A pattern is polled: it has no listener, and the run reads its queue on every wake.
-    let publisher = bus.publisher(&format!("/{prefix}/a"), 0, 0);
-    let subscriber = bus.subscriber(&format!("/{prefix}/**"), 8);
-    attach_subscription(set, subscriber, move |_| answer);
-    send(&publisher, &[1]);
-    until_stopped(set)
-}
-
 #[test]
-fn a_wildcard_subscription_ends_the_run_with_the_answer_of_its_callback() {
-    let stopped = wildcard_run("wildcard_stop", CallbackAction::Stop);
+fn a_subscription_ends_the_run_with_the_answer_of_its_callback() {
+    let answered = |label: &str, answer: CallbackAction| {
+        let bus = Bus::new(label);
+        let lease = bus.lease();
+        let set = lease.waitset().expect("the WaitSet");
+        let (_, publisher, subscriber) = bus.topic(8);
+        attach_subscription(set, subscriber, move |_| answer);
+        send(&publisher, &[1]);
+        until_stopped(set)
+    };
+    let stopped = answered("answer_stop", CallbackAction::Stop);
     assert_eq!(stopped.reason, safe::HYPHA_RUN_REASON_STOPPED);
-    let failed = wildcard_run("wildcard_fail", CallbackAction::Fail(Error::Backend));
+    let failed = answered("answer_fail", CallbackAction::Fail(Error::Backend));
     assert_eq!(failed.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
     assert_eq!(failed.status, hypha_node::status::Error::Backend as i32);
 }

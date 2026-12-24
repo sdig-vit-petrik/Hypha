@@ -13,9 +13,7 @@ mod work;
 use dispatch::{CallbackDispatcher, DispatchCore};
 pub use turn::Turn;
 pub mod configuration;
-pub use configuration::{
-    WaitSetLease, node_default_waitset, waitset_native_waits, waitset_next_wake, waitset_turns,
-};
+pub use configuration::{WaitSetLease, node_default_waitset, waitset_turns};
 pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
 pub(crate) use registrations::{attach_cycle_timer, attach_driver_cycle, attach_triggered_cycle};
@@ -25,7 +23,7 @@ pub use registrations::{
 pub mod run;
 pub use run::{
     Next, Work, WorkKind, mint_token, token_was_minted, waitset_done, waitset_next,
-    waitset_request_stop, waitset_run_acted,
+    waitset_request_stop,
 };
 
 use std::cell::{Ref, RefCell, RefMut};
@@ -52,11 +50,10 @@ pub type HyphaAttachmentId = u64;
 /// One thread at a time uses it: between runs any thread, during a run the thread that
 /// opened it with its first `hypha_waitset_next`. During a run another thread may call
 /// `hypha_waitset_request_stop`, `hypha_waitset_request_failure` and `hypha_cycle_state`; any
-/// other call that names this `WaitSet`, one of its cycles or input sources returns
-/// `InvalidState` on that thread and changes nothing. On the run's
-/// own thread the caller may attach, detach, and create, configure or destroy a cycle or an
-/// input source, between two calls of `hypha_waitset_next` and while it holds an item; the
-/// change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
+/// other call that names this `WaitSet` or one of its cycles returns
+/// `InvalidState` on that thread and changes nothing. On the run's own thread the caller may
+/// attach, detach, and create, configure or destroy a cycle, between two calls of
+/// `hypha_waitset_next` and while it holds an item; the change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
 /// `InvalidState`. Each call claims the `WaitSet` for the calling thread, and a run holds the
 /// claim from its first `hypha_waitset_next` to its end, so a call or a run that another
 /// thread starts meanwhile returns `InvalidState` (#83).
@@ -128,19 +125,10 @@ pub struct WaitSetShared {
     /// How many claims the owner thread holds: one for each call it is inside, and one for
     /// the run. Only the owner thread changes it.
     depth: AtomicU32,
-    /// The destroys a thread could not carry out when it asked, left for the next safe point
-    /// of the thread that holds this `WaitSet` ([`HyphaWaitSet::run_deferred`]).
-    deferred: std::sync::Mutex<Vec<Deferred>>,
-}
-
-/// A destroy that waits for the holder of the `WaitSet`: its caller has given the handle up.
-pub(crate) enum Deferred {
-    /// A cycle that was destroyed while another thread used the `WaitSet`, or while the
-    /// caller worked on one of its steps.
-    Cycle(crate::cycle::CycleId),
-    /// An input source whose last handle was destroyed while another thread used the
-    /// `WaitSet`.
-    Source(Box<crate::cycle::HyphaInputSource>),
+    /// The cycles destroyed while another thread used the `WaitSet`, or while the caller
+    /// worked on one of their steps, left for the next safe point of the thread that holds
+    /// this `WaitSet` ([`HyphaWaitSet::run_deferred`]).
+    deferred: std::sync::Mutex<Vec<crate::cycle::CycleId>>,
 }
 
 // `hypha_waitset_request_stop` and `hypha_waitset_request_failure` reach this from
@@ -163,20 +151,14 @@ impl WaitSetShared {
         }
     }
 
-    /// Leave `item` for the next safe point of the thread that holds this `WaitSet`: the
-    /// start of a call of `waitset_next`, the end of `waitset_done`, and the end of a run.
-    /// Any thread may call it. A `WaitSet` that is dropped first drops the item.
-    pub(crate) fn defer(&self, item: Deferred) {
-        crate::locked(&self.deferred).push(item);
-    }
-
-    /// Leave the destruction of `cycle` for the holder of this `WaitSet`. Any thread may
-    /// call it.
+    /// Leave the destruction of `cycle` for the next safe point of the thread that holds this
+    /// `WaitSet`: the start of a call of `waitset_next`, the end of `waitset_done`, and the end
+    /// of a run. Any thread may call it. A `WaitSet` that is dropped first drops the cycle.
     pub fn defer_cycle_destroy(&self, cycle: crate::cycle::CycleId) {
-        self.defer(Deferred::Cycle(cycle));
+        crate::locked(&self.deferred).push(cycle);
     }
 
-    fn take_deferred(&self) -> Vec<Deferred> {
+    fn take_deferred(&self) -> Vec<crate::cycle::CycleId> {
         std::mem::take(&mut *crate::locked(&self.deferred))
     }
 
@@ -217,25 +199,21 @@ impl WaitSetShared {
 }
 
 impl HyphaWaitSet {
-    /// Carry out the destroys that another thread, or a step of this thread, left: a cycle
-    /// leaves the list, and a source frees its receiver. One that still meets an open step
-    /// waits for the next safe point. The caller holds the claim.
+    /// Carry out the cycle destroys that another thread, or a step of this thread, left. One
+    /// that still meets an open step waits for the next safe point. The caller holds the claim.
     pub(crate) fn run_deferred(&self) {
-        for item in self.shared.take_deferred() {
-            match item {
-                Deferred::Source(source) => drop(source),
-                Deferred::Cycle(cycle) => match crate::cycle::cycle_destroy(self, cycle) {
-                    Ok(()) | Err(Error::InvalidArgument) => {}
-                    // COVERAGE: a destroy refuses with InvalidState only while a step of the
-                    // cycle is open at this safe point, and the run's own steps end before it.
-                    Err(Error::InvalidState) => self.shared.defer_cycle_destroy(cycle),
-                    // COVERAGE: any other error needs a cell borrowed by a faulty run or a detach that
-                    // fails; the cycle then stays listed and the line says so.
-                    Err(error) => log::error!(
-                        target: "hypha",
-                        "hypha: a destroyed cycle stays in its WaitSet: {error:?}"
-                    ),
-                },
+        for cycle in self.shared.take_deferred() {
+            match crate::cycle::cycle_destroy(self, cycle) {
+                Ok(()) | Err(Error::InvalidArgument) => {}
+                // COVERAGE: a destroy refuses with InvalidState only while a step of the
+                // cycle is open at this safe point, and the run's own steps end before it.
+                Err(Error::InvalidState) => self.shared.defer_cycle_destroy(cycle),
+                // COVERAGE: any other error needs a cell borrowed by a faulty run or a detach that
+                // fails; the cycle then stays listed and the line says so.
+                Err(error) => log::error!(
+                    target: "hypha",
+                    "hypha: a destroyed cycle stays in its WaitSet: {error:?}"
+                ),
             }
         }
     }

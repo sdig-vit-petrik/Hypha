@@ -13,13 +13,13 @@ use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
-use hypha_node::safe::{self, CallbackAction, Error, HyphaInputSource, HyphaPublisher};
+use hypha_node::safe::{self, CallbackAction, Error, HyphaPublisher};
 use hypha_node::timeline::{HostClock, SystemClock};
 
 use crate::common::step::push;
 use crate::common::{
     Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, ReplayOn, clock_publisher, cycle, log, receive,
-    run_status, source, stepping, trigger_tables,
+    run_status, stepping, trigger_tables,
 };
 use crate::lockstep_chain::{Input, Kind, PERIOD, Record, SILENCE, Stage, on};
 
@@ -71,8 +71,8 @@ fn a_cycle_refuses_driver_options_it_cannot_run() {
     assert_eq!(set_driver(&rate, largest), Ok(()));
     assert_eq!(set_driver(&cycle(set, 0), options()), Err(Error::InvalidArgument), "no rate");
     let triggered = cycle(set, 0);
-    let input = source(set, Some(bus.topic(4).2));
-    let index = triggered.bind(set, &input, Queued, 1).expect("an input");
+    let input = bus.topic(4).2;
+    let index = triggered.bind(set, Some(input), Queued, 1).expect("an input");
     bus.trigger(set, &triggered, index, "trigger_100");
     assert_eq!(set_driver(&triggered, options()), Err(Error::InvalidArgument), "a trigger");
     // A participant needs a driver and a name.
@@ -151,7 +151,8 @@ fn a_driver_owns_the_clock_from_its_start_until_its_destroy_and_runs_alone() {
 
 /// A driver cycle on its own plain node, which emits its deadline and records what it read.
 struct Driver {
-    _input: (HyphaInputSource, HyphaPublisher),
+    /// The publisher that declared the input's topic.
+    _declarer: HyphaPublisher,
     steps: Log<Record>,
     _cycle: Cycle,
     bus: Bus,
@@ -174,8 +175,8 @@ impl Driver {
         });
         // A publisher opens the topic before the participants do.
         let declarer = bus.publisher(input, 0, 0);
-        let reader = source(set, Some(bus.subscriber(input, DEPTH)));
-        cycle.bind(set, &reader, Queued, DEPTH).expect("an input");
+        let reader = bus.subscriber(input, DEPTH);
+        cycle.bind(set, Some(reader), Queued, DEPTH).expect("an input");
         cycle.output(set, bus.publisher(output, 0, 0), 1);
         let options = HyphaClockDriverOptions { timeout_nanos: 5_000 * MS, ..options() };
         safe::cycle_set_clock_driver(set, cycle.id, options).expect("a driver");
@@ -188,7 +189,7 @@ impl Driver {
         cycle.commit(set);
         open_loop(false);
         drop(lease);
-        Self { _input: (reader, declarer), steps, _cycle: cycle, bus }
+        Self { _declarer: declarer, steps, _cycle: cycle, bus }
     }
 
     fn steps(&self) -> Vec<Record> {

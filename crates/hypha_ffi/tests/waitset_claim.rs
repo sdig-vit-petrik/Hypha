@@ -8,7 +8,7 @@
 //! `InvalidState` and changes nothing (#83): the wrapper claims the `WaitSet` before it forms
 //! a reference. The state rules behind the wrappers are one table in
 //! `hypha_node/tests/runtime/waitset_refusals.rs`; this is the boundary row of each function.
-//! A destroy never fails: it frees the handle, and leaves the cycle or the source to the next
+//! A destroy never fails: it frees the handle, and leaves the cycle to the next
 //! safe point of the thread that holds the `WaitSet`.
 
 mod common;
@@ -42,7 +42,6 @@ struct Handles {
     subscriber: *mut HyphaSubscriber,
     timer_id: HyphaAttachmentId,
     cycle: *mut HyphaCycle,
-    unwired: *mut HyphaInputSource,
 }
 
 fn handles() -> Handles {
@@ -53,20 +52,15 @@ fn handles() -> Handles {
     let (publisher, subscriber) =
         unsafe { create_pubsub(node, &format!("/{}", unique("claim")), 4) };
     let mut cycle = ptr::null_mut();
-    let mut unwired = ptr::null_mut();
     // SAFETY: the handles are live; the records and out values are locals.
     unsafe {
         assert_eq!(create_cycle(waitset, &raw mut cycle), HyphaStatus::Ok);
-        assert_eq!(
-            hypha_input_source_create(waitset, ptr::null_mut(), &raw mut unwired),
-            HyphaStatus::Ok
-        );
     }
     // SAFETY: `waitset` is live.
     let (status, timer_id) = unsafe { attach_timer(waitset, 1_000_000_000) };
     assert_eq!(status, HyphaStatus::Ok);
 
-    Handles { node, waitset, publisher, subscriber, timer_id, cycle, unwired }
+    Handles { node, waitset, publisher, subscriber, timer_id, cycle }
 }
 
 /// The claim of a call, held by another thread until the sender is used.
@@ -90,14 +84,13 @@ fn hold_claim(waitset: *mut HyphaWaitSet) -> (std::thread::JoinHandle<()>, mpsc:
 /// # Safety
 /// Every handle must be live.
 unsafe fn calls_during_the_claim(handles: &Handles) {
-    let Handles { node, waitset, publisher, subscriber, timer_id, cycle, unwired } = *handles;
+    let Handles { node, waitset, publisher, subscriber, timer_id, cycle } = *handles;
     // Not cleared: a refused `next` clears it before the claim, so it never holds garbage.
     let mut work = HyphaWork::none();
     work.kind = 77;
     work.report = UNFILLED;
     let (mut late, mut index, mut detail_len) = (9, 9, 9);
-    let (mut created, mut source) =
-        (ptr::dangling_mut::<HyphaCycle>(), ptr::dangling_mut::<HyphaInputSource>());
+    let mut created = ptr::dangling_mut::<HyphaCycle>();
     let input = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Latest as u32,
         max_samples_per_iteration: 0,
@@ -131,12 +124,8 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
             ),
             ("create a cycle", create_cycle(waitset, &raw mut created)),
             (
-                "create a source",
-                hypha_input_source_create(waitset, ptr::null_mut(), &raw mut source),
-            ),
-            (
                 "bind an input",
-                hypha_cycle_bind_input(cycle, unwired, &raw const input, &raw mut index),
+                hypha_cycle_bind_input(cycle, subscriber, &raw const input, &raw mut index),
             ),
             ("bind an output", hypha_cycle_bind_output(cycle, publisher, 1, &raw mut index)),
             ("set a trigger", hypha_cycle_set_trigger(cycle, 0)),
@@ -168,7 +157,7 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     assert!(reason.contains("in use on another thread"), "the refusal names itself: '{reason}'");
     assert_eq!((work.kind, work.report.reason), (0, 0), "a refused next hands out nothing");
     assert_eq!((late, index, detail_len), (0, 0, 0), "no id, index or detail length");
-    assert!(created.is_null() && source.is_null(), "no handle");
+    assert!(created.is_null(), "no handle");
 
     // The calls that take no claim are answered meanwhile.
     let mut head = HyphaCycleState { size: common::cycle::head_size(), ..Default::default() };
@@ -180,7 +169,7 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
 #[test]
 fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_nothing() {
     let handles = handles();
-    let Handles { node, waitset, publisher, subscriber, timer_id, cycle, unwired } = handles;
+    let Handles { node, waitset, publisher, subscriber, timer_id, cycle } = handles;
     let (holder, let_go) = hold_claim(waitset);
     // SAFETY: every handle is live; the thread that holds the claim is the only other user.
     unsafe { calls_during_the_claim(&handles) };
@@ -206,7 +195,6 @@ fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_
     unsafe {
         assert_eq!(hypha_waitset_detach(waitset, timer_id), HyphaStatus::Ok);
         hypha_cycle_destroy(cycle);
-        hypha_input_source_destroy(unwired);
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
         hypha_node_destroy(node);
@@ -223,24 +211,24 @@ fn a_destroy_while_another_thread_holds_the_waitset_frees_the_handle_and_leaves_
         let spare = spare_registrations(waitset);
         let (publisher, subscriber) =
             create_pubsub(node, &format!("/{}", unique("claim_destroy")), 4);
-        let source = common::cycle::source(waitset, subscriber);
         let cycle = common::cycle::create(waitset, "doomed", 1_000_000);
+        common::cycle::bind_input(cycle, subscriber, HyphaCycleInputMode::Latest, 1);
+        hypha_subscriber_destroy(subscriber);
         common::cycle::commit(cycle);
         assert_eq!(spare_registrations(waitset) + 1, spare, "the cycle's timer");
         let mut count = 0;
         assert_eq!(hypha_publisher_subscriber_count(publisher, &raw mut count), HyphaStatus::Ok);
-        assert_eq!(count, 1, "the source holds the receiver");
+        assert_eq!(count, 1, "the cycle holds the receiver");
 
         let (holder, let_go) = hold_claim(waitset);
         hypha_cycle_destroy(cycle);
-        hypha_input_source_destroy(source);
         let_go.send(()).expect("the holder waits");
         holder.join().expect("the holder thread");
-        // The handles are gone; the cycle and the receiver wait for the holder's next call.
+        // The handles are gone; the cycle and its receiver wait for the holder's next call.
         assert_eq!(hypha_publisher_subscriber_count(publisher, &raw mut count), HyphaStatus::Ok);
         assert_eq!(count, 1, "the receiver is not freed yet");
 
-        // The next call of a run is the safe point: it drains what the destroys left.
+        // The next call of a run is the safe point: it carries out the destroy.
         let report = run_idle(waitset, 1_000_000);
         assert_eq!(report.reason, HYPHA_RUN_REASON_DEADLINE);
         assert_eq!(hypha_publisher_subscriber_count(publisher, &raw mut count), HyphaStatus::Ok);

@@ -14,9 +14,9 @@ use hypha_node::cycle::{
     HyphaSupervisionLimits, InputState,
 };
 use hypha_node::safe::{
-    self, CallbackAction, CycleId, CycleSnapshots, Error, HyphaInputSource, HyphaNode,
-    HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
-    PublisherSettings, SubscriberIdentity, SubscriberSettings, WaitSetLease,
+    self, CallbackAction, CycleId, CycleSnapshots, Error, HyphaNode, HyphaPublisher,
+    HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity, PublisherSettings,
+    SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
 use hypha_node::timeline::{CycleClock, HostClock, NodeSetup, TimeMode, Timeline, TimelineSource};
 
@@ -68,7 +68,7 @@ impl TimelineSource for ReplayOn {
 /// Simulated time is process-wide: under `cargo test` the cases of this binary take turns.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// The binary's turn: simulated time and the executor are process-wide.
+/// The binary's turn: simulated time is process-wide.
 pub(crate) fn turn() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -85,13 +85,6 @@ pub(crate) struct Bus {
 }
 
 impl Bus {
-    /// A node that the test made itself, such as one of an executor. The test holds the
-    /// binary's turn.
-    pub(crate) fn of(node: Arc<HyphaNode>) -> Self {
-        let name = safe::node_name(&node).to_owned();
-        Self { node, name, simulated: false, _serial: None }
-    }
-
     /// A node on host time without a parameter file.
     pub(crate) fn new(label: &str) -> Self {
         Self::create(hypha_replay::source(), label, None, true, None)
@@ -344,14 +337,6 @@ pub(crate) fn receive(subscriber: &HyphaSubscriber) -> Option<(Vec<u8>, u64, u64
     Some((payload, identity.transport_sent_nanos, identity.framework_sent_nanos))
 }
 
-/// An input source of `set` over `subscriber`; `None` is an unwired input.
-pub(crate) fn source(
-    set: &HyphaWaitSet,
-    subscriber: Option<Arc<HyphaSubscriber>>,
-) -> HyphaInputSource {
-    *safe::input_source_create(set, subscriber).map_err(|(error, _)| error).expect("a source")
-}
-
 /// The binding options of a required input in `mode` that takes `per_step` samples a step.
 pub(crate) fn options(mode: HyphaCycleInputMode, per_step: usize) -> HyphaCycleBindingOptions {
     HyphaCycleBindingOptions { mode, max_samples_per_iteration: per_step, optional: false }
@@ -392,25 +377,25 @@ impl Cycle {
             .ok_or(Error::InvalidArgument)
     }
 
-    /// Bind `input` in `mode`, taking `per_step` samples a step.
+    /// Bind `subscriber` in `mode`, taking `per_step` samples a step; `None` is an unwired input.
     pub(crate) fn bind(
         &self,
         set: &HyphaWaitSet,
-        input: &HyphaInputSource,
+        subscriber: Option<Arc<HyphaSubscriber>>,
         mode: HyphaCycleInputMode,
         per_step: usize,
     ) -> Result<u32, Error> {
-        self.bind_with(set, input, options(mode, per_step))
+        self.bind_with(set, subscriber, options(mode, per_step))
     }
 
-    /// Bind `input` with `options`.
+    /// Bind `subscriber` with `options`.
     pub(crate) fn bind_with(
         &self,
         set: &HyphaWaitSet,
-        input: &HyphaInputSource,
+        subscriber: Option<Arc<HyphaSubscriber>>,
         options: HyphaCycleBindingOptions,
     ) -> Result<u32, Error> {
-        safe::cycle_bind_input(set, self.id, input, &options)
+        safe::cycle_bind_input(set, self.id, subscriber, &options)
     }
 
     /// Bind `publisher` as an output of `messages` a step.
