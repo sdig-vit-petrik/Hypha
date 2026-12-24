@@ -47,9 +47,8 @@ pub enum TriggerEvent {
         /// The port of the sample.
         port: usize,
     },
-    /// The oldest pending sample of `port` runs no step. On host time it is older than the
-    /// port's silence limit, or stamped before the port's last step; in an open-loop
-    /// playback it is stamped before the port's last step.
+    /// The oldest pending sample of `port` runs no step: on host time it is older than the
+    /// port's silence limit.
     Late {
         /// The sample's send stamp: on the wall clock on host time, else framework time.
         stamp: i64,
@@ -83,7 +82,7 @@ pub enum TriggerClock {
     /// Simulated time outside the replay lockstep (`HYPHA_OPEN_LOOP=1`): an event at
     /// `t` needs `t <= now`. Two publishers' samples arrive in any order (#412): a sample
     /// stamped before the last event runs the next step, at that event's time, as on host
-    /// time; one stamped before its own port's last step is [`TriggerEvent::Late`].
+    /// time.
     OpenLoop {
         /// The node's simulated clock, in nanoseconds.
         now: Time,
@@ -138,8 +137,7 @@ pub enum TriggerAdmit {
 struct Port {
     /// The silence limit in nanoseconds; positive, or zero for no limit.
     silence: i64,
-    /// The time of the port's last trigger step, before it was raised to keep step
-    /// times ascending.
+    /// The time of the newest sample it stepped on.
     last_step: Option<i64>,
     /// Whether the port steps on the newest of its due samples only.
     newest: bool,
@@ -151,14 +149,6 @@ impl Port {
     fn silent_at(&self, first: i64) -> Option<i64> {
         let timed = self.silence > 0;
         timed.then(|| self.last_step.unwrap_or(first).checked_add(self.silence)).flatten()
-    }
-
-    /// Host time: whether its sample of wall age `age`, at schedule time `time`, runs no
-    /// step: it is older than the limit, or sent before the sample of the port's last step.
-    fn is_late(&self, age: i64, time: i64) -> bool {
-        let too_old = self.silence > 0 && age > self.silence;
-        let before_its_step = self.last_step.is_some_and(|step| time < step);
-        too_old || before_its_step
     }
 }
 
@@ -244,12 +234,12 @@ impl TriggerSchedule {
 
     /// Write to `out` the events that run now, in order: the pending samples of every
     /// port in merge order, `pending` holding one list per port, with the fallbacks due
-    /// before each, which a trigger at the fallback time preempts.
+    /// before each, which a pending trigger at the fallback time preempts.
     ///
     /// Host time coalesces the fallbacks due before the next trigger into one, and a late
-    /// sample is [`TriggerEvent::Late`]. Simulated time runs each fallback once no
-    /// upstream can still send a trigger at its time; a trigger stamped before the event
-    /// that runs before it is `OutOfOrder`.
+    /// sample is [`TriggerEvent::Late`]. Simulated time runs each fallback once the clock
+    /// reaches it, so a trigger that an upstream sends at that time steps after it; a
+    /// trigger stamped before the event that runs before it is `OutOfOrder`.
     ///
     /// # Errors
     /// [`ScheduleError::Ports`] when `pending` does not hold one list per port,
@@ -277,12 +267,8 @@ impl TriggerSchedule {
                 self.capped = true;
                 break;
             }
-            match clock {
-                TriggerClock::Host { wall, steady } => {
-                    self.take_late(&mut merge, wall, steady, out)?;
-                }
-                TriggerClock::OpenLoop { .. } => self.take_disordered(&mut merge, out)?,
-                TriggerClock::Sim { .. } => {}
+            if let TriggerClock::Host { wall, .. } = clock {
+                self.take_late(&mut merge, wall, out)?;
             }
             let anchor = self.anchor(first);
             let fallback = self
@@ -321,7 +307,8 @@ impl TriggerSchedule {
                 }
                 (_, Some(fallback)) => {
                     let head = head.map(|(time, _, _)| time);
-                    let Some(time) = self.fallback_time(fallback, anchor, head, clock)? else {
+                    let next = head.into_iter().chain(self.deadline_time()).min();
+                    let Some(time) = self.fallback_time(fallback, anchor, next, clock)? else {
                         break;
                     };
                     out.push(self.run_fallback(time, first)?);
@@ -364,19 +351,18 @@ impl TriggerSchedule {
         }))
     }
 
-    /// Host time: consume the late samples at the head of the merge.
+    /// Host time: consume the samples at the head of the merge that are older than the limit
+    /// of their port.
     fn take_late(
         &self,
         merge: &mut Merge<'_>,
         wall: Time,
-        steady: Time,
         out: &mut Vec<TriggerEvent>,
     ) -> Result<(), ScheduleError> {
         while let Some((stamp, port)) = merge.peek() {
             let age = wall.nanos().checked_sub(stamp).ok_or(ScheduleError::Overflow)?;
-            let time = monotonic_of_stamp(steady.nanos(), wall.nanos(), stamp)
-                .ok_or(ScheduleError::Overflow)?;
-            if !self.ports.get(port).ok_or(ScheduleError::Ports)?.is_late(age, time) {
+            let silence = self.ports.get(port).ok_or(ScheduleError::Ports)?.silence;
+            if silence == 0 || age <= silence {
                 break;
             }
             merge.advance(port);
@@ -385,27 +371,11 @@ impl TriggerSchedule {
         Ok(())
     }
 
-    /// Open loop: consume the samples at the head of the merge that are stamped before
-    /// their own port's last step; a publisher's stamps went back.
-    fn take_disordered(
-        &self,
-        merge: &mut Merge<'_>,
-        out: &mut Vec<TriggerEvent>,
-    ) -> Result<(), ScheduleError> {
-        while let Some((stamp, port)) = merge.peek() {
-            let last = self.ports.get(port).ok_or(ScheduleError::Ports)?.last_step;
-            if last.is_none_or(|step| stamp >= step) {
-                break;
-            }
-            merge.advance(port);
-            out.push(TriggerEvent::Late { stamp, port });
-        }
-        Ok(())
-    }
-
-    /// Record the step on the sample of `port` at schedule time `time`.
+    /// Record the step on the sample of `port` at schedule time `time`. A sample may be older
+    /// than the last one: two publishers of a topic send in any order.
     fn run_trigger(&mut self, time: i64, port: usize) -> Result<TriggerEvent, ScheduleError> {
-        self.ports.get_mut(port).ok_or(ScheduleError::Ports)?.last_step = Some(time);
+        let last_step = &mut self.ports.get_mut(port).ok_or(ScheduleError::Ports)?.last_step;
+        *last_step = (*last_step).max(Some(time));
         let time = self.ran.map_or(time, |ran| ran.max(time));
         self.ran = Some(time);
         Ok(TriggerEvent::Trigger { time, port })
@@ -434,24 +404,24 @@ impl TriggerSchedule {
     }
 
     /// The time the fallback due at `fallback` runs at, or `None` while it may not run.
-    /// Every trigger at or before `fallback` ran first, so `head`, the time of the next
-    /// one, is after it.
+    /// Every trigger and deadline at or before `fallback` ran first, so `next`, the time of
+    /// the next one, is after it.
     ///
     /// Host time runs the fallbacks a late turn missed as one, at the latest due time
-    /// before the next trigger. Simulated time runs each at its own time.
+    /// before `next`. Simulated time runs each at its own time.
     fn fallback_time(
         &self,
         fallback: i64,
         anchor: i64,
-        head: Option<i64>,
+        next: Option<i64>,
         clock: TriggerClock,
     ) -> Result<Option<i64>, ScheduleError> {
         let TriggerClock::Host { steady, .. } = clock else {
             return Ok(clock.admits(fallback).then_some(fallback));
         };
         let steady = steady.nanos();
-        let before_head = head.map_or(Some(steady), |head| head.checked_sub(1));
-        let bound = steady.min(before_head.ok_or(ScheduleError::Overflow)?);
+        let before_next = next.map_or(Some(steady), |next| next.checked_sub(1));
+        let bound = steady.min(before_next.ok_or(ScheduleError::Overflow)?);
         let Some(shortest) = self.shortest.filter(|_| fallback <= bound) else {
             return Ok(None);
         };
@@ -462,12 +432,6 @@ impl TriggerSchedule {
     /// when that is later. It never moves back.
     fn anchor(&self, first: i64) -> i64 {
         self.ran.map_or(first, |ran| ran.max(first))
-    }
-
-    /// Whether the last admission stopped at [`MAX_EVENTS_PER_ADMIT`] with events due.
-    #[must_use]
-    pub fn capped(&self) -> bool {
-        self.capped
     }
 
     /// The next fallback deadline on the schedule's clock, `None` before the first

@@ -1,8 +1,8 @@
 //! The control plane's lock, ids and nodes (`docs/architecture/shm-transport.md` §5.1).
 //!
-//! Every change of a domain's tables and files is made under an exclusive `flock` of
-//! `registry.lock`; the kernel drops it when its holder dies in any way. The lock is never
-//! held on the data path. A process waits for it at most [`LOCK_TIMEOUT`]: a frozen holder
+//! A node, a stream or an endpoint comes and goes under an exclusive `flock` of
+//! `registry.lock`; the kernel drops it when its holder dies in any way. A publisher makes the
+//! chunks of its port without it. A process waits for it at most [`LOCK_TIMEOUT`]: a frozen holder
 //! makes the change fail, never hang.
 //!
 //! `registry.lock` is also a mapped table of words (a [`BellTable`] of one slot): header
@@ -359,6 +359,13 @@ impl EpochView {
         let epoch = word(&self.table, WORD_EPOCH).ok()?.load(Ordering::SeqCst);
         (epoch % 2 == 0).then_some(epoch)
     }
+}
+
+/// Leave the epoch of the domain in `directory` odd, as a writer that died mid-change does.
+#[cfg(test)]
+pub(crate) fn die_mid_change(directory: &Path) {
+    let (_file, table) = open_table(directory).expect("the registry table");
+    word(&table, WORD_EPOCH).expect("the epoch").fetch_add(1, Ordering::SeqCst);
 }
 
 /// Run `read` on the domain in `directory` without the registry lock, until it ran while no

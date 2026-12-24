@@ -115,20 +115,18 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
     `/dev/shm` into unrelated containers. Any process with that UID can change
     a sample before its publisher seals it or after the subscriber validated it,
     and the frame CRC detects neither (`docs/architecture.md` §3.4).
-  `/dev/shm` must hold the sum of the publishers' segments that gets
-  written: a segment is a sparse tmpfs file, and a write past the free space
-  stops the process with SIGBUS. The process first writes one line that names the full
-  shared-memory directory (`crates/hypha_sys/src/signal.rs`). On macOS the directory is `/tmp`,
+  `/dev/shm` must hold the sum of the publishers' pools. Each file is reserved whole when it is
+  made (`SHM-D1`), so a full volume refuses a new publisher or makes a new subscriber wait, and
+  no write fails. A process that still takes SIGBUS, for example on a file that somebody
+  truncated, first writes one line that names the shared-memory directory
+  (`crates/hypha_sys/src/signal.rs`). On macOS the directory is `/tmp`,
   on the disk's file system, and `com.apple.tmp_cleaner` deletes files there that nothing
-  accessed, changed or modified for 3 days, so a domain left idle that long loses its files. Freed slots are reused last-in first-out, so
-  only the samples held at one moment are resident; a full pool is every subscriber
-  queue full. A bounded publisher whose full pool exceeds the free space at creation
+  accessed, changed or modified for 3 days, so a domain left idle that long loses its files. A bounded publisher whose full pool exceeds the free space at creation
   logs `needs <n> bytes of shared memory`: slots × (56 B of frame header + payload,
   aligned to 8), with slots = the sum over its subscribers of (depth + 2 borrowed) + history
   + loans (`qos::pool_samples_for`), each depth held to 64 MiB of samples. A port adds a chunk
   as each subscriber joins.
-  Budget for the whole pool: with subscribers that drain at different rates every slot was
-  written, so a large-message topic needs the whole pool resident. Give a variable-size
+  Budget for the whole pool. Give a variable-size
   topic of known size a byte limit on its endpoints.
   Every framework-owned variable-size publisher names a bound (`~/state` 64 KiB).
   A bounded publisher whose full pool takes more than half of the whole `/dev/shm` logs a
@@ -146,10 +144,11 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - A subscriber has two borrowed samples, and a held one takes one of them. `hypha_shm`
   lets a subscriber borrow `MAX_BORROWED_SAMPLES` (2) samples at once, and a receive needs
   one free. A `WaitSet` subscriber's callbacks therefore keep no delivery past the call,
-  and a cycle input reads at most one sample in place at a
-  receive: it gives back the slot of a sample every queued binding took
-  (`SamplePayload::mark_taken`, the capture's cursor) and no `Latest` binding holds as the
-  newest, and copies the oldest out when that is not enough. A new reader that keeps a
+  and a drain of a cycle input first gives back the slot of each sample that every queued
+  binding took (`SamplePayload::mark_taken`, the capture's cursor) and that is neither the
+  value of a `Latest` binding (`SamplePayload::hold`) nor the newest. A receive that still finds
+  no slot free copies the oldest out and tries again. The value stays while newer frames wait:
+  none of them may decode or be within the limit, and the step then reads the value. A new reader that keeps a
   received sample past its call must count it the same way, or the next receive fails.
   The bytes of a sample read in place move (`PinnedPayload::copy_out`, `release`) only in a
   drain, between steps: a C pointer from `hypha_cycle_image_sample` is valid until its step is done
@@ -242,7 +241,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   definition a diamond: 64 levels of two fields are 2^63 paths. Resolution refuses a
   definition past `MAX_EXPANDED_MESSAGES` (the root, plus each message field's count
   times its type's instances; a variable array counts 1), the size walk is memoised
-  per type, and a walker that does not resolve first (`msg_reflect`) calls `check_expansion`. A fixed size past `usize` is refused, not
+  per type, and a walker that does not resolve first (`hypha_sdk::reflect`) calls `check_expansion`. A fixed size past `usize` is refused, not
   turned into a growable payload.
 - A wire count reserves nothing it cannot back. An array reserves room only when
   its element has a known minimum wire width, so the bytes present bound the count. A
@@ -340,7 +339,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - One subscriber does not read several publishers in send order. `hypha_shm` gives each
   publisher its own ring, and a receive takes the first ring with data, the ports in the order
   of their ids. Two samples of different publishers queued at one read come out in port
-  order, not in the order they were sent. A test must not infer causality from that order:
+  order, not in the order they were sent. A cycle input on host time puts the samples of one
+  drain back in send order (`CycleHistory::begin_batch`); two drains stay apart, so a sample
+  pushed just after a drain is behind one sent after it. A test must not infer causality from that order:
   compare what the samples carry, as `record_sync.rs` compares the send time a report
   answers (#92).
 - A test stops a supervisor as an operator does. `hypha launch unit` passes a SIGTERM on

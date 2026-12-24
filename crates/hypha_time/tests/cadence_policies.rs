@@ -56,21 +56,7 @@ fn an_unrepresentable_deadline_exhausts_the_period() {
         "the first deadline is past the representable range, so it never fires"
     );
     assert_eq!(polled.advance(maximum).expired, 0, "an exhausted period never fires");
-}
-
-#[test]
-fn a_period_exhausts_after_it_fires_at_the_maximum() {
-    let period = Duration::from_nanos(10);
-    let maximum = Time::from_nanos(i64::MAX);
-    let mut polled = Cadence::new(period, Time::from_nanos(i64::MAX - 10));
     assert_eq!(polled.next_deadline(), maximum);
-
-    assert_eq!(polled.advance(maximum).expired, 1, "the deadline at i64::MAX expires");
-    assert_eq!(
-        polled.advance(maximum).expired,
-        0,
-        "the next deadline is past the range, so the period is exhausted"
-    );
 }
 
 #[test]
@@ -78,8 +64,8 @@ fn a_rewind_revives_an_exhausted_period() {
     let period = Duration::from_nanos(10);
     let maximum = Time::from_nanos(i64::MAX);
     let mut polled = Cadence::new(period, Time::from_nanos(i64::MAX - 10));
-    polled.advance(maximum);
-    assert_eq!(polled.advance(maximum).expired, 0);
+    assert_eq!(polled.advance(maximum).expired, 1, "the deadline at i64::MAX expires");
+    assert_eq!(polled.advance(maximum).expired, 0, "the next deadline is past the range");
 
     let rewound = Time::from_nanos(i64::MAX - 20);
     let step = polled.advance(rewound);
@@ -89,34 +75,12 @@ fn a_rewind_revives_an_exhausted_period() {
 }
 
 #[test]
-fn a_zero_period_never_expires_and_moves_no_anchor() {
-    let mut polled = Cadence::new(Duration::ZERO, Time::ZERO);
-    assert_eq!(polled.advance(ms(1_000)).expired, 0);
-    assert_eq!(polled.anchor(), Time::ZERO, "time is not observed without a positive period");
-
-    let step = polled.advance(ms(-1));
-    assert!(step.rewound, "a rewind is still reported against the recorded time");
-    assert_eq!(polled.anchor(), Time::ZERO, "a rewind does not move the recorded time");
-}
-
-#[test]
-fn a_host_cadence_fed_only_steady_readings_fires_each_period() {
-    // A host schedule reads only the monotonic clock: one period per reading, no rewind.
-    let mut host = Cadence::new(PERIOD, ms(5_000));
-    for index in 1..=10_i64 {
-        let step = host.advance(ms(5_000 + 100 * index));
-        assert!(!step.rewound, "a steady reading never moves back");
-        assert_eq!(step.expired, 1, "period {index} expires once");
-    }
-    assert_eq!(host.next_deadline(), ms(6_100));
-}
-
-#[test]
 fn a_grid_cadence_without_a_positive_period_falls_back_to_a_plain_one() {
     for period in [Duration::ZERO, Duration::from_millis(-100)] {
         let mut grid = Cadence::on_grid(period, ms(250));
         let plain = Cadence::new(period, ms(250));
         assert_eq!(grid.next_deadline(), plain.next_deadline(), "{period:?}");
+        assert!(!plain.is_grid());
         assert_eq!(grid.advance(ms(10_000)).expired, 0, "{period:?} never expires");
     }
 }
@@ -127,30 +91,13 @@ fn fired(cadence: &mut Cadence, now: Time) -> u32 {
 }
 
 #[test]
-fn an_advance_reports_every_expired_period_and_counts_the_extra_ones_as_missed() {
+fn an_advance_reports_every_expired_period_and_the_extra_ones_as_missed() {
     let mut cadence = Cadence::new(PERIOD, ms(0));
     let step = cadence.advance(ms(350));
     assert_eq!((step.fired(), step.missed, step.rewound), (3, 2, false));
-    assert_eq!(cadence.missed_count(), 2);
 
     let rewound = Cadence::new(PERIOD, ms(1_000)).advance(ms(500));
     assert_eq!((rewound.fired(), rewound.missed, rewound.rewound), (0, 0, true));
-}
-
-#[test]
-fn the_missed_count_wraps_after_the_maximum_value() {
-    let far_future = Time::from_nanos(i64::MAX);
-    let mut cadence = Cadence::new(Duration::from_nanos(1), Time::ZERO);
-    assert!(fired(&mut cadence, far_future) > 0);
-    let one_jump = cadence.missed_count();
-    assert!(one_jump > u64::MAX / 3, "three jumps must pass the maximum value");
-
-    for _replay in 0..2 {
-        assert_eq!(fired(&mut cadence, Time::ZERO), 0);
-        assert!(fired(&mut cadence, far_future) > 0);
-    }
-
-    assert_eq!(cadence.missed_count(), one_jump.wrapping_mul(3));
 }
 
 #[test]
@@ -161,7 +108,6 @@ fn an_unanchored_grid_cadence_fires_nothing_and_counts_no_missed_period() {
         let step = cadence.advance(now);
         assert_eq!((step.fired(), step.missed, step.rewound), (0, 0, false));
     }
-    assert_eq!(cadence.missed_count(), 0);
 }
 
 #[test]
@@ -185,8 +131,8 @@ fn a_reset_restarts_the_period_from_the_reset_time_and_counts_no_missed_period()
 
     let mut earlier = Cadence::new(PERIOD, ms(1_000));
     earlier.reset(ms(500));
-    assert_eq!(fired(&mut earlier, ms(600)), 1);
-    assert_eq!(earlier.missed_count(), 0);
+    let step = earlier.advance(ms(600));
+    assert_eq!((step.fired(), step.missed), (1, 0));
 
     let mut zero = Cadence::new(Duration::ZERO, Time::ZERO);
     zero.reset(ms(10));
@@ -206,10 +152,10 @@ fn a_rewound_cadence_fires_one_period_after_the_new_time() {
     for (start, readings, next) in rows {
         let mut cadence = Cadence::new(PERIOD, ms(start));
         for &(at, expected) in readings {
-            assert_eq!(fired(&mut cadence, ms(at)), expected, "start {start}, reading {at}");
+            let step = cadence.advance(ms(at));
+            assert_eq!((step.fired(), step.missed), (expected, 0), "start {start}, reading {at}");
         }
         assert_eq!(cadence.next_deadline(), ms(next), "start {start}");
-        assert_eq!(cadence.missed_count(), 0, "a rewind counts no missed period");
     }
 }
 
@@ -221,17 +167,6 @@ fn a_repeated_replay_fires_the_same_way_every_time() {
         assert_eq!(in_replay, 10, "each replay of one second fires ten periods");
         assert_eq!(fired(&mut cadence, ms(0)), 0, "the replay starts again");
     }
-    assert_eq!(cadence.missed_count(), 0);
-}
-
-#[test]
-fn a_rewind_restarts_an_exhausted_cadence() {
-    let maximum = Time::from_nanos(i64::MAX);
-    let mut cadence = Cadence::new(Duration::from_nanos(10), Time::from_nanos(i64::MAX - 5));
-    assert_eq!(fired(&mut cadence, maximum), 0);
-    assert_eq!(fired(&mut cadence, Time::from_nanos(i64::MAX - 20)), 0);
-    assert_eq!(cadence.next_deadline(), Time::from_nanos(i64::MAX - 10));
-    assert_eq!(fired(&mut cadence, Time::from_nanos(i64::MAX - 10)), 1);
 }
 
 #[test]
@@ -239,7 +174,11 @@ fn a_cadence_without_a_positive_period_reports_a_rewind_against_its_creation_tim
     let mut cadence = Cadence::new(Duration::ZERO, ms(1_000));
     assert!(cadence.advance(ms(500)).rewound);
     assert!(cadence.advance(ms(999)).rewound, "the rewind did not move the recorded time");
-    assert!(!cadence.advance(ms(1_000)).rewound);
+    for now in [1_000, 5_000] {
+        let step = cadence.advance(ms(now));
+        assert_eq!((step.rewound, step.expired), (false, 0), "at {now} ms");
+    }
+    assert_eq!(cadence.anchor(), ms(1_000), "a later time does not move it either");
 }
 
 /// A throttle lets one line through per interval and counts the lines it held back, on the

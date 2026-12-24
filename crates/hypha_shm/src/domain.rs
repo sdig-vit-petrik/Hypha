@@ -211,7 +211,7 @@ mod tests {
     }
 
     /// A domain directory this process cannot create, or may not share, is refused with a
-    /// message that names it; a good one gets its four sub-directories.
+    /// message that names it; a good one gets its sub-directories.
     #[test]
     fn a_domain_directory_that_cannot_be_used_is_refused_with_its_name() {
         let root = scratch("prepare");

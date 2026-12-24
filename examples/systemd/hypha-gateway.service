@@ -1,0 +1,22 @@
+# The UDP fieldbus gateway (docs/gateway.md). For another fieldbus, name your own gateway
+# program in ExecStart. Run one service per fieldbus.
+[Unit]
+Description=hypha gateway: UDP
+PartOf=hypha.target
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+User=hypha
+EnvironmentFile=/etc/hypha/hypha.env
+ExecStart=/usr/local/bin/bus_udp_bridge /etc/hypha/gateway.toml
+Restart=on-failure
+RestartSec=1
+# 2: wrong arguments. 78: the manifest or a route was refused. A restart cannot fix either.
+RestartPreventExitStatus=2 78
+TimeoutStopSec=10
+
+[Install]
+WantedBy=hypha.target

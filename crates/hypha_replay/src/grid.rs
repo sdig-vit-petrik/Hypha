@@ -100,7 +100,8 @@ impl CycleClock for GridClock {
         _node: &HyphaNode,
         cycle: &Cycle,
     ) -> Result<bool, Error> {
-        self.due = None;
+        // A window that a failed run ended before is due still.
+        let unserved = self.due.take();
         self.walk = None;
         if self.cadence.awaiting_anchor() {
             // Nothing fires before the first clock value sets the phase.
@@ -115,11 +116,15 @@ impl CycleClock for GridClock {
         })?;
         // A sliced cycle runs the deadlines its last turn did not reach on a turn with no
         // new deadline.
-        if advance.fired() == 0 && self.deferred.is_none() {
+        if advance.fired() == 0 && self.deferred.is_none() && unserved.is_none() {
             return Ok(false);
         }
-        self.due =
-            Some(Window { first_nanos, periods: replay_periods(advance.fired(), advance.missed) });
+        let expired =
+            Window { first_nanos, periods: replay_periods(advance.fired(), advance.missed) };
+        self.due = Some(unserved.map_or(expired, |unserved| Window {
+            periods: unserved.periods.saturating_add(expired.periods),
+            ..unserved
+        }));
         Ok(true)
     }
 

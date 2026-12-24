@@ -103,40 +103,57 @@ pub mod lifecycle {
 pub use hypha_replay::rules::clock_barrier;
 pub(crate) mod ffi;
 /// The log engine of the process: one line under a module name, at a level. The engine
-/// applies the node's `[log]` settings.
+/// applies the node's `[log]` settings. [`LogFiles`](log::LogFiles) reads the log file of a node.
 pub mod log {
-    pub use hypha_node::safe::{LogLevel as Level, log_report as report};
+    pub use hypha_node::safe::{
+        LogEntry as Entry, LogFiles, LogLevel as Level, log_report as report,
+    };
 }
 mod follow;
+pub mod health;
+pub mod host_usage;
 mod loan;
 mod options;
+pub mod proc_usage;
 mod raw;
+pub mod reflect;
 pub mod schema;
 mod status;
 pub mod waitset;
 
 pub use hypha_node::safe::{pool_size, port_bytes};
 
+/// A count, size or time as `f64` for a displayed statistic. Above 2^53 the
+/// value rounds; no display needs it exact.
+#[must_use]
+#[expect(clippy::cast_precision_loss, reason = "a displayed statistic; above 2^53 it rounds")]
+pub fn approx_f64(value: u64) -> f64 {
+    value as f64
+}
+
 /// The operating-system calls a tool needs that only `unsafe` code can make, reached
 /// through `hypha_sys` by `hypha_node`.
 pub mod sys {
+    pub use hypha_node::safe::{
+        FilesystemSpace, Policy, Scheduling, filesystem_space, set_scheduling,
+    };
     #[cfg(target_os = "linux")]
-    pub use hypha_node::safe::set_parent_death_signal;
-    pub use hypha_node::safe::{Policy, Scheduling, set_scheduling};
+    pub use hypha_node::safe::{process_cpu_time, set_parent_death_signal};
 }
 
 pub use follow::{
     FollowError, Listing, ListingFeed, ListingWork, Refusal, StreamFollower, StreamKey,
     StreamListings, StreamSelector,
 };
+pub use hypha_node::safe::{CheckId, Freshness, SetLevel};
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberState,
 };
 pub use options::{PayloadCapacity, PublisherOptions, SubscriberOptions};
 pub use raw::{
-    BusNode, DiagnosticsReport, GraphWatch, HealthCheck, NodeInfo, RawPublisher, StateReport,
-    TopicInfo, domain, is_cli_node_name, list_nodes, topic_matches_pattern,
+    BusNode, DiagnosticsReport, GraphWatch, NodeInfo, RawPublisher, StateReport, TopicInfo, domain,
+    is_cli_node_name, list_nodes, topic_matches_pattern,
 };
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
@@ -144,6 +161,7 @@ pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 /// What a publisher's pool reserves, and how many loans a publisher holds by default.
 pub use hypha_node::safe::PUBLISHER_LOANED_SAMPLES as DEFAULT_LOANED_SAMPLES;
 pub use hypha_node::safe::codec;
+pub use hypha_node::safe::crc32c;
 pub use hypha_node::safe::message;
 pub use hypha_node::safe::msgdef;
 pub use hypha_node::safe::msgdef::md5;

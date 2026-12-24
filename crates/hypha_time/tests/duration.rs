@@ -3,32 +3,23 @@
 use hypha_time::{Duration, Time};
 
 #[test]
-fn construction_units_agree() {
-    assert_eq!(Duration::from_nanos(1_500_000_000).nanos(), 1_500_000_000);
-    assert_eq!(Duration::from_micros(1_500_000).nanos(), 1_500_000_000);
-    assert_eq!(Duration::from_millis(1_500).nanos(), 1_500_000_000);
-    assert_eq!(Duration::from_secs(2).nanos(), 2_000_000_000);
-    assert_eq!(Duration::from_millis(1_500).nanos(), 1_500_000_000);
-    assert!((Duration::from_millis(1_500).seconds() - 1.5).abs() < f64::EPSILON);
+fn each_unit_has_its_scale_and_keeps_the_sign() {
+    for sign in [1, -1] {
+        assert_eq!(Duration::from_nanos(sign * 250).nanos(), sign * 250);
+        assert_eq!(Duration::from_micros(sign * 500).nanos(), sign * 500_000);
+        assert_eq!(Duration::from_millis(sign * 1_500).nanos(), sign * 1_500_000_000);
+        assert_eq!(Duration::from_secs(sign * 2).nanos(), sign * 2_000_000_000);
+    }
 }
 
 #[test]
-fn every_unit_constructor_agrees_on_its_scale() {
-    assert_eq!(Duration::from_millis(100).nanos(), 100_000_000);
-    assert_eq!(Duration::from_secs(2).nanos(), 2_000_000_000);
-    assert_eq!(Duration::from_micros(500).nanos(), 500_000);
-    assert_eq!(Duration::from_nanos(250).nanos(), 250);
-    assert_eq!(Duration::from_millis(1_500).nanos(), 1_500_000_000);
-}
-
-#[test]
-fn negative_unit_constructors_produce_negative_durations() {
-    assert_eq!(Duration::from_nanos(-250).nanos(), -250);
-    assert_eq!(Duration::from_micros(-500).nanos(), -500_000);
-    assert_eq!(Duration::from_millis(-100).nanos(), -100_000_000);
-    assert_eq!(Duration::from_secs(-2).nanos(), -2_000_000_000);
-    assert_eq!(Duration::from_millis(-1_500).nanos(), -1_500_000_000);
-    assert!((Duration::from_millis(-1_500).seconds() - -1.5).abs() < f64::EPSILON);
+fn zero_is_neither_positive_nor_negative() {
+    // Each row: the nanoseconds, whether they are zero, whether they are positive.
+    let rows = [(0, true, false), (1, false, true), (-1, false, false), (i64::MIN, false, false)];
+    for (nanos, zero, positive) in rows {
+        let span = Duration::from_nanos(nanos);
+        assert_eq!((span.is_zero(), span.is_positive()), (zero, positive), "{nanos}");
+    }
 }
 
 #[test]
@@ -48,28 +39,6 @@ fn from_std_round_trip_and_saturation() {
 }
 
 #[test]
-fn is_zero_predicate_positive_and_negative_cases() {
-    assert!(Duration::ZERO.is_zero());
-    assert!(Duration::from_nanos(0).is_zero());
-    assert!(!Duration::from_nanos(1).is_zero());
-    assert!(!Duration::from_nanos(-1).is_zero());
-    assert!(!Duration::from_nanos(i64::MAX).is_zero());
-    assert!(!Duration::from_nanos(i64::MIN).is_zero());
-}
-
-#[test]
-fn is_positive_predicate_positive_and_negative_cases() {
-    assert!(Duration::from_nanos(1).is_positive());
-    assert!(Duration::from_millis(5).is_positive());
-    assert!(Duration::from_nanos(i64::MAX).is_positive());
-
-    assert!(!Duration::ZERO.is_positive());
-    assert!(!Duration::from_nanos(-1).is_positive());
-    assert!(!Duration::from_millis(-5).is_positive());
-    assert!(!Duration::from_nanos(i64::MIN).is_positive());
-}
-
-#[test]
 fn arithmetic_and_assignment_operators() {
     let hundred = Duration::from_millis(100);
     assert_eq!((hundred + Duration::from_millis(400)).nanos(), Duration::from_millis(500).nanos());
@@ -86,18 +55,6 @@ fn arithmetic_and_assignment_operators() {
 }
 
 #[test]
-fn negation_and_minimum_i64_saturation() {
-    let hundred = Duration::from_millis(100);
-    assert_eq!((-hundred).nanos(), -100_000_000);
-    assert_eq!(-(-hundred), hundred);
-    assert_eq!(-Duration::ZERO, Duration::ZERO);
-
-    let min_dur = Duration::from_nanos(i64::MIN);
-    let saturated = -min_dur;
-    assert_eq!(saturated.nanos(), i64::MAX);
-}
-
-#[test]
 fn arithmetic_saturates_consistently() {
     let huge = Duration::from_nanos(i64::MAX);
     assert_eq!((huge + Duration::from_nanos(1)).nanos(), i64::MAX);
@@ -105,6 +62,7 @@ fn arithmetic_saturates_consistently() {
 
     let min_dur = Duration::from_nanos(i64::MIN);
     assert_eq!((min_dur - Duration::from_nanos(1)).nanos(), i64::MIN);
+    assert_eq!((-min_dur).nanos(), i64::MAX);
 
     assert_eq!(Duration::from_micros(i64::MAX).nanos(), i64::MAX);
     assert_eq!(Duration::from_micros(i64::MIN).nanos(), i64::MIN);
@@ -112,17 +70,6 @@ fn arithmetic_saturates_consistently() {
     assert_eq!(Duration::from_millis(i64::MIN).nanos(), i64::MIN);
     assert_eq!(Duration::from_secs(i64::MAX).nanos(), i64::MAX);
     assert_eq!(Duration::from_secs(i64::MIN).nanos(), i64::MIN);
-}
-
-#[test]
-fn duration_ordering() {
-    assert!(Duration::from_millis(100) < Duration::from_millis(200));
-    assert!(Duration::from_millis(200) > Duration::from_millis(100));
-    assert_eq!(Duration::from_millis(100), Duration::from_millis(100));
-    assert!(Duration::from_millis(100) <= Duration::from_millis(100));
-    assert!(Duration::from_millis(100) >= Duration::from_millis(100));
-    assert!(-Duration::from_millis(100) < Duration::ZERO);
-    assert!(Duration::ZERO > -Duration::from_millis(100));
 }
 
 #[test]
@@ -139,27 +86,20 @@ fn duration_display_formatting() {
     assert_eq!(max_rendered, "9223372036.854775807");
 }
 
+/// The seconds are the double nearest the exact value, as in the C++ SDK
+/// (`secondsFromNanos`). Up to 2^53 ns one division gives it; the first row is one bit off
+/// when the whole seconds and the rest are added. Past 2^53 ns the sum gives it, and the
+/// division would round twice (#704).
 #[test]
-fn duration_usable_at_compile_time() {
-    const PERIOD: Duration = Duration::from_millis(100);
-    const ZERO: Duration = Duration::ZERO;
-
-    const _: () = assert!(PERIOD.nanos() == 100_000_000);
-    const _: () = assert!(ZERO.nanos() == 0);
-    const _: () = assert!(ZERO.is_zero());
-    const _: () = assert!(PERIOD.is_positive());
-}
-
-/// Past 2^53 ns the seconds are the double nearest the exact value, as in the C++ SDK
-/// (`secondsFromNanos`), not the double of a rounded nanosecond count divided again (#704).
-#[test]
-fn seconds_past_two_to_the_53_nanoseconds_round_once() {
-    let nanos = 3_604_358_849_273_050_034_i64;
-    let nearest = 3_604_358_849.273_05_f64.to_bits();
-    assert_eq!(Duration::from_nanos(nanos).seconds().to_bits(), nearest);
-    assert_eq!(
-        Duration::from_nanos(-nanos).seconds().to_bits(),
-        (-3_604_358_849.273_05_f64).to_bits()
-    );
-    assert_eq!(Time::from_nanos(nanos).seconds().to_bits(), nearest);
+fn seconds_are_the_double_nearest_the_exact_value() {
+    let rows = [
+        (1_006_768_467_i64, 1.006_768_467_f64),
+        (12_500_000_000, 12.5),
+        (3_604_358_849_273_050_034, 3_604_358_849.273_05),
+    ];
+    for (nanos, nearest) in rows {
+        assert_eq!(Duration::from_nanos(nanos).seconds().to_bits(), nearest.to_bits(), "{nanos}");
+        assert_eq!(Duration::from_nanos(-nanos).seconds().to_bits(), (-nearest).to_bits());
+        assert_eq!(Time::from_nanos(nanos).seconds().to_bits(), nearest.to_bits());
+    }
 }

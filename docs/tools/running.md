@@ -121,6 +121,7 @@ The node's exit code decides before the restart policy does:
 | 70, other, signal | runtime failure | restarted under `on-failure` and `always`, counted |
 
 A systemd unit that runs a node directly gets the same rules with `RestartPreventExitStatus=78`.
+Example units: [examples/systemd](../../examples/systemd/README.md).
 A backward `/clock` ends no process: `runNode` builds the node again in place. The library picks the
 code for a C++ and a Rust node alike (`hypha_lifecycle_end`, [calls.md](../interface-specification/calls.md)).
 The gateway (`bus_udp_bridge` and `hypha::gateway`, [gateway.md](../gateway.md)) builds itself again

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use hypha_sys::bell::{Bell, Waited};
+use hypha_sys::bell::{BellTable, Waited, bell_table_bytes};
 
 #[test]
 #[cfg_attr(miri, ignore = "the bell maps a file, which Miri cannot")]
@@ -18,16 +18,16 @@ fn a_stop_signal_rings_the_bell_of_a_wait_on_another_thread() {
         .truncate(true)
         .open(&path)
         .expect("create");
-    file.set_len(hypha_sys::shm::page_size()).expect("size");
-    let mut bell = Bell::map(&file).expect("map");
-    bell.enroll_for_stop().expect("enroll");
-    let bell = Arc::new(bell);
+    let bytes = bell_table_bytes(1).expect("size");
+    file.set_len(u64::try_from(bytes).expect("size")).expect("resize");
+    let table = Arc::new(BellTable::map(&file, 1).expect("map"));
+    let enrolled = table.enroll_for_stop(0).expect("enroll");
     hypha_sys::signal::install();
 
-    let seen = bell.current();
+    let seen = table.current(0).expect("slot 0");
     let waiter = {
-        let bell = Arc::clone(&bell);
-        std::thread::spawn(move || bell.wait(seen, None).expect("wait"))
+        let table = Arc::clone(&table);
+        std::thread::spawn(move || table.wait(0, seen, None).expect("wait"))
     };
     // SAFETY: `raise` takes a signal number and touches no memory of ours; the installed
     // handler runs on this thread and only records the stop and rings the enrolled bells.
@@ -39,8 +39,8 @@ fn a_stop_signal_rings_the_bell_of_a_wait_on_another_thread() {
     } else {
         assert!(matches!(ended, Waited::Rung | Waited::TimedOut), "ended with {ended:?}");
     }
-    assert_ne!(bell.current(), seen, "the handler counted its ring");
+    assert_ne!(table.current(0), Some(seen), "the handler counted its ring");
     assert!(hypha_sys::signal::stop_requested());
-    drop(bell);
+    drop(enrolled);
     std::fs::remove_file(path).expect("remove");
 }

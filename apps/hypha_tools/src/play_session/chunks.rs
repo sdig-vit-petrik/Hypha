@@ -1,6 +1,6 @@
 //! The chunk loop: closes chunks at their boundaries, publishes each message, and ends a pass.
 
-use super::{CLOCK_TOPIC, Flow, Playback, Session};
+use super::{CLOCK_TOPIC, Flow, Playback, QueueLimit, Session};
 use crate::player::PlaybackItem;
 use hypha_sdk::StreamKey;
 use std::time::Instant;
@@ -28,8 +28,9 @@ impl Session<'_> {
                 self.schedule.absorb_late(boundary, released, factor);
             }
             self.account_data(boundary);
-            self.in_chunk.clear();
-            self.limits.clear();
+            // Both restart in place, so a stream's key is cloned once, not once a chunk.
+            self.in_chunk.values_mut().for_each(|sent| *sent = 0);
+            self.limits.values_mut().for_each(|limit| *limit = QueueLimit::Unread);
         }
         if self.playback == Playback::Stepping {
             // The step's chunk is closed: the schedule is at its end, and the replay waits.
@@ -136,12 +137,18 @@ impl Session<'_> {
         let Some(publisher) = self.publishers.get(item.stream) else {
             return Ok(Flow::Go);
         };
-        let limit = if let Some(limit) = self.limits.get(item.stream) {
-            *limit
-        } else {
-            let limit = publisher.min_subscriber_buffer()?;
-            self.limits.insert(item.stream.clone(), limit);
-            limit
+        let limit = match self.limits.get_mut(item.stream) {
+            Some(QueueLimit::Read(limit)) => *limit,
+            Some(unread) => {
+                let limit = publisher.min_subscriber_buffer()?;
+                *unread = QueueLimit::Read(limit);
+                limit
+            }
+            None => {
+                let limit = publisher.min_subscriber_buffer()?;
+                self.limits.insert(item.stream.clone(), QueueLimit::Read(limit));
+                limit
+            }
         };
         let Some(limit) = limit else {
             return Ok(Flow::Go);

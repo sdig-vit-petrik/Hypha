@@ -134,8 +134,7 @@ An unknown key is refused. Each refusal names the key.
 | Key | Meaning |
 |---|---|
 | `[cycle] rate_hz` | Cycles per second, 1 to 1 000 000 000. Required. |
-| `[supervision] silence_ms` | The longest gap between two bus messages of an outgoing route; a gap of exactly the limit still holds. Required, above 0, when the manifest has an `out` route: without it a dead publisher's last dataset would be sent for ever. 1 ms to one hour; a value above is refused at load. |
-| `[supervision] stagnation_ms` | The longest time an outgoing route's `alive_field` may keep one value; exactly the limit still holds. 0 or absent: not checked. At most one hour; a value above is refused at load. |
+| `[supervision] silence_ms`, `stagnation_ms` | The limits of every outgoing route that does not set its own. The route keys below say what each one checks. |
 
 Each `[[routes]]` entry:
 
@@ -149,9 +148,11 @@ Each `[[routes]]` entry:
 | `endpoint` | `{ kind = "<bridge>", ... }`: `kind` selects the bridge and any scalar keys (`string`, `int`, `float`, `bool`) pass to it. Built-in bridges: `udp` (`ip`, `port`), `trdp` (`com_id`, `ip`, `period_ms`), `canopen` (`node_id` 1 to 127). Required. |
 | `endianness` | `be` or `le` for the dataset's scalars. Default `be`; CANopen routes require `le`. |
 | `dataset_size` | Dataset bytes, at most 65507. Omit it (and field `offset`s) to byte-pack fields in order, or omit `[[routes.fields]]` altogether to byte-pack every field of a fixed-size `.msg` schema automatically. |
-| `min_len` | Incoming routes with `dataset_size` only: accept payloads of at least `min_len` bytes (`>= dataset_size`) and read the first `dataset_size` bytes. |
-| `alive_field` | The `msg` of a field of an outgoing route that changes with each message. An integer field only. |
-| `[routes.integrity]` | `kind = "fcs32"`, `crc_offset`, `coverage` (`before_crc`, `after_crc` or `all_except_crc`), `byte_order` (`le` default, or `be`). Requires `dataset_size`. |
+| `min_len` | Incoming routes with `dataset_size` only: accept payloads of at least `min_len` bytes (`>= dataset_size`, at most 65507) and read the first `dataset_size` bytes. Refused on a TRDP and a CANopen route: neither takes more than the dataset. |
+| `silence_ms` | Outgoing routes only: the longest gap between two bus messages; a gap of exactly the limit still holds. 1 ms to one hour. Absent: the value of `[supervision]`. An `out` route with no limit in either place is refused: a dead publisher's last dataset would be sent for ever. |
+| `alive_field` | The `msg` of a field of an outgoing route that changes with each message. An integer only, in the message and in the dataset. It needs a `stagnation_ms` above 0, in the route or in `[supervision]`. |
+| `stagnation_ms` | Outgoing routes with an `alive_field` only: the longest time that field may keep one value; exactly the limit still holds. 1 ms to one hour. Absent: the value of `[supervision]`. |
+| `[routes.integrity]` | `kind = "fcs32"`, `crc_offset`, `coverage` (`before_crc`, `after_crc` or `all_except_crc`), `byte_order` (`le` default, or `be`). Requires `dataset_size`. Refused on a CANopen route: only the entries of its fields cross the bus. |
 
 `[[routes.fields]]` is optional. When omitted, the gateway derives the byte-packed dataset
 layout from the ROS 1 `.msg` schema in declaration order (fixed-size messages only, including
@@ -167,7 +168,20 @@ bit fields, scaling, a subset of fields, or transport-specific `address` entries
 | `offset` | The container's first byte. Required when `dataset_size` is set; forbidden on a packed route. |
 | `address` | Optional transport-specific address string (e.g. `"0x2000:01"` for CANopen OD entries, required by the CANopen bridge). |
 | `bit`, `bits` | A bit field inside an integer container (`bits = 1` for `bool`): first bit and width. Requires `dataset_size`. Refused on a CANopen route: an Object Dictionary entry is a whole value. |
-| `scale` | The dataset holds `value / scale`, rounded. Default 1. |
+| `scale` | The dataset holds `value / scale`, rounded. Default 1. Any other scale is computed as a 64-bit float, so an integer above 2^53 loses its last digits. |
+
+A slow route sets its own limit next to the shared one:
+
+```toml
+[supervision]
+silence_ms = 50
+
+[[routes]]
+name = "speed_limit"
+direction = "out"
+silence_ms = 1500
+# ...
+```
 
 Fields may not overlap, bit by bit, and may not cover the CRC. Message fields with no
 mapping are zero, empty strings or empty arrays on an incoming route.
@@ -180,20 +194,29 @@ the message's MD5 or its ROS serialization.
 
 | Annotation | Meaning |
 |---|---|
-| `##@Padding <type> <name>` | A private field in the dataset, between the field before it and the field after it. It is zero on an outgoing route and has no ROS field. It must have a ROS field after it. |
-| `##@CRC fcs32` | The next field is the checksum. It must be a scalar `uint32`. It holds the CRC-32 of the dataset bytes before it, written in the route's `endianness`. Only `fcs32` is known. One per message, in the route's own message type (not a nested one). |
+| `##@Padding <type> <name>` | A private field in the dataset, at its place among the fields; it may be the last. It is zero on an outgoing route and has no ROS field. |
+| `##@CRC fcs32` | The next field is the checksum. It must be a scalar `uint32`. It holds the CRC-32 of the dataset bytes before it, at least one, written in the route's `endianness`. An outgoing route writes it. An incoming route checks it, and refuses the dataset when it does not match (section 5). Only `fcs32` is known. One per message, in the route's own message type (not a nested one). |
 
 `##@CRC` needs an auto-packed route: a route with `[[routes.fields]]` is refused.
+
+The gateway reads the annotations from the definition that the live stream of the topic retains
+(section 3). The definition of the first endpoint on the stream counts. Generated message code,
+`hypha topic pub` and `hypha play` keep the annotations. Because the MD5 does not change, a node
+built before the annotation was added opens the same stream without it, and the gateway then runs
+the route without the padding and the check. Rebuild every node of the topic when you add an
+annotation. A checksum in `[routes.integrity]` does not depend on the stream.
 
 Use the annotation when the checksum is part of the message and sits at a fixed place in it.
 Use `[routes.integrity]` when the layout has explicit offsets, when the checksum covers bytes
 after it (`coverage`), or when you cannot change the `.msg` file. Both give the same CRC-32
-value. A route declares its checksum in one of the two places.
+value. A route declares its checksum in one of the two places. When it has both, both are
+checked, and the checksum of `[routes.integrity]` must lie after the annotated one.
 
 ## 5. What a bridge refuses and counts
 
 An incoming dataset is refused, counted and never published when its size is wrong, its
-CRC fails, or a value does not fit its message field. A TRDP telegram longer than the dataset
+CRC fails, or a value does not fit its message field. It is counted, too, when the bus does not
+take the message. A TRDP telegram longer than the dataset
 is refused before any byte is read; a telegram with the sequence counter of the previous one
 is not published again. A TRDP sink that timed out publishes nothing, so the subscribers'
 own input supervision sees the silence.
@@ -209,10 +232,13 @@ A TRDP driver gets each port's dataset as opaque bytes of a fixed size. The plan
 already written every field in the route's byte order, so the driver must not marshal.
 
 An outgoing route sends its newest dataset each cycle, only while its bus input is fresh
-under `[supervision]`: the verdict of a cycle input (`NeverArrived`, `Stale` once the last
+under its limits: the verdict of a cycle input (`NeverArrived`, `Stale` once the last
 message is older than `silence_ms`, else `Usable`) and no stagnation. Stagnation is judged
-apart from the verdict, so a silent input can be stagnant too. A bus message that the plan refuses drops the dataset: the route
-sends nothing until the next accepted message. A TRDP
+apart from the verdict, so a silent input can be stagnant too. The age of a message counts
+from the gateway cycle that took it, not from its send time. It is measured on the monotonic
+clock, or on simulated time while `/clock` runs, so a step of the wall clock does not change it. A bus message that the plan refuses drops the dataset: the route
+sends nothing until the next accepted message. A frame that cannot be read is counted and passed
+over. A TRDP
 source stops sending while it is not, so the peer's timeout fires. On a CANopen bus fault
 the bridge reads and writes nothing and drops each outgoing route's cached dataset; after
 recovery it writes again once a new bus message arrives.
@@ -224,12 +250,16 @@ Every `Bridge` implements `health()`, which returns a `hypha::gateway::HealthChe
 collects these checks at 1 Hz off the packet path and publishes them on the node's `~/state`
 topic. Any check at `Error` or `Stale` marks the gateway node
 `DEGRADED`, which `hypha top`, `hypha inspect` and external supervisors read directly.
+The gateway declares each check on the node the first time it is reported (`hypha_msgs/NodeCheck`,
+[cpp-api/nodes.md](cpp-api/nodes.md) §2.7). A check name is 1 to 128 bytes of `[a-z0-9_/]`; the
+node refuses any other name and the gateway logs the refusal. A bridge's `Stale` shows as `ERROR`
+in `~/state`: there `STALE` is the node's verdict on a check that was not set for 3 s.
 
 | Check name | Meaning |
 |---|---|
 | `gateway/routes` | Aggregated outgoing route supervision (`Stale` on silent or stagnant, `Warn` while waiting) and route counters. |
 | `gateway/cycle` | `Warn` when the cycle timer missed a cycle since the last report. |
-| `gateway/pending` | Present at `Warn` only while routes wait for a peer on the bus to publish their schema. |
+| `gateway/pending` | `Warn` while routes wait for a peer on the bus to publish their schema, with their names. |
 | `bridge/udp` | `Error` on a socket error in the last cycle; `Warn` on a socket error since the last report. |
 | `bridge/trdp` | `Error` on a source `put()` failure; `Stale` on a timed-out sink; `Warn` on corrupt or awaiting data. |
 | `bridge/canopen` | `Error` on `BusState::Fault`; `Warn` on an Object Dictionary read or write error in the last cycle. |
@@ -255,10 +285,10 @@ endpoint: the kind and its parameters, such as `udp ip=127.0.0.1 port=5001`.
 | `direction`, `topic` | As the manifest names them. |
 | `forwarded`, `received`, `stale`, `refused` | The route's counters. `refused` is the sum of the six below. |
 | `refused_size` | Inputs of the wrong size. |
-| `refused_crc` | Datasets whose CRC did not match. |
+| `refused_crc` | Datasets whose CRC did not match: the one of `[routes.integrity]` or of `##@CRC`. |
 | `refused_range` | Inputs with a value its target cannot hold. |
 | `refused_malformed` | Inputs that end inside a field or have bytes after the message. |
-| `refused_bus` | Bus messages that could not be read. |
+| `refused_bus` | Bus messages that could not be read, and messages that the bus did not take. |
 | `refused_fieldbus` | Refusals the bridge counted on its fieldbus side, such as a UDP datagram of no route's length. |
 | `last_refusal`, `last_refusal_age_ms` | The newest refusal in words, and its age. Present after the first refusal. |
 | `crc_computed`, `crc_received` | The two CRC values, when the newest refusal is a CRC mismatch. |

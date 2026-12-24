@@ -9,24 +9,14 @@ fn open(now: i64) -> TriggerClock {
 }
 
 #[test]
-fn a_trigger_of_another_port_stamped_before_the_last_step_runs_at_that_steps_time() {
+fn a_trigger_stamped_before_the_last_step_runs_at_that_steps_time_on_any_port() {
     let mut s = TriggerSchedule::new(&[0, 0]).unwrap();
     assert_eq!(run_ports(&mut s, &[vec![387], vec![]], open(400)), vec![trigger(387, 0)]);
     assert_eq!(run_ports(&mut s, &[vec![], vec![302]], open(400)), vec![trigger(387, 1)]);
     assert_eq!(
-        run_ports(&mut s, &[vec![390], vec![310]], open(400)),
-        vec![trigger(387, 1), trigger(390, 0)],
+        run_ports(&mut s, &[vec![380, 390], vec![310]], open(400)),
+        vec![trigger(387, 1), trigger(387, 0), trigger(390, 0)],
         "merge order by stamp; a step time never goes back"
-    );
-}
-
-#[test]
-fn a_trigger_stamped_before_its_own_ports_last_step_is_late() {
-    let mut s = TriggerSchedule::new(&[0, 0]).unwrap();
-    assert_eq!(run_ports(&mut s, &[vec![387], vec![]], open(400)), vec![trigger(387, 0)]);
-    assert_eq!(
-        run_ports(&mut s, &[vec![380, 395], vec![]], open(400)),
-        vec![late(380, 0), trigger(395, 0)]
     );
 }
 

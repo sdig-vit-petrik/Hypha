@@ -23,6 +23,8 @@ workspace = true
 hypha_testkit = { path = "../hypha_testkit" }
 hypha_log = { path = "../hypha_log" }
 toml = { workspace = true }
+# The delivery model of tests/delivery_model.rs draws its cases with it.
+proptest = { workspace = true }
 
 # The model checks of tests/loom.rs: RUSTFLAGS="--cfg loom" (scripts/loom.sh).
 [target.'cfg(loom)'.dev-dependencies]

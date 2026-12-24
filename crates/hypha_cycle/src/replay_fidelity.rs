@@ -1,8 +1,8 @@
 //! Replay under simulated time: the time-base bound and the fidelity report.
 //!
-//!
 //! A step that cannot have its inputs (a transport overflow, or an eviction a cursor
-//! had not passed) is not faithful: it is logged and fails the run.
+//! had not passed) is not faithful. This module counts and words it; the node decides
+//! whether it fails the run.
 
 use crate::CaptureMode;
 

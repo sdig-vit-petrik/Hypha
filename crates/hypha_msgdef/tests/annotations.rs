@@ -1,172 +1,76 @@
-//! Parsing and resolution tests for `##@Padding` and `##@CRC` message annotations.
+//! The `##@Padding` and `##@CRC` annotations: read into the spec, kept in the runtime
+//! definition, and no part of what ROS 1 sees.
 
-use hypha_msgdef::parse::{ParseError, parse_message};
+use hypha_msgdef::parse::parse_message;
 use hypha_msgdef::resolve::{
     SpecSet, definition_text, definition_text_with_padding, message_identity,
 };
-use hypha_msgdef::spec::{Crc, Field, FieldType, MessageSpec, Multiplicity, Padding, TypeName};
+use hypha_msgdef::spec::{Crc, Field, FieldType, Multiplicity, Padding, TypeName};
 
 fn own_type() -> TypeName {
     TypeName::new("my_pkg", "MyMsg")
 }
 
-fn field(field_type: FieldType, multiplicity: Multiplicity, name: &str) -> Field {
-    Field { field_type, multiplicity, name: String::from(name) }
-}
-
 #[test]
-fn padding_annotations_remain_separate_and_keep_their_wire_positions() {
-    let text = concat!(
-        "uint8 first\n",
-        "##@Padding uint16 reserve\n",
-        "uint32 second\n",
-        "##@Padding int8 trailing\n",
-    );
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: Vec::new(),
-        fields: vec![
-            field(FieldType::UInt8, Multiplicity::Unit, "first"),
-            field(FieldType::UInt32, Multiplicity::Unit, "second"),
-        ],
-        padding: vec![
-            Padding {
-                field: field(FieldType::UInt16, Multiplicity::Unit, "reserve"),
-                after_fields: 1,
-            },
-            Padding {
-                field: field(FieldType::Int8, Multiplicity::Unit, "trailing"),
-                after_fields: 2,
-            },
-        ],
-        crc: None,
+fn an_annotated_message_is_to_ros_the_one_without_annotations() {
+    let annotated = "uint8 first\n##@Padding uint16 reserve\nuint32 second\n##@CRC fcs_32\n\
+                     uint32 checksum\nuint8 last\n##@Padding int8 trailing";
+    let plain = "uint8 first\nuint32 second\nuint32 checksum\nuint8 last";
+
+    let spec = parse_message(own_type(), annotated).expect("parses");
+    let padding = |field_type, name: &str, after_fields| Padding {
+        field: Field { field_type, multiplicity: Multiplicity::Unit, name: String::from(name) },
+        after_fields,
     };
+    let reserve = padding(FieldType::UInt16, "reserve", 1);
+    assert_eq!(spec.padding, [reserve, padding(FieldType::Int8, "trailing", 4)]);
+    assert_eq!(spec.crc, Some(Crc { function: String::from("fcs_32"), field_index: 2 }));
+    let standard = parse_message(own_type(), plain).expect("parses");
+    assert_eq!(spec.fields, standard.fields);
 
-    assert_eq!(parse_message(own_type(), text), Ok(expected));
+    let set = |spec| {
+        let mut specs = SpecSet::new();
+        specs.insert(spec);
+        specs
+    };
+    let (specs, standard) = (set(spec), set(standard));
+    let own_type = own_type();
+    assert_eq!(definition_text_with_padding(&specs, &own_type).as_deref(), Ok(annotated));
+    assert_eq!(definition_text(&specs, &own_type).as_deref(), Ok(plain));
+    assert_eq!(message_identity(&specs, &own_type), message_identity(&standard, &own_type));
 }
 
 #[test]
-fn crc_annotation_marks_the_following_ros_field() {
-    let text = "uint8 data\n##@CRC fcs32\nuint32 checksum\nuint8 trailing\n";
-    assert_eq!(
-        parse_message(own_type(), text).map(|spec| (spec.crc, spec.fields.len())),
-        Ok((Some(Crc { function: String::from("fcs32"), field_index: 1 }), 3))
-    );
-}
-
-#[test]
-fn malformed_repeated_and_unattached_crc_annotations_are_refused() {
+fn an_annotation_that_names_no_field_is_refused() {
+    const NAME: &str = "line 1: invalid `##@CRC` annotation: expected one checksum function name";
     let cases = [
+        ("##@CRC\nuint32 sum", NAME),
+        ("##@CRC two names\nuint32 sum", NAME),
+        ("##@CRC fcs-32\nuint32 sum", NAME),
         (
-            "##@CRC\nuint32 checksum",
-            ParseError::CrcAnnotation {
-                line: 1,
-                reason: String::from("expected one checksum function name"),
-            },
+            "##@CRC fcs32\nuint32 sum\n##@CRC fcs32\nuint32 second",
+            "line 3: invalid `##@CRC` annotation: a message may annotate only one CRC field",
         ),
         (
-            "##@CRC fcs32\nuint32 checksum\n##@CRC fcs32\nuint32 second",
-            ParseError::CrcAnnotation {
-                line: 3,
-                reason: String::from("a message may annotate only one CRC field"),
-            },
+            "##@CRC fcs32\n##@CRC fcs32\nuint32 sum",
+            "line 2: invalid `##@CRC` annotation: a message may annotate only one CRC field",
         ),
         (
-            "##@CRC fcs32\n",
-            ParseError::CrcAnnotation {
-                line: 1,
-                reason: String::from("the annotation is not followed by a ROS field"),
-            },
+            "\n##@CRC fcs32\n",
+            "line 2: invalid `##@CRC` annotation: the annotation is not followed by a ROS field",
         ),
+        (
+            "##@CRC fcs32\n##@Padding uint8 reserve",
+            "line 1: invalid `##@CRC` annotation: the checksum annotation must precede a ROS field",
+        ),
+        ("##@Padding", "line 1: type with no field or constant name: \"##@Padding\""),
+        ("##@Padding uint8 X=0", "line 1: a `##@Padding` annotation must declare a field"),
     ];
-
-    for (definition, expected) in cases {
-        assert_eq!(parse_message(own_type(), definition), Err(expected));
+    for (text, said) in cases {
+        let refused = parse_message(own_type(), text).expect_err(text);
+        assert_eq!(refused.to_string(), said);
     }
-}
-
-#[test]
-fn padding_annotations_cannot_declare_constants() {
-    assert_eq!(
-        parse_message(own_type(), "##@Padding uint8 RESERVED=0\n"),
-        Err(ParseError::PaddingConstant { line: 1 })
-    );
-}
-
-/// A `##@Padding` with no declaration names no field, and a `##@CRC` must annotate the ROS
-/// field after it, not a padding.
-#[test]
-fn a_padding_needs_a_declaration_and_cannot_carry_a_checksum() {
-    assert_eq!(
-        parse_message(own_type(), "##@Padding\n"),
-        Err(ParseError::MissingName { line: 1, text: String::from("##@Padding") })
-    );
-    let refused = parse_message(own_type(), "##@CRC fcs32\n##@Padding uint8 reserve\n")
-        .expect_err("a checksum before a padding");
-    assert_eq!(
-        refused.to_string(),
-        "line 1: invalid `##@CRC` annotation: the checksum annotation must precede a ROS field"
-    );
-    let constant = ParseError::PaddingConstant { line: 2 };
-    assert_eq!(constant.to_string(), "line 2: a `##@Padding` annotation must declare a field");
-}
-
-#[test]
-fn padding_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
-    let type_name = TypeName::new("test", "Padded");
-    let mut specs = SpecSet::new();
-    specs.insert(
-        parse_message(type_name.clone(), "uint8 first\n##@Padding uint16 reserve\nuint32 second")
-            .expect("parses padding metadata"),
-    );
-
-    let annotated = definition_text_with_padding(&specs, &type_name).expect("runtime definition");
-    assert_eq!(annotated, "uint8 first\n##@Padding uint16 reserve\nuint32 second");
-    assert_eq!(
-        definition_text(&specs, &type_name).expect("canonical definition"),
-        "uint8 first\nuint32 second"
-    );
-    assert_eq!(
-        message_identity(&specs, &type_name).expect("identity"),
-        message_identity(
-            &{
-                let mut standard = SpecSet::new();
-                standard.insert(
-                    parse_message(type_name.clone(), "uint8 first\nuint32 second")
-                        .expect("parses standard definition"),
-                );
-                standard
-            },
-            &type_name
-        )
-        .expect("standard identity")
-    );
-}
-
-#[test]
-fn crc_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
-    let type_name = TypeName::new("test", "Checksummed");
-    let runtime_definition = "uint8 first\n##@CRC fcs32\nuint32 checksum\nuint8 trailing";
-    let canonical_definition = "uint8 first\nuint32 checksum\nuint8 trailing";
-    let mut specs = SpecSet::new();
-    specs
-        .insert(parse_message(type_name.clone(), runtime_definition).expect("parses CRC metadata"));
-
-    assert_eq!(
-        definition_text_with_padding(&specs, &type_name).expect("runtime definition"),
-        runtime_definition
-    );
-    assert_eq!(
-        definition_text(&specs, &type_name).expect("canonical definition"),
-        canonical_definition
-    );
-
-    let mut standard = SpecSet::new();
-    standard.insert(
-        parse_message(type_name.clone(), canonical_definition).expect("parses standard definition"),
-    );
-    assert_eq!(
-        message_identity(&specs, &type_name).expect("extended identity"),
-        message_identity(&standard, &type_name).expect("standard identity")
-    );
+    // A longer word is a comment like any other.
+    let spec = parse_message(own_type(), "##@CRC32 x\n##@Paddings\nuint8 a").expect("parses");
+    assert_eq!((spec.crc, spec.padding.len(), spec.fields.len()), (None, 0, 1));
 }

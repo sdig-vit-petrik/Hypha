@@ -1,11 +1,12 @@
-//! Replay steps and supervision: accepted counts, and samples a cut can never admit.
+//! Replay steps and supervision: accepted counts, samples a cut can never admit, and samples
+//! that arrive after a later one was read.
 #![cfg(test)]
 
 mod common;
-use common::{RunIteration, TestError};
+use common::{RunIteration, TestError, captures};
 use hypha_cycle::{
     BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime, FAULT_STALE,
-    QueueOverflowPolicy, SupervisionLimits,
+    QueueOverflowPolicy, SampleOrigin, SupervisionLimits, TriggerStep,
 };
 use std::sync::{Arc, Mutex};
 
@@ -72,4 +73,33 @@ fn a_sample_stamped_far_past_the_cut_is_counted_as_ahead() {
     wall_time.push(&[2], 2 * MS, 2 * MS);
     assert_eq!(wall_time.stamped_beyond(20 * MS, 5_000 * MS), 1, "the wall sample");
     assert_eq!(wall_time.stamped_beyond(20 * MS, 5 * MS), 1, "bound ignored: no");
+}
+
+/// The history merges the samples of its publishers by stamp, but only behind those that a step
+/// may have read: a sample that slipped in before one would shift it, to be read again.
+#[test]
+fn a_sample_that_arrives_after_a_later_one_was_read_is_read_next_and_none_twice() {
+    // A step of a rate cycle reads up to its cut, one of a triggered cycle through it.
+    for (trigger_step, newest_read) in [(None, 19), (Some(TriggerStep::Deadline), 20)] {
+        let history = Arc::new(Mutex::new(CycleHistory::new(8).expect("limits")));
+        let push = |publisher_id, stamp: u64| {
+            let origin = SampleOrigin { publisher_id, sequence: stamp };
+            history.lock().expect("history").push_from(&[], stamp, stamp, origin);
+        };
+        let mut runtime = CycleRuntime::new();
+        runtime.add_binding(Arc::clone(&history), queued(8)).expect("binding");
+        let mut step = |cut| {
+            let replay_cut_nanos = Some(cut);
+            let time = CycleTime { replay_cut_nanos, trigger_step, ..CycleTime::default() };
+            let seen = captures(&mut runtime, time);
+            let stamps = seen[0].samples.iter().map(|sample| sample.framework_sent_nanos);
+            stamps.collect::<Vec<_>>()
+        };
+        push(2, newest_read);
+        push(2, 30);
+        assert_eq!(step(20), [newest_read]);
+        push(1, newest_read);
+        push(1, 5);
+        assert_eq!(step(40), [newest_read, 5, 30]);
+    }
 }

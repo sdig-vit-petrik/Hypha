@@ -9,7 +9,7 @@ use crate::recorder::{RecordSample, Recorder};
 use crate::stream::{stream_label, stream_title};
 use hypha_sdk::SchemaIdentityCache;
 use hypha_sdk::{BusNode, ResolvedSchema, SampleIdentity, StreamKey};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -246,3 +246,181 @@ impl<'bus> RecorderSession<'bus> {
         }
     }
 }
+
+/// One frame a ring keeps: what a session needs to write it later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingFrame {
+    topic: String,
+    transport_sent_nanos: u64,
+    framework_sent_nanos: u64,
+    schema_hash: u64,
+    bytes: Vec<u8>,
+}
+
+impl RingFrame {
+    /// The identity the frame came with.
+    #[must_use]
+    pub fn identity(&self) -> SampleIdentity<'_> {
+        SampleIdentity {
+            topic: &self.topic,
+            transport_sent_nanos: self.transport_sent_nanos,
+            framework_sent_nanos: self.framework_sent_nanos,
+            schema_hash: self.schema_hash,
+        }
+    }
+
+    /// The payload.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The framework send stamp the ring orders and cuts by.
+    #[must_use]
+    pub fn stamp(&self) -> u64 {
+        self.framework_sent_nanos
+    }
+}
+
+/// The frames of one trigger, to be written to a file of their own.
+#[derive(Debug)]
+pub struct RingWindow {
+    /// The trigger's time: the send stamp of the newest frame when it came.
+    pub trigger: u64,
+    /// Every kept frame whose send stamp is in `[trigger - before, trigger + after]`, in
+    /// arrival order.
+    pub frames: Vec<RingFrame>,
+    /// Triggers that came while this window was open, merged into it.
+    pub merged: u64,
+    /// Frames of the window the memory bound dropped before the window was written.
+    pub cut: u64,
+}
+
+/// The newest frames of the followed topics, held in memory up to a time span and a byte
+/// bound, and the window a trigger opens over them (`hypha record --ring`).
+///
+/// Time is the frames' framework send stamps, so a ring on a replay follows simulated time
+/// and a test needs no clock. A trigger at time `T` takes the frames stamped from
+/// `T - before` to `T + after`; the window is due once a frame stamped after `T + after`
+/// arrives, or at the end of the recording.
+#[derive(Debug)]
+pub struct FrameRing {
+    before: u64,
+    after: u64,
+    byte_limit: usize,
+    frames: VecDeque<RingFrame>,
+    bytes: usize,
+    newest: u64,
+    /// The open window: its trigger time, the triggers merged into it, frames cut from it.
+    open: Option<(u64, u64, u64)>,
+    /// Frames without a framework send stamp: the ring cannot place them.
+    unstamped: u64,
+}
+
+impl FrameRing {
+    /// A ring that keeps `before` of frames, waits `after` past a trigger, and holds at most
+    /// `byte_limit` payload bytes.
+    #[must_use]
+    pub fn new(before: Duration, after: Duration, byte_limit: usize) -> Self {
+        let nanos = |span: Duration| u64::try_from(span.as_nanos()).unwrap_or(u64::MAX);
+        Self {
+            before: nanos(before),
+            after: nanos(after),
+            byte_limit,
+            frames: VecDeque::new(),
+            bytes: 0,
+            newest: 0,
+            open: None,
+            unstamped: 0,
+        }
+    }
+
+    /// Keeps one frame, drops what fell out of the span or the byte bound, and returns the
+    /// open window once this frame closed it.
+    pub fn push(&mut self, sample: &SampleIdentity<'_>, bytes: &[u8]) -> Option<RingWindow> {
+        if sample.framework_sent_nanos == 0 {
+            self.unstamped = self.unstamped.saturating_add(1);
+            return None;
+        }
+        self.newest = self.newest.max(sample.framework_sent_nanos);
+        self.bytes = self.bytes.saturating_add(bytes.len());
+        self.frames.push_back(RingFrame {
+            topic: sample.topic.to_owned(),
+            transport_sent_nanos: sample.transport_sent_nanos,
+            framework_sent_nanos: sample.framework_sent_nanos,
+            schema_hash: sample.schema_hash,
+            bytes: bytes.to_vec(),
+        });
+        let due = self
+            .open
+            .filter(|(trigger, ..)| self.newest > trigger.saturating_add(self.after))
+            .and_then(|_| self.close());
+        self.evict();
+        due
+    }
+
+    /// Opens a window at the newest frame's stamp. A trigger while a window is open is merged
+    /// into it and counted. Returns `false` when no frame came yet, so there is no time.
+    pub fn trigger(&mut self) -> bool {
+        if self.newest == 0 {
+            return false;
+        }
+        match &mut self.open {
+            Some((_, merged, _)) => *merged = merged.saturating_add(1),
+            None => self.open = Some((self.newest, 0, 0)),
+        }
+        true
+    }
+
+    /// The open window, cut at what has arrived: at the end of the recording.
+    pub fn close(&mut self) -> Option<RingWindow> {
+        let (trigger, merged, cut) = self.open.take()?;
+        let first = trigger.saturating_sub(self.before);
+        let last = trigger.saturating_add(self.after);
+        let frames = self
+            .frames
+            .iter()
+            .filter(|frame| (first..=last).contains(&frame.stamp()))
+            .cloned()
+            .collect();
+        Some(RingWindow { trigger, frames, merged, cut })
+    }
+
+    /// Frames without a framework send stamp, which the ring could not keep.
+    #[must_use]
+    pub fn unstamped(&self) -> u64 {
+        self.unstamped
+    }
+
+    /// The payload bytes held.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Drops the oldest frames: those older than the span of the newest frame and of the open
+    /// window, then any past the byte bound. A frame the bound drops from inside the open
+    /// window is counted as cut.
+    fn evict(&mut self) {
+        let keep_from = self.newest.saturating_sub(self.before);
+        let keep_from = self
+            .open
+            .map_or(keep_from, |(trigger, ..)| keep_from.min(trigger.saturating_sub(self.before)));
+        while let Some(front) = self.frames.front() {
+            let old = front.stamp() < keep_from;
+            if !old && self.bytes <= self.byte_limit {
+                break;
+            }
+            if !old && let Some((_, _, cut)) = &mut self.open {
+                *cut = cut.saturating_add(1);
+            }
+            let size = front.bytes.len();
+            self.frames.pop_front();
+            self.bytes = self.bytes.saturating_sub(size);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "record_session_tests.rs"]
+mod ring_tests;

@@ -3,8 +3,8 @@
 //! One message becomes one row. A nested field gets the name `outer.inner`, an
 //! array element the name `field0`, `field1`, and so on, and a `time` or
 //! `duration` the two columns `field.secs` and `field.nsecs`.
-use crate::msg_reflect::{MessageSchema, Value, read_tree};
-use crate::msg_scalar::{ScalarValue, byte_scalar};
+use hypha_sdk::reflect::scalar::{ScalarValue, byte_scalar};
+use hypha_sdk::reflect::{MessageSchema, Value, read_tree};
 
 /// One column of a row: the flattened field name and the printed value.
 #[derive(Debug, Clone, PartialEq, Eq)]

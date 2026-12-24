@@ -205,7 +205,7 @@ alone, as ROS 1 serialized bytes, so a payload has no header in front of it.
 | Field | Width | Meaning |
 |---|---:|---|
 | `magic` | 32 bits | Version-specific hypha frame magic |
-| `flags` | 32 bits | Bit 0, `FLAG_LATCHED`: the publisher latches this sample |
+| `flags` | 32 bits | Bit 0, `FLAG_LATCHED`: a subscriber that joined after the send takes this sample |
 | `schema_hash` | 64 bits | First eight bytes of the ROS MD5 digest |
 | `publisher_id` | 64 bits | Publisher-instance identifier |
 | `sequence` | 64 bits | Per-publisher send sequence. It wraps to zero after the maximum value |
@@ -237,7 +237,9 @@ probability of 2^-32.
 The transport sets `FLAG_LATCHED` on every sample of a latched publisher, before
 the CRC is computed, so the flag cannot be sent without its integrity code. A
 subscriber that joins after a sample was sent receives that sample only when the
-flag is set. See the latch in `docs/engineering-traps.md`.
+flag is set. See the latch in `docs/engineering-traps.md`. The scheduler of a replay sets
+the flag on its `/clock` samples and repeats a sample with its first send time
+([replay-flow-control.md](../replay-flow-control.md) §4.3).
 
 The publisher seals the header at send, after the caller has finished the
 payload. A replay publisher sets the framework send time to the recorded time
@@ -349,7 +351,7 @@ delivery lock so subscribers always receive frames in strict sequence order. For
 real-time scheduling on a single publishing thread, hand data across threads through an
 application queue (`docs/features.md`, "Hand-over to the publishing thread"). The node
 observation calls (`hypha_node_ok`, `hypha_node_shutdown`) are safe to use while another
-thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_set_checks` may be called from any thread, as the
+thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_check_set` may be called from any thread, as the
 application's checks are read under a lock held for the copy only. Call `hypha_node_state`
 on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
 

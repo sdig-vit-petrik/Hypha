@@ -6,12 +6,14 @@
 //! chunks that hold one safely-overflowing ring and hold bitset per subscriber slot. A port
 //! grows by adding a chunk and shrinks by releasing one; mapped memory never moves. A
 //! subscriber maps a publisher's slot chunks read-only and its own region alone writable. A
-//! `WaitSet` sleeps on a futex word (macOS: `os_sync_wait_on_address`) in a bell file of its own.
+//! `WaitSet` sleeps on a futex word (macOS: `os_sync_wait_on_address`), its slot of the domain's
+//! one bell table.
 //!
 //! The domain lives in `/dev/shm/hypha-<domain>/` (`/dev/shm/hypha/` for the domain
-//! without a name); on macOS under `/tmp`, in plain files. Every change of its tables is made under one `flock`; no lock is taken
-//! on the data path. This crate creates no thread and forbids `unsafe`: the mappings and
-//! the futex wait are in `hypha_sys`.
+//! without a name); on macOS under `/tmp`, in plain files. A node or an endpoint comes and goes
+//! under one `flock`. A send and a receive never wait for that lock, but for one case: a wildcard
+//! subscriber takes it to join a stream created after it. This crate creates no thread and
+//! forbids `unsafe`: the mappings and the futex wait are in `hypha_sys`.
 //!
 //! # Backend error codes
 //!
@@ -21,9 +23,10 @@
 //! | Code | Call that failed | Usual cause |
 //! |------|------------------|-------------|
 //! | 0 | a file of the domain could not be opened, read, written or mapped | no permission on `/dev/shm`, or it is full |
+//! | 3 | a schema record could not be written, or the session's steady clock read a time below zero | no permission on `/dev/shm`, or it is full |
 //! | 20 | the registry lock was held by another process for 2 s | a frozen process of the domain |
 //! | 22 | a control segment or a chunk is not of this build | another hypha build, or a stale domain: `hypha clean` |
-//! | 32 | a `WaitSet`'s bell could not be created, locked or mapped | no file descriptor left, `/dev/shm` full, or the id is bound already |
+//! | 32 | a `WaitSet` or a `GraphWatch` got no bell | 512 bells in the domain, or 256 in the process |
 //! | 34 | a `WaitSet`'s wait failed | an internal kernel failure |
 //! | 41 | the dead run of the node's own name could not be reclaimed | `hypha clean` with the domain stopped |
 //!

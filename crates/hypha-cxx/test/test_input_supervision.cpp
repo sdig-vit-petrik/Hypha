@@ -27,25 +27,6 @@ std::string topicFor(const std::string& name)
     return hypha_test::testTopic("/" + name);
 }
 
-/// Runs short slices of simulated time until @p done holds, or fails after a
-/// generous real-time bound. Ages are real monotonic time, so a fixed sleep
-/// would race the host; polling the observable event does not.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done, std::chrono::seconds bound)
-{
-    const auto deadline = std::chrono::steady_clock::now() + bound;
-    while (!done()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        hypha_test::advance(10_ms);
-        if (!node.runFor(1_ms).ok()) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return true;
-}
-
 /// Runs @p milliseconds of simulated time in 10 ms slices. No event is awaited.
 bool advanceSimulated(hypha::Node& node, int milliseconds)
 {
@@ -209,30 +190,18 @@ TEST_F(SupervisionFixture, ASilentPublisherMakesThePortSilentAndANewSampleClears
     ASSERT_TRUE(port.start(nodeRef).has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return port.input.received() > 0U;
-        },
-        std::chrono::seconds(10)
-    ));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return port.input.stale();
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&port]() {
+        return port.input.received() > 0U;
+    }));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&port]() {
+        return port.input.stale();
+    }));
     EXPECT_TRUE((port.input.stale() || port.input.stagnant()));
 
     ASSERT_TRUE(publisher.publish(UInt32{2}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return !port.input.stale();
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&port]() {
+        return !port.input.stale();
+    }));
     EXPECT_FALSE((port.input.stale() || port.input.stagnant()));
 }
 
@@ -293,13 +262,9 @@ TEST_F(SupervisionFixture, TwoPortsOfOneCycleOnOneTopicKeepTheirOwnLimits)
     ASSERT_TRUE(ports.start(nodeRef).has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&ports]() {
-            return ports.fast.received() > 0U && ports.slow.received() > 0U;
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&ports]() {
+        return ports.fast.received() > 0U && ports.slow.received() > 0U;
+    }));
 
     // 1 s: past the short limit of 100 ms, far below the long limit of 5000 ms.
     ::testing::internal::CaptureStderr();
@@ -372,13 +337,9 @@ TEST_F(SupervisionFixture, NodeStateAndInputStateReportAStaleInput)
     ASSERT_TRUE(port.start(nodeRef).has_value());
 
     ASSERT_TRUE(publisher.publish(UInt32{1}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return port.input.stale();
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(nodeRef, [&port]() {
+        return port.input.stale();
+    }));
     ASSERT_TRUE(advanceSimulated(nodeRef, 20));
 
     EXPECT_EQ(port.input.verdict(), hypha::InputVerdict::Stale);
@@ -422,13 +383,9 @@ TEST_F(SupervisionFixture, AnUnsupervisedInputStartsWithoutSilenceMsAndHasNoLimi
     port.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(port.start(*this->node).has_value());
     ASSERT_TRUE(publisher.publish(UInt32{1}));
-    ASSERT_TRUE(runUntil(
-        *this->node,
-        [&port]() {
-            return port.input.usable();
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&port]() {
+        return port.input.usable();
+    }));
     ASSERT_TRUE(advanceSimulated(*this->node, 300));
     EXPECT_TRUE(port.input.usable()) << "an unsupervised input never goes stale";
     EXPECT_FALSE(port.input.stale());
@@ -467,21 +424,13 @@ TEST_F(SupervisionFixture, ReadingAStaleLatestThrowsInputNotUsableNamingPortTopi
     EXPECT_THROW(static_cast<void>(port.input.lastKnown()), std::logic_error);
 
     ASSERT_TRUE(publisher.publish(UInt32{7}));
-    ASSERT_TRUE(runUntil(
-        *this->node,
-        [&port]() {
-            return port.input.usable();
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&port]() {
+        return port.input.usable();
+    }));
     EXPECT_EQ(port.input->data, 7U) << "a usable value reads";
-    ASSERT_TRUE(runUntil(
-        *this->node,
-        [&port]() {
-            return port.input.stale();
-        },
-        std::chrono::seconds(10)
-    ));
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&port]() {
+        return port.input.stale();
+    }));
     const Failure     staleFailure = readFailure(port.input);
     const std::string stale = staleFailure.first;
     EXPECT_EQ(staleFailure.second, hypha::InputVerdict::Stale);

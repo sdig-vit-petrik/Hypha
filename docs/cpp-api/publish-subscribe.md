@@ -196,8 +196,9 @@ The lifetime is the ViewPtr's, and it is bounded:
 - A copy held past a cycle step owns a copy of its bytes from there. The library logs a warning
   for it, because it may be a mistake. A node that holds views on purpose, such as one that groups
   clouds until a set is complete, says so with `held_.push_back(hypha::keep(msg))`: `keep` returns
-  the same `ViewPtr` and the copy is silent. A cycle input whose step takes fewer samples than
-  arrive copies the oldest out of its slot to receive the next, logged with the count.
+  the same `ViewPtr` and the copy is silent. An `Arrivals` input whose step takes fewer samples than
+  arrive copies the oldest out of its slot to receive the next, logged with the count. A `Latest`
+  input copies its value, once, when more than one new sample waits at a step.
 - `hypha::toMessage(*msg)` copies a view into an `M`, for code that takes `const M&`.
 - The bytes are where the ROS 1 encoding puts them, not aligned. Code that takes its own pointer into
   `data` must read multi-byte numbers with `std::memcpy`:
@@ -256,7 +257,7 @@ options and even its name. `scan_cycle.h` declares an optional advisory input.
 | `perStep(n)` | | ✓ | ✓ | | |
 | `newestOnly` | | ✓ | | | |
 | `latched`, `maxPayloadDynamic(b)` | | | ✓ | ✓ | |
-| `queueSize(n)` | | | | | ✓ |
+| `queueSize(n)` | ✓ | | | | ✓ |
 
 "port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal
 takes no `optionalTopic`.

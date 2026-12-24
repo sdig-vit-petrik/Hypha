@@ -131,7 +131,7 @@ fn a_latched_message_is_replayed_to_a_late_subscriber() {
     let mut publisher = transport.publish(&spec).expect("publisher");
     send(&mut publisher, b"data");
     let late_subscriber = transport.subscribe(&spec).expect("subscriber");
-    transport.replay_latched();
+    transport.housekeep();
     let sample = late_subscriber.try_receive().expect("receive").expect("latched sample");
     assert_eq!(sample.payload(), b"data");
 }

@@ -21,13 +21,12 @@ use crate::field::{BitRange, Endianness, FieldCodec, ScalarType};
 pub struct Manifest {
     /// The bridge's cycle rate, `[cycle] rate_hz`.
     pub rate_hz: u32,
-    /// The supervision of the routes' bus inputs, `[supervision]`.
-    pub supervision: Supervision,
     /// The routes, in file order.
     pub routes: Vec<Route>,
 }
 
-/// The limits on an outgoing route's bus input. Zero turns a check off.
+/// The limits on an outgoing route's bus input: the route's own `silence_ms` and
+/// `stagnation_ms`, else those of `[supervision]`. Zero is no check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Supervision {
     /// The longest gap between two samples, in milliseconds.
@@ -129,6 +128,8 @@ pub struct Route {
     pub min_len: Option<usize>,
     /// The name of the field whose value must change, `alive_field`.
     pub alive_field: Option<String>,
+    /// The limits on the route's bus input. Zero for an incoming route, which has none.
+    pub supervision: Supervision,
     /// The fields, in file order; empty means auto-pack every field of the ROS schema.
     pub fields: Vec<RouteField>,
     /// The dataset's integrity check.
@@ -230,19 +231,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
         None => Supervision::default(),
         Some(table) => {
             let mut supervision_keys = Keys::new(table, "[supervision]");
-            let supervision = Supervision {
-                silence_ms: supervision_keys.integer("silence_ms", 0)?.unwrap_or(0),
-                stagnation_ms: supervision_keys.integer("stagnation_ms", 0)?.unwrap_or(0),
-            };
-            for (key, millis) in [
-                ("silence_ms", supervision.silence_ms),
-                ("stagnation_ms", supervision.stagnation_ms),
-            ] {
-                if hypha_cycle::port_limits::limit_nanos(i64::from(millis)).is_none() {
-                    let range = crate::plan::LIMIT_RANGE;
-                    return Err(supervision_keys.fail(format!("`{key}` = {millis}: {range}")));
-                }
-            }
+            let supervision = parse_limits(&mut supervision_keys, Supervision::default())?;
             supervision_keys.finish()?;
             supervision
         }
@@ -256,7 +245,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
     for (index, route) in routes.iter().enumerate() {
         let table =
             route.as_table().ok_or_else(|| invalid(format!("route {index} must be a table")))?;
-        let route = parse_route(table, index)?;
+        let route = parse_route(table, index, supervision)?;
         if !names.insert(route.name.clone()) {
             return Err(invalid(format!("route `{}` is named twice", route.name)));
         }
@@ -265,19 +254,63 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
     if parsed.is_empty() {
         return Err(invalid("manifest: `[[routes]]` must hold at least one route"));
     }
-    // An outgoing route sends its last dataset each cycle. Without a silence limit a dead
-    // publisher's last value would go out for ever.
-    let unsupervised = parsed.iter().find(|route| route.direction == Direction::Out);
-    if let (0, Some(route)) = (supervision.silence_ms, unsupervised) {
-        return Err(invalid(format!(
-            "route `{}`: an `out` route needs `[supervision] silence_ms` above 0",
-            route.name
-        )));
-    }
-    Ok(Manifest { rate_hz, supervision, routes: parsed })
+    Ok(Manifest { rate_hz, routes: parsed })
 }
 
-fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
+/// The supervision limits `keys` holds; an absent one is that of `defaults`.
+fn parse_limits(keys: &mut Keys<'_>, defaults: Supervision) -> Result<Supervision, ConfigError> {
+    let mut limit = |key: &'static str, default: u32| -> Result<u32, ConfigError> {
+        let millis = keys.integer(key, 0)?.unwrap_or(default);
+        if hypha_cycle::port_limits::limit_nanos(i64::from(millis)).is_none() {
+            let range = crate::plan::LIMIT_RANGE;
+            return Err(keys.fail(format!("`{key}` = {millis}: {range}")));
+        }
+        Ok(millis)
+    };
+    Ok(Supervision {
+        silence_ms: limit("silence_ms", defaults.silence_ms)?,
+        stagnation_ms: limit("stagnation_ms", defaults.stagnation_ms)?,
+    })
+}
+
+/// The supervision of a route's bus input. A limit that would check nothing is refused, and
+/// so is an input that nothing checks.
+fn parse_supervision(
+    keys: &mut Keys<'_>,
+    direction: Direction,
+    has_alive_field: bool,
+    defaults: Supervision,
+) -> Result<Supervision, ConfigError> {
+    if direction == Direction::In {
+        for key in ["silence_ms", "stagnation_ms"] {
+            if keys.get(key).is_some() {
+                return Err(keys.fail(format!(
+                    "`{key}` supervises a bus input: it needs `direction = \"out\"`"
+                )));
+            }
+        }
+        return Ok(Supervision::default());
+    }
+    let limits = parse_limits(keys, defaults)?;
+    // An outgoing route sends its last dataset each cycle. Without a silence limit a dead
+    // publisher's last value would go out for ever.
+    if limits.silence_ms == 0 {
+        return Err(keys.fail(
+            "an `out` route needs `silence_ms` above 0, in the route or in `[supervision]`",
+        ));
+    }
+    if has_alive_field && limits.stagnation_ms == 0 {
+        return Err(keys.fail(
+            "`alive_field` needs `stagnation_ms` above 0, in the route or in `[supervision]`",
+        ));
+    }
+    if !has_alive_field && keys.get("stagnation_ms").is_some() {
+        return Err(keys.fail("`stagnation_ms` needs an `alive_field`"));
+    }
+    Ok(limits)
+}
+
+fn parse_route(table: &Table, index: usize, defaults: Supervision) -> Result<Route, ConfigError> {
     let name = match table.get("name") {
         Some(Value::String(name)) if !name.is_empty() => name.clone(),
         _ => return Err(invalid(format!("route {index}: `name` is required"))),
@@ -352,6 +385,7 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
             .map_err(|reason| invalid(format!("route `{name}`: {reason}")))?;
     }
     let alive_field = parse_alive_field(&mut keys, &fields, direction)?;
+    let supervision = parse_supervision(&mut keys, direction, alive_field.is_some(), defaults)?;
     keys.finish()?;
     Ok(Route {
         name,
@@ -364,6 +398,7 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         dataset_size,
         min_len,
         alive_field,
+        supervision,
         fields,
         integrity,
     })
@@ -415,6 +450,9 @@ fn check_min_len(
     if min_len < dataset_size {
         return Err(format!("`min_len` = {min_len} is below `dataset_size` = {dataset_size}"));
     }
+    if min_len > MAX_DATASET_SIZE {
+        return Err(format!("`min_len` = {min_len} is above {MAX_DATASET_SIZE}"));
+    }
     Ok(())
 }
 
@@ -432,11 +470,17 @@ pub(crate) fn check_alive(
         .iter()
         .position(|field| field.msg == alive)
         .ok_or_else(|| format!("`alive_field` = `{alive}` is not a field of the route"))?;
-    let scalar = fields.get(index).map(|field| field.codec.scalar);
-    if scalar.is_some_and(|scalar| scalar.is_float() || scalar == ScalarType::Bool) {
-        return Err(format!("`alive_field` = `{alive}` must be an integer field"));
+    if let Some(field) = fields.get(index) {
+        check_alive_type(alive, field.codec.scalar)?;
     }
     Ok(index)
+}
+
+pub(crate) fn check_alive_type(alive: &str, scalar: ScalarType) -> Result<(), String> {
+    if scalar.is_float() || scalar == ScalarType::Bool {
+        return Err(format!("`alive_field` = `{alive}` must be an integer field"));
+    }
+    Ok(())
 }
 
 fn parse_endpoint(table: &Table, route: &str) -> Result<Endpoint, ConfigError> {

@@ -44,7 +44,7 @@ fi
 python3 -I - <<'PY' || failures=$((failures + 1))
 import subprocess, sys, tomllib
 
-TIER_B = {"apps/hypha_tools", "apps/hypha_ros_bridge", "crates/hypha_testkit",
+TIER_B = {"apps/hypha_tools", "apps/hypha_ros_bridge", "apps/hypha_sovd", "crates/hypha_testkit",
           "crates/hypha_testing_mcap"}
 TIER_B_OFF = {("rust", "missing_docs"), ("clippy", "indexing_slicing"),
               ("clippy", "arithmetic_side_effects")}
@@ -124,8 +124,8 @@ CAPS = {
 
 # Production files above their cap: strict shrink-only ratchet (hard failure on growth).
 PROD_RATCHET = {
-    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1546,
-    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1052,
+    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1545,
+    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1039,
     "apps/hypha_tools/src/load/coordinator.rs": 1048,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 858,
     "apps/hypha_ros_bridge/src/automatic_runtime.rs": 820,
@@ -138,13 +138,9 @@ SOFT_RATCHET = {
     "crates/hypha-cxx/test/test_step_harness.cpp": 1039,
     "crates/hypha-cxx/test/test_cycle_node.cpp": 970,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 784,
-    "apps/hypha_tools/tests/play_flow_control.rs": 759,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
     "crates/hypha_msggen/tests/emit_cpp.rs": 714,
     "crates/hypha_ffi/tests/argument_preamble.rs": 718,
-    "crates/hypha_msgdef/tests/resolve.rs": 682,
-    "crates/hypha_cycle/tests/trigger_capture.rs": 668,
-    "crates/hypha_cycle/src/trigger_schedule/tests.rs": 634,
     # docs (>600)
 }
 
@@ -212,7 +208,7 @@ if errors:
 # The share of top-layer tests and the hypha_ffi test ratio are reported by
 # scripts/repo-health.sh, not gated here (#694).
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 73
+MAX_TEST_SLEEPS = 67
 SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/base/test/test_clock.cpp",
     "crates/hypha_ffi/tests/slow_callback_budget.rs",  # the sleep is the overrun under test
@@ -222,7 +218,7 @@ SLEEP_ALLOWLIST = frozenset({
 MAX_PROD_ALLOWS = 3
 # 7. Silent defaults in the tier A crates (#652, #692): a broken invariant read as zero, false,
 #    "" or a default value. Shrink-only: fail stop instead (docs/rust-style.md, House rules).
-MAX_KERNEL_DEFAULTS = 120
+MAX_KERNEL_DEFAULTS = 118
 TIER_B_CRATES = ("crates/hypha_testkit/", "crates/hypha_testing_mcap/")
 
 import re

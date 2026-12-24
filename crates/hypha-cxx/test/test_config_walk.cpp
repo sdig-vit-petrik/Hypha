@@ -5,6 +5,8 @@
 #include "hypha/config.h"
 #include "hypha/hypha.h"
 
+#include "test_types.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -13,6 +15,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+using hypha_test::refusal;
 
 namespace {
 
@@ -51,17 +55,6 @@ class ConfigWalkFixture : public ::testing::Test
     std::filesystem::path      path;
 };
 
-template <typename Read>
-std::string refusal(Read read)
-{
-    try {
-        read();
-    } catch (const hypha::ParameterError& error) {
-        return error.what();
-    }
-    return {};
-}
-
 }  // namespace
 
 // (a) arrays, and lists of tables, inside the entries of a table list.
@@ -69,19 +62,21 @@ std::string refusal(Read read)
 TEST_F(ConfigWalkFixture, AnEntryOfATableListReadsItsOwnArrays)
 {
     const hypha::ConfigList sensors = hypha::config().list("sensors");
-    EXPECT_EQ(sensors.at(0).requiredArray<double>("weights"), (std::vector<double>{0.5, 1.5, 2.5}));
-    const auto single = sensors.at(1).requiredArray<double, 1>("weights");
+    EXPECT_EQ(
+        sensors.at(0).required<std::vector<double>>("weights"), (std::vector<double>{0.5, 1.5, 2.5})
+    );
+    const auto single = sensors.at(1).required<std::array<double, 1>>("weights");
     EXPECT_EQ(single[0], 4.0);
-    EXPECT_FALSE(sensors.at(1).optionalArray<double>("absent").has_value());
+    EXPECT_FALSE(sensors.at(1).optional<std::vector<double>>("absent").has_value());
     EXPECT_EQ(
         refusal([&sensors]() {
-            sensors.at(0).requiredArray<double>("bad_weights");
+            sensors.at(0).required<std::vector<double>>("bad_weights");
         }),
         "hypha: parameter 'sensors[0].bad_weights[1]': expected a number, found \"x\""
     );
     EXPECT_EQ(
         refusal([&sensors]() {
-            sensors.at(1).requiredArray<double, 3>("weights");
+            sensors.at(1).required<std::array<double, 3>>("weights");
         }),
         "hypha: parameter 'sensors[1].weights': expected 3 elements, found 1"
     );

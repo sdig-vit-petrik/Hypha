@@ -108,6 +108,7 @@ impl Node {
                 capacity,
             )
         };
+        unsafe { hypha_cycle_destroy(cycle) };
         Outcome {
             status: bound.status,
             detail: bound.detail,

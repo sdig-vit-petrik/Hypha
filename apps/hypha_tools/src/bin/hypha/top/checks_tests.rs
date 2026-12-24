@@ -15,6 +15,7 @@ fn the_card_lists_failing_checks_first_and_counts_what_it_does_not_show() {
         name: name.to_owned(),
         level,
         message: message.to_owned(),
+        ..Check::default()
     };
     let state = |checks: Vec<Check>| hypha_sdk::msgs::hypha_msgs::NodeState {
         checks,

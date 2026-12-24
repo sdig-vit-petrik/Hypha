@@ -4,22 +4,25 @@
 use super::{BindingCapture, CaptureClock, CycleHistory, before, before_or_equal};
 
 impl BindingCapture {
-    /// Move the cursor up to `oldest` past evicted samples, and count them as lost.
+    /// Move the cursor up to `oldest` past evicted samples, and count them as lost in this
+    /// capture.
     pub(super) fn skip_evicted(&mut self, oldest: u64) {
-        self.count_evicted_from(self.cursor, oldest);
+        let lost = self.count_evicted_from(self.cursor, oldest);
+        self.lost_since_capture = self.lost_since_capture.wrapping_add(lost);
     }
 
-    /// Count the evicted samples from `from` up to `oldest` as lost, and move the cursor
-    /// up to `oldest`.
-    pub(super) fn count_evicted_from(&mut self, from: u64, oldest: u64) {
-        if before(from, oldest) {
-            let lost = oldest.wrapping_sub(from);
-            self.lost_since_capture = self.lost_since_capture.wrapping_add(lost);
-            self.counters.overrun_total = self.counters.overrun_total.wrapping_add(lost);
-        }
+    /// Count the evicted samples from `from` up to `oldest` as overruns, and move the cursor
+    /// up to `oldest`. Returns their count.
+    pub(super) fn count_evicted_from(&mut self, from: u64, oldest: u64) -> u64 {
         if before(self.cursor, oldest) {
             self.cursor = oldest;
         }
+        if !before(from, oldest) {
+            return 0;
+        }
+        let lost = oldest.wrapping_sub(from);
+        self.counters.overrun_total = self.counters.overrun_total.wrapping_add(lost);
+        lost
     }
 
     /// The replay loss rule of a latest binding, at a capture that selects `selected`,
@@ -63,7 +66,8 @@ impl BindingCapture {
             let after_held =
                 self.held_for_good(history, oldest, clock).map(|held| held.wrapping_add(1));
             let from = after_held.filter(|after| before(passed, *after)).unwrap_or(passed);
-            self.count_evicted_from(from, oldest);
+            let lost = self.count_evicted_from(from, oldest);
+            self.lost_since_capture = self.lost_since_capture.wrapping_add(lost);
         }
     }
 

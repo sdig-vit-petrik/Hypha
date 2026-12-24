@@ -3,7 +3,8 @@
 //! One process has one logging configuration; the default is console on, level `debug`,
 //! no file sinks. [`prepare`] validates the `[log]` table and [`commit`] applies it. The
 //! engine creates no thread: one `write` call per target on the thread that logs.
-//! Rust code logs through the `log` crate facade, installed by [`install`].
+//! Rust code logs through the `log` crate facade, installed by [`install`]. [`LogFiles`] reads
+//! what a file sink wrote.
 //!
 //! ```
 //! use hypha_log::{enabled, register_module, report, Level};
@@ -22,6 +23,7 @@ mod engine;
 mod facade;
 mod file;
 mod level;
+mod read;
 mod render;
 
 use std::fmt;
@@ -30,6 +32,7 @@ pub use config::slow_callback_ms;
 pub use engine::{PreparedConfig, commit, prepare, validate};
 pub use facade::install;
 pub use level::Level;
+pub use read::{Entry, LogFiles};
 
 /// The identifier of a registered module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -19,10 +19,6 @@
 
 namespace hypha {
 
-class ConfigList;
-template <typename T>
-struct Matrix;
-
 class ConfigFile;
 class ConfigList;
 
@@ -64,49 +60,55 @@ class ConfigView
         return this->prefix_.substr(this->prefix_.rfind('.') + 1);
     }
 
+    /// @brief The value of @p key. T is bool, an integer, float, double or std::string, or an
+    ///        array of these: std::vector<U>, or std::array<U, N> for exactly N elements.
+    ///        @p constraint checks the value, or each element of an array.
+    /// @throws ParameterError when the key is not set, holds another type or length, or is
+    ///         refused by the constraint. The text names the key, and `key[index]` for an element.
     template <typename T, typename Constraint = detail::Unconstrained>
     T required(const std::string& key, const Constraint& constraint = {}) const
     {
-        const std::expected<T, Status> value = this->read<T>(key);
+        std::optional<T> value = this->optional<T>(key, constraint);
         if (!value) {
-            this->refuse(key, value.error());
+            throw ParameterError(
+                backend::withKeyHint(
+                    "hypha: required parameter not set: " + this->name(key),
+                    this->name(key),
+                    this->config_
+                )
+            );
         }
-        this->validate(key, *value, constraint);
-        return *value;
+        return *std::move(value);
     }
 
-    template <typename T, typename Constraint = detail::Unconstrained>
-        requires requires(const Constraint& constraint, const T& value) {
-            constraint.accepts(value);
-        }
-    std::optional<T> optional(const std::string& key, const Constraint& constraint = {}) const
+    /// @brief required(), or no value when @p key is not set. A key that is set and malformed
+    ///        throws.
+    template <typename T>
+    std::optional<T> optional(const std::string& key) const
     {
-        const std::expected<T, Status> value = this->read<T>(key);
-        if (!value) {
-            if (value.error() == Status::NotAvailable) {
-                return std::nullopt;
-            }
-            this->refuse(key, value.error());
-        }
-        this->validate(key, *value, constraint);
-        return *value;
+        return this->optional<T>(key, detail::Unconstrained{});
     }
 
+    template <typename T, detail::ParameterConstraint<T> Constraint>
+    std::optional<T> optional(const std::string& key, const Constraint& constraint) const
+    {
+        std::optional<T> value = this->read<T>(key);
+        if (value) {
+            this->validate(key, *value, constraint);
+        }
+        return value;
+    }
+
+    /// @brief required(), or @p defaultValue when @p key is not set. The constraint checks the
+    ///        default too.
     template <typename T, typename Constraint = detail::Unconstrained>
     T optional(
         const std::string& key, const T& defaultValue, const Constraint& constraint = {}
     ) const
     {
-        const std::expected<T, Status> value = this->read<T>(key);
-        if (!value) {
-            if (value.error() != Status::NotAvailable) {
-                this->refuse(key, value.error());
-            }
-            this->validate(key, defaultValue, constraint);
-            return defaultValue;
-        }
-        this->validate(key, *value, constraint);
-        return *value;
+        T value = this->read<T>(key).value_or(defaultValue);
+        this->validate(key, value, constraint);
+        return value;
     }
 
     /// @brief The required file name @p key, resolved against the directory of the file
@@ -129,54 +131,6 @@ class ConfigView
     /// @brief The list @p key, of scalars or of tables, also inside a list entry.
     /// @throws ParameterError when not a list, or unset.
     ConfigList list(const std::string& key) const;
-
-    /// @brief The array @p key of scalars, in file order, each read as required<T> reads.
-    /// @throws ParameterError when unset, when not an array, or when an element is not a T;
-    ///         an element's message names `key[index]`.
-    template <typename T>
-        requires detail::ConfigValueType<T>
-    std::vector<T> requiredArray(const std::string& key) const
-    {
-        std::optional<std::vector<T>> values = this->readArray<T>(key, std::nullopt);
-        if (!values) {
-            throw ParameterError(this->notSet(key));
-        }
-        return std::move(*values);
-    }
-
-    /// @brief The array @p key of exactly N scalars. @throws ParameterError as above, and
-    ///        for any other length: `expected 3 elements, found 4`.
-    template <typename T, size_t N>
-        requires detail::ConfigValueType<T>
-    std::array<T, N> requiredArray(const std::string& key) const
-    {
-        const std::optional<std::vector<T>> values = this->readArray<T>(key, N);
-        if (!values) {
-            throw ParameterError(this->notSet(key));
-        }
-        return detail::toArray<T, N>(*values);
-    }
-
-    /// @brief requiredArray<T>(), or no value when @p key is not set. A key that is set and
-    ///        malformed throws.
-    template <typename T>
-        requires detail::ConfigValueType<T>
-    std::optional<std::vector<T>> optionalArray(const std::string& key) const
-    {
-        return this->readArray<T>(key, std::nullopt);
-    }
-
-    /// @brief requiredArray<T, N>(), or no value when @p key is not set.
-    template <typename T, size_t N>
-        requires detail::ConfigValueType<T>
-    std::optional<std::array<T, N>> optionalArray(const std::string& key) const
-    {
-        const std::optional<std::vector<T>> values = this->readArray<T>(key, N);
-        if (!values) {
-            return std::nullopt;
-        }
-        return detail::toArray<T, N>(*values);
-    }
 
     /// @brief The keys under this view that nothing read and nothing ignored, sorted.
     std::vector<std::string> unreadKeys() const
@@ -206,43 +160,31 @@ class ConfigView
     {
     }
 
+    /// The value of @p key, or none when it is not set. @throws ParameterError when malformed.
     template <typename T>
-    std::optional<std::vector<T>>
-    readArray(const std::string& key, std::optional<size_t> expected) const
+    std::optional<T> read(const std::string& key) const
     {
-        const std::string                   listName = this->name(key);
-        const std::expected<size_t, Status> length =
-            detail::paramListLength(listName, this->config_);
-        if (!length) {
-            if (length.error() == Status::NotAvailable) {
+        static_assert(
+            detail::ConfigValueType<detail::ParameterElement<T>>,
+            "a parameter is bool, an integer, float, double or std::string, or a std::vector or "
+            "std::array of these"
+        );
+        if constexpr (detail::ParameterShape<T>::isArray) {
+            return this->readArray<T>(key);
+        } else {
+            const std::expected<T, Status> value = this->readScalar<T>(key);
+            if (value) {
+                return *value;
+            }
+            if (value.error() == Status::NotAvailable) {
                 return std::nullopt;
             }
-            throw ParameterError("hypha: parameter '" + listName + "' is not a list");
+            detail::reportMalformedParameter(this->name(key));
         }
-        const bool wrongLength = expected.has_value() && *expected != *length;
-        if (wrongLength) {
-            throw ParameterError(
-                "hypha: parameter '" + listName + "': expected " + std::to_string(*expected)
-                + " elements, found " + std::to_string(*length)
-            );
-        }
-        std::vector<T> values;
-        values.reserve(*length);
-        for (size_t index = 0; index < *length; ++index) {
-            const std::expected<T, Status> element =
-                detail::paramListAt<T>(listName, index, {}, this->config_);
-            if (!element) {
-                throw ParameterError(
-                    detail::arrayElementRefusal<T>(listName, index, this->config_)
-                );
-            }
-            values.push_back(*element);
-        }
-        return values;
     }
 
     template <typename T>
-    std::expected<T, Status> read(const std::string& key) const
+    std::expected<T, Status> readScalar(const std::string& key) const
     {
         if (this->index_) {
             return detail::paramListAt<T>(this->prefix_, *this->index_, key, this->config_);
@@ -256,25 +198,51 @@ class ConfigView
         return value;
     }
 
-    std::string notSet(const std::string& key) const
+    template <typename T>
+    std::optional<T> readArray(const std::string& key) const
     {
-        return backend::withKeyHint(
-            "hypha: required parameter not set: " + this->name(key), this->name(key), this->config_
-        );
-    }
-
-    [[noreturn]] void refuse(const std::string& key, Status status) const
-    {
-        if (status == Status::NotAvailable) {
-            throw ParameterError(this->notSet(key));
+        using Element = detail::ParameterElement<T>;
+        const std::string                   listName = this->name(key);
+        const std::expected<size_t, Status> length =
+            detail::paramListLength(listName, this->config_);
+        if (!length) {
+            if (length.error() == Status::NotAvailable) {
+                return std::nullopt;
+            }
+            throw ParameterError("hypha: parameter '" + listName + "' is not a list");
         }
-        detail::reportMalformedParameter(this->name(key));
+        T values{};
+        if constexpr (std::is_same_v<T, std::vector<Element>>) {
+            values.resize(*length);
+        }
+        if (values.size() != *length) {
+            throw ParameterError(
+                "hypha: parameter '" + listName + "': expected " + std::to_string(values.size())
+                + " elements, found " + std::to_string(*length)
+            );
+        }
+        for (size_t index = 0; index < *length; ++index) {
+            const std::expected<Element, Status> element =
+                detail::paramListAt<Element>(listName, index, {}, this->config_);
+            if (!element) {
+                throw ParameterError(
+                    detail::arrayElementRefusal<Element>(listName, index, this->config_)
+                );
+            }
+            values[index] = *element;
+        }
+        return values;
     }
 
     template <typename T, typename Constraint>
     void validate(const std::string& key, const T& value, const Constraint& constraint) const
     {
-        if (!constraint.accepts(value)) {
+        if constexpr (detail::ParameterShape<T>::isArray) {
+            for (size_t index = 0; index < value.size(); ++index) {
+                const detail::ParameterElement<T>& element = value[index];
+                this->validate(key + "[" + std::to_string(index) + "]", element, constraint);
+            }
+        } else if (!constraint.accepts(value)) {
             throw ParameterError(
                 "hypha: parameter '" + this->name(key) + "' " + constraint.description
             );

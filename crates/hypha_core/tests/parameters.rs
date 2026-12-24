@@ -3,13 +3,14 @@
 
 mod common;
 
-use hypha_core::parameters::{ParamValue, Parameters, parse_switch, switch_from_env};
+use hypha_core::parameters::{ParamValue, Parameters, switch_from_env};
 
 const VALID: &str = r#"
 enabled = true
 speed_limit = 45.5
 count = 10
 node_name = "wheel_driver"
+quoted = "5"
 
 [drive]
 mode = "safe"
@@ -22,6 +23,7 @@ fn scalar_parameters_are_flattened_and_typed() {
     assert_eq!(params.value("speed_limit"), Some(&ParamValue::Float(45.5)));
     assert_eq!(params.value("count"), Some(&ParamValue::Int(10)));
     assert_eq!(params.value("node_name"), Some(&ParamValue::Text("wheel_driver".into())));
+    assert_eq!(params.value("quoted"), Some(&ParamValue::Text("5".into())), "a text stays one");
     assert_eq!(params.value("drive.mode"), Some(&ParamValue::Text("safe".into())));
 }
 
@@ -29,6 +31,20 @@ fn scalar_parameters_are_flattened_and_typed() {
 fn malformed_toml_and_non_scalars_are_rejected() {
     assert!(common::from_text("count = ", "syntax.toml").is_err());
     assert!(common::from_text("count=[1, {a = 1}]\n", "array.toml").is_err());
+}
+
+#[test]
+fn a_number_that_is_not_finite_is_refused_naming_its_key() {
+    let refused = [
+        ("gain = nan\n", "gain"),
+        ("[limits]\nmax = inf\n", "limits.max"),
+        ("weights = [1.0, -inf]\n", "weights[1]"),
+        ("[[sensors]]\nrate = nan\n", "sensors[0].rate"),
+    ];
+    for (source, key) in refused {
+        let error = common::from_text(source, "finite.toml").unwrap_err();
+        assert_eq!((error.key.as_str(), error.reason.as_str()), (key, "the number must be finite"));
+    }
 }
 
 #[test]
@@ -70,32 +86,23 @@ fn an_empty_variable_is_refused_naming_file_key_and_variable() {
 
 #[test]
 fn invalid_environment_references_are_rejected() {
-    let unterminated = common::from_text("value = '${PATH'\n", "unterminated.toml").unwrap_err();
-    assert_eq!(unterminated.reason, "unterminated environment reference");
-
-    let invalid = common::from_text("value = '${BAD-NAME}'\n", "invalid.toml").unwrap_err();
-    assert_eq!(invalid.reason, "invalid environment variable name");
+    let cases = [
+        ("${PATH", "unterminated environment reference"),
+        ("${BAD-NAME}", "invalid environment variable name"),
+        ("${1NAME}", "invalid environment variable name"),
+        ("${_HYPHA_TEST_UNSET}", "environment variable `_HYPHA_TEST_UNSET` is unset"),
+    ];
+    for (text, reason) in cases {
+        let error = common::from_text(&format!("value = '{text}'\n"), "bad.toml").unwrap_err();
+        assert_eq!(error.reason, reason, "{text}");
+    }
 }
 
 #[test]
-fn configuration_can_be_loaded_from_a_file() {
-    let path =
-        std::env::temp_dir().join(format!("hypha_core_parameters_{}.toml", std::process::id()));
-    std::fs::write(&path, VALID).expect("write fixture");
-    let params = Parameters::from_toml_file(&path).expect("load fixture");
-    std::fs::remove_file(&path).expect("remove fixture");
-    assert_eq!(params.value("count"), Some(&ParamValue::Int(10)));
-    assert!(Parameters::from_toml_file(&path).is_err());
-}
-
-#[test]
-fn a_value_keeps_the_type_the_file_gave_it() {
-    let params =
-        common::from_text("quoted = \"5\"\nnumber = 5\nflag = true\n", "typed.toml").unwrap();
-
-    assert_eq!(params.value("quoted"), Some(&ParamValue::Text("5".into())));
-    assert_eq!(params.value("number"), Some(&ParamValue::Int(5)));
-    assert_eq!(params.value("flag"), Some(&ParamValue::Bool(true)));
+fn a_missing_file_is_refused_naming_it() {
+    let missing = "/hypha_test_no_such_directory/node.toml";
+    let error = Parameters::from_toml_file(missing.as_ref()).unwrap_err();
+    assert_eq!(error.path, missing);
 }
 
 const WITH_LOG: &str = r#"
@@ -111,26 +118,16 @@ max_size = 1048576
 "#;
 
 #[test]
-fn the_log_table_stays_out_of_the_flat_parameters() {
-    let params = common::from_text(WITH_LOG, "log.toml").unwrap();
-    assert!(!params.has("log.level"));
-    assert!(params.value("log.level").is_none());
-    assert!(params.value("log.file.path").is_none());
-    assert_eq!(params.names(), vec!["speed"]);
-    assert_eq!(params.iter().count(), 1);
-}
-
-#[test]
-fn the_log_table_is_returned_unchanged() {
+fn the_log_table_is_returned_unchanged_and_is_no_parameter() {
     let params = common::from_text(WITH_LOG, "log.toml").unwrap();
     let parsed: toml::Table = toml::from_str(WITH_LOG).unwrap();
     assert_eq!(params.log_table(), parsed.get("log").and_then(toml::Value::as_table));
-}
+    assert!(params.value("log.level").is_none());
+    assert_eq!(params.names(), vec!["speed"]);
+    assert!(params.list_names().is_empty());
 
-#[test]
-fn a_file_without_a_log_table_gives_none() {
-    let params = common::from_text(VALID, "plain.toml").unwrap();
-    assert!(params.log_table().is_none());
+    let without = common::from_text(VALID, "plain.toml").unwrap();
+    assert!(without.log_table().is_none());
 }
 
 #[test]
@@ -179,32 +176,72 @@ fn is_read_reports_a_read_without_making_one() {
     assert_eq!(params.unread_keys(), vec!["ki"]);
 }
 
+/// `ignore` keeps a key, a table or a list entry out of the unread keys (#119).
+#[test]
+fn an_ignored_name_covers_what_is_under_it_and_may_be_absent() {
+    let source =
+        "typo = 1\nposes = 2\n[pose]\nstale = 0.1\n[[sensors]]\ntopic = '/imu'\nrate = 10\n";
+    let params = common::from_text(source, "ignore.toml").unwrap();
+    assert!(params.ignore("pose"));
+    assert!(params.ignore("sensors[0].rate"));
+    assert!(params.ignore("not_in_the_file"));
+    assert!(!params.ignore("pose"), "a name is ignored once");
+    assert_eq!(params.unread_keys(), vec!["poses", "sensors[0].topic", "typo"]);
+    assert_eq!(params.unread_keys_under("pose"), Vec::<String>::new());
+}
+
+/// An unread key stands for the name that a read asked for and did not find (#969).
+#[test]
+fn an_unread_key_is_matched_to_the_missing_name_it_most_likely_stands_for() {
+    let source = "max_sped = 3.0\nrate_hz = 50\nretired = 1\nmax_range = 9\nweigths = [1]\n\
+                  gain = 1\ngains = [1]\n[[sensors]]\ntopik = '/imu'\n";
+    let params = common::from_text(source, "meant.toml").unwrap();
+    assert_eq!(params.meant_by("max_sped"), None, "nothing was asked for yet");
+    for asked in ["max_speed", "max_spread", "cycle.rate_hz", "max_range", "sensors[0].topic"] {
+        // `max_range` is set, so it is found and suggests nothing.
+        assert_eq!(params.value(asked).is_some(), asked == "max_range", "{asked}");
+    }
+    assert!(params.list_len("weights").is_none(), "a missing list is noted too");
+    assert!(params.value("gains").is_none(), "a list is no scalar");
+    let meant = [
+        ("max_sped", Some("max_speed"), "the nearest spelling in its table"),
+        ("rate_hz", Some("cycle.rate_hz"), "the same name in another table"),
+        ("weigths", Some("weights"), "two edits in seven characters"),
+        ("retired", None, "no missing name is near"),
+        ("sensors[0].topik", Some("sensors[0].topic"), "a field of a list entry"),
+        ("max_range", None, "it is not a name for itself"),
+        ("gain", None, "`gains` is in the file, as a list"),
+    ];
+    for (unread, expected, case) in meant {
+        assert_eq!(params.meant_by(unread).as_deref(), expected, "{case}");
+    }
+}
+
 /// The debug form of a parameter set shows the keys it read and ignored (#193).
 #[test]
 fn the_debug_form_lists_the_read_and_the_ignored_keys() {
     let params = common::from_text(VALID, "test.toml").unwrap();
     assert!(params.value("count").is_some());
-    assert!(params.ignore("drive", "set for a later release"));
+    assert!(params.ignore("drive"));
     let debug = format!("{params:?}");
-    assert!(debug.contains("\"count\""), "{debug}");
-    assert!(debug.contains("set for a later release"), "{debug}");
+    assert!(debug.contains("read_values: {\"count\"}"), "{debug}");
+    assert!(debug.contains("ignored: {\"drive\"}"), "{debug}");
 }
 
-/// An on/off environment variable: unset is off, a switch word is its value, and any other
-/// value stops the process with a message that names the variable.
 #[test]
 fn a_switch_variable_is_read_from_the_environment() {
     assert_eq!(switch_from_env("HYPHA_TEST_SWITCH_UNSET"), Ok(false));
-    hypha_testkit::set_env("HYPHA_TEST_SWITCH_ON", "TRUE");
-    assert_eq!(switch_from_env("HYPHA_TEST_SWITCH_ON"), Ok(true));
-    hypha_testkit::set_env("HYPHA_TEST_SWITCH_BAD", "yes");
-    assert_eq!(
-        switch_from_env("HYPHA_TEST_SWITCH_BAD"),
-        parse_switch("HYPHA_TEST_SWITCH_BAD", "yes")
-    );
-    assert!(
-        switch_from_env("HYPHA_TEST_SWITCH_BAD").is_err_and(|message| message.contains("'yes'"))
-    );
+    let read = |text: &str| {
+        hypha_testkit::set_env("HYPHA_TEST_SWITCH", text);
+        switch_from_env("HYPHA_TEST_SWITCH")
+    };
+    for (on, off) in [("1", "0"), ("true", "false"), ("TRUE", "FALSE"), ("True", "False")] {
+        assert_eq!((read(on), read(off)), (Ok(true), Ok(false)), "{on} and {off}");
+    }
+    for refused in ["", "yes", "no", "2", " true"] {
+        let message = format!("HYPHA_TEST_SWITCH must be 1, true, 0 or false, not '{refused}'");
+        assert_eq!(read(refused), Err(message));
+    }
 }
 
 #[cfg(unix)]

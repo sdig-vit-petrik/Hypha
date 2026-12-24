@@ -8,9 +8,10 @@
 //! - [`fail_stop`]: log a broken invariant and abort, the defined safe reaction.
 //! - [`process_lives`]: whether a process exists, for the run a test domain names.
 //! - [`monotonic_nanos`]: the host's monotonic clock.
+//! - `process_cpu_time` (Linux): the CPU time another process has used.
 //! - [`file_status`], [`send_without_waiting`], `open_append_without_waiting` (Linux):
 //!   how the console writes standard error without blocking.
-//! - [`filesystem_space`]: the free space of `/dev/shm`.
+//! - [`filesystem_space`]: the free space of a file system, such as `/dev/shm`.
 //! - [`effective_uid`]: the user a domain directory must belong to.
 //! - [`shm`]: the shared memory of the native transport `hypha_shm`: mappings, atomic and
 //!   slot views, pre-allocation.
@@ -30,6 +31,8 @@ pub mod shm;
 pub mod signal;
 
 pub use clock::monotonic_nanos;
+#[cfg(target_os = "linux")]
+pub use clock::process_cpu_time;
 #[cfg(target_os = "linux")]
 pub use file::open_append_without_waiting;
 pub use file::{

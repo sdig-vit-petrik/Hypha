@@ -5,13 +5,16 @@ use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
 use hypha_tools::replay_sync::{
     PROGRESS_DATA_TYPE, PROGRESS_DEFINITION, PROGRESS_TOPIC, Progress, encode_progress,
 };
+use std::io::{BufRead, BufReader};
+use std::process::{Child, ChildStdout, ExitStatus};
+use std::time::Duration;
 
 /// A child process killed when the test ends, passed or not.
 #[allow(dead_code, reason = "not every test binary that includes this module spawns a tool")]
-pub(crate) struct Killed(pub(crate) std::process::Child);
+pub(crate) struct Killed(pub(crate) Child);
 
 impl std::ops::Deref for Killed {
-    type Target = std::process::Child;
+    type Target = Child;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -29,6 +32,34 @@ impl Drop for Killed {
         if !exited {
             let _ = self.0.kill();
             let _ = self.0.wait();
+        }
+    }
+}
+
+/// Waits for `hypha play` to exit, and kills it when it still runs after `limit`.
+#[allow(dead_code, reason = "not every test binary that includes this module waits for a player")]
+pub(crate) fn wait_for_exit(child: &mut Child, limit: Duration) -> ExitStatus {
+    let mut exit = None;
+    hypha_testkit::wait_until(limit, || {
+        exit = child.try_wait().expect("the child status");
+        exit.is_some()
+    });
+    exit.unwrap_or_else(|| {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("hypha_play did not exit within {limit:?}");
+    })
+}
+
+/// Reads the recorder's output until it says it follows the topic. False when it ends first.
+#[allow(dead_code, reason = "not every test binary that includes this module starts a recorder")]
+pub(crate) fn wait_until_following(stdout: &mut BufReader<ChildStdout>) -> bool {
+    loop {
+        let mut line = String::new();
+        match stdout.read_line(&mut line) {
+            Ok(0) | Err(_) => return false,
+            Ok(_) if line.starts_with("Following") => return true,
+            Ok(_) => {}
         }
     }
 }

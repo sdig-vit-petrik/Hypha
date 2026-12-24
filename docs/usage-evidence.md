@@ -3,7 +3,7 @@
 This document answers one question: how much of hypha does real application code use?
 It states what was measured, when, and what the numbers do not show.
 
-The keep, change or remove verdict for every crate and C function is in [architecture/safety-kernel.md](architecture/safety-kernel.md), which succeeds the census here (#646).
+The tier of every crate is in [architecture/safety-kernel.md](architecture/safety-kernel.md).
 
 ## 1. The oracle
 

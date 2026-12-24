@@ -3,6 +3,8 @@
 
 #![allow(dead_code, reason = "each test binary uses a part of the helpers")]
 
+use std::os::unix::fs::FileExt as _;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hypha_fieldbus::{Manifest, parse_manifest};
@@ -67,6 +69,47 @@ pub(crate) fn door_subscriber(peer: &BusNode, topic: &str) -> Result<RawSubscrib
         DOOR_COMMAND_MD5,
         SubscriberOptions::default(),
     )
+}
+
+/// The directory of the streams of this test's own domain.
+pub(crate) fn streams() -> Result<PathBuf, String> {
+    let domain = hypha_sdk::domain()?;
+    // The tests below change or remove files there: never in a domain that others use.
+    assert!(domain.starts_with("t_"), "run by nextest, or with HYPHA_DOMAIN=t_<name>");
+    let root = if cfg!(target_os = "macos") { "/tmp" } else { "/dev/shm" };
+    Ok(PathBuf::from(format!("{root}/hypha-{domain}/streams")))
+}
+
+/// Send `message` and then change its last byte in the shared memory, as another process with
+/// write access could: its CRC no longer holds.
+pub(crate) fn publish_corrupted(
+    publisher: &mut RawPublisher,
+    message: &[u8],
+) -> Result<(), String> {
+    assert!(publisher.publish(message));
+    let mut changed = Vec::new();
+    for stream in list(&streams()?)? {
+        for file in list(&stream)? {
+            let bytes = std::fs::read(&file).map_err(|error| error.to_string())?;
+            let Some(at) = bytes.windows(message.len()).position(|part| part == message) else {
+                continue;
+            };
+            let last = at.saturating_add(message.len()).saturating_sub(1);
+            let byte = bytes.get(last).ok_or("a message has a byte")?;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&file)
+                .and_then(|open| open.write_all_at(&[!byte], last as u64))
+                .map_err(|error| error.to_string())?;
+            changed.push(file);
+        }
+    }
+    if changed.len() == 1 { Ok(()) } else { Err(format!("the message is in {changed:?}")) }
+}
+
+fn list(directory: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = std::fs::read_dir(directory).map_err(|error| error.to_string())?;
+    Ok(entries.flatten().map(|entry| entry.path()).collect())
 }
 
 /// The payload of the next message `subscriber` holds.

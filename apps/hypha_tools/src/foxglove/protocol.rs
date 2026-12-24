@@ -1,7 +1,7 @@
 //! Foxglove WebSocket protocol v1 (subprotocol "foxglove.websocket.v1") definitions and serialization.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Subprotocol negotiated during WebSocket handshake.
 pub const FOXGLOVE_SUBPROTOCOL: &str = "foxglove.websocket.v1";
@@ -105,6 +105,20 @@ pub fn serialize_advertise(channels: &[Channel]) -> String {
     serde_json::to_string(&msg).unwrap_or_default()
 }
 
+#[derive(Debug, Serialize)]
+struct UnadvertiseMsg<'a> {
+    op: &'static str,
+    #[serde(rename = "channelIds")]
+    channel_ids: &'a [u32],
+}
+
+/// Serialize `unadvertise` JSON message.
+#[must_use]
+pub fn serialize_unadvertise(channel_ids: &[u32]) -> String {
+    let msg = UnadvertiseMsg { op: "unadvertise", channel_ids };
+    serde_json::to_string(&msg).unwrap_or_default()
+}
+
 /// Inbound client message from Foxglove Studio.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ClientMessage {
@@ -141,4 +155,85 @@ pub fn create_time_message(timestamp_ns: u64) -> Vec<u8> {
     frame.push(BinaryOpcode::TimeData as u8);
     frame.extend_from_slice(&timestamp_ns.to_le_bytes());
     frame
+}
+
+/// The nodes on the ends of each topic, as the Topic Graph panel draws them: topic name to its
+/// publishing nodes and its subscribing nodes, each sorted. A topic with no node on either end
+/// is absent.
+pub type ConnectionGraph = BTreeMap<String, TopicEnds>;
+
+/// The publishing and the subscribing nodes of one topic, each sorted and without repeats.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TopicEnds {
+    /// Nodes that publish the topic.
+    pub publishers: Vec<String>,
+    /// Nodes that subscribe to the topic.
+    pub subscribers: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct PublishedTopic<'a> {
+    name: &'a str,
+    #[serde(rename = "publisherIds")]
+    publisher_ids: &'a [String],
+}
+
+#[derive(Debug, Serialize)]
+struct SubscribedTopic<'a> {
+    name: &'a str,
+    #[serde(rename = "subscriberIds")]
+    subscriber_ids: &'a [String],
+}
+
+#[derive(Debug, Serialize)]
+struct ConnectionGraphUpdateMsg<'a> {
+    op: &'static str,
+    #[serde(rename = "publishedTopics")]
+    published_topics: Vec<PublishedTopic<'a>>,
+    #[serde(rename = "subscribedTopics")]
+    subscribed_topics: Vec<SubscribedTopic<'a>>,
+    /// hypha has no services; the field is sent empty because the protocol names it.
+    #[serde(rename = "advertisedServices")]
+    advertised_services: &'static [&'static str],
+    #[serde(rename = "removedTopics")]
+    removed_topics: Vec<&'a str>,
+    #[serde(rename = "removedServices")]
+    removed_services: &'static [&'static str],
+}
+
+/// Serializes the `connectionGraphUpdate` that takes a client from `previous` to `current`, or
+/// `None` when the two are the same. Each list in the update replaces what the client held for
+/// that topic, so a topic whose publishers changed is sent with all of them. An update from an
+/// empty graph is the whole graph, which a client gets when it subscribes.
+#[must_use]
+pub fn serialize_connection_graph_update(
+    previous: &ConnectionGraph,
+    current: &ConnectionGraph,
+) -> Option<String> {
+    let none = TopicEnds::default();
+    let mut published_topics = Vec::new();
+    let mut subscribed_topics = Vec::new();
+    for (name, ends) in current {
+        let before = previous.get(name).unwrap_or(&none);
+        if ends.publishers != before.publishers {
+            published_topics.push(PublishedTopic { name, publisher_ids: &ends.publishers });
+        }
+        if ends.subscribers != before.subscribers {
+            subscribed_topics.push(SubscribedTopic { name, subscriber_ids: &ends.subscribers });
+        }
+    }
+    let removed_topics: Vec<&str> =
+        previous.keys().filter(|name| !current.contains_key(*name)).map(String::as_str).collect();
+    if published_topics.is_empty() && subscribed_topics.is_empty() && removed_topics.is_empty() {
+        return None;
+    }
+    let msg = ConnectionGraphUpdateMsg {
+        op: "connectionGraphUpdate",
+        published_topics,
+        subscribed_topics,
+        advertised_services: &[],
+        removed_topics,
+        removed_services: &[],
+    };
+    serde_json::to_string(&msg).ok()
 }

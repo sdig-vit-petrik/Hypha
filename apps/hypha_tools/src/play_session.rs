@@ -282,6 +282,15 @@ enum Playback {
     Stepping,
 }
 
+/// The smallest subscriber queue of a stream, as the current chunk knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QueueLimit {
+    /// Not looked up yet in this chunk: subscribers come and go between chunks.
+    Unread,
+    /// The smallest queue, or `None` when no subscriber gives one.
+    Read(Option<usize>),
+}
+
 /// The state of one replay, from the first pass to the last.
 struct Session<'bus> {
     bus: &'bus BusNode,
@@ -326,7 +335,7 @@ struct Session<'bus> {
     /// Messages published per stream since the current `/clock` chunk opened.
     in_chunk: HashMap<StreamKey, usize>,
     /// The smallest subscriber queue per stream, looked up on first use in each chunk.
-    limits: HashMap<StreamKey, Option<usize>>,
+    limits: HashMap<StreamKey, QueueLimit>,
     /// Streams whose chunks have been shortened, reported once each.
     shortened: HashSet<StreamKey>,
     restart_requested: bool,
@@ -447,6 +456,8 @@ impl<'bus> Session<'bus> {
         self.halted_at = None;
         self.restart_requested = false;
         self.current_msg = 0;
+        // A restart leaves its last chunk open, with the messages it had sent.
+        self.in_chunk.clear();
     }
 }
 

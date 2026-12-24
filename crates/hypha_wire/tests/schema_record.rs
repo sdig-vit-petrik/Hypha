@@ -79,21 +79,27 @@ fn a_sealed_record_the_writer_would_refuse_is_read_back_or_rejected_by_its_conte
     // The definition text must be UTF-8.
     let binary = sealed_record(TYPE.as_bytes(), MD5.as_bytes(), &[0xFF, 0xFE]);
     assert_eq!(parse_schema_record(&binary), Err(SchemaRecordError::InvalidUtf8));
+    // The shortest payload names a type of one byte and an MD5; one byte less is no record.
+    let shortest = sealed_record(b"T", MD5.as_bytes(), b"");
+    assert_eq!(parse_schema_record(&shortest), Err(SchemaRecordError::EmptyDefinition));
+    let too_short = sealed_record(b"", MD5.as_bytes(), b"");
+    assert_eq!(parse_schema_record(&too_short), Err(SchemaRecordError::InvalidFrame));
 }
 
 #[test]
-fn a_record_over_the_size_limit_is_rejected_before_it_is_read() {
-    let bytes = vec![0; MAX_SCHEMA_RECORD_LEN + 1];
-    assert_eq!(parse_schema_record(&bytes), Err(SchemaRecordError::OversizedRecord));
-}
+fn a_record_is_at_most_as_long_as_the_limit() {
+    let longest = "d"
+        .repeat(MAX_SCHEMA_RECORD_LEN - schema_record_frame_len(TYPE.len(), MD5.len(), 0).unwrap());
+    let mut bytes = vec![0; MAX_SCHEMA_RECORD_LEN + 1];
+    let written = write_schema_record(&mut bytes, TYPE, MD5, &longest);
+    assert_eq!(written, Ok(MAX_SCHEMA_RECORD_LEN));
+    let record = parse_schema_record(&bytes[..MAX_SCHEMA_RECORD_LEN]).unwrap();
+    assert_eq!(record.definition(), longest);
 
-#[test]
-fn short_output_is_rejected() {
-    let mut bytes = vec![0; 36];
-    assert_eq!(
-        write_schema_record(&mut bytes, TYPE, MD5, DEF),
-        Err(SchemaRecordError::OversizedRecord)
-    );
+    let oversized = Err(SchemaRecordError::OversizedRecord);
+    assert_eq!(write_schema_record(&mut bytes, TYPE, MD5, &format!("{longest}d")), oversized);
+    assert_eq!(parse_schema_record(&bytes).map(|_| 0), oversized);
+    assert_eq!(write_schema_record(&mut [0; 36], TYPE, MD5, DEF), oversized, "a short buffer");
 }
 
 #[test]

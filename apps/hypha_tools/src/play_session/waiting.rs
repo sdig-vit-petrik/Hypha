@@ -17,6 +17,8 @@ pub(super) const LOCKSTEP_ADVICE: &str = "only nodes with a rate or triggered cy
 pub(super) struct AckWait {
     value: u64,
     started: Instant,
+    /// When the newest round went out.
+    round_started: Instant,
     /// Each awaited node's highest clock in this wait and when it reached it.
     advanced: BTreeMap<String, (Option<u64>, Instant)>,
     /// The awaited nodes of the last notice, so a notice repeats only when they change.
@@ -26,7 +28,15 @@ pub(super) struct AckWait {
 impl AckWait {
     /// A wait for the acknowledgements of `/clock` `value`, from `started`.
     pub(super) fn new(value: u64, started: Instant) -> Self {
-        Self { value, started, advanced: BTreeMap::new(), noticed: None }
+        Self { value, started, round_started: started, advanced: BTreeMap::new(), noticed: None }
+    }
+
+    /// The value goes out again at `now`. A node that reached it cannot raise its clock any
+    /// more: it is awaited anew. One below it is still awaited from its last advance.
+    pub(super) fn begin_round(&mut self, now: Instant) {
+        self.round_started = now;
+        let value = Some(self.value);
+        self.advanced.retain(|_, (clock, _)| *clock < value);
     }
 
     /// Records the clocks of the `pending` nodes at `now`: a node whose clock rose advanced.
@@ -38,7 +48,7 @@ impl AckWait {
     ) {
         for node in pending {
             let clock = participants.get(node).map(|heard| heard.clock_nanos);
-            let entry = self.advanced.entry(node.clone()).or_insert((clock, self.started));
+            let entry = self.advanced.entry(node.clone()).or_insert((clock, self.round_started));
             if clock > entry.0 {
                 *entry = (clock, now);
             }
@@ -83,7 +93,7 @@ impl AckWait {
         timeout: Duration,
     ) -> Option<String> {
         let stalled = |node: &String| {
-            let since = self.advanced.get(node).map_or(self.started, |&(_, at)| at);
+            let since = self.advanced.get(node).map_or(self.round_started, |&(_, at)| at);
             now.saturating_duration_since(since) >= timeout
         };
         if !pending.iter().any(stalled) {
@@ -167,9 +177,10 @@ mod tests {
         let mut participants = Participants::new(start);
         let mut wait = AckWait::new(VALUE, start);
         let pending = names(&["a", "b"]);
-        // Both report a held clock on every resend, and never raise it.
+        // Both answer every round with a held clock, and never raise it.
         let mut now = start;
         while now < start + TIMEOUT {
+            wait.begin_round(now);
             participants.observe("a", 999, 2, now);
             participants.observe("b", 999, 2, now);
             wait.observe(&participants, &pending, now);
@@ -201,6 +212,29 @@ mod tests {
             wait.observe(&participants, &pending, now);
             assert_eq!(wait.give_up(&participants, &pending, now, TIMEOUT), None, "advancing");
             now += Duration::from_secs(1);
+        }
+    }
+
+    /// `b` triggers `c` and `c` triggers `d`, a round and 3 s each, while `a` answers each round at
+    /// once: no node keeps the player waiting for the timeout.
+    #[test]
+    fn a_node_at_the_value_is_awaited_from_the_start_of_each_round() {
+        let start = Instant::now();
+        let mut participants = Participants::new(start);
+        let mut wait = AckWait::new(VALUE, start);
+        let mut now = start;
+        for stepping in ["b", "c", "d"] {
+            wait.begin_round(now);
+            wait.observe(&participants, &names(&["a", "b", "c", "d"]), now);
+            for node in ["a", "b", "c", "d"] {
+                if node != stepping {
+                    participants.observe(node, VALUE, 2, now);
+                }
+            }
+            now += Duration::from_secs(3);
+            wait.observe(&participants, &names(&[stepping]), now);
+            assert_eq!(wait.give_up(&participants, &names(&[stepping]), now, TIMEOUT), None);
+            participants.observe(stepping, VALUE, 2, now);
         }
     }
 

@@ -24,7 +24,7 @@
 //! checks it. A receiver refuses any other magic, and a frame sealed for another topic. `transport_sent_nanos` is host
 //! monotonic time; `framework_sent_nanos` is framework time (simulated on a sim-time
 //! node, the logged time on replay). `FLAG_LATCHED` is set by the transport on every
-//! sample of a latched publisher.
+//! sample of a latched publisher, and by the scheduler of a replay on its `/clock` samples.
 //!
 //! The payload is the message alone; read it with [`codec::Reader`].
 //!

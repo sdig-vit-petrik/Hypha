@@ -355,3 +355,39 @@ fn a_failed_listing_is_tried_again_at_the_next_change_alone() {
     std::fs::rename(&aside, &streams).expect("the streams back");
     assert_eq!(matches(), before + 2, "one listing, which failed, for each change");
 }
+
+/// A stream whose chunk cannot be mapped fails its own receives alone: a set of streams gives
+/// the frames of the others meanwhile.
+#[test]
+fn a_stream_that_cannot_be_mapped_keeps_no_other_stream_of_a_wildcard_waiting() {
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let transport = crate::fault_tests::clocked(&unique_name("starve"), &clock);
+    let prefix = format!("/{}", unique_name("starve"));
+    let spec = |name: &str| {
+        TopicSpec::new(&format!("{prefix}/{name}")).with_type("hypha_test/Data").keeping(2)
+    };
+    let first = transport.publish(&spec("a")).expect("publisher");
+    let second = transport.publish(&spec("b")).expect("publisher");
+    let subscriber = transport.subscribe(&spec("*")).expect("wildcard");
+    send_byte(&first, 1);
+    send_byte(&second, 2);
+    crate::chunk::refuse_views(1);
+    let received = (0..4).filter_map(|_| subscriber.try_receive().ok().flatten()).count();
+    assert_eq!(received, 1, "the stream that can be mapped gives its frame");
+}
+
+/// §5.3: a registry writer that died mid-change leaves the listing epoch odd until the next
+/// writer. A wildcard joins the streams made before that death all the same.
+#[test]
+fn a_wildcard_joins_a_later_stream_after_a_registry_writer_died() {
+    let transport = Transport::with_name(&unique_name("odd")).expect("transport");
+    let prefix = format!("/{}", unique_name("odd"));
+    let wildcard = TopicSpec::new(&format!("{prefix}/*")).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    let topic = TopicSpec::new(&format!("{prefix}/late")).with_type("hypha_test/Data");
+    let _late = transport.publish(&topic).expect("publisher");
+    crate::registry::die_mid_change(crate::domain::directory().expect("the domain"));
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 2, "the later topic is joined");
+}

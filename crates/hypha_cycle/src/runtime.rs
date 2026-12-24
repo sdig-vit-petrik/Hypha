@@ -23,7 +23,8 @@ use super::{
 pub enum CycleError {
     /// An index named no binding or output, or a value did not fit the cycle.
     InvalidArgument,
-    /// A step staged more messages on an output than its count allows.
+    /// A step staged more messages on an output than its count allows, or the cycle has no
+    /// room for another trigger.
     ResourceLimit,
     /// A step staged a message larger than its output's payload limit.
     TooLarge,
@@ -76,11 +77,11 @@ pub struct CycleTime {
 /// Cumulative cycle counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CycleHealth {
-    /// Completed step callbacks.
+    /// Steps that succeeded and whose messages kept the limits of their outputs.
     pub iterations: u64,
     /// Cumulative missed timer periods.
     pub missed_periods: u64,
-    /// Step or pre-dispatch failures.
+    /// Iterations that failed in the capture, the step or the check of its messages.
     pub callback_failures: u64,
     /// Output send attempts.
     pub output_attempts: u64,
@@ -88,7 +89,7 @@ pub struct CycleHealth {
     pub output_successes: u64,
     /// Failed output sends.
     pub output_failures: u64,
-    /// Framework time of the latest capture.
+    /// Framework time read after the latest capture.
     pub observed_framework_nanos: i64,
     /// Host steady time of the latest capture.
     pub observed_steady_nanos: i64,
@@ -248,7 +249,7 @@ impl CycleRuntime {
     ///
     /// # Errors
     ///
-    /// Returns an error status code if the maximum number of outputs is exceeded.
+    /// Returns `CycleError::InvalidArgument` for an output that admits no message.
     pub fn add_output(
         &mut self,
         max_payload_bytes: usize,
@@ -272,8 +273,8 @@ impl CycleRuntime {
     ///
     /// # Errors
     ///
-    /// Returns the status that failed the iteration: capture, step, emission
-    /// validation, or the first output send the policy does not drop.
+    /// Returns the status that failed the iteration: capture, step, emission validation, or
+    /// the first output send that fails. The messages after it are not sent.
     pub fn run_iteration_with_emissions<ReadClock, S, D, T, E>(
         &mut self,
         time: CycleTime,
@@ -368,7 +369,7 @@ impl CycleRuntime {
     /// # Errors
     ///
     /// Returns the status that failed the iteration: step, emission validation, or the
-    /// first output send the policy does not drop.
+    /// first output send that fails. The messages after it are not sent.
     pub fn end_iteration<T, D, E>(
         &mut self,
         open: OpenIteration,
@@ -559,7 +560,7 @@ impl CycleRuntime {
         self.health
     }
 
-    /// A binding's frozen capture counters.
+    /// What binding `index` captured last.
     #[must_use]
     pub fn binding_capture(&self, index: usize) -> Option<&BindingCapture> {
         self.bindings.get(index).map(BindingSlot::capture)

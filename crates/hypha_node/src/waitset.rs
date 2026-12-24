@@ -29,13 +29,13 @@ pub use run::{
 };
 
 use std::cell::{Ref, RefCell, RefMut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) use crate::backend::waitset::Progression;
 use crate::backend::waitset::{Answer, Call, EventOutcome, Trigger, WaitSet};
-use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
+use hypha_core::dispatch::{BatchStep, BatchTurn};
 use hypha_core::port::dispatch::{AttachmentId, StopReason};
 
 use crate::node::HyphaNode;
@@ -77,8 +77,6 @@ pub struct HyphaWaitSet {
     cycles: RefCell<Cycles>,
     /// The id the next cycle takes. Starts at one and only grows.
     next_cycle: std::cell::Cell<crate::cycle::CycleId>,
-    limits: DispatchLimits,
-    input_sources: RefCell<Vec<Weak<crate::cycle::CycleInputSource>>>,
     /// The run in progress, between two of its calls (`run::run_next`, `run::run_done`).
     open_run: RefCell<Option<run::OpenRun>>,
     /// The identity of this `WaitSet` in the process.
@@ -295,13 +293,6 @@ impl HyphaWaitSet {
         self.cycles.try_borrow_mut().map_err(|_| Error::InvalidState)
     }
 
-    /// The input sources created on this `WaitSet`, for a configuration call.
-    pub(crate) fn input_sources_mut(
-        &self,
-    ) -> Result<RefMut<'_, Vec<Weak<crate::cycle::CycleInputSource>>>, Error> {
-        self.input_sources.try_borrow_mut().map_err(|_| Error::InvalidState)
-    }
-
     /// Attach `listeners` to the native set. `InvalidState` inside a call of the run.
     fn native_attach(
         &self,
@@ -342,8 +333,8 @@ pub struct HyphaWaitSetRunReport {
     pub status: i32,
     /// The registration the failure belongs to. Zero when it belongs to none.
     pub attachment: HyphaAttachmentId,
-    /// Callbacks that ran longer than 10 ms of host monotonic time. Each is logged at
-    /// most once per 1 s warning interval.
+    /// Callbacks that ran longer than their budget: `[log] slow_callback_ms`, else the period
+    /// of a timer or a cycle, else 10 ms. Each source is logged at most once per second.
     pub slow_callbacks: u64,
 }
 
@@ -362,12 +353,14 @@ enum Target {
     /// The registration shares the subscriber until the detach or the destruction of the
     /// `WaitSet`.
     Subscription { subscriber: Arc<HyphaSubscriber> },
-    /// Replays latched topics to subscribers that joined late.
-    LatchReplay,
+    /// The housekeeping of the node's ports: it admits the subscribers that joined, which get the
+    /// latched samples, and lets go of what left.
+    Housekeeping,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
-    /// run is not counted as missed.
-    Timer { cadence: hypha_time::Cadence, run_anchored: bool },
+    /// run is not counted as missed. `due` holds the missed periods of a call until it is
+    /// handed out.
+    Timer { cadence: hypha_time::Cadence, run_anchored: bool, due: Option<u64> },
     /// A timer cycle, which its clock steps: at its host deadline, on the epoch grid when it
     /// was attached on simulated time (#282), or as it drives `/clock`.
     Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },

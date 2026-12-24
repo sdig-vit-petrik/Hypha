@@ -64,16 +64,7 @@ fn run_player(path: &Path) -> (std::process::ExitStatus, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("hypha_play");
-    let mut exit = None;
-    hypha_testkit::wait_until(EXIT_LIMIT, || {
-        exit = child.try_wait().expect("the child status");
-        exit.is_some()
-    });
-    let Some(status) = exit else {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
-    };
+    let status = common::wait_for_exit(&mut child, EXIT_LIMIT);
     let mut stdout = String::new();
     child.stdout.take().expect("stdout").read_to_string(&mut stdout).expect("stdout text");
     let mut stderr = String::new();

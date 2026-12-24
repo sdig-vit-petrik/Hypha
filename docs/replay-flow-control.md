@@ -133,14 +133,19 @@ The player advances in **chunks** of `--chunk` data time (default 100 ms). Every
 2. Publish one chunk: every message with log time at or before `T + chunk`, in order. With
    `--rate`, each message waits for its wall deadline first.
 3. Close the chunk: at the boundary `T + chunk` the player first waits for the wall schedule to
-   reach it (none with `--rate max`). Then it records the host monotonic time as the floor and
-   publishes `/clock = T + chunk`.
+   reach it (none with `--rate max`). Then it publishes `/clock = T + chunk`. The send time of the
+   sample is the floor of its round: one nanosecond past the reading of the host monotonic clock, so
+   every message sent before it has an earlier one, also where the clock ticks in microseconds
+   (macOS).
 4. Settle the value in rounds. A round is one `/clock` sample and the answer of every participant
    to it: a report sent at or after the floor of that sample. When every participant has answered,
    the player sends the value again if any of them reports a clock below the value or sent a sample
    in the round (`sent` of the reports of the round, added up). A round in which every participant is
    at the value and none sent settles the value: nothing is in flight. While a participant has not
-   answered, the player sends the same `/clock` again every 200 ms. The executor is served meanwhile.
+   answered, the player repeats the `/clock` sample every 200 ms, with the send time of the sample
+   it repeats. A step reads what was sent before the sample of its round (4.2), so a repeat with a
+   new time would let the speed of the host decide what a step reads. The executor is served
+   meanwhile.
 5. Repeat from step 2.
 
 The clock goes to a chunk's value event by event. Once the data of a chunk is out, the player
@@ -268,9 +273,12 @@ cycle's period is the driver's step. The rules live once, in `hypha_replay::rule
   name that never reports within 30 s fails the run with `Timeout`, and no step has run. A
   simulator therefore publishes its initial state in the step at start + period, stamped with
   that time; nothing is stamped at the start value.
-- Resend: a value that a participant has not answered is sent again every 200 ms.
-- Silence: a required participant that answers nothing for the driver's timeout fails the run
-  with `Timeout` and one log line naming it and its last clock.
+- Repeat: a sample that a participant has not answered is repeated every 200 ms with its send time,
+  as the player does (4.3). While an expected name has never reported, the start value goes out with
+  a new send time instead: a restarted process joins on a later sample only (4.4), and no step runs
+  at the start value.
+- Silence: a required participant that answers nothing for the driver's timeout, counted from the
+  start of the round, fails the run with `Timeout` and one log line naming it and its last clock.
 - A value that does not settle: 1000 rounds in a row that raise no participant's clock fail the
   run with `Timeout` and a line that names the participants that still send or hold steps: a loop
   with no delay.
@@ -363,7 +371,8 @@ that set changes:
 
 A participant whose reported clock does not rise for `--timeout` (default 5 s wall time) while the
 player waits for it stops the replay, whether it went quiet or keeps answering the resent `/clock`
-with a clock it never raises. The error names every node the player still waits for, each as
+with a clock it never raises. A participant that has reached the value cannot raise its clock: its
+time counts from the start of each round. The error names every node the player still waits for, each as
 `never reported`, `stopped reporting: its last clock was <c> ns` or `reports <c> ns but does not
 advance to <v> ns`, and ends with the advice that only cycle nodes take part in the lockstep and
 that a system the lockstep cannot run plays in the open loop, with `HYPHA_OPEN_LOOP=1`. A value
@@ -466,6 +475,8 @@ Unchanged. The `replay time base mismatch` check stays, because it diagnoses exa
 An input (queued or latest) that loses samples in replay fails the step. A loss is a transport sequence
 gap or a history eviction that the input cursor had not read. The WaitSet run then fails with `SequenceGap`,
 and the node logs `replay not faithful: N samples lost on <topic>` at error level, rate-limited per topic.
+An advisory input is only warned of. When it shares its source with a required one, a transport gap fails
+the step whichever of the two reads it first.
 In replay, a latest input counts every transport gap, as a queued input does, but an evicted sample only at
 a step that finds no retained sample before the deadline that no reader rejected. Until then a newer sample
 that no reader rejected, retained or held by the input, supersedes the evicted one in data time; a rejection
@@ -543,7 +554,8 @@ wait out.
   - Two publishers that stamp the same instant order by publisher id. The id is the same for the
     whole life of a process, so every lap of a looped replay gives the same order; two processes
     can differ.
-  - A node on host time, and an input on another clock, keep arrival order.
+  - An input on another clock keeps arrival order. A node on host time keeps the send order of
+    what one drain takes.
 
   What a regression test of such a node compares (#365):
   - Replay against replay, in one process, to the bit. Two replays of one recording in separate

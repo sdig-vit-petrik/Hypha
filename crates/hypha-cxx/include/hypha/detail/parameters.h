@@ -45,6 +45,36 @@ concept ConfigValueType =
     std::is_same_v<T, bool> || std::is_same_v<T, float> || std::is_same_v<T, double>
     || std::is_same_v<T, std::string> || ParamInteger<T>;
 
+/// The scalar that a parameter of type T holds: T itself, or the element of an array.
+template <typename T>
+struct ParameterShape
+{
+    using Element = T;
+    static constexpr bool isArray = false;
+};
+
+template <typename T>
+struct ParameterShape<std::vector<T>>
+{
+    using Element = T;
+    static constexpr bool isArray = true;
+};
+
+template <typename T, size_t N>
+struct ParameterShape<std::array<T, N>>
+{
+    using Element = T;
+    static constexpr bool isArray = true;
+};
+
+template <typename T>
+using ParameterElement = typename ParameterShape<T>::Element;
+
+/// A constraint on a parameter of type T; it checks the scalar, or each element.
+template <typename C, typename T>
+concept ParameterConstraint =
+    requires(const C& constraint, const ParameterElement<T>& value) { constraint.accepts(value); };
+
 /// @brief The stored value as T, or std::nullopt for another kind or a value out of the
 ///        range of T. A double also reads a whole number.
 template <typename T>
@@ -212,17 +242,6 @@ arrayElementRefusal(const std::string& list, size_t index, const HyphaConfig* ow
         backend::readListConfigValue(list, index, std::string{}, own);
     return "hypha: parameter '" + list + "[" + std::to_string(index) + "]': expected "
          + expectedKindText<T>() + ", found " + storedValueText(read);
-}
-
-/// The first N of @p values as an std::array; the caller checked the length.
-template <typename T, size_t N>
-std::array<T, N> toArray(const std::vector<T>& values)
-{
-    std::array<T, N> result{};
-    for (size_t index = 0; index < N; ++index) {
-        result[index] = values[index];
-    }
-    return result;
 }
 
 }  // namespace detail

@@ -8,8 +8,9 @@ use hypha_testkit::unique_name;
 
 use super::chunks::Port;
 use super::{Publisher, PublisherSettings};
+use crate::layout::MAX_CHUNKS;
 use crate::locked;
-use crate::registry::count;
+use crate::registry::{Access, Registry, count};
 use crate::ring::Ring;
 use crate::test_log::{install, logged};
 use crate::transport::Transport;
@@ -72,10 +73,10 @@ impl Publisher {
         locked(&self.shared.port).with_region(slot, read)
     }
 
-    /// Set every loan and latch word of every chunk, and every hold word the port may touch
-    /// of every region, to `value`.
-    pub(crate) fn set_all_masks(&self, value: u64) {
-        locked(&self.shared.port).set_all_masks(value);
+    /// Set every hold word of every admitted subscriber's region to `value`, as a faulty
+    /// subscriber can.
+    pub(crate) fn set_all_holds(&self, value: u64) {
+        locked(&self.shared.port).set_all_holds(value);
     }
 
     /// Run what the housekeeping tick runs, at the session's steady time.
@@ -193,23 +194,44 @@ fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
     let shared = second.shared();
     assert!(!stale.is_current(), "the old segment is another file at the same path");
     let entries = shared.control.publishers().count();
-    let settings = PublisherSettings {
-        session: std::sync::Arc::clone(&shared.session),
-        control: std::sync::Arc::clone(&stale),
-        topic: topic.clone(),
-        latched: false,
-        max_payload: Some(8),
-        initial_payload: 8,
-        max_loans: 2,
+    let create = |control, held| {
+        let settings = PublisherSettings {
+            session: std::sync::Arc::clone(&shared.session),
+            control: std::sync::Arc::clone(control),
+            topic: topic.clone(),
+            latched: false,
+            max_payload: Some(8),
+            initial_payload: 8,
+            max_loans: 2,
+        };
+        let release = crate::schema::SchemaRelease::new(&hypha_core::port::stream::Stream {
+            topic: topic.clone(),
+            schema_hash: 0,
+        });
+        Publisher::create(settings, release, held).expect("create")
     };
-    let release = crate::schema::SchemaRelease::new(&hypha_core::port::stream::Stream {
-        topic: topic.clone(),
-        schema_hash: 0,
-    });
-    let placed = Publisher::create(settings, release, None).expect("create");
-    assert!(placed.is_none(), "no port is placed in the old table");
+    assert!(create(&stale, None).is_none(), "no port is placed in the old table");
     assert_eq!(stale.publishers().count(), 0, "the old table gained no entry");
     assert_eq!(shared.control.publishers().count(), entries, "the new table is as it was");
+
+    // The last try of `Transport::create_publisher` holds the registry lock throughout.
+    let held = Registry::lock(shared.session.directory(), Access::Write).expect("the lock");
+    let placed = create(&shared.control, Some(held));
+    assert!(placed.is_some(), "placed under the lock its caller held");
+    assert_eq!(shared.control.publishers().count(), entries + 1);
+}
+
+/// A port with the most chunks it may hold refuses one more, and takes the one before it.
+#[test]
+fn a_port_takes_its_last_chunk_and_refuses_the_one_past_it() {
+    let transport = Transport::with_name(&unique_name("most_chunks")).expect("transport");
+    let spec = TopicSpec::new(&format!("/{}", unique_name("most_chunks")));
+    let publisher = transport.publish(&spec.with_type("hypha_test/Data")).expect("publisher");
+    let mut port = locked(&publisher.shared().port);
+    // The port holds its base chunk already.
+    assert_eq!(port.refusal_after(MAX_CHUNKS - 2), None);
+    let refused = port.refusal_after(MAX_CHUNKS - 1).expect("a refusal");
+    assert_eq!(refused, format!("the port holds the {MAX_CHUNKS} chunks it may"));
 }
 
 /// A base chunk that cannot be made refuses the publisher with a resource limit and a

@@ -9,6 +9,6 @@ uint8 state
 hypha_msgs/RequiredInput[] inputs
 uint64 log_lines_dropped
 uint64 log_write_failures
-# The checks the application reports (hypha::DiagnosticUpdater), as it last did. An ERROR or
-# STALE one makes the state DEGRADED; a WARN one does not change it.
+# The checks the application declared, as the framework judges them now. An ERROR or
+# STALE one makes the state DEGRADED, a NOT_SET one WAITING; a WARN one changes nothing.
 hypha_msgs/NodeCheck[] checks

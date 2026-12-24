@@ -148,9 +148,9 @@ fn log_error(cause: &hypha_log::LogError) -> Error {
 }
 
 impl HyphaNode {
-    /// The host clocks of this node, from its timeline source. Every read of the monotonic
-    /// or the wall clock in `hypha_node` and `hypha_replay` goes through it, or through a
-    /// copy an endpoint took at its creation.
+    /// The host clocks of this node, from its timeline source. `hypha_node` and
+    /// `hypha_replay` read the monotonic and the wall clock through it, or through a copy an
+    /// endpoint took at its creation; the plain timers and framework time read `hypha_time`.
     #[must_use]
     pub fn host_clock(&self) -> &'static dyn crate::timeline::HostClock {
         self.source.host_clock()
@@ -309,11 +309,6 @@ pub fn node_create(
             replaced.overridden.display()
         );
     }
-    // A key ignored in code is logged where it is ignored; one the file lists is logged
-    // here, after the log commit.
-    for listed in parameters.ignored().iter().filter(|entry| entry.listed_in_file) {
-        log::info!(target: "hypha", "hypha: parameter '{}' is not read on purpose: {}", listed.key, listed.reason);
-    }
     let node = HyphaNode {
         kind: NodeKind::of_name(&node_name),
         id: NodeId::next(),
@@ -360,7 +355,6 @@ fn lock_memory_when_asked() -> Result<(), Error> {
             "HYPHA_MLOCK=1: the memory cannot be locked: {cause}; the limit RLIMIT_MEMLOCK or \
              the capability CAP_IPC_LOCK must cover the process and its shared-memory pools"
         );
-        log::error!(target: "hypha", "hypha: {reason}");
         crate::last_error::refuse(Error::InvalidArgument, &reason)
     })
 }

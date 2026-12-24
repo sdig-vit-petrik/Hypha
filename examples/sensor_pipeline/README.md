@@ -65,7 +65,7 @@ HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_cloud_processor examples/
 
 Either may start first. `Ctrl-C` (SIGINT) or SIGTERM
 stops each one; the processor then prints its `final` lines. A parameter key that nothing
-read stops the processor with exit code 78 (`unread parameter(s): <key>`), as does a
+read stops the processor with exit code 78 (`unread parameter(s) in <file>: <key>`), as does a
 missing or malformed parameter file, and a second argument stops it with exit code 2.
 
 ## Threads and ownership

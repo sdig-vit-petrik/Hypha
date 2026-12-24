@@ -133,25 +133,44 @@ as ROS 1's callback queue did. `examples/sensor_pipeline` has one (`CloudQueue`:
 its oldest message and counts it). Hypha-playground's `ports/hypha_companions` has a general one,
 `hypha::Handover<Kinds...>` (`hypha/handover.h`).
 
-### 2.7 Application status: `reportChecks`
+### 2.7 Application status: `hypha::Check`
 
-`~/state` judges a node's inputs. Conditions only the application knows (device absent, fix lost,
-rate low) are named checks: `hypha::reportChecks(owner, checks)` of `hypha/introspection.h`.
-`~/state` gets one row per check (`NodeState.checks`); the node's state follows it (below) and
-`hypha top` shows it.
+`~/state` judges a node's inputs. Conditions only the application knows (device absent, fix lost)
+are declared checks: `hypha::Check` of `hypha/introspection.h` (#819). `~/state` gets one row per
+check (`NodeState.checks`) with its description and rule; the node's state follows it and
+`hypha top` and `hypha doctor` show it.
 
-- `owner` keys one reporter's rows: a second report replaces them, an empty one removes them.
-- Each `hypha::HealthCheck` has a name (1 to 128 bytes), a level 0 to 3 (`OK`, `WARN`, `ERROR`,
-  `STALE`) and a message. A message over 256 bytes is cut and ends in `...`.
-- It returns `InvalidArgument`, or `TooLarge` past 64 checks in all, and then changes nothing.
-- Level to state: `ERROR` and `STALE` make the node `DEGRADED`, as a failing required input
-  does (`WAITING` still wins while an input never arrived). `WARN` and `OK` change nothing else. A
-  check that cannot say is not one that passed, so `STALE` counts as `ERROR`.
-- The state goes out every second, so a row is as old as the last report.
+```cpp
+hypha::Check fix{"gnss/fix", "receiver holds a fix", hypha::everyStep("control")};
+hypha::Check port{"gnss/serial_port", "receiver answers", hypha::silence(2_s)};
+...
+fix.errorIf(satellites < 4, "only 3 satellites in view: check the antenna cable");
+```
 
-Hypha-playground's `ports/hypha_companions` has ROS's `diagnostic_updater` on it:
-`hypha::DiagnosticUpdater` reports its tasks through `reportChecks` and, with a sink, publishes them
-as one `diagnostic_msgs/DiagnosticArray` on `/diagnostics` for a ROS `diagnostic_aggregator`.
+- The rule is required. `everyStep(cycle)`: set in every completed step of that cycle. `silence(d)`:
+  set at least once every `d`, on the monotonic clock on host time and on simulated time in a
+  replay. `holds`: set once, a fact.
+- A check never set is `NOT_SET` and holds the node `WAITING`, as an input that never arrived. One
+  not set within its rule is `STALE`. Destroying the `Check` leaves it `STALE`, "owner destroyed".
+- `ERROR` and `STALE` make the node `DEGRADED`; `WARN` and `OK` change nothing else. Within one step
+  of an every-step check the worst level wins.
+- A name is `component/check`, 1 to 128 bytes of `[a-z0-9_/]`. A description is at most 128 bytes; a
+  message over 256 bytes is cut and ends in `...`. At most 64 checks a node.
+- The constructor throws `std::invalid_argument` for a bad name or rule, a name declared before or a
+  65th check, and `std::runtime_error` before a `Node` exists. The setters neither allocate nor throw;
+  a set after the node is gone does nothing.
+- Each change of a verdict is logged once: at step end for an every-step check, on the 1 s report
+  tick for the others.
+
+A technician reads the check as a fault ([diagnostics.md](../tools/diagnostics.md)), so write it for
+them:
+
+- One check for each thing a technician can act on: a device, a cable, a calibration.
+- The name is the fault code. A renamed check starts a new history.
+- The description says what is checked, in the technician's words.
+- The message says what is wrong now and, where you know it, what to look at.
+- `ERROR` is for a node that cannot do its work, `WARN` for what needs attention soon.
+- A value that helps the diagnosis is an output topic. It needs no check.
 
 ## 3. Time and clock
 

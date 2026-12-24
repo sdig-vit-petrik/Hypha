@@ -2,8 +2,9 @@
 //!
 //! A listing reads the node files and the control segment of each stream without the
 //! registry lock, again when the registry's epoch says a change overlapped it
-//! (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the exclusive lock, when
-//! a node starts.
+//! (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the exclusive lock when a
+//! node starts. The ports a dead node has on a session's streams go sooner, at its probe
+//! (`SHM-K7`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -281,16 +282,9 @@ pub(crate) fn reclaim_dead_nodes(registry: &Registry, own_name: &str) -> Result<
 /// them, and its node file.
 fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     let directory = registry.directory();
-    // A pid a live node has now was reused: the temporaries named by it may be that node's.
-    let nodes = crate::registry::nodes(directory)
-        .map_err(|cause| format!("cannot list nodes: {cause:?}"))?;
-    let reused = nodes.iter().any(|node| node.liveness == Liveness::Alive && node.pid == dead.pid);
-    let pid = (!reused).then_some(dead.pid);
     reclaim_ports(registry, dead)?;
     crate::wake::remove_dead_bells(directory)?;
-    if let Some(pid) = pid {
-        crate::schema::remove_temporaries_of(directory, pid)?;
-    }
+    crate::schema::remove_temporaries_of(directory, dead.id)?;
     remove_unplaced_node_files(directory)?;
     remove_node_file(directory, dead.id)
 }

@@ -45,7 +45,7 @@ fn the_udp_bridge_carries_datagrams_both_ways_and_refuses_a_shared_length() -> R
     let mut subscriber = door_subscriber(&peer, &in_topic)?;
     let mut publisher = door_publisher(&peer, &out_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let mut bridges: Vec<Box<dyn Bridge>> = vec![Box::new(UdpBridge::new())];
     let mut pending =
         vec![Pending { bridge: 0, route: incoming }, Pending { bridge: 0, route: outgoing }];
@@ -158,7 +158,7 @@ fn the_trdp_bridge_publishes_each_telegram_once_and_puts_a_fresh_dataset() -> Re
     let mut subscriber = door_subscriber(&peer, &in_topic)?;
     let mut publisher = door_publisher(&peer, &out_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let stack = Rc::new(RefCell::new(TrdpStack::default()));
     let mut bridge = TrdpBridge::new(Box::new(FakeTrdp(Rc::clone(&stack))));
     assert!(wait_until(LIMIT, || bridge.add(&mut endpoints, sink).is_ok()));
@@ -206,6 +206,41 @@ fn the_trdp_bridge_publishes_each_telegram_once_and_puts_a_fresh_dataset() -> Re
 
     drop(bridge);
     assert_eq!(stack.borrow().closed, [1001, 1002]);
+    Ok(())
+}
+
+/// A key that a bridge cannot serve refuses the route: a checksum would reach no CANopen peer,
+/// and neither bus carries more than the dataset. No route opens a node, a port or an endpoint.
+#[test]
+fn a_bridge_refuses_the_keys_its_bus_cannot_serve() -> Result<(), String> {
+    let integrity =
+        "[routes.integrity]\nkind = \"fcs32\"\ncrc_offset = 4\ncoverage = \"before_crc\"\n";
+    let entry = "[[routes.fields]]\nmsg = \"door_id\"\noffset = 0\ntype = \"u16\"\naddress = \"0x2100:01\"\n";
+    let can = "kind = \"canopen\", node_id = 5";
+    let trdp = "kind = \"trdp\", com_id = 1001, ip = \"239.1.1.1\", period_ms = 100";
+    let rows = [
+        (can, format!("endianness = \"le\"\ndataset_size = 8\n{integrity}{entry}"), "integrity"),
+        (can, format!("endianness = \"le\"\ndataset_size = 8\nmin_len = 8\n{entry}"), "min_len"),
+        (trdp, format!("min_len = 8\n{FIELDS}"), "min_len"),
+    ];
+    let gateway = join("gateway")?;
+    let mut endpoints = EndpointManager::new(&gateway);
+    let can_stack = Rc::new(RefCell::new(CanStack::default()));
+    let trdp_stack = Rc::new(RefCell::new(TrdpStack::default()));
+    let mut can_bridge = CanBridge::new(Box::new(FakeCan(Rc::clone(&can_stack))));
+    let mut trdp_bridge = TrdpBridge::new(Box::new(FakeTrdp(Rc::clone(&trdp_stack))));
+    for (endpoint, layout, key) in rows {
+        let text = common::route("refused", "in", &topic("refused"), endpoint, &layout);
+        let manifest = common::manifest(&text)?;
+        let route = manifest.routes.first().ok_or("no route")?;
+        let bridge: &mut dyn Bridge =
+            if endpoint == can { &mut can_bridge } else { &mut trdp_bridge };
+        let refused = bridge.add(&mut endpoints, route).expect_err(key);
+        assert_eq!(refused.cause, Cause::Config, "{refused}");
+        assert!(refused.reason.contains(key), "{refused}");
+    }
+    assert!(can_stack.borrow().opened.is_empty() && trdp_stack.borrow().opened.is_empty());
+    assert_eq!(endpoints.size(), 0);
     Ok(())
 }
 
@@ -281,7 +316,7 @@ fn the_canopen_bridge_reads_and_writes_entries_and_holds_back_on_a_bus_fault() -
     let mut subscriber = door_subscriber(&peer, &in_topic)?;
     let mut publisher = door_publisher(&peer, &out_topic)?;
     let gateway = join("gateway")?;
-    let mut endpoints = EndpointManager::new(&gateway, &manifest);
+    let mut endpoints = EndpointManager::new(&gateway);
     let stack = Rc::new(RefCell::new(CanStack::default()));
     stack.borrow_mut().entries = vec![
         ((0x2000, 1), vec![0x02, 0x01]),
@@ -331,6 +366,7 @@ fn the_canopen_bridge_reads_and_writes_entries_and_holds_back_on_a_bus_fault() -
         [
             ("gateway/routes", Level::Warn),
             ("gateway/cycle", Level::Warn),
+            ("gateway/pending", Level::Ok),
             ("bridge/canopen", Level::Error)
         ],
         "{checks:?}"

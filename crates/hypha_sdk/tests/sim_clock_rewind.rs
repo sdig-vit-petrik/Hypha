@@ -17,23 +17,26 @@ const SECOND: u64 = 1_000_000_000;
 /// One run: long enough for the `WaitSet` to read a `/clock` sample already queued.
 const TURN: Duration = Duration::from_millis(50);
 
-/// A node on simulated time, in the lockstep or not, whose `WaitSet` holds one
-/// subscription and nothing else, and a second node that publishes `/clock`.
-struct Rig {
-    // The node is leaked: a test process runs one test and ends with it.
-    waitset: WaitSet<'static>,
+/// A node on simulated time, in the lockstep or not.
+fn sim_node(label: &str, open_loop: &str) -> BusNode {
+    hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
+    hypha_testkit::set_env("HYPHA_OPEN_LOOP", open_loop);
+    let node = BusNode::new(&unique_name(label)).expect("node");
+    hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
+    hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
+    node
+}
+
+/// The `WaitSet` of a [`sim_node`], which holds one subscription and nothing else, and a
+/// second node that publishes `/clock`.
+struct Rig<'node> {
+    waitset: WaitSet<'node>,
     clock: RawPublisher,
     _clock_node: BusNode,
 }
 
-impl Rig {
-    fn new(label: &str, open_loop: &str) -> Self {
-        hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-        hypha_testkit::set_env("HYPHA_OPEN_LOOP", open_loop);
-        let node: &'static BusNode =
-            Box::leak(Box::new(BusNode::new(&unique_name(label)).expect("node")));
-        hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
-        hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
+impl<'node> Rig<'node> {
+    fn new(node: &'node BusNode) -> Self {
         let clock_node = BusNode::new(&unique_name("clock")).expect("clock node");
         let clock = clock_node
             .publish_raw_configured(
@@ -81,7 +84,8 @@ fn assert_rewound(result: &hypha_sdk::RunResult) {
 
 #[test]
 fn an_open_loop_node_with_only_a_subscription_ends_its_run_on_a_backward_clock() {
-    let mut rig = Rig::new("open_loop_rewind", "true");
+    let node = sim_node("open_loop_rewind", "true");
+    let mut rig = Rig::new(&node);
     rig.clock(100 * SECOND);
     let first = rig.run();
     assert!(first.ok(), "{:?}", first.err());
@@ -95,7 +99,8 @@ fn an_open_loop_node_with_only_a_subscription_ends_its_run_on_a_backward_clock()
 
 #[test]
 fn a_lockstep_node_with_only_a_subscription_ends_its_run_on_a_backward_clock() {
-    let mut rig = Rig::new("lockstep_rewind", "0");
+    let node = sim_node("lockstep_rewind", "0");
+    let mut rig = Rig::new(&node);
     rig.clock(100 * SECOND);
     let first = rig.run();
     assert!(first.ok(), "{:?}", first.err());

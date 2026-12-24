@@ -21,8 +21,8 @@ hypha_core = { path = "../crates/hypha_core" }
 hypha_fieldbus = { path = "../crates/hypha_fieldbus" }
 hypha_testing_mcap = { path = "../crates/hypha_testing_mcap" }
 hypha_msgs = { path = "../crates/hypha_msgs" }
-# The dynamic message walker is reachable only through the tools crate.
-hypha_tools = { path = "../apps/hypha_tools" }
+# The dynamic message walker is in the Rust SDK.
+hypha_sdk = { path = "../crates/hypha_sdk" }
 
 [workspace]
 members = ["."]

@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 48
+#define HYPHA_ABI_REVISION 49
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -385,9 +385,9 @@ typedef struct HyphaStepCycle HyphaStepCycle;
 
 // A receiving endpoint. Opaque to the caller.
 //
-// It has one delivery style: owning receive (Rust SDK only) or `WaitSet` dispatch. The
-// first claim fixes the style and a detach does not release it; the other style then
-// returns `InvalidOperation` and consumes no sample. A notification is a wake hint, never data.
+// It has one delivery style: owning receive (Rust SDK only), `WaitSet` dispatch or a cycle
+// input. The first claim fixes the style and a detach does not release it; the others then
+// return `InvalidOperation` and consume no sample. A notification is a wake hint, never data.
 typedef struct HyphaSubscriber HyphaSubscriber;
 
 // The `WaitSet` of one node, which owns it. Opaque to the caller.
@@ -650,22 +650,6 @@ typedef struct HyphaInputSupervisionResult {
 // The identifier of a registered module.
 typedef uint32_t HyphaLogModule;
 
-// One check as the C ABI passes it: borrowed for the call that receives it and copied
-// before that call returns. A null pointer is allowed only for a length of zero.
-typedef struct HyphaNodeCheck {
-  // The name bytes: UTF-8, not NUL-terminated, 1 to `MAX_NAME_BYTES` (128) bytes.
-  const char *name;
-  // The byte count of `name`.
-  size_t name_len;
-  // 0 `OK`, 1 `WARN`, 2 `ERROR`, 3 `STALE`, the levels of `diagnostic_msgs`.
-  uint8_t level;
-  // The message bytes: UTF-8, not NUL-terminated; empty allowed. At most 256 bytes: a
-  // longer message is cut, at a character boundary, and ends in `...`.
-  const char *message;
-  // The byte count of `message`.
-  size_t message_len;
-} HyphaNodeCheck;
-
 #if defined(HYPHA_FEATURE_GRAPH)
 // One node of a [`HyphaGraph`], as `hypha_graph_node` reads it. The strings are UTF-8,
 // not NUL-terminated, and stay valid until `hypha_graph_destroy`.
@@ -701,6 +685,29 @@ typedef struct HyphaTopicInfo {
   size_t subscribers;
 } HyphaTopicInfo;
 #endif
+
+// One check declaration as the C ABI passes it: borrowed for the call that receives it and
+// copied before that call returns. A null pointer is allowed only for a length of zero.
+typedef struct HyphaCheckDeclaration {
+  // `sizeof(HyphaCheckDeclaration)`; any other value is refused.
+  uint32_t size;
+  // The name bytes: UTF-8, not NUL-terminated, 1 to 128 bytes of `[a-z0-9_/]`.
+  const char *name;
+  // The byte count of `name`.
+  size_t name_len;
+  // What is checked: UTF-8, not NUL-terminated, at most 128 bytes; empty allowed.
+  const char *description;
+  // The byte count of `description`.
+  size_t description_len;
+  // 0 every step of `cycle`, 1 silence of `silence_nanos`, 2 holds.
+  uint8_t freshness;
+  // The cycle an every-step check counts: UTF-8, not NUL-terminated; empty for another rule.
+  const char *cycle;
+  // The byte count of `cycle`.
+  size_t cycle_len;
+  // The span of a silence check, above zero; 0 for another rule.
+  int64_t silence_nanos;
+} HyphaCheckDeclaration;
 
 // Endpoint options of a publisher, passed to `hypha_publish`. The caller owns the struct;
 // it holds no pointer and needs no destruction. A topic's service is not configured: every
@@ -862,8 +869,8 @@ typedef struct HyphaWaitSetRunReport {
   int32_t status;
   // The registration the failure belongs to. Zero when it belongs to none.
   HyphaAttachmentId attachment;
-  // Callbacks that ran longer than 10 ms of host monotonic time. Each is logged at
-  // most once per 1 s warning interval.
+  // Callbacks that ran longer than their budget: `[log] slow_callback_ms`, else the period
+  // of a timer or a cycle, else 10 ms. Each source is logged at most once per second.
   uint64_t slow_callbacks;
 } HyphaWaitSetRunReport;
 
@@ -977,9 +984,8 @@ void hypha_config_destroy(struct HyphaConfig *config);
 const struct HyphaConfig *hypha_node_config(const struct HyphaNode *node);
 
 // Write the unread keys of `config` under `prefix` (all for a zero `prefix_len`),
-// joined by `'\n'`, to `out`; `node.name` and the keys `hypha_config_ignore` or the
-// file's `unused` list ignore are excluded. `TooLarge` when `out_capacity`
-// is too small; `out_len` then holds the byte length.
+// joined by `'\n'`, to `out`; `node.name` and the keys of `hypha_config_ignore` are
+// excluded. `TooLarge` when `out_capacity` is too small; `out_len` then holds the byte length.
 //
 // # Safety
 // `config` is live. `prefix` holds `prefix_len` bytes when that is nonzero. `out` is
@@ -992,10 +998,10 @@ HyphaStatus hypha_config_unread_keys(const struct HyphaConfig *config,
                                      size_t *out_len);
 
 // Check that every key of `config` was read or ignored. `Ok` when it was. `InvalidArgument`
-// when a key was not, or `config` is null; `hypha_last_error` then holds `unread parameter(s):
-// a, b`, the unread keys sorted, as `hypha_config_unread_keys` lists them (`node.name` and
-// ignored keys are not unread). That reason is recorded and not logged: the caller logs the
-// failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
+// when a key was not, or `config` is null; `hypha_last_error` then holds a text that begins with
+// `unread parameter(s) in <file>:` and names the keys that `hypha_config_unread_keys` lists,
+// each with the name the node most likely asked for. That reason is recorded and not logged: the
+// caller logs the failure, as `hypha_lifecycle_end` does. Nothing is marked as read. The caller keeps
 // `config`; nothing is allocated or returned to free.
 //
 // # Safety
@@ -1023,7 +1029,7 @@ HyphaStatus hypha_config_key_hint(const struct HyphaConfig *config,
 // Mark `key`, a key, a table or a list entry (`sensors[0].rate`), as set on purpose and
 // not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`,
 // logged once at info. A key `config` does not set is accepted; a second call for the
-// same key keeps the first reason and returns `Ok`. Both texts are UTF-8, read for the
+// same key logs nothing and returns `Ok`. Both texts are UTF-8, read for the
 // call only and copied; nothing is returned to free.
 //
 // `InvalidArgument`: a null `config`, a zero `key_len` or `reason_len`, a null text with
@@ -1493,8 +1499,7 @@ void hypha_cycle_destroy(struct HyphaCycle *cycle);
 // `InvalidTopic`: a subscriber of a pattern (`/*/state`).
 // `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
 // receive, or belongs to another input source. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
-// `ResourceLimit`: no room for another source. The caller destroys the handle with
-// `hypha_input_source_destroy`.
+// The caller destroys the handle with `hypha_input_source_destroy`.
 //
 // # Safety
 // `waitset` must be live, `subscriber` null or live, and `out` writable.
@@ -1692,29 +1697,6 @@ HyphaStatus hypha_node_ok(const struct HyphaNode *node,
 // `node` must come from `hypha_node_create`, or be null.
 void hypha_node_shutdown(struct HyphaNode *node);
 
-// Report the checks of `owner` to `node`: named facts of the application (the device is
-// connected, the fix is held), each with a level and a message, which `~/state` carries
-// in `hypha_msgs/NodeState.checks`. A check at `ERROR` or `STALE` makes the state of the
-// node `DEGRADED`, as a required input that is not ok does; `WARN` and `OK` show and
-// change nothing else.
-//
-// The call replaces the whole set that `owner` reported before; `count` 0 removes it. An
-// owner is any number its caller picks and keeps (`hypha::DiagnosticUpdater` uses its
-// own address); owners do not see each other's checks, and a name may repeat. At most 64
-// checks in all, each name 1 to 128 bytes and each message at most 256 bytes, a longer one
-// cut and ended in `...`. `InvalidArgument`: a null `node`, a null `checks` with a count,
-// a null text with a length, text that is not UTF-8, an empty or too long name or a level
-// above 3. `TooLarge`: more than 64 checks in all. A refused call changes nothing and
-// records its reason for `hypha_last_error`. The texts are copied; the caller keeps them.
-//
-// # Safety
-// `node` is live. `checks` is null or `count` readable `HyphaNodeCheck`, each with its
-// `name` and `message` pointing to as many readable bytes as their lengths say.
-HyphaStatus hypha_node_set_checks(const struct HyphaNode *node,
-                                  uint64_t owner,
-                                  const struct HyphaNodeCheck *checks,
-                                  size_t count);
-
 // Judge the required inputs of `node` now and copy its state into `out` as a ROS 1
 // serialized `hypha_msgs/NodeState`. It logs and changes nothing.
 //
@@ -1802,6 +1784,56 @@ void hypha_graph_destroy(struct HyphaGraph *graph);
 // `topic` must point to `topic_len` readable bytes.
 HyphaStatus hypha_topic_validate_public_name(const char *topic,
                                              size_t topic_len);
+
+// Declare one check of `node`: a named fact of the application (the device answers, the
+// fix is held), which `~/state` carries in `hypha_msgs/NodeState.checks`, judged by its
+// freshness rule. `*out_id` receives the id that [`hypha_node_check_set`] takes.
+//
+// `declaration.size` is `sizeof(HyphaCheckDeclaration)`. `freshness` is 0 every step (of the
+// cycle named in `cycle`), 1 silence (`silence_nanos` above zero, no cycle) or 2 holds (no
+// cycle). A name is 1 to 128 bytes of `[a-z0-9_/]`, a description at most 128 bytes; at most
+// 64 checks. `InvalidArgument`: a null `node`, `declaration` or `out_id`, a size other than
+// the struct's, a null text with a length, text that is not UTF-8, a bad name or description,
+// an unknown rule, a rule that does not fit, or a name declared before. `TooLarge`: a 65th
+// check. A refusal declares nothing and records its reason for `hypha_last_error`. The texts
+// are copied; the caller keeps them. A check never set holds the node `WAITING`.
+//
+// # Safety
+// `node` is live. `declaration` is null or readable, its texts pointing to as many readable
+// bytes as their lengths say. `out_id` is null or a writable `uint32_t`.
+HyphaStatus hypha_node_check_declare(const struct HyphaNode *node,
+                                     const struct HyphaCheckDeclaration *declaration,
+                                     uint32_t *out_id);
+
+// Set the check `id` of `node` to `level` (0 `OK`, 1 `WARN`, 2 `ERROR`) with `message`, at
+// most 256 bytes, a longer one cut and ended in `...`. Within one step of an every-step check
+// the worst level wins. `STALE` is the framework's verdict and cannot be set.
+// `InvalidArgument`: a null `node`, an id `node` did not return, a level above 2, a null
+// message with a length or a message that is not UTF-8. The message is copied.
+//
+// # Safety
+// `node` is live. `message` is null or points to `message_len` readable bytes.
+HyphaStatus hypha_node_check_set(const struct HyphaNode *node,
+                                 uint32_t id,
+                                 uint8_t level,
+                                 const char *message,
+                                 size_t message_len);
+
+// The owner of the check `id` of `node` is gone: the check is `STALE`, "owner destroyed",
+// from now on. `InvalidArgument`: a null `node` or an id `node` did not return.
+//
+// # Safety
+// `node` is live.
+HyphaStatus hypha_node_check_release(const struct HyphaNode *node,
+                                     uint32_t id);
+
+// The node's report tick, once a second: judge the checks that no step judges and log each
+// one whose verdict changed. Call it whether or not anyone reads `~/state`.
+// `InvalidArgument`: a null `node`.
+//
+// # Safety
+// `node` is live.
+HyphaStatus hypha_node_checks_tick(const struct HyphaNode *node);
 
 // Publish `topic` with the endpoint `options`. The topic's service is not configured: every
 // topic admits 64 publishers, and a 65th is `ResourceLimit`.

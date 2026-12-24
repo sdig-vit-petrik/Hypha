@@ -13,10 +13,9 @@ use hypha_core::port::PortError;
 use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, MAX_QUEUE, MAX_QUEUE_BYTES, effective_queue};
 
 use super::{Claimed, PublisherSettings, Shared};
-use crate::atomic::AtomicU64;
 use crate::chunk::{ChunkShape, Refused, RegionFile, SlotChunk};
 use crate::layout::{INDEX_SPACE, MAX_CHUNKS, MAX_SERIAL, decode, entry, slot_bit, slot_size};
-use crate::masks::{HOLDERS, Holds, Masks, clear_hold};
+use crate::masks::{HOLDERS, Handed, Hold, Holds, Masks};
 use crate::ring::Ring;
 use crate::transport::SECOND;
 
@@ -47,6 +46,13 @@ enum Reader {
         depth: usize,
         queue: usize,
         region: RegionFile,
+        /// The slots handed to it (`SHM-P5`).
+        handed: Handed,
+    },
+    /// Expelled (`SHM-P5`): it held more slots than it may. It owns nothing and is served
+    /// again when its entry takes another generation.
+    Expelled {
+        generation: u64,
     },
 }
 
@@ -54,9 +60,9 @@ impl Reader {
     const fn generation(&self) -> Option<u64> {
         match self {
             Self::Free => None,
-            Self::Waiting { generation, .. } | Self::Admitted { generation, .. } => {
-                Some(*generation)
-            }
+            Self::Waiting { generation, .. }
+            | Self::Admitted { generation, .. }
+            | Self::Expelled { generation } => Some(*generation),
         }
     }
 }
@@ -214,15 +220,22 @@ impl Port {
         self.region(slot)?.ring()
     }
 
-    fn holds_of(&self, slot: usize) -> Option<&[AtomicU64]> {
-        self.region(slot)?.holds()
+    /// The holds of admitted subscriber slot `slot`: its region's bitset and the record of
+    /// what it was handed.
+    fn hold_of(&self, slot: usize) -> Option<Hold<'_>> {
+        match self.readers.get(slot) {
+            Some(Reader::Admitted { region, handed, .. }) => {
+                Some(Hold { shared: region.holds()?, handed })
+            }
+            _ => None,
+        }
     }
 
-    /// The hold bitset of every admitted subscriber.
+    /// The holds of every admitted subscriber.
     fn holds(&self) -> Holds<'_> {
         let mut holds: Holds<'_> = [None; HOLDERS];
         for (slot, view) in holds.iter_mut().enumerate() {
-            *view = self.holds_of(slot);
+            *view = self.hold_of(slot);
         }
         holds
     }
@@ -265,6 +278,26 @@ impl Port {
                 self.leave(shared, slot, region);
             }
         }
+    }
+
+    /// Expel admitted subscriber slot `slot` (`SHM-P5`): it holds more slots than its queue
+    /// and the samples it may borrow, so its process wrote into its region or lost track of
+    /// its samples. It leaves as a subscriber that left does (`SHM-K6`), and is admitted
+    /// again when its entry takes another generation.
+    fn expel(&mut self, shared: &Shared, slot: usize) {
+        let Some(reader) = self.readers.get_mut(slot) else { return };
+        let Reader::Admitted { generation, queue, .. } = *reader else { return };
+        let expelled = Reader::Expelled { generation };
+        let Reader::Admitted { region, .. } = std::mem::replace(reader, expelled) else { return };
+        let node = shared.control.subscriber(slot).map_or(0, |entry| entry.node);
+        log::error!(target: "hypha/transport",
+            "hypha_shm: topic '{}': subscriber slot {slot} of {} holds more samples of this \
+             publisher than its queue of {queue} and the {MAX_BORROWED_SAMPLES} it may borrow: its \
+             process wrote into its region or lost track of its samples. This publisher stops \
+             serving it until that subscriber is created again; every other subscriber keeps \
+             every frame",
+            shared.topic, crate::registry::node_label(shared.session.directory(), node));
+        self.leave(shared, slot, region);
     }
 
     /// Subscriber slot `slot` left (`SHM-K6`): its ring is reset to generation 0, so a peer
@@ -314,19 +347,18 @@ impl Port {
         (0..HOLDERS).any(|slot| self.due_slot(slot, now).is_some())
     }
 
-    /// The retry of waiting slot `slot`.
-    fn retry_of(&mut self, slot: usize) -> Option<&mut Retry> {
-        match self.readers.get_mut(slot) {
-            Some(Reader::Waiting { retry, .. }) => Some(retry),
-            // COVERAGE: `fail` is asked for the retry of a slot that waited when its admission
-            // began. It stops waiting only when another thread syncs the port after its
-            // subscriber left, inside the make of that unit; one thread cannot stage that.
+    /// The retry of `due`, while its slot still waits at its generation.
+    fn retry_of(&mut self, due: Due) -> Option<&mut Retry> {
+        match self.readers.get_mut(due.slot)? {
+            Reader::Waiting { generation, retry, .. } if *generation == due.generation => {
+                Some(retry)
+            }
             _ => None,
         }
     }
 
-    /// The shape of a new chunk of `slots` slots in the current class, beside the chunks
-    /// and the `taken` ranges.
+    /// The shape of a new chunk of `slots` slots of `slot_size` bytes, at an index range beside
+    /// those of the port's chunks and the `taken` ones.
     ///
     /// # Errors
     /// A resource limit when the table or the serials are full, or when no range of the
@@ -342,9 +374,9 @@ impl Port {
             return Err(Refused::limit(format!("the port holds the {MAX_CHUNKS} chunks it may")));
         }
         let Some(base) = self.free_range(taken, slots) else {
-            // COVERAGE: the base chunk and the units of 64 subscribers at the deepest queue (256
-            // and 2 slots) take about half of the 32768 indices; only a class growth that keeps
-            // the old chunks beside the new ones comes near the rest, and no test stages that.
+            // The base chunk and the units of 64 subscribers at the deepest queue (256 and 2
+            // slots) take a little over half of the indices, so a class growth, which keeps the
+            // old chunks beside the new ones, finds no room there.
             return Err(Refused::limit(format!(
                 "no free range of {slots} indices of the {INDEX_SPACE} a port has"
             )));
@@ -358,10 +390,10 @@ impl Port {
     }
 
     /// Admit subscriber slot `slot` of `generation` with its `region` and `chunk`
-    /// (`SHM-K3`), when it still waits at `generation`. Its ring is reset to its generation,
-    /// the latched slot pushed, `ADMITTED` and its hint set and it is woken: the tries it
-    /// waited with. `None`, and the files go to the release, when the slot left or was taken
-    /// again meanwhile.
+    /// (`SHM-K3`), when it still waits at `generation`: reset its ring to its generation, push
+    /// the latched slot, set `ADMITTED` and its hint, and wake it. Returns the refused tries it
+    /// waited through. `None` when the subscriber left or its slot was taken again meanwhile:
+    /// the files then go to the release.
     fn admit(
         &mut self,
         shared: &Shared,
@@ -385,7 +417,8 @@ impl Port {
         if let Some(ring) = region.ring() {
             ring.reset(generation);
         }
-        let admitted = Reader::Admitted { generation, depth, queue, region };
+        let handed = Handed::new(INDEX_SPACE);
+        let admitted = Reader::Admitted { generation, depth, queue, region, handed };
         let retry = match self
             .readers
             .get_mut(due.slot)
@@ -420,8 +453,8 @@ impl Port {
                 .set(local, slot)
                 .then(|| entry(serial, chunk.file.shape.base.saturating_add(local)))
         });
-        let (Some(latched), Some(ring), Some(holds)) =
-            (latched, self.ring(slot), self.holds_of(slot))
+        let (Some(latched), Some(ring), Some(hold)) =
+            (latched, self.ring(slot), self.hold_of(slot))
         else {
             return;
         };
@@ -429,7 +462,7 @@ impl Port {
         // never runs; it stays so a ring a faulty peer refilled meanwhile still frees what
         // it evicts.
         let intact = ring.push(u64::try_from(queue).unwrap_or(1), latched, |old| {
-            clear_hold(holds, decode(old).1);
+            hold.take_back(decode(old).1);
         });
         shared.report_queue(intact, slot);
     }
@@ -480,7 +513,8 @@ impl Port {
     }
 
     /// Hand the loaned slot `local` of the chunk of `serial`, sealed, to every admitted
-    /// subscriber and push it on their rings. A send admits nobody and makes no file.
+    /// subscriber and push it on their rings. A send admits nobody and makes no file. A
+    /// subscriber that then holds more slots than it may is expelled (`SHM-P5`).
     pub(super) fn deliver(&mut self, shared: &Shared, serial: u64, local: usize) {
         self.sync(shared);
         let previous = if shared.latched { self.latched.replace((serial, local)) } else { None };
@@ -495,6 +529,7 @@ impl Port {
             masks.unlatch(local);
         }
         let pushed = entry(serial, chunk.file.shape.base.saturating_add(local));
+        let mut exceeding = 0_u64;
         for slot in reached {
             let queue = match self.readers.get(slot) {
                 Some(Reader::Admitted { queue, .. }) => *queue,
@@ -502,16 +537,23 @@ impl Port {
                 // change together under the port lock the caller holds.
                 _ => continue,
             };
-            let (Some(ring), Some(holds)) = (self.ring(slot), self.holds_of(slot)) else {
+            let (Some(ring), Some(hold)) = (self.ring(slot), self.hold_of(slot)) else {
                 // COVERAGE: an admitted reader's region is mapped whole, so its ring and hold
                 // words are in range; a faulty peer cannot shrink the publisher's own mapping.
                 continue;
             };
             let intact = ring.push(u64::try_from(queue).unwrap_or(1), pushed, |old| {
-                clear_hold(holds, decode(old).1);
+                hold.take_back(decode(old).1);
             });
             shared.report_queue(intact, slot);
+            // The ring holds its queue at most and the subscriber borrows its limit at most.
+            if hold.exceeds(queue.saturating_add(MAX_BORROWED_SAMPLES)) {
+                exceeding |= slot_bit(slot);
+            }
             shared.wake(slot);
+        }
+        for slot in (0..HOLDERS).filter(|slot| exceeding & slot_bit(*slot) != 0) {
+            self.expel(shared, slot);
         }
     }
 

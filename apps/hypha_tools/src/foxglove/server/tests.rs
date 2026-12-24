@@ -55,3 +55,210 @@ fn a_restamped_tf_static_replaces_its_latched_entry() {
     merge_tf_static(&mut latched, 400, Arc::from(vec![1, 2, 3]));
     assert_eq!(latched.len(), 1, "an undecodable payload is not latched");
 }
+
+#[test]
+fn a_channel_added_after_a_client_connected_is_advertised_as_a_text_frame() {
+    let options = ServerOptions {
+        address: "127.0.0.1".to_owned(),
+        port: 0,
+        max_frame_age: Duration::from_secs(5),
+    };
+    let server = FoxgloveServer::bind(options).expect("a server on a free port");
+    let url = format!("ws://127.0.0.1:{}", server.local_port());
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    let server_info = client.read().expect("the server info");
+    assert!(server_info.is_text(), "serverInfo is a text frame");
+    // The listener registers the client right after it sent the server info.
+    while server.client_count() == 0 {
+        thread::yield_now();
+    }
+
+    let id = server.add_channel("/late", "std_msgs/Bool", "bool data\n");
+
+    let advertise = client.read().expect("the advertisement");
+    let Message::Text(text) = advertise else {
+        panic!("the advertisement came as {advertise:?}, not a text frame");
+    };
+    assert!(text.contains("\"advertise\"") && text.contains("/late"), "{text}");
+    assert!(text.contains(&format!("\"id\":{id}")), "{text}");
+}
+
+fn stream(name: &str, publishers: &[&str], subscribers: &[&str]) -> hypha_sdk::TopicInfo {
+    let nodes = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    hypha_sdk::TopicInfo {
+        name: name.to_owned(),
+        schema_hash: 0,
+        published: !publishers.is_empty(),
+        publishers: publishers.len(),
+        subscribed: !subscribers.is_empty(),
+        subscribers: subscribers.len(),
+        publisher_nodes: nodes(publishers),
+        subscriber_nodes: nodes(subscribers),
+        waiting_subscribers: 0,
+    }
+}
+
+fn read_text(client: &mut WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>) -> String {
+    match client.read().expect("a frame") {
+        Message::Text(text) => text.to_string(),
+        other => panic!("expected a text frame, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_connection_graph_merges_streams_and_leaves_out_tools() {
+    let listing = [
+        stream("/scan", &["lidar"], &["slam", "_hyphacli_topic"]),
+        stream("/scan", &["lidar_v2"], &["slam"]),
+        stream("/gone", &[""], &["_hyphacli_echo"]),
+    ];
+    let graph = crate::foxglove::bridge::connection_graph(&listing);
+    let names: Vec<_> = graph.keys().map(String::as_str).collect();
+    assert_eq!(names, ["/scan"], "a topic with only tools or unnamed ends is left out");
+    let scan = &graph["/scan"];
+    assert_eq!(scan.publishers, ["lidar", "lidar_v2"], "both streams' publishers, sorted");
+    assert_eq!(scan.subscribers, ["slam"], "one node on two streams is named once");
+}
+
+#[test]
+fn a_graph_update_names_only_what_changed() {
+    let graph =
+        |listing: &[hypha_sdk::TopicInfo]| crate::foxglove::bridge::connection_graph(listing);
+    let before = graph(&[stream("/a", &["p"], &["s"]), stream("/b", &["p"], &[])]);
+    assert_eq!(serialize_connection_graph_update(&before, &before), None, "no change, no update");
+
+    let after = graph(&[stream("/a", &["p"], &["s", "t"]), stream("/c", &["q"], &[])]);
+    let update = serialize_connection_graph_update(&before, &after).expect("an update");
+    let json: serde_json::Value = serde_json::from_str(&update).expect("JSON");
+    assert_eq!(json["op"], "connectionGraphUpdate");
+    assert_eq!(json["publishedTopics"], serde_json::json!([{"name": "/c", "publisherIds": ["q"]}]));
+    assert_eq!(
+        json["subscribedTopics"],
+        serde_json::json!([{"name": "/a", "subscriberIds": ["s", "t"]}])
+    );
+    assert_eq!(json["removedTopics"], serde_json::json!(["/b"]));
+    assert_eq!(json["advertisedServices"], serde_json::json!([]));
+    assert_eq!(json["removedServices"], serde_json::json!([]));
+}
+
+#[test]
+fn a_graph_subscriber_gets_the_graph_then_changes_until_it_unsubscribes() {
+    let options = ServerOptions {
+        address: "127.0.0.1".to_owned(),
+        port: 0,
+        max_frame_age: Duration::from_secs(5),
+    };
+    let graph =
+        |listing: &[hypha_sdk::TopicInfo]| crate::foxglove::bridge::connection_graph(listing);
+    let server = FoxgloveServer::bind(options).expect("a server on a free port");
+    server.set_connection_graph(graph(&[stream("/plan", &["planner"], &["control"])]));
+    let marker = server.add_channel("/marker", "std_msgs/Bool", "bool data\n");
+    server.latch_replace(marker, 1, Arc::from(vec![1_u8]));
+
+    let url = format!("ws://127.0.0.1:{}", server.local_port());
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    let info: serde_json::Value = serde_json::from_str(&read_text(&mut client)).expect("JSON");
+    assert!(
+        info["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.contains(&"connectionGraph".into())),
+        "{info}"
+    );
+    assert!(read_text(&mut client).contains("\"advertise\""), "the marker channel");
+
+    let send = |client: &mut WebSocket<_>, text: &str| {
+        client.send(Message::Text(text.into())).expect("a request");
+    };
+    send(&mut client, r#"{"op":"subscribeConnectionGraph"}"#);
+    let whole: serde_json::Value = serde_json::from_str(&read_text(&mut client)).expect("JSON");
+    assert_eq!(
+        whole["publishedTopics"],
+        serde_json::json!([{"name": "/plan", "publisherIds": ["planner"]}])
+    );
+    assert_eq!(
+        whole["subscribedTopics"],
+        serde_json::json!([{"name": "/plan", "subscriberIds": ["control"]}])
+    );
+
+    server.set_connection_graph(graph(&[stream("/plan", &["planner"], &["control", "logger"])]));
+    let update: serde_json::Value = serde_json::from_str(&read_text(&mut client)).expect("JSON");
+    assert_eq!(update["publishedTopics"], serde_json::json!([]), "the publishers did not change");
+    assert_eq!(
+        update["subscribedTopics"],
+        serde_json::json!([{"name": "/plan", "subscriberIds": ["control", "logger"]}])
+    );
+
+    // The latched marker sample answers the subscribe sent with the unsubscribe, so the server
+    // has read both when it comes.
+    send(&mut client, r#"{"op":"unsubscribeConnectionGraph"}"#);
+    send(
+        &mut client,
+        &format!(r#"{{"op":"subscribe","subscriptions":[{{"id":7,"channelId":{marker}}}]}}"#),
+    );
+    assert!(client.read().expect("the latched marker").is_binary());
+    server.set_connection_graph(graph(&[stream("/plan", &["planner"], &[])]));
+    let _ = server.add_channel("/after", "std_msgs/Bool", "bool data\n");
+    assert!(read_text(&mut client).contains("/after"), "no graph update after unsubscribing");
+}
+
+fn local_server() -> FoxgloveServer {
+    FoxgloveServer::bind(ServerOptions {
+        address: "127.0.0.1".to_owned(),
+        port: 0,
+        max_frame_age: Duration::from_secs(60),
+    })
+    .expect("a server on a free port")
+}
+
+/// A channel added while a client connects reaches it once: with the channels there are at its
+/// registration, or on its own after it (#977).
+#[test]
+fn a_client_that_connects_while_channels_come_gets_each_once() {
+    let server = Arc::new(local_server());
+    let url = format!("ws://127.0.0.1:{}", server.local_port());
+    // Channels come from before the connection until the client is registered.
+    let producer = {
+        let server = Arc::clone(&server);
+        thread::spawn(move || {
+            let mut added = 0_usize;
+            while server.client_count() == 0 {
+                let _ = server.add_channel(&format!("/topic{added}"), "std_msgs/Bool", "");
+                added += 1;
+                thread::yield_now();
+            }
+            let _ = server.add_channel("/last", "std_msgs/Bool", "");
+            added + 1
+        })
+    };
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    let _server_info = read_text(&mut client);
+    let added = producer.join().expect("every channel added");
+
+    let mut topics: Vec<String> = Vec::new();
+    while !topics.iter().any(|topic| topic == "/last") {
+        let advertise: serde_json::Value =
+            serde_json::from_str(&read_text(&mut client)).expect("JSON");
+        let channels = advertise["channels"].as_array().expect("channels");
+        topics.extend(channels.iter().filter_map(|ch| Some(ch["topic"].as_str()?.to_owned())));
+    }
+    let advertised = topics.len();
+    topics.sort_unstable();
+    topics.dedup();
+    assert_eq!((topics.len(), advertised), (added, added), "each channel, and each once");
+}
+
+/// A peer that has connected and says nothing holds up nobody, and its own request is still
+/// answered when it comes (#977).
+#[test]
+fn a_late_request_is_answered_and_holds_up_no_other_client() {
+    let server = local_server();
+    let address = format!("127.0.0.1:{}", server.local_port());
+    let late = TcpStream::connect(&address).expect("a connection");
+    // The listener takes connections in their order, so it has accepted the late one here.
+    let (mut prompt, _) = tungstenite::connect(format!("ws://{address}")).expect("a client");
+    assert!(read_text(&mut prompt).contains("serverInfo"));
+
+    let (mut client, _) =
+        tungstenite::client(format!("ws://{address}"), late).expect("the late handshake");
+    assert!(client.read().expect("a frame").is_text(), "the server info of the late client");
+}

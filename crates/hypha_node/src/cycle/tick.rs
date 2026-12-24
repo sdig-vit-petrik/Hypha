@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use hypha_cycle::{
     BindingSlot, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
@@ -21,8 +22,7 @@ use super::source::{CycleInputSource, DrainClock};
 use super::state::CycleSnapshots;
 use super::types::{DeadlineRequest, HyphaCycleTime, StepCall};
 use crate::loan::take_sequence;
-use crate::status::CallbackAction;
-use crate::status::Error;
+use crate::status::{CallbackAction, Error};
 use crate::timeline::HostClock;
 
 /// What a step reads of the cycle and the run around it, so that a step needs neither a
@@ -41,6 +41,8 @@ pub(super) struct StepEnv<'a> {
     pub(super) failure_requested: bool,
     /// What lost samples do to a replay step.
     pub(super) losses: Losses,
+    /// The node whose checks a finished step judges; none for a step harness.
+    pub(super) node: Option<&'a crate::node::HyphaNode>,
 }
 
 impl<'a> StepEnv<'a> {
@@ -53,6 +55,7 @@ impl<'a> StepEnv<'a> {
             snapshots: &cycle.snapshots,
             failure_requested: set.failure_requested(),
             losses: if set.node().open_loop() { Losses::Warn } else { Losses::Fail },
+            node: Some(set.node()),
         }
     }
 }
@@ -437,6 +440,9 @@ pub(super) fn end_step(
     }
     log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
     store_health(env.snapshots, inputs, runtime, is_replay);
+    if step_outcome.is_some() {
+        crate::node_checks::step_completed(&env.snapshots.completed_steps, env.node, cycle_name);
+    }
     match (result, fidelity) {
         (Err(error), _) => CallbackAction::Fail(error),
         (Ok(()), Err(status)) => CallbackAction::Fail(status),
@@ -455,8 +461,8 @@ fn step_result(
     end: Option<&StepEnd<(CallbackAction, u64)>>,
 ) -> Result<(), Error> {
     let Some(end) = end else {
-        // COVERAGE: the handler runs whenever the capture succeeded, and `begin_step`
-        // checked the callback; a step that did not run is not a success.
+        // COVERAGE: a step without an answer has a failed capture, whose status the caller
+        // returns first; a step that did not run is not a success.
         return Err(Error::InvalidState);
     };
     if failure_requested {
@@ -539,7 +545,7 @@ fn note_undecodable(
         // so it always names an input.
         return;
     };
-    let count = source.undecodable.fetch_add(newly, std::sync::atomic::Ordering::AcqRel);
+    let count = source.undecodable.fetch_add(newly, Ordering::AcqRel);
     let count = count.wrapping_add(newly);
     let now = crate::subscriber::host_now_nanos(source.clock);
     if newly == 0 || source.undecodable_logged.due(now).is_none() {
@@ -598,7 +604,7 @@ fn report_replay_fidelity(
     losses: Losses,
 ) -> Result<(), Error> {
     let mut lost_any = false;
-    for (index, source) in inputs.iter().enumerate() {
+    for (index, (source, options)) in inputs.iter().zip(input_options).enumerate() {
         let now = crate::subscriber::host_now_nanos(source.clock);
         let capture = runtime.binding_capture(index);
         let lost = capture.map_or(0, |capture| capture.lost_since_capture);
@@ -607,9 +613,7 @@ fn report_replay_fidelity(
         let (new_losses, line) = fidelity.record(&source.topic, lost, missing_total, now);
         // A queued input with nothing new before the cut is a sparse input: only a
         // latest binding is warned of.
-        let latest = input_options
-            .get(index)
-            .is_some_and(|options| options.mode == super::types::HyphaCycleInputMode::Latest);
+        let latest = options.mode == super::types::HyphaCycleInputMode::Latest;
         let history = source.history.as_ref().filter(|_| latest);
         let short_warning = history.and_then(|history| {
             let history = crate::locked(history);
@@ -624,7 +628,9 @@ fn report_replay_fidelity(
         drop(fidelity);
         // An advisory input does not count for the node (#402): its losses are warned of,
         // as a TF input's are, whose buffer keeps the newest transforms anyway.
-        let advisory = input_options.get(index).is_some_and(|options| options.optional);
+        // The transport's losses, seen here once for all bindings, count for a required one.
+        let advisory =
+            options.optional && !(new_losses > lost && source.required.load(Ordering::Acquire));
         lost_any |= new_losses > 0 && !advisory;
         match (line, losses) {
             (Some(text), Losses::Fail) if advisory => {
@@ -725,7 +731,7 @@ fn send_output(
         }
     };
     let Some(mut loan) = loan.and_then(OutputBuffer::into_loan) else {
-        take_sequence(&publisher.next_sequence);
+        take_sequence(&publisher.last_sequence);
         return Err(Error::PoolExhausted);
     };
     let (steady_stamp, framework_stamp) = if let Some(cached) = *stamps {

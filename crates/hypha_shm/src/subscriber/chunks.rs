@@ -101,12 +101,13 @@ impl PortReader {
             .is_some_and(|ring| ring.generation() == entry.generation)
     }
 
-    /// True while the ring holds an entry for the subscriber of `entry`.
-    fn has_entries(&self, entry: &StreamEntry) -> bool {
+    /// The entries the ring holds for the subscriber of `entry`.
+    fn queued(&self, entry: &StreamEntry) -> usize {
         self.region
             .as_ref()
             .and_then(|region| region.ring())
-            .is_some_and(|ring| ring.generation() == entry.generation && !ring.is_empty())
+            .filter(|ring| ring.generation() == entry.generation)
+            .map_or(0, |ring| ring.queued())
     }
 
     /// Open the subscriber's region of the port, when the publisher made it.
@@ -114,9 +115,7 @@ impl PortReader {
         match RegionView::open(entry.control.directory(), self.id, entry.index, entry.generation) {
             Ok(region) => {
                 self.region = region.map(Arc::new);
-                if self.region.is_some() {
-                    self.recovered(entry);
-                }
+                self.recovered(entry);
             }
             // No memory, no descriptor or a file that cannot be read now: tried again on the
             // timer, not only at the next hint.
@@ -183,13 +182,10 @@ impl PortReader {
         }
     }
 
-    /// True while the table still holds this port, active: a chunk of a port that left is
+    /// True while the table still holds port `id`, active: a chunk of a port that left is
     /// gone with it, which is no peer's fault.
-    fn in_table(&self, entry: &StreamEntry) -> bool {
-        entry
-            .control
-            .publishers()
-            .any(|port| port.port == self.id && port.state == PortState::Active)
+    fn in_table(entry: &StreamEntry, id: u64) -> bool {
+        entry.control.publishers().any(|port| port.port == id && port.state == PortState::Active)
     }
 
     /// True while a refused mapping waits for its next try.
@@ -209,6 +205,9 @@ impl PortReader {
         self.chunks.retain(|chunk| {
             Arc::strong_count(chunk) > 1
                 || slot_chunk_path(directory, id, chunk.shape.serial).exists()
+                // The publisher may have left since the table was read. It frees its entry
+                // before its files go, so this look, after a missing file, tells the two apart.
+                || !Self::in_table(entry, id)
         });
     }
 
@@ -288,7 +287,9 @@ impl PortReader {
                     match not_taken {
                         // The chunk of a publisher that left before this subscriber mapped
                         // it: the frame went with it.
-                        Ok(None) if !self.listed || !self.in_table(entry) => self.listed = false,
+                        Ok(None) if !self.listed || !Self::in_table(entry, self.id) => {
+                            self.listed = false;
+                        }
                         // An eviction took the head meanwhile and the next entry's chunk
                         // cannot be opened now: the frame is lost, as an eviction, and seen
                         // as a missing sequence.
@@ -396,7 +397,7 @@ impl Ports {
     /// Let go of the ports that left the table once their rings are read out: their
     /// mappings go with them.
     fn drop_departed(&mut self, entry: &StreamEntry) {
-        self.readers.retain(|reader| reader.listed || reader.has_entries(entry));
+        self.readers.retain(|reader| reader.listed || reader.queued(entry) > 0);
     }
 
     /// The housekeeping tick of the stream: the table read again, and the ports that left
@@ -404,6 +405,12 @@ impl Ports {
     pub(super) fn housekeep(&mut self, entry: &StreamEntry) {
         self.refresh(entry);
         self.drop_departed(entry);
+    }
+
+    /// The samples queued in the rings of the stream's ports now.
+    pub(super) fn queued(&mut self, entry: &StreamEntry) -> usize {
+        self.refresh(entry);
+        self.readers.iter().map(|reader| reader.queued(entry)).fold(0, usize::saturating_add)
     }
 
     /// The next sample of the stream, in the order of the port ids.
@@ -452,11 +459,10 @@ impl Ports {
     }
 }
 
-/// A listed port: its id, its node and its entry in the publisher table.
+/// A listed port: its id and its node.
 type Listed = (u64, u64);
 
-/// The active ports of the publisher table, each with its node and its entry, and the
-/// epoch they were read at.
+/// The active ports of the publisher table and the epoch they were read at.
 ///
 /// The table is read with no lock, one entry after another, while writers add and free
 /// entries. A listing during which the epoch moved is made again, up to [`MAX_LISTINGS`]

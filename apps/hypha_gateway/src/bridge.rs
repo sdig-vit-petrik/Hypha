@@ -101,11 +101,13 @@ pub fn collect_health(
     } else {
         Check::new("gateway/cycle", Level::Warn, format!("overrun (missed={missed_cycles})"))
     });
-    if !pending.is_empty() {
+    // Reported while nothing waits too: a declared check that stops being set turns `STALE`.
+    checks.push(if pending.is_empty() {
+        Check::new("gateway/pending", Level::Ok, "no route awaits its schema")
+    } else {
         let names: Vec<&str> = pending.iter().map(|item| item.route.name.as_str()).collect();
-        let message = format!("awaiting schema: {}", names.join(", "));
-        checks.push(Check::new("gateway/pending", Level::Warn, message));
-    }
+        Check::new("gateway/pending", Level::Warn, format!("awaiting schema: {}", names.join(", ")))
+    });
     for bridge in bridges {
         if checks.len() >= MAX_REPORTED_CHECKS {
             break;

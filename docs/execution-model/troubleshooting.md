@@ -32,8 +32,8 @@ destroyed.
   deadline (section 11.1); a plain timer does not (section 11.2).
 - A loop of triggered cycles alone fails with `Timeout` on simulated time. Put a rate cycle in
   the loop (section 6.6).
-- A callback that throws does not reach `main`: the run counts `Panic` and goes on
-  (logged; a cycle's count is `Cycle::health()`).
+- An exception from a callback does not reach `main`: it is logged, and the run fails with
+  `Panic` (section 10.4).
 - `run()` returns a result; ignoring it is a compiler diagnostic.
 - `subscriberCount()` shows a connected subscriber, not a delivered sample.
 

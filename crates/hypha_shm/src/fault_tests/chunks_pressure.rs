@@ -108,9 +108,11 @@ fn a_chunk_that_cannot_be_opened_for_want_of_descriptors_is_not_popped_and_holds
 
 /// §6.5: a region the subscriber cannot open for want of descriptors is tried again a second
 /// of steady time later, not only at the next chunk hint: with no later growth to move the
-/// hint, the subscriber reads the publisher that admitted it.
+/// hint, the subscriber reads the publisher that admitted it. A publisher that never admits it is
+/// still warned of: a later look that finds no region ends the refusal, and the wait starts.
 #[test]
 fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
+    install();
     let clock = clock();
     let name = unique_name("pressure_region");
     let transport = clocked(&name, &clock);
@@ -118,6 +120,7 @@ fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
     let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
     let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
     send(&publisher, 1, 1).expect("a send makes the region and admits");
+    let _idle = transport.publish(&spec(&topic, 4)).expect("a publisher that never tries");
     let hog = hog_descriptors();
     let under = subscriber.try_receive().map(|sample| sample.is_some());
     drop(hog);
@@ -126,6 +129,26 @@ fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
     assert!(subscriber.try_receive().expect("a receive").is_none(), "not before the second");
     advance(&clock, SECOND);
     assert_eq!(sequences(&subscriber), [1, 2], "the region opens on the timer");
+    for _ in 0..4 {
+        advance(&clock, SECOND);
+        assert!(subscriber.try_receive().expect("a receive").is_none());
+    }
+    let warning = format!("topic '{topic}': the publisher of node '{name}' has not admitted");
+    assert!(logged(log::Level::Warn, &warning), "no line holds '{warning}'");
+}
+
+/// Free the entry of `publisher` with the epoch of the table as it was, then remove its files:
+/// what a subscriber that read the table just before finds.
+fn leave_unlisted(publisher: &crate::Publisher, subscriber: &crate::Subscriber) {
+    let shared = publisher.shared();
+    subscriber.with_entry(|table, _| {
+        let state = crate::layout::control::HEADER_WORDS
+            .saturating_add(crate::layout::control::TEXT_WORDS)
+            .saturating_add(shared.entry.saturating_mul(crate::layout::control::PUBLISHER_WORDS))
+            .saturating_add(crate::layout::publisher_entry::STATE);
+        table.words()[state].store(0, Ordering::Release);
+    });
+    crate::chunk::remove_port_files(shared.control.directory(), publisher.port_id()).expect("rm");
 }
 
 /// A port that left the table between a subscriber's listing and its receive (its entry freed
@@ -145,15 +168,7 @@ fn a_chunk_of_a_port_that_left_the_table_is_no_peer_s_fault() {
     for sequence in 2..=5 {
         send(&publisher, 1, sequence).expect("a send");
     }
-    let shared = publisher.shared();
-    let entry = shared.entry;
-    subscriber.with_entry(|table, _| {
-        let at = crate::layout::control::HEADER_WORDS
-            + crate::layout::control::TEXT_WORDS
-            + entry * crate::layout::control::PUBLISHER_WORDS;
-        table.words()[at + crate::layout::publisher_entry::STATE].store(0, Ordering::Release);
-    });
-    crate::chunk::remove_port_files(shared.control.directory(), publisher.port_id()).expect("rm");
+    leave_unlisted(&publisher, &subscriber);
     let read = sequences(&subscriber);
     assert!(read.iter().all(|sequence| (2..=5).contains(sequence)), "{read:?}");
     let warning = format!("topic '{topic}': a ring named a chunk");
@@ -189,7 +204,7 @@ fn a_loan_releases_at_most_once_a_second() {
     drop(held);
 }
 
-/// `Transport::replay_latched` lets go of the session's list of publishers before it grows
+/// `Transport::housekeep` lets go of the session's list of publishers before it grows
 /// one: a growth that waits (here for another thread's) never keeps a new publisher of the
 /// session from being made.
 #[test]
@@ -202,7 +217,7 @@ fn a_growth_at_the_graph_event_does_not_hold_the_session_s_publishers() {
     let held = publisher.hold_growth();
     let before = crate::publisher::GROWTH_WAITS.load(Ordering::Relaxed);
     std::thread::scope(|scope| {
-        let replay = scope.spawn(|| transport.replay_latched());
+        let replay = scope.spawn(|| transport.housekeep());
         let mut looks = 0_u64;
         while crate::publisher::GROWTH_WAITS.load(Ordering::Relaxed) == before {
             looks += 1;
@@ -331,7 +346,7 @@ fn a_dead_publisher_is_not_counted_as_waiting() {
 }
 
 /// §5: the publisher's tries go by steady time even when it sends nothing: the session's
-/// housekeeping tick (`replay_latched`, which a node's `WaitSet` calls each second) admits a
+/// housekeeping tick (`housekeep`, which a node's `WaitSet` calls each second) admits a
 /// subscriber refused earlier once its try is due, and releases what a subscriber that left
 /// held (review 3: an idle publisher still refused after 600 s).
 #[test]
@@ -343,15 +358,20 @@ fn an_idle_publisher_admits_a_refused_subscriber_and_shrinks_at_the_housekeeping
     let publisher = transport.publish(&spec(&topic, 8)).expect("a publisher");
     drop(refuse_makes(0, u32::MAX));
     let late = transport.subscribe(&spec(&topic, 8)).expect("a subscriber");
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(late.waiting_publishers(), 1, "refused");
     hook_steps(None);
     advance(&clock, SECOND);
-    transport.replay_latched();
+    transport.housekeep();
     assert_eq!(late.waiting_publishers(), 0, "admitted with no send");
     drop(late);
     advance(&clock, SECOND);
-    transport.replay_latched();
+    let growth = publisher.hold_growth();
+    transport.housekeep();
+    assert_eq!(publisher.regions().len(), 1, "with no admission due, a tick waits for no growth");
+    drop(growth);
+    advance(&clock, SECOND);
+    transport.housekeep();
     assert_eq!(publisher.chunks().len(), 1, "the departed subscriber's chunk went");
     assert!(publisher.regions().is_empty(), "and its region");
 }
@@ -431,4 +451,59 @@ fn a_class_chunk_of_a_subscriber_that_left_meanwhile_is_released() {
     assert_eq!(grown.iter().filter(|chunk| chunk.owners == 0b1).count(), 1, "the other's");
     assert_eq!(publisher.admitted(), 0b1);
     assert_eq!(sequences(&stays), [1, 2]);
+}
+
+/// §6.5 Retries: a try is due at once for a new generation. The refused make of the subscriber
+/// before does not hold back the one that took its slot meanwhile.
+#[test]
+fn a_refused_unit_does_not_back_off_the_next_subscriber_of_the_slot() {
+    let clock = clock();
+    let name = unique_name("pressure_backoff");
+    let transport = Arc::new(clocked(&name, &clock));
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let mut loan = Some(publisher.loan(8).expect("a loan before the first joins"));
+    let mut first = Some(transport.subscribe(&spec(&topic, 4)).expect("a subscriber"));
+    let second = Arc::new(std::sync::Mutex::new(None));
+    let (hook_transport, hook_topic) = (Arc::clone(&transport), topic.clone());
+    let hook_second = Arc::clone(&second);
+    // The first make is refused, after the subscriber left, another took its slot, and a send
+    // of another thread read the table.
+    hook_steps(Some(Box::new(move |step| {
+        let crate::chunk::Step::Make(_) = step else { return false };
+        let Some(leaver) = first.take() else { return false };
+        drop(leaver);
+        let next = hook_transport.subscribe(&spec(&hook_topic, 4)).expect("the slot again");
+        *crate::locked(&hook_second) = Some(next);
+        if let Some(mut loan) = loan.take() {
+            loan.as_mut_bytes().copy_from_slice(&1_u64.to_le_bytes());
+            loan.send_frame(super::metadata(1, 1), 0).expect("the send that reads the table");
+        }
+        true
+    })));
+    publisher.housekeep();
+    hook_steps(None);
+    send(&publisher, 1, 2).expect("a send whose loan admits the second");
+    let second = crate::locked(&second).take().expect("the second");
+    assert_eq!(sequences(&second), [2]);
+}
+
+/// `SHM-K4`: a port whose publisher left keeps the mappings it has until its ring is read out,
+/// also when it leaves inside a refresh: after the table was read and before the files are
+/// looked at (its entry is freed first, then its files go).
+#[test]
+fn queued_frames_of_a_publisher_that_leaves_inside_a_refresh_are_received() {
+    let name = unique_name("pressure_leaves");
+    let transport = Transport::with_name(&name).expect("a transport");
+    let topic = format!("/{name}");
+    let publisher = transport.publish(&spec(&topic, 4)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, 4)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send admits");
+    drop(subscriber.try_receive().expect("receive").expect("sample 1"));
+    for sequence in 2..=4 {
+        send(&publisher, 1, sequence).expect("a send into the chunk it mapped");
+    }
+    leave_unlisted(&publisher, &subscriber);
+    publisher.shared().control.bump_chunks();
+    assert_eq!(sequences(&subscriber), [2, 3, 4], "the frames of the mapped chunk");
 }

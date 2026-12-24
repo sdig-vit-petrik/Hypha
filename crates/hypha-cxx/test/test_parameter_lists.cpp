@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+using hypha_test::refusal;
+
 namespace {
 
 class ParameterListFixture : public ::testing::Test
@@ -126,68 +128,58 @@ TEST_F(ParameterListFixture, AScalarElementWithAFieldIsAbsent)
     EXPECT_FALSE(hypha::config().list("labels").at(0).optional<std::string>("x").has_value());
 }
 
-namespace {
-
-/// The text of the ParameterError that @p read throws, or an empty string.
-template <typename Read>
-std::string refusal(Read read)
-{
-    try {
-        read();
-    } catch (const hypha::ParameterError& error) {
-        return error.what();
-    }
-    return {};
-}
-
-}  // namespace
-
 TEST_F(ParameterListFixture, ARequiredArrayOfFloatsIsAVectorInFileOrder)
 {
-    const std::vector<double> weights = hypha::config().requiredArray<double>("float_array");
+    const std::vector<double> weights =
+        hypha::config().required<std::vector<double>>("float_array");
     EXPECT_EQ(weights, (std::vector<double>{0.5, 1.5, 2.5}));
 }
 
 TEST_F(ParameterListFixture, ARequiredArrayOfIntegersIsAVectorOfThatIntegerType)
 {
-    const std::vector<int32_t> counts = hypha::config().requiredArray<int32_t>("int_array");
+    const std::vector<int32_t> counts = hypha::config().required<std::vector<int32_t>>("int_array");
     EXPECT_EQ(counts, (std::vector<int32_t>{1, 2, 3}));
 }
 
 TEST_F(ParameterListFixture, AWholeNumberInAFloatArrayReadsAsAFloat)
 {
-    const std::vector<double> values = hypha::config().requiredArray<double>("whole_array");
+    const std::vector<double> values = hypha::config().required<std::vector<double>>("whole_array");
     EXPECT_EQ(values, (std::vector<double>{1.0, 2.5}));
 }
 
 TEST_F(ParameterListFixture, ArraysOfStringsAndFlagsReadAsTheirType)
 {
     EXPECT_EQ(
-        hypha::config().requiredArray<std::string>("labels"), (std::vector<std::string>{"a", "b"})
+        hypha::config().required<std::vector<std::string>>("labels"),
+        (std::vector<std::string>{"a", "b"})
     );
-    EXPECT_EQ(hypha::config().requiredArray<bool>("flags"), (std::vector<bool>{true, false}));
+    EXPECT_EQ(
+        hypha::config().required<std::vector<bool>>("flags"), (std::vector<bool>{true, false})
+    );
 }
 
 TEST_F(ParameterListFixture, AnArrayInATableIsReadThroughTheView)
 {
-    const std::vector<double> offsets = hypha::config("arrays").requiredArray<double>("offsets");
+    const std::vector<double> offsets =
+        hypha::config("arrays").required<std::vector<double>>("offsets");
     EXPECT_EQ(offsets, (std::vector<double>{0.25, 0.75}));
 }
 
 TEST_F(ParameterListFixture, AFixedSizeArrayOfTheRightLengthIsAStdArray)
 {
-    const std::array<double, 3> values = hypha::config().requiredArray<double, 3>("float_array");
+    const std::array<double, 3> values =
+        hypha::config().required<std::array<double, 3>>("float_array");
     EXPECT_EQ(values, (std::array<double, 3>{0.5, 1.5, 2.5}));
 }
 
 TEST_F(ParameterListFixture, AFixedSizeArrayOfAnotherLengthIsRefusedWithBothLengths)
 {
     const std::string text = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<double, 3>("four"));
+        static_cast<void>(hypha::config().required<std::array<double, 3>>("four"));
     });
     EXPECT_EQ(text, "hypha: parameter 'four': expected 3 elements, found 4");
     const std::string optionalText = refusal([]() {
-        static_cast<void>(hypha::config().optionalArray<double, 5>("four"));
+        static_cast<void>(hypha::config().optional<std::array<double, 5>>("four"));
     });
     EXPECT_EQ(optionalText, "hypha: parameter 'four': expected 5 elements, found 4");
 }
@@ -195,11 +187,11 @@ TEST_F(ParameterListFixture, AFixedSizeArrayOfAnotherLengthIsRefusedWithBothLeng
 TEST_F(ParameterListFixture, AWrongElementNamesItsIndexAndShowsWhatItFound)
 {
     const std::string text = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<double>("bad_element"));
+        static_cast<void>(hypha::config().required<std::vector<double>>("bad_element"));
     });
     EXPECT_EQ(text, "hypha: parameter 'bad_element[2]': expected a number, found \"x\"");
     const std::string flag = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<bool>("bad_flag"));
+        static_cast<void>(hypha::config().required<std::vector<bool>>("bad_flag"));
     });
     EXPECT_EQ(flag, "hypha: parameter 'bad_flag[1]': expected a boolean, found 1");
 }
@@ -207,10 +199,11 @@ TEST_F(ParameterListFixture, AWrongElementNamesItsIndexAndShowsWhatItFound)
 TEST_F(ParameterListFixture, AnElementOutOfTheRangeOfTheIntegerTypeIsRefused)
 {
     EXPECT_EQ(
-        (hypha::config().requiredArray<uint16_t>("narrow_array")), (std::vector<uint16_t>{1, 300})
+        (hypha::config().required<std::vector<uint16_t>>("narrow_array")),
+        (std::vector<uint16_t>{1, 300})
     );
     const std::string text = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<uint8_t>("narrow_array"));
+        static_cast<void>(hypha::config().required<std::vector<uint8_t>>("narrow_array"));
     });
     EXPECT_EQ(
         text, "hypha: parameter 'narrow_array[1]': expected an integer in [0, 255], found 300"
@@ -220,11 +213,11 @@ TEST_F(ParameterListFixture, AnElementOutOfTheRangeOfTheIntegerTypeIsRefused)
 TEST_F(ParameterListFixture, AnArrayOfTablesIsRefusedAsNotAScalarList)
 {
     const std::string text = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<double>("goals"));
+        static_cast<void>(hypha::config().required<std::vector<double>>("goals"));
     });
     EXPECT_EQ(text, "hypha: parameter 'goals[0]': expected a number, found a table");
     EXPECT_THROW(
-        static_cast<void>(hypha::config().optionalArray<std::string>("goals")),
+        static_cast<void>(hypha::config().optional<std::vector<std::string>>("goals")),
         hypha::ParameterError
     );
 }
@@ -232,25 +225,25 @@ TEST_F(ParameterListFixture, AnArrayOfTablesIsRefusedAsNotAScalarList)
 TEST_F(ParameterListFixture, AnAbsentArrayIsRequiredOrEmptyButNeverMalformed)
 {
     const std::string text = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<double>("nothing"));
+        static_cast<void>(hypha::config().required<std::vector<double>>("nothing"));
     });
     EXPECT_EQ(text, "hypha: required parameter not set: nothing");
     EXPECT_THROW(
-        static_cast<void>(hypha::config().requiredArray<double, 3>("nothing")),
+        static_cast<void>(hypha::config().required<std::array<double, 3>>("nothing")),
         hypha::ParameterError
     );
-    EXPECT_FALSE(hypha::config().optionalArray<double>("nothing").has_value());
-    EXPECT_FALSE((hypha::config().optionalArray<double, 3>("nothing").has_value()));
+    EXPECT_FALSE(hypha::config().optional<std::vector<double>>("nothing").has_value());
+    EXPECT_FALSE((hypha::config().optional<std::array<double, 3>>("nothing").has_value()));
 }
 
 TEST_F(ParameterListFixture, AScalarWhereAnArrayIsAskedIsMalformedForRequiredAndOptional)
 {
     const std::string text = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<int64_t>("scalar_value"));
+        static_cast<void>(hypha::config().required<std::vector<int64_t>>("scalar_value"));
     });
     EXPECT_EQ(text, "hypha: parameter 'scalar_value' is not a list");
     EXPECT_THROW(
-        static_cast<void>(hypha::config().optionalArray<int64_t>("scalar_value")),
+        static_cast<void>(hypha::config().optional<std::vector<int64_t>>("scalar_value")),
         hypha::ParameterError
     );
 }
@@ -258,28 +251,70 @@ TEST_F(ParameterListFixture, AScalarWhereAnArrayIsAskedIsMalformedForRequiredAnd
 TEST_F(ParameterListFixture, AnOptionalArrayHoldsTheValuesWhenTheKeyIsSet)
 {
     const std::optional<std::vector<double>> weights =
-        hypha::config().optionalArray<double>("float_array");
+        hypha::config().optional<std::vector<double>>("float_array");
     ASSERT_TRUE(weights.has_value());
     EXPECT_EQ(weights->size(), 3U);
     const std::optional<std::array<double, 3>> fixed =
-        hypha::config().optionalArray<double, 3>("float_array");
+        hypha::config().optional<std::array<double, 3>>("float_array");
     ASSERT_TRUE(fixed.has_value());
     EXPECT_DOUBLE_EQ((*fixed)[2], 2.5);
 }
 
+TEST_F(ParameterListFixture, AnAbsentArrayTakesItsDefault)
+{
+    const hypha::ConfigView   config = hypha::config();
+    const std::vector<double> empty = config.optional<std::vector<double>>("nothing", {});
+    EXPECT_TRUE(empty.empty());
+    const std::array<double, 3> fixed =
+        config.optional<std::array<double, 3>>("nothing", {1.0, 2.0, 3.0});
+    EXPECT_EQ(fixed, (std::array<double, 3>{1.0, 2.0, 3.0}));
+    const std::vector<std::string> names =
+        config.optional<std::vector<std::string>>("nothing", {"left", "right"});
+    EXPECT_EQ(names, (std::vector<std::string>{"left", "right"}));
+    const std::vector<double> set = config.optional<std::vector<double>>("float_array", {9.0});
+    EXPECT_EQ(set, (std::vector<double>{0.5, 1.5, 2.5}));
+}
+
+TEST_F(ParameterListFixture, AConstraintChecksEachElementOfAnArrayAndOfItsDefault)
+{
+    const hypha::ConfigView config = hypha::config();
+    const auto              upToTwo = hypha::constraints::range(0.0, 2.0);
+    const std::string refused = "hypha: parameter 'float_array[2]' must be finite and in [0, 2]";
+    EXPECT_EQ(
+        refusal([&]() {
+            static_cast<void>(config.required<std::vector<double>>("float_array", upToTwo));
+        }),
+        refused
+    );
+    EXPECT_EQ(
+        refusal([&]() {
+            static_cast<void>(config.optional<std::array<double, 3>>("float_array", upToTwo));
+        }),
+        refused
+    );
+    EXPECT_EQ(
+        refusal([&]() {
+            static_cast<void>(config.optional<std::vector<double>>("nothing", {1.0, 3.0}, upToTwo));
+        }),
+        "hypha: parameter 'nothing[1]' must be finite and in [0, 2]"
+    );
+    const auto positive = hypha::constraints::positive();
+    EXPECT_EQ(config.required<std::vector<double>>("float_array", positive).size(), 3U);
+}
+
 TEST_F(ParameterListFixture, AnEmptyArrayIsAnEmptyVectorAndALengthErrorForAFixedSize)
 {
-    const std::vector<double> none = hypha::config().requiredArray<double>("empty");
+    const std::vector<double> none = hypha::config().required<std::vector<double>>("empty");
     EXPECT_TRUE(none.empty());
     const std::optional<std::vector<double>> optionalNone =
-        hypha::config().optionalArray<double>("empty");
+        hypha::config().optional<std::vector<double>>("empty");
     ASSERT_TRUE(optionalNone.has_value());
     EXPECT_TRUE(optionalNone->empty());
     const std::string text = refusal([]() {
-        static_cast<void>(hypha::config().requiredArray<double, 3>("empty"));
+        static_cast<void>(hypha::config().required<std::array<double, 3>>("empty"));
     });
     EXPECT_EQ(text, "hypha: parameter 'empty': expected 3 elements, found 0");
-    const std::array<double, 0> zero = hypha::config().requiredArray<double, 0>("empty");
+    const std::array<double, 0> zero = hypha::config().required<std::array<double, 0>>("empty");
     EXPECT_TRUE(zero.empty());
 }
 
@@ -287,11 +322,11 @@ TEST_F(ParameterListFixture, ReadingAnArrayMarksItsKeyAsRead)
 {
     const std::vector<std::string> before = hypha::config().unreadKeys();
     EXPECT_NE(std::ranges::find(before, "int_array"), before.end());
-    static_cast<void>(hypha::config().requiredArray<int64_t>("int_array"));
+    static_cast<void>(hypha::config().required<std::vector<int64_t>>("int_array"));
     const std::vector<std::string> after = hypha::config().unreadKeys();
     EXPECT_EQ(std::ranges::find(after, "int_array"), after.end());
     EXPECT_NE(std::ranges::find(after, "float_array"), after.end());
-    static_cast<void>(hypha::config().optionalArray<double>("float_array"));
+    static_cast<void>(hypha::config().optional<std::vector<double>>("float_array"));
     const std::vector<std::string> last = hypha::config().unreadKeys();
     EXPECT_EQ(std::ranges::find(last, "float_array"), last.end());
 }
@@ -300,6 +335,7 @@ TEST_F(ParameterListFixture, AnArrayInsideATableEntryIsRefusedLikeANestedList)
 {
     const hypha::ConfigList goals = hypha::config().list("goals");
     EXPECT_THROW(
-        static_cast<void>(goals.at(0).requiredArray<double>("limits")), hypha::ParameterError
+        static_cast<void>(goals.at(0).required<std::vector<double>>("limits")),
+        hypha::ParameterError
     );
 }

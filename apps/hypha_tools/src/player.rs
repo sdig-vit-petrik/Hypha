@@ -65,8 +65,14 @@ impl Recording {
         offset.checked_add(len).is_some_and(|end| end <= self.len)
     }
 
-    /// Exactly `len` bytes at `offset`. The file ending before them is an error.
-    fn read_vec(&self, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+    /// Exactly `len` bytes at `offset`, read into `bytes`, which keeps its capacity from
+    /// one read to the next. The file ending before them is an error.
+    fn read_exact_into<'b>(
+        &self,
+        offset: u64,
+        len: u64,
+        bytes: &'b mut Vec<u8>,
+    ) -> io::Result<&'b [u8]> {
         let size = usize::try_from(len).map_err(|_| {
             io::Error::new(
                 ErrorKind::InvalidData,
@@ -80,9 +86,9 @@ impl Recording {
             );
             return Err(io::Error::new(ErrorKind::InvalidData, message));
         }
-        let mut bytes = vec![0_u8; size];
+        bytes.resize(size, 0);
         self.file
-            .read_exact_at(&mut bytes, offset)
+            .read_exact_at(bytes, offset)
             .map_err(|error| Self::read_error(offset, size, &error))?;
         Ok(bytes)
     }
@@ -318,6 +324,7 @@ fn max_payloads(
     summary: &mcap::Summary,
 ) -> io::Result<Option<HashMap<u16, usize>>> {
     let mut largest: HashMap<u16, usize> = HashMap::new();
+    let mut buffer = Vec::new();
     for chunk in &summary.chunk_indexes {
         // The message indexes of a chunk are contiguous, after the chunk.
         let Some(base) = chunk.message_index_offsets.values().min().copied() else {
@@ -326,10 +333,10 @@ fn max_payloads(
         if !recording.contains(base, chunk.message_index_length) {
             return Ok(None);
         }
-        let bytes = recording.read_vec(base, chunk.message_index_length)?;
+        let bytes = recording.read_exact_into(base, chunk.message_index_length, &mut buffer)?;
         let mut starts: Vec<(u64, u16)> = Vec::new();
         for (channel, offset) in &chunk.message_index_offsets {
-            let Some(index) = offset.checked_sub(base).and_then(|at| message_index_at(&bytes, at))
+            let Some(index) = offset.checked_sub(base).and_then(|at| message_index_at(bytes, at))
             else {
                 return Ok(None);
             };
@@ -584,6 +591,9 @@ impl Player {
         let mut first = true;
         // The chunk the reader is reading messages from, once it has asked for one.
         let mut current_chunk: Option<u64> = None;
+        // The compressed bytes of that chunk. One buffer serves every chunk: the reader
+        // keeps the decompressed records, so a chunk's bytes are not needed once inserted.
+        let mut chunk_bytes = Vec::new();
         while let Some(event) = reader.next_event() {
             match event {
                 Ok(IndexedReadEvent::Message { header, data }) => {
@@ -616,10 +626,10 @@ impl Player {
                 Ok(IndexedReadEvent::ReadChunkRequest { offset, length }) => {
                     current_chunk = Some(offset);
                     let chunk = recording
-                        .read_vec(offset, widen(length))
+                        .read_exact_into(offset, widen(length), &mut chunk_bytes)
                         .map_err(|error| fail(None, &error))?;
                     reader
-                        .insert_chunk_record_data(offset, &chunk)
+                        .insert_chunk_record_data(offset, chunk)
                         .map_err(|error| fail(Some(offset), &error))?;
                 }
                 Err(error) => {

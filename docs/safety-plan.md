@@ -1,8 +1,8 @@
 # Safety plan
 
-How the work on hypha is managed for a claim of SIL 1 on Linux: who does what, which
-checks run, and how a change keeps the evidence true (IEC 61508-1 clause 6, IEC 61508-3
-clause 6). Each statement names the script, check or document that enforces it. A
+How the work on hypha is managed: who does what, which checks run, and how a change keeps the
+evidence true (IEC 61508-1 clause 6, IEC 61508-3 clause 6). The work has a goal, SIL 1 on
+Linux. The goal is not a claim (§1). Each statement names the script, check or document that enforces it. A
 statement with no such check is listed in §7 as an open item.
 
 Readers: an assessor, and anyone who changes how hypha is built, checked or released.
@@ -14,7 +14,8 @@ Readers: an assessor, and anyone who changes how hypha is built, checked or rele
 | Item | `libhypha_ffi` on Linux, its C interface and the C++ SDK, as [safety-manual.md](safety-manual.md) §2 defines them |
 | Build | The vehicle build (`--no-default-features`), which `scripts/check-vehicle.sh` keeps free of the tools and the replay crate |
 | Safety subset of the C interface | [safety-manual.md](safety-manual.md) §4, kept complete by `scripts/check-features.sh`; its review is #855 |
-| Claim today | SIL 0. No assessment exists ([safety-manual.md](safety-manual.md) §1) |
+| Claim today | SIL 0: no safety integrity is claimed, and no assessment exists ([safety-manual.md](safety-manual.md) §1) |
+| Goal | A claim of SIL 1 to IEC 61508-3 on Linux (owner, 2026-12-12, #855). For EN 50716 there is a map and no goal ([rail-standards.md](rail-standards.md)) |
 
 ## 2. Lifecycle
 
@@ -28,18 +29,23 @@ Readers: an assessor, and anyone who changes how hypha is built, checked or rele
 | Merge | The owner merges a pull request into `develop`. `main` takes merges from `develop` only | the ruleset on `main` and the CI job `source-branch` ([release-policy.md](release-policy.md) §7) |
 | Coding standard | Rust follows [rust-style.md](rust-style.md), the C++ SDK [cpp-style.md](cpp-style.md). A deviation carries its reason in the code | clippy with `-D warnings` in `test.sh`; `scripts/clang-tidy.sh`, which `scripts/affected.py` names for a change to shipped C++ and `scripts/qualify.sh` runs for a release |
 | Verification | The techniques and pass criteria of [verification-plan.md](verification-plan.md) | `scripts/qualify.sh` and its report |
-| Release | The gates of [release-policy.md](release-policy.md) §4: the full gate, the qualification report, the release notes | `scripts/qualify.sh` exit status 0, attached to the GitHub release |
+| Release | The gates of [release-policy.md](release-policy.md) §4: the full gate, the qualification report, the release notes | `scripts/qualify.sh` exit status 0 or 3 ([verification-plan.md](verification-plan.md) §3); its report is attached to the GitHub release |
 
 ## 3. Roles and independence
 
-| Role | Who today | What IEC 61508-1 Table 5 expects for SIL 1 |
+| Role | Who today | What a claim of SIL 1 needs |
 |---|---|---|
 | Author: requirements, design, code, tests, analyses | The maintainer, alone | — |
-| Verifier: reviews each change and the analyses | Nobody but the author | An independent person |
-| Functional safety assessor | Nobody | An independent person |
+| Verifier: reviews each change and the analyses | Nobody but the author | A person other than the author. This is a rule of this project for the verification of IEC 61508-3 7.9 |
+| Functional safety assessor | Nobody | An independent person (IEC 61508-1 clause 8, Table 5) |
+
+Table 5 sets the independence of those who carry out the functional safety assessment. It does
+not cover the verifier. This reading has not been checked against the text of the 2010
+edition.
 
 The coding agents work for the author. Their output is the author's work, reviewed by
-the author before it is merged. Nobody else has reviewed the failure analysis
+the author before it is merged. [tool-qualification.md](tool-qualification.md) §2 gives their
+tool class. Nobody else has reviewed the failure analysis
 ([failure-analysis.md](failure-analysis.md) O-7) or the safety manual. The two
 independent roles are open items (§7): a claim of SIL 1 needs them named.
 
@@ -84,6 +90,7 @@ is an open item (§7).
 | [tool-qualification.md](tool-qualification.md) | The tools |
 | [release-policy.md](release-policy.md) | Versions, branches, releases |
 | [isa-checklist.md](isa-checklist.md) | The clauses of the pre-assessment audit, and the format of its findings |
+| [rail-standards.md](rail-standards.md) | The map to EN 50159 and EN 50716 |
 
 ## 7. Open items
 

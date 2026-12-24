@@ -1,4 +1,4 @@
-//! The C ABI wrappers of `hypha_node::node`, checks, discovery and state.
+//! The C ABI wrappers of `hypha_node::node`, discovery and state.
 
 use std::os::raw::c_char;
 use std::sync::Arc;
@@ -6,14 +6,10 @@ use std::sync::Arc;
 use crate::HyphaStatus;
 #[cfg(feature = "graph")]
 use crate::boundary::take_box;
-use crate::boundary::{
-    borrow_bytes_mut, borrow_slice, borrow_str, handle_ref, try_guard, write_out, write_text,
-};
-use crate::value_types::HyphaNodeCheck;
+use crate::boundary::{borrow_bytes_mut, borrow_str, handle_ref, try_guard, write_out, write_text};
 use hypha_core::message::EncodeInto;
 use hypha_node::safe::{
-    HyphaNode, check_row, node_create, node_destroy, node_name, node_ok, node_set_checks,
-    node_shutdown, node_state,
+    HyphaNode, node_create, node_destroy, node_name, node_ok, node_shutdown, node_state,
 };
 #[cfg(feature = "graph")]
 use hypha_node::safe::{ListedNode, ListedServicePort, list_nodes, list_service_ports};
@@ -131,52 +127,6 @@ pub unsafe extern "C" fn hypha_node_shutdown(node: *mut HyphaNode) {
     if let Ok(session) = unsafe { handle_ref(node) } {
         node_shutdown(session);
     }
-}
-
-/// Report the checks of `owner` to `node`: named facts of the application (the device is
-/// connected, the fix is held), each with a level and a message, which `~/state` carries
-/// in `hypha_msgs/NodeState.checks`. A check at `ERROR` or `STALE` makes the state of the
-/// node `DEGRADED`, as a required input that is not ok does; `WARN` and `OK` show and
-/// change nothing else.
-///
-/// The call replaces the whole set that `owner` reported before; `count` 0 removes it. An
-/// owner is any number its caller picks and keeps (`hypha::DiagnosticUpdater` uses its
-/// own address); owners do not see each other's checks, and a name may repeat. At most 64
-/// checks in all, each name 1 to 128 bytes and each message at most 256 bytes, a longer one
-/// cut and ended in `...`. `InvalidArgument`: a null `node`, a null `checks` with a count,
-/// a null text with a length, text that is not UTF-8, an empty or too long name or a level
-/// above 3. `TooLarge`: more than 64 checks in all. A refused call changes nothing and
-/// records its reason for `hypha_last_error`. The texts are copied; the caller keeps them.
-///
-/// # Safety
-/// `node` is live. `checks` is null or `count` readable `HyphaNodeCheck`, each with its
-/// `name` and `message` pointing to as many readable bytes as their lengths say.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_set_checks(
-    node: *const HyphaNode,
-    owner: u64,
-    checks: *const HyphaNodeCheck,
-    count: usize,
-) -> HyphaStatus {
-    try_guard("hypha_node_set_checks", || {
-        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        let session = unsafe { handle_ref(node) }?;
-        // SAFETY: `checks` is null or `count` readable checks (`# Safety` of this function).
-        let given = unsafe { borrow_slice(checks, count) }?;
-        let mut rows = Vec::with_capacity(given.len());
-        for check in given {
-            // SAFETY: each check's `name` points to `name_len` readable bytes (`# Safety` of
-            // this function).
-            let name = unsafe { optional_text(check.name, check.name_len) }?;
-            // SAFETY: each check's `message` points to `message_len` readable bytes (`# Safety`
-            // of this function).
-            let message = unsafe { optional_text(check.message, check.message_len) }?;
-            rows.push(check_row(name, check.level, message)?);
-        }
-        node_set_checks(session, owner, rows)?;
-        Ok(())
-    })
 }
 
 /// Judge the required inputs of `node` now and copy its state into `out` as a ROS 1
@@ -440,18 +390,6 @@ pub unsafe extern "C" fn hypha_topic_validate_public_name(
         }
         Ok(())
     })
-}
-
-/// `len` bytes of text; null is the empty text for a length of zero.
-///
-/// # Safety
-/// `bytes` is null or points to `len` readable bytes.
-unsafe fn optional_text<'a>(bytes: *const c_char, len: usize) -> Result<&'a str, HyphaStatus> {
-    if len == 0 {
-        return Ok("");
-    }
-    // SAFETY: `bytes` is null or points to `len` readable bytes (`# Safety` of this function).
-    unsafe { borrow_str(bytes, len) }
 }
 
 /// Encode `message` into `out[..capacity]` and report its byte length in `out_len`.

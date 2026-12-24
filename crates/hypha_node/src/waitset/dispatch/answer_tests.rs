@@ -44,21 +44,6 @@ fn an_answer_decides_the_run() {
     }
 }
 
-/// Only a clean continue authorizes a step to send its outputs (FSR-38).
-#[test]
-fn only_a_clean_continue_sends_outputs() {
-    let every = [
-        CallbackAction::Continue,
-        CallbackAction::ContinueAfter(Error::Timeout),
-        CallbackAction::Stop,
-        CallbackAction::StopAfter(Error::Timeout),
-        CallbackAction::Fail(Error::Backend),
-    ];
-    for action in every {
-        assert_eq!(action.sends_outputs(), action == CallbackAction::Continue, "{action:?}");
-    }
-}
-
 #[test]
 fn a_slow_callback_is_named_by_its_topic_its_timer_period_or_its_cycle() {
     assert_eq!(

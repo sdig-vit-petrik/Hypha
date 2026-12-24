@@ -21,6 +21,9 @@ use crate::common::{
 /// `FRAME_BYTES` bytes, each of them `v`.
 const FRAME_BYTES: usize = 100_000;
 
+/// A frame of this value does not decode: the step rejects it and reads the input again.
+const UNDECODABLE: u8 = 255;
+
 /// What one step saw: the value of each sample it read (the held sample last, for a
 /// `Latest` input), and how many samples the source held in place during the step.
 type Read = (Vec<u8>, usize);
@@ -56,6 +59,10 @@ impl Rig {
         let cycle = stepping(set, 10 * MS, move |step| {
             let mut values: Vec<u8> = step.samples(0).into_iter().map(frame_value).collect();
             if mode == Latest {
+                let held = safe::image_held(step.image, 0).ok();
+                if let Some(held) = held.filter(|held| frame_value(held) == UNDECODABLE) {
+                    safe::image_reject_sample(step.image, 0, held.sequence).expect("a rejection");
+                }
                 values.extend(safe::image_held(step.image, 0).map(|held| frame_value(&held)));
             }
             if !values.is_empty() {
@@ -109,14 +116,14 @@ fn arrivals_read_each_large_frame_in_place_and_give_the_slot_back_once_taken() {
 #[test]
 fn a_burst_past_the_borrow_budget_copies_the_oldest_out() {
     let rig = Rig::new(Bus::new("in_place_burst"), Queued);
-    for value in [7, 8, 9] {
+    for value in [6, 7, 8, 9] {
         rig.send(value);
     }
     rig.run_until_read(9);
     let (_, copied) = rig.in_place();
-    assert!(copied >= 1, "two frames fill the budget: the oldest was copied out ({copied})");
+    assert!(copied >= 2, "two frames fill the budget: the two oldest were copied out ({copied})");
     let values: Vec<u8> = rig.reads().into_iter().flat_map(|read| read.0).collect();
-    assert_eq!(values, [7, 8, 9], "every frame is read, once");
+    assert_eq!(values, [6, 7, 8, 9], "every frame is read, once");
 }
 
 #[test]
@@ -134,9 +141,30 @@ fn a_latest_input_keeps_only_the_newest_frame_in_place() {
     );
     rig.send(6);
     rig.run_until_read(6);
-    assert_eq!(rig.in_place(), (1, 0));
+    assert!(rig.in_place().0 <= 2, "the value before it stays while the step may reject it");
     let reads = rig.reads();
+    rig.run_until_read(6);
+    assert_eq!(rig.in_place(), (1, 0), "the next drain gave its slot back");
     assert!(reads.iter().all(|read| read.0.iter().all(|value| *value == 6)), "{reads:?}");
+}
+
+/// cycles.md §6.1: a frame that does not decode leaves a `Latest` input its previous value, in
+/// the step that rejects it and in the steps after.
+#[test]
+fn a_latest_input_keeps_the_bytes_of_its_value_when_the_next_frame_does_not_decode() {
+    let rig = Rig::new(Bus::new("in_place_reject"), Latest);
+    rig.send(3);
+    rig.run_until_read(3);
+    for _ in 0..3 {
+        rig.reads();
+        rig.send(UNDECODABLE);
+        rig.run_until_read(UNDECODABLE);
+        let last = rig.reads().pop().expect("a step");
+        assert_eq!(last.0.last(), Some(&3), "the step that rejects the frame: {last:?}");
+        rig.run_until_read(3);
+    }
+    rig.send(4);
+    rig.run_until_read(4);
 }
 
 /// Play frames 1 to 3 on simulated time, one `/clock` period after each, and say what the

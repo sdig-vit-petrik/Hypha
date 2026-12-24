@@ -2,11 +2,12 @@
 
 use crate::cli::{connect, parse_cli};
 use clap::Parser;
-use hypha_sdk::{StreamFollower, StreamSelector};
+use hypha_sdk::{BusNode, StreamFollower, StreamSelector};
 use hypha_tools::following::{Following, IDLE_WAIT};
 use hypha_tools::foxglove::{BridgeConfig, FOXGLOVE_SUBPROTOCOL, FoxgloveBridge, ServerOptions};
 use hypha_tools::stream::follow_error_text;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Command line of `hypha foxglove`.
@@ -59,6 +60,23 @@ const SUBSCRIPTION_DEPTH: usize = 0;
 /// Samples served per pass, so one busy topic cannot hold the loop open.
 const DRAIN_BUDGET_PER_PASS: usize = 512;
 
+/// Follows the streams the bridge reads with (`serving`) or without a client connected.
+fn follow(
+    bus: &Arc<BusNode>,
+    bridge: &FoxgloveBridge,
+    serving: bool,
+) -> Result<Following, ExitCode> {
+    let follower = StreamFollower::new(
+        bridge.subscription_patterns(serving),
+        StreamSelector::default(),
+        SUBSCRIPTION_DEPTH,
+    );
+    Following::start(bus, follower).map_err(|error| {
+        eprintln!("hypha foxglove: cannot follow the bus: {error}");
+        ExitCode::FAILURE
+    })
+}
+
 /// Runs the tool; `args` is the whole command line, `args[0]` the name it shows.
 pub(crate) fn main(args: Vec<String>) -> ExitCode {
     let cli: Cli = match parse_cli(&args) {
@@ -66,7 +84,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Err(code) => return code,
     };
     let bus = match connect("hypha foxglove: ", "hypha_foxglove_bridge") {
-        Ok(bus) => std::sync::Arc::new(bus),
+        Ok(bus) => Arc::new(bus),
         Err(code) => return code,
     };
 
@@ -95,29 +113,47 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     println!(" URL: ws://localhost:{}", bridge.local_port());
     println!("===============================================================\n");
 
-    // The follower subscribes to each stream of a pattern as the graph shows it, from
-    // listings made on a thread of its own.
-    let follower = StreamFollower::new(
-        bridge.subscription_patterns(),
-        StreamSelector::default(),
-        SUBSCRIPTION_DEPTH,
-    );
-    let mut follower = match Following::start(&bus, follower) {
+    // While no client is connected the bridge reads `/tf_static` alone, so it costs the bus and
+    // its publishers next to nothing; the first client switches it to every served topic.
+    let mut serving = false;
+    let mut follower = match follow(&bus, &bridge, serving) {
         Ok(following) => following,
-        Err(error) => {
-            eprintln!("hypha foxglove: cannot follow the bus: {error}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
+    bridge.set_listing(&bus, follower.listing());
 
     let mut last_health_log = Instant::now();
     let mut told = None;
     while bus.ok() {
-        if let Err(error) = follower.pass(&bus)
+        let has_clients = bridge.client_count() > 0;
+        if has_clients != serving {
+            serving = has_clients;
+            if !serving {
+                bridge.go_idle();
+            }
+            // The old follower lets go of its streams before the new one subscribes.
+            drop(follower);
+            follower = match follow(&bus, &bridge, serving) {
+                Ok(following) => following,
+                Err(code) => return code,
+            };
+            bridge.set_listing(&bus, follower.listing());
+            told = None;
+        }
+        let passed = follower.pass(&bus);
+        // A listing may have come with a refused stream too; an unchanged graph sends nothing.
+        if !matches!(passed, Ok(false)) {
+            bridge.set_listing(&bus, follower.listing());
+        }
+        if let Err(error) = passed
             && told.as_ref() != Some(&error)
         {
             eprintln!("hypha foxglove: {}", follow_error_text(&bus, &error));
             told = Some(error);
+        }
+        // Before the samples, so a client takes them at the time they came.
+        if serving {
+            bridge.send_host_time();
         }
         let mut drained = 0_usize;
         while drained < DRAIN_BUDGET_PER_PASS {
@@ -141,7 +177,8 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
             );
         }
 
-        // A full pass left samples queued: read on. Otherwise block until a stream sends.
+        // A full pass left samples queued: read on. Otherwise block until a stream sends, or
+        // until a client may have connected or left.
         if drained < DRAIN_BUDGET_PER_PASS
             && let Err(error) = follower.wait(&bus, IDLE_WAIT)
         {

@@ -114,6 +114,9 @@ NodeReport::NodeReport(Node& node)
 
 void NodeReport::publishState()
 {
+    // The report tick judges the checks no step judges and logs what changed, whether or not
+    // anyone reads the state.
+    static_cast<void>(::hypha_node_checks_tick(backend::nodeHandle()));
     // Nobody reads the state: build and send nothing, so the report takes no locks and no
     // loan. A count the transport cannot tell publishes.
     if (this->state_.subscriberCount() == std::optional<size_t>{0}) {
@@ -285,7 +288,7 @@ std::expected<InputSource, Status> openSource(
 }  // namespace
 
 ::HyphaStatus
-ensureSource(SourceSlot& slot, uint32_t depth, const MessageType& type, bool& tableRefused)
+ensureSource(SourceSlot& slot, std::size_t depth, const MessageType& type, bool& tableRefused)
 {
     if (slot.source.valid()) {
         return HYPHA_STATUS_OK;

@@ -1,5 +1,5 @@
 //! CDR, the serialization of ROS 2, read into the value tree of the shared codec
-//! ([`crate::msg_reflect`]), which writes the ROS 1 serialization of hypha, driven by the
+//! ([`hypha_sdk::reflect`]), which writes the ROS 1 serialization of hypha, driven by the
 //! ROS 1 definition of a type.
 //!
 //! The two encodings hold the same fields in the same order. They differ in four ways:
@@ -16,8 +16,8 @@
 //! rosbag2 records. Any other encapsulation, a message that ends early, or one with more
 //! than its trailing alignment left over is an error that names what was found.
 
-use crate::msg_reflect::{MessageSchema, ReflectedField, Value, builtin_name, write_tree};
-use crate::msg_scalar::{ScalarValue, fixed_width, read_scalar};
+use hypha_sdk::reflect::scalar::{ScalarValue, fixed_width, read_scalar};
+use hypha_sdk::reflect::{MessageSchema, ReflectedField, Value, builtin_name, write_tree};
 
 /// Bytes of the CDR encapsulation header in front of every message.
 const ENCAPSULATION: usize = 4;
@@ -260,7 +260,7 @@ mod tests {
 
     use super::{CdrError, transcode};
     use crate::msg_library::MessageLibrary;
-    use crate::msg_reflect::MessageSchema;
+    use hypha_sdk::reflect::MessageSchema;
 
     /// A CDR writer for the tests: little-endian plain CDR, each primitive aligned to its
     /// size from the end of the encapsulation header.

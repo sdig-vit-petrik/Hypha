@@ -1,9 +1,6 @@
-//! `WaitSet` construction and the C ABI call that hands out a node's `WaitSet`.
+//! `WaitSet` construction, and the call that hands out a node's `WaitSet`.
 
-use super::{
-    Arc, DispatchLimits, Error, HyphaNode, HyphaWaitSet, Registration, Target, Trigger,
-    WaitSetShared,
-};
+use super::{Arc, Error, HyphaNode, HyphaWaitSet, Registration, Target, Trigger, WaitSetShared};
 use std::cell::RefCell;
 
 /// A new `WaitSet` on `node`, which co-owns the node.
@@ -18,9 +15,7 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
         registrations: RefCell::new(Vec::new()),
         cycles: RefCell::new(Vec::new()),
         next_cycle: std::cell::Cell::new(1),
-        limits: DispatchLimits::default(),
         open_run: RefCell::new(None),
-        input_sources: RefCell::new(Vec::new()),
         id: super::WaitSetId::next(),
     }))
 }
@@ -174,7 +169,7 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     // with no listener to hear it. One replay now covers those joins.
     let transport = &waitset.node().transport;
     let graph = transport.graph_listener().map_err(Error::from)?;
-    attach_framework(waitset, vec![graph], Trigger::Event, Target::LatchReplay)?;
+    attach_framework(waitset, vec![graph], Trigger::Event, Target::Housekeeping)?;
     // The same each second with no event: a publisher that sends nothing still admits a
     // subscriber whose refused growth is due again, and releases what one that left held.
     // COVERAGE: the attach fails only at the registration limit or for a transport fault, and
@@ -183,9 +178,9 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
         waitset,
         Vec::new(),
         Trigger::Periodic(HOUSEKEEPING_PERIOD),
-        Target::LatchReplay,
+        Target::Housekeeping,
     )?;
-    transport.replay_latched();
+    transport.housekeep();
 
     waitset.node().timeline.attach(waitset)
 }

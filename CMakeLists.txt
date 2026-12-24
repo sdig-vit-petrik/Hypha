@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(hypha_workspace VERSION 0.4.0 LANGUAGES CXX)
+project(hypha_workspace VERSION 0.5.0 LANGUAGES CXX)
 
 # An installed binary finds libhypha_ffi beside it. The build tree uses the
 # directories of the linked libraries, which CMake adds by itself.
@@ -103,7 +103,7 @@ elseif(NOT HYPHA_RUST_TARGET)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_msggen)
 endif()
 if(HYPHA_BUILD_APPS)
-  list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_tools -p hypha_ros_bridge -p hypha_gateway)
+  list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_tools -p hypha_ros_bridge -p hypha_gateway -p hypha_sovd)
 endif()
 if(HYPHA_BUILD_TESTING_MCAP)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_testing_mcap)

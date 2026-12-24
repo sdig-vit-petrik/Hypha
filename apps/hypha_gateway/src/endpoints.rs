@@ -2,7 +2,7 @@
 //! uses it.
 
 use hypha_fieldbus::manifest::Direction;
-use hypha_fieldbus::{CrcMismatch, Health, InputVerdict, Manifest, Plan, Route, TranslateError};
+use hypha_fieldbus::{CrcMismatch, Health, InputVerdict, Plan, Route, TranslateError};
 use hypha_sdk::{BusNode, MAX_QUEUE, RawPublisher, RawSubscriber, SubscriberOptions};
 
 use crate::health::{Check, Level};
@@ -38,6 +38,8 @@ pub enum Refusal {
     Message(TranslateError),
     /// The bus gave a message that could not be read.
     Receive,
+    /// The bus did not take a message, for want of memory for example.
+    Publish,
     /// The bridge refused an input of its fieldbus side.
     Fieldbus,
 }
@@ -54,11 +56,11 @@ pub struct Refusals {
     pub range: u64,
     /// Inputs that end inside a field, or have bytes after the message.
     pub malformed: u64,
-    /// Bus messages that could not be read.
+    /// Bus messages that could not be read, and messages the bus did not take.
     pub bus: u64,
     /// Refusals the bridge counted on its fieldbus side.
     pub fieldbus: u64,
-    /// The newest refusal and the framework time of it, in nanoseconds.
+    /// The newest refusal and the time of it on the scheduling clock, in nanoseconds.
     pub last: Option<(Refusal, i64)>,
 }
 
@@ -66,7 +68,7 @@ impl Refusals {
     fn count(&mut self, refusal: Refusal) {
         let counter = match refusal {
             Refusal::Crc(_) => &mut self.crc,
-            Refusal::Receive => &mut self.bus,
+            Refusal::Receive | Refusal::Publish => &mut self.bus,
             Refusal::Fieldbus => &mut self.fieldbus,
             Refusal::Dataset(error) | Refusal::Message(error) => match error {
                 TranslateError::SizeMismatch { .. } => &mut self.size,
@@ -78,7 +80,7 @@ impl Refusals {
             },
         };
         *counter = counter.saturating_add(1);
-        self.last = Some((refusal, hypha_sdk::clock::now_nanos()));
+        self.last = Some((refusal, hypha_sdk::clock::scheduling_now_nanos()));
     }
 }
 
@@ -105,7 +107,7 @@ pub enum PublishError {
     NotIncoming,
     /// The plan refused the dataset. The route counted it.
     Dataset(TranslateError),
-    /// The bus refused the message.
+    /// The bus refused the message. The route counted it.
     Transport,
 }
 
@@ -140,18 +142,21 @@ impl Endpoint {
     /// The health of an outgoing route's bus input: waiting while it holds no valid dataset.
     fn health(&self) -> Health {
         if self.dataset_valid {
-            self.plan.health(hypha_sdk::clock::now_nanos())
+            self.plan.health(hypha_sdk::clock::scheduling_now_nanos())
         } else {
             Health::WAITING
         }
     }
 
-    /// Keep the newest waiting bus message of an outgoing route.
+    /// Keep the newest waiting bus message of an outgoing route. A frame that cannot be read
+    /// is counted and passed over. A transport that fails takes no frame, so the errors of one
+    /// drain are bounded.
     fn drain(&mut self) {
-        let Port::Subscriber { subscriber, inbox, fresh } = &mut self.port else {
-            return;
-        };
+        let mut errors = 0..MAX_QUEUE;
         loop {
+            let Port::Subscriber { subscriber, inbox, fresh } = &mut self.port else {
+                return;
+            };
             match subscriber.try_receive() {
                 Ok(Some(sample)) => {
                     if let Some(bytes) = sample.bytes() {
@@ -165,7 +170,9 @@ impl Endpoint {
                 Ok(None) => return,
                 Err(_) => {
                     self.refuse(Refusal::Receive);
-                    return;
+                    if errors.next().is_none() {
+                        return;
+                    }
                 }
             }
         }
@@ -175,15 +182,14 @@ impl Endpoint {
 /// The routes of a bridge and their bus endpoints.
 pub struct EndpointManager<'bus> {
     node: &'bus BusNode,
-    manifest: &'bus Manifest,
     endpoints: Vec<Option<Endpoint>>,
 }
 
 impl<'bus> EndpointManager<'bus> {
-    /// A manager of the routes of `manifest` on `node`, with no route yet.
+    /// A manager of routes on `node`, with no route yet.
     #[must_use]
-    pub const fn new(node: &'bus BusNode, manifest: &'bus Manifest) -> Self {
-        Self { node, manifest, endpoints: Vec::new() }
+    pub const fn new(node: &'bus BusNode) -> Self {
+        Self { node, endpoints: Vec::new() }
     }
 
     /// Compile `route` and open its bus endpoint: a raw publisher for an incoming route, a
@@ -195,7 +201,7 @@ impl<'bus> EndpointManager<'bus> {
     /// for a route its schema refuses or a depth above the largest queue, and
     /// [`Cause::Backend`] when the bus refuses the endpoint.
     pub fn add(&mut self, route: &Route) -> Result<RouteId, Refused> {
-        let plan = compile_plan(self.node, self.manifest, route)?;
+        let plan = compile_plan(self.node, route)?;
         let schema = plan.schema();
         let topic = &route.shm_topic;
         let (port, scratch) = match route.direction {
@@ -285,7 +291,7 @@ impl<'bus> EndpointManager<'bus> {
     ///
     /// # Errors
     /// [`PublishError::Dataset`] for a refused dataset (counted),
-    /// [`PublishError::Transport`] when the bus refuses the message, and
+    /// [`PublishError::Transport`] when the bus refuses the message (counted), and
     /// [`PublishError::NotIncoming`] for an unknown or outgoing route.
     pub fn publish(&mut self, id: RouteId, dataset: &[u8]) -> Result<(), PublishError> {
         let endpoint = self.find_mut(id).ok_or(PublishError::NotIncoming)?;
@@ -310,6 +316,7 @@ impl<'bus> EndpointManager<'bus> {
             }
         };
         if !publisher.publish(message) {
+            endpoint.refuse(Refusal::Publish);
             return Err(PublishError::Transport);
         }
         endpoint.counters.forwarded = endpoint.counters.forwarded.saturating_add(1);
@@ -330,7 +337,7 @@ impl<'bus> EndpointManager<'bus> {
             return Err(Health::WAITING);
         };
         if std::mem::take(fresh) {
-            let now = hypha_sdk::clock::now_nanos();
+            let now = hypha_sdk::clock::scheduling_now_nanos();
             match endpoint.plan.execute_tx(inbox, &mut endpoint.scratch, now) {
                 Ok(_) => {
                     std::mem::swap(&mut endpoint.dataset, &mut endpoint.scratch);

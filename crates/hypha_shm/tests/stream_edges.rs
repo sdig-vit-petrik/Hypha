@@ -5,46 +5,11 @@
 #![expect(clippy::print_stdout, reason = "diagnostics report the failing case")]
 
 mod support;
-use support::sealed_send;
+use support::two_schemas::{FIRST_MD5, first, received, second, send};
 
 use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::Transport;
 use hypha_testkit::unique_name;
-
-const FIRST_MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
-const SECOND_MD5: &str = "581e4b1bda6a172aa19e1038a38e01eb";
-
-fn first(topic: &str) -> TopicSpec {
-    TopicSpec::new(topic)
-        .with_type("overload_test/Kind")
-        .with_md5(FIRST_MD5)
-        .with_definition("uint32 value")
-        .keeping(4)
-}
-
-fn second(topic: &str) -> TopicSpec {
-    TopicSpec::new(topic)
-        .with_type("overload_test/Kind")
-        .with_md5(SECOND_MD5)
-        .with_definition("int32 value\nstring label\n")
-        .keeping(4)
-}
-
-fn send(publisher: &hypha_shm::Publisher, byte: u8) {
-    let mut loan = publisher.loan(1).expect("loan");
-    if let Some(first) = loan.as_mut_bytes().get_mut(0) {
-        *first = byte;
-    }
-    loan.send_frame(sealed_send::metadata(), 0).expect("send");
-}
-
-fn received(subscriber: &hypha_shm::Subscriber) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while let Some(sample) = subscriber.try_receive().expect("receive") {
-        bytes.extend_from_slice(sample.payload());
-    }
-    bytes
-}
 
 /// The name limits hold what a stream needs: 238 bytes after the `/` for its service name
 /// (the 17 bytes of `@<16 hex>` come out of 255), and 126 for an endpoint with
@@ -118,7 +83,7 @@ fn latching_is_per_stream() {
     let every = transport
         .subscribe(&TopicSpec::new(&topic).keeping(4).reading_every_schema())
         .expect("late reader of every schema");
-    transport.replay_latched();
+    transport.housekeep();
     let (same, other, every) = (received(&same), received(&other), received(&every));
     println!("late v1 {same:?}, late v2 {other:?}, late every {every:?}");
     assert_eq!(same, [7]);

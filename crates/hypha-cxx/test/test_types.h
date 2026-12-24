@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace hypha_test {
@@ -79,6 +80,28 @@ bool runUntil(
         if (!node.runFor(hypha::Duration::fromMillis(1)).ok()) {
             return false;
         }
+    }
+    return true;
+}
+
+/// @brief Run @p node in short slices of 10 ms of simulated time until @p done() holds, then
+///        return true. Ages are judged on the simulated clock; the real sleep only gives the
+///        transport time to deliver. Ends with false as runUntil() does.
+template <typename Done>
+bool advanceUntil(
+    hypha::Node& node, Done&& done, std::chrono::milliseconds limit = std::chrono::seconds(20)
+)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (!done()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        advance(hypha::Duration::fromMillis(10));
+        if (!node.runFor(hypha::Duration::fromMillis(1)).ok()) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return true;
 }
@@ -221,6 +244,19 @@ std::string refusalOf(Call&& call)
     try {
         call();
     } catch (const std::runtime_error& error) {
+        return error.what();
+    }
+    return {};
+}
+
+/// @brief The text of the ParameterError that @p read throws, or an empty text when it
+///        throws none. Any other exception ends the test.
+template <typename Read>
+std::string refusal(Read read)
+{
+    try {
+        read();
+    } catch (const hypha::ParameterError& error) {
         return error.what();
     }
     return {};

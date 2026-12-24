@@ -237,7 +237,7 @@ class SpeedControllerNode final : public hypha::CycleNode
     SpeedControllerNode()
     {
         this->controller.setGain(
-            hypha::config().required<double>("gain", hypha::constraints::finite())
+            hypha::config().required<double>("gain")
         );
     }
 

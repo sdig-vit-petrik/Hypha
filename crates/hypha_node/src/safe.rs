@@ -6,7 +6,7 @@
 
 pub use crate::clock::{
     clock_advance_sim_time, clock_disable_sim_time, clock_enable_sim_time, clock_is_sim_time,
-    clock_now_nanos, clock_set_sim_time, clock_steady_now_nanos,
+    clock_now_nanos, clock_scheduling_now_nanos, clock_set_sim_time, clock_steady_now_nanos,
 };
 pub use crate::config::{
     HyphaConfig, config_check_unread, config_create, config_ignore, config_key_hint,
@@ -31,7 +31,10 @@ pub use crate::loan::{
     HyphaLoan, loan_send, loan_shrink, publisher_loan_frame, publisher_reserve_frame,
 };
 pub use crate::node::{HyphaNode, node_create, node_destroy, node_name, node_ok, node_shutdown};
-pub use crate::node_checks::{check_row, node_set_checks};
+pub use crate::node_checks::{
+    CheckDeclaration, CheckId, node_check_declare, node_check_release, node_check_set,
+    node_checks_tick,
+};
 pub use crate::node_discovery::{
     GraphWatch, ListedNode, ListedServicePort, graph_watch, list_nodes, list_service_ports,
 };
@@ -60,8 +63,9 @@ pub use crate::waitset::{
     waitset_attach_timer, waitset_detach, waitset_done, waitset_native_waits, waitset_next,
     waitset_next_wake, waitset_request_stop, waitset_turns,
 };
-/// The log engine's level and its one-line report, for the Rust SDK.
-pub use hypha_log::{Level as LogLevel, report as log_report};
+pub use hypha_cycle::check_freshness::{Freshness, SetLevel};
+/// The log engine's level, its one-line report and what its file sinks wrote, for the Rust SDK.
+pub use hypha_log::{Entry as LogEntry, Level as LogLevel, LogFiles, report as log_report};
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
@@ -76,10 +80,11 @@ pub use hypha_core::{locked, message, parameters};
 pub use hypha_cycle::{HistorySample, ResolvedIdentity};
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
+pub use hypha_sys::{FilesystemSpace, Policy, Scheduling, filesystem_space, set_scheduling};
 #[cfg(target_os = "linux")]
-pub use hypha_sys::set_parent_death_signal;
-pub use hypha_sys::{Policy, Scheduling, set_scheduling};
+pub use hypha_sys::{process_cpu_time, set_parent_death_signal};
 pub use hypha_wire::codec;
+pub use hypha_wire::crc32c::crc32c;
 pub use hypha_wire::ros_time::{RosDuration, RosTime};
 pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 

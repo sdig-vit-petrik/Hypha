@@ -6,12 +6,9 @@ use std::sync::Arc;
 
 use hypha_node::safe::{self, Error, HyphaLoan, HyphaPublisher, HyphaSubscriber};
 
-use hypha_node::cycle::{Cycle, DriverSetup};
-use hypha_node::timeline::{
-    CycleClock, HostClock, HostOnly, NodeSetup, TimeMode, Timeline, TimelineSource,
-};
+use hypha_node::timeline::HostClock;
 
-use crate::common::{Bus, receive, send};
+use crate::common::{Bus, ReplayOn, receive, send};
 
 /// The payload bound of the test publisher. A loan over it is refused as `TooLarge`.
 const BOUND: usize = 64;
@@ -188,7 +185,7 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
     safe::node_destroy(&node);
 }
 
-/// The monotonic reading of [`FixedSource`], in nanoseconds: far ahead of any real reading,
+/// The monotonic reading of [`FixedClock`], in nanoseconds: far ahead of any real reading,
 /// because a transport subscriber skips the frames stamped before its own creation.
 const FIXED_NANOS: u64 = 9_000_000_000_000_000_000;
 
@@ -209,41 +206,11 @@ impl HostClock for FixedClock {
     }
 }
 
-/// A source of host time alone whose host clock is [`FixedClock`].
-struct FixedSource;
-
-impl TimelineSource for FixedSource {
-    fn mode(&self) -> Result<TimeMode, Error> {
-        HostOnly.mode()
-    }
-
-    fn open(&self, mode: TimeMode, setup: &NodeSetup<'_>) -> Result<Box<dyn Timeline>, Error> {
-        HostOnly.open(mode, setup)
-    }
-
-    fn host_clock(&self) -> &dyn HostClock {
-        &FixedClock
-    }
-
-    fn grid_clock(&self, cadence: hypha_time::Cadence) -> Result<Box<dyn CycleClock>, Error> {
-        HostOnly.grid_clock(cadence)
-    }
-
-    fn driver_clock(
-        &self,
-        set: &safe::HyphaWaitSet,
-        cycle: &Cycle,
-        setup: &DriverSetup,
-    ) -> Result<(Box<dyn CycleClock>, std::time::Duration), Error> {
-        HostOnly.driver_clock(set, cycle, setup)
-    }
-}
-
 /// The node reads its host clock from the source it was created with (#647): the clock it
 /// reports, and the monotonic stamp its frames carry, are the source's.
 #[test]
 fn a_node_reads_the_host_clock_of_its_source() {
-    let bus = Bus::on_source("fixed_clock", &FixedSource);
+    let bus = Bus::on_source("fixed_clock", &ReplayOn(&FixedClock));
     assert_eq!(u64::try_from(bus.node.host_clock().steady().nanos()).expect("a u64"), FIXED_NANOS);
     let (_, publisher, subscriber) = bus.topic(4);
     send(&publisher, b"x");

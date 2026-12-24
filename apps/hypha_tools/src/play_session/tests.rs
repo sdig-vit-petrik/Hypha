@@ -211,6 +211,22 @@ fn a_restart_closes_the_open_chunk_one_nanosecond_before_the_message_it_stopped_
     assert_eq!(replay.clocks(), [0, 150 * MS - 1]);
 }
 
+/// The count of a chunk that a restart left open would fail the next pass: too many messages
+/// at one instant.
+#[test]
+fn a_pass_counts_the_messages_of_its_chunks_from_zero() {
+    let (bus, player) = (bus(), player());
+    let mut session = ClockedSession::open(&bus, &player);
+    assert!(session.item(0));
+    assert!(session.item(50 * MS));
+    session.session.restart_requested = true;
+    assert!(!session.item(150 * MS));
+    session.session.finish_pass();
+    session.session.begin_pass();
+    assert!(session.item(0));
+    assert_eq!(session.session.in_chunk.values().copied().collect::<Vec<_>>(), [1]);
+}
+
 #[test]
 fn a_restart_at_the_first_instant_sends_the_start_clock_again() {
     let (bus, player) = (bus(), player());

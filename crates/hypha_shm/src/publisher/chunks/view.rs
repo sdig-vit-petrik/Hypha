@@ -54,16 +54,12 @@ impl Port {
         self.region(slot).map(|region| read(region.words()))
     }
 
-    pub(in crate::publisher) fn set_all_masks(&self, value: u64) {
-        use crate::atomic::Ordering;
-        for chunk in &self.chunks {
-            for word in &chunk.file.flags {
-                word.store(value, Ordering::Release);
-            }
-        }
-        for holds in self.holds().into_iter().flatten() {
-            for word in holds {
-                word.store(value, Ordering::Release);
+    /// Set every hold word of every admitted subscriber's region to `value`: what a faulty
+    /// subscriber can write. The loan and latch bits are on the publisher's heap.
+    pub(in crate::publisher) fn set_all_holds(&self, value: u64) {
+        for hold in self.holds().into_iter().flatten() {
+            for word in hold.shared {
+                word.store(value, crate::atomic::Ordering::Release);
             }
         }
     }
@@ -72,6 +68,11 @@ impl Port {
         (0..self.readers.len())
             .filter(|slot| matches!(self.readers.get(*slot), Some(Reader::Waiting { .. })))
             .collect()
+    }
+
+    /// Why a chunk of one slot is refused when the port takes `more` chunks first, if it is.
+    pub(in crate::publisher) fn refusal_after(&mut self, more: usize) -> Option<String> {
+        self.shape(&vec![(0, 1); more], 1, 64, 8).err().map(|refused| refused.reason)
     }
 
     /// Make the next chunk take serial `serial`.

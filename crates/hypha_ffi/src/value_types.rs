@@ -53,22 +53,29 @@ impl HyphaConfigValue {
     }
 }
 
-/// One check as the C ABI passes it: borrowed for the call that receives it and copied
-/// before that call returns. A null pointer is allowed only for a length of zero.
+/// One check declaration as the C ABI passes it: borrowed for the call that receives it and
+/// copied before that call returns. A null pointer is allowed only for a length of zero.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct HyphaNodeCheck {
-    /// The name bytes: UTF-8, not NUL-terminated, 1 to `MAX_NAME_BYTES` (128) bytes.
+pub struct HyphaCheckDeclaration {
+    /// `sizeof(HyphaCheckDeclaration)`; any other value is refused.
+    pub size: u32,
+    /// The name bytes: UTF-8, not NUL-terminated, 1 to 128 bytes of `[a-z0-9_/]`.
     pub name: *const c_char,
     /// The byte count of `name`.
     pub name_len: usize,
-    /// 0 `OK`, 1 `WARN`, 2 `ERROR`, 3 `STALE`, the levels of `diagnostic_msgs`.
-    pub level: u8,
-    /// The message bytes: UTF-8, not NUL-terminated; empty allowed. At most 256 bytes: a
-    /// longer message is cut, at a character boundary, and ends in `...`.
-    pub message: *const c_char,
-    /// The byte count of `message`.
-    pub message_len: usize,
+    /// What is checked: UTF-8, not NUL-terminated, at most 128 bytes; empty allowed.
+    pub description: *const c_char,
+    /// The byte count of `description`.
+    pub description_len: usize,
+    /// 0 every step of `cycle`, 1 silence of `silence_nanos`, 2 holds.
+    pub freshness: u8,
+    /// The cycle an every-step check counts: UTF-8, not NUL-terminated; empty for another rule.
+    pub cycle: *const c_char,
+    /// The byte count of `cycle`.
+    pub cycle_len: usize,
+    /// The span of a silence check, above zero; 0 for another rule.
+    pub silence_nanos: i64,
 }
 
 /// The severity of a line. The functions take the level as a plain `u32`, so
@@ -105,8 +112,8 @@ pub struct HyphaWaitSetRunReport {
     pub status: i32,
     /// The registration the failure belongs to. Zero when it belongs to none.
     pub attachment: HyphaAttachmentId,
-    /// Callbacks that ran longer than 10 ms of host monotonic time. Each is logged at
-    /// most once per 1 s warning interval.
+    /// Callbacks that ran longer than their budget: `[log] slow_callback_ms`, else the period
+    /// of a timer or a cycle, else 10 ms. Each source is logged at most once per second.
     pub slow_callbacks: u64,
 }
 

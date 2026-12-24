@@ -20,7 +20,9 @@ use hypha_wire::crc32::crc32_parts;
 
 use crate::error::{ConfigError, TranslateError, invalid};
 use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped};
-use crate::manifest::{Integrity, Route, RouteField, check_alive, check_layout, crc_ranges};
+use crate::manifest::{
+    Integrity, Route, RouteField, check_alive, check_alive_type, check_layout, crc_ranges,
+};
 use crate::ros::{RosProgram, Slots, packed_fields};
 use crate::schema::RosSchema;
 use hypha_cycle::port_limits::limit_nanos;
@@ -47,7 +49,11 @@ struct TransferOp {
     mode: TransferMode,
 }
 
-/// Precomputed ranges of an `Fcs32` integrity check.
+/// Precomputed ranges of one CRC-32 of a dataset: the route's `[routes.integrity]`, or an
+/// inline `##@CRC fcs32` field of its message, which covers the bytes before its slot.
+///
+/// `fcs32` is the standard IEEE 802.3 CRC-32, the FCS-32 of RFC 1662 (PPP in HDLC-like
+/// framing); its parameters and check value are in [`hypha_wire::crc32`].
 #[derive(Debug, Clone)]
 struct CrcPlan {
     crc_range: Range<usize>,
@@ -75,6 +81,27 @@ impl CrcPlan {
             Endianness::Big => u32::from_be_bytes(bytes),
         }
     }
+
+    /// Whether `dataset` carries the CRC of its bytes.
+    fn holds(&self, dataset: &[u8]) -> bool {
+        dataset.get(self.crc_range.clone()) == Some(self.bytes(dataset).as_slice())
+    }
+
+    /// The two values of a CRC that does not hold.
+    fn mismatch(&self, dataset: &[u8]) -> Option<CrcMismatch> {
+        let computed = self.bytes(dataset);
+        let carried: [u8; 4] = dataset.get(self.crc_range.clone())?.try_into().ok()?;
+        (computed != carried)
+            .then(|| CrcMismatch { computed: self.value(computed), received: self.value(carried) })
+    }
+
+    /// Write the CRC of `dataset` into it.
+    fn seal(&self, dataset: &mut [u8]) -> Result<(), TranslateError> {
+        let bytes = self.bytes(dataset);
+        let slot = dataset.get_mut(self.crc_range.clone()).ok_or(TranslateError::Integrity)?;
+        slot.copy_from_slice(&bytes);
+        Ok(())
+    }
 }
 
 /// The two CRC values of a dataset whose integrity check failed, for a diagnostic.
@@ -84,16 +111,6 @@ pub struct CrcMismatch {
     pub computed: u32,
     /// The CRC the dataset carries.
     pub received: u32,
-}
-
-/// An inline `##@CRC fcs32` field: the CRC of the message bytes before its slot.
-///
-/// `fcs32` is the standard IEEE 802.3 CRC-32, the FCS-32 of RFC 1662 (PPP in HDLC-like
-/// framing); its parameters and check value are in [`hypha_wire::crc32`].
-#[derive(Debug, Clone)]
-struct MessageCrcPlan {
-    crc_range: Range<usize>,
-    covered: Range<usize>,
 }
 
 /// What the supervision says about a bus input: the cycle's verdict and the stagnation and
@@ -192,33 +209,29 @@ pub struct Plan {
     order: Endianness,
     dataset_size: usize,
     min_len: Option<usize>,
-    crc: Option<CrcPlan>,
-    message_crc: Option<MessageCrcPlan>,
+    /// The dataset's CRCs in the order they are sealed: the message's own, then the
+    /// route's, which may cover it.
+    crcs: Vec<CrcPlan>,
     alive_field: Option<usize>,
     supervisor: InputSupervision,
 }
 
 impl Plan {
-    /// The plan of `route` over the message type `schema`. `silence_ms` and
-    /// `stagnation_ms` supervise the input of [`Plan::execute_tx`]; zero turns one off.
+    /// The plan of `route` over the message type `schema`. The route's supervision judges the
+    /// input of [`Plan::execute_tx`].
     ///
     /// # Errors
     /// [`ConfigError`] when the schema's type is not the route's, a field's path is not a
     /// number field of the message, or a limit is neither 0 nor 1 ms to one hour.
-    pub fn compile(
-        route: &Route,
-        schema: RosSchema,
-        silence_ms: u32,
-        stagnation_ms: u32,
-    ) -> Result<Self, ConfigError> {
+    pub fn compile(route: &Route, schema: RosSchema) -> Result<Self, ConfigError> {
         let context = format!("route `{}`", route.name);
         let limit = |millis: u32| {
             limit_nanos(i64::from(millis))
                 .ok_or_else(|| invalid(format!("{context}: {LIMIT_RANGE}, not {millis} ms")))
         };
         let limits = SupervisionLimits {
-            silence_nanos: limit(silence_ms)?,
-            stagnation_nanos: limit(stagnation_ms)?,
+            silence_nanos: limit(route.supervision.silence_ms)?,
+            stagnation_nanos: limit(route.supervision.stagnation_ms)?,
         };
         if !route.msg_type.is_empty() && schema.data_type != route.msg_type {
             return Err(invalid(format!(
@@ -231,6 +244,20 @@ impl Plan {
         let dataset_size = resolved.dataset_size;
         let alive_field = resolved.alive_field;
         let message_crc = message_crc_plan(route, &schema, &route_fields, dataset_size, &context)?;
+        let mut crcs: Vec<CrcPlan> = message_crc.into_iter().collect();
+        if let Integrity::Fcs32 { crc_offset, coverage, byte_order } = route.integrity {
+            let (crc_range, [first, second]) = crc_ranges(dataset_size, crc_offset, coverage)
+                .ok_or_else(|| invalid(format!("{context}: invalid CRC")))?;
+            // The message CRC covers every byte before its field: sealing the route's CRC
+            // there afterwards would break it.
+            if crcs.iter().any(|message| crc_range.start < message.crc_range.start) {
+                return Err(invalid(format!(
+                    "{context}: the CRC at byte {crc_offset} lies before the `##@CRC` field, \
+                     which covers it"
+                )));
+            }
+            crcs.push(CrcPlan { crc_range, first, second, byte_order });
+        }
         let mapped: BTreeMap<String, usize> = route_fields
             .iter()
             .enumerate()
@@ -247,16 +274,13 @@ impl Plan {
                 Some(TransferOp { ros_offset, ros_scalar, slot, codec, mode })
             })
             .collect();
+        // The supervision compares the message's value, which `scale` may round to one raw value.
+        let alive_op = raw_ops.iter().find(|op| Some(op.slot) == alive_field);
+        if let Some((name, op)) = route.alive_field.as_deref().zip(alive_op) {
+            check_alive_type(name, op.ros_scalar)
+                .map_err(|reason| invalid(format!("{context}: {reason}")))?;
+        }
         let ops = coalesce_ops(raw_ops);
-        let crc = match route.integrity {
-            Integrity::None => None,
-            Integrity::Fcs32 { crc_offset, coverage, byte_order } => {
-                let (crc_range, [first, second]) =
-                    crc_ranges(dataset_size, crc_offset, coverage)
-                        .ok_or_else(|| invalid(format!("{context}: invalid CRC")))?;
-                Some(CrcPlan { crc_range, first, second, byte_order })
-            }
-        };
         let written_len = ros.written_len();
         Ok(Self {
             schema,
@@ -267,8 +291,7 @@ impl Plan {
             order: route.endianness,
             dataset_size,
             min_len: route.min_len,
-            crc,
-            message_crc,
+            crcs,
             alive_field,
             supervisor: InputSupervision::new(limits),
         })
@@ -305,17 +328,13 @@ impl Plan {
         if fits { received.get(..self.dataset_size).ok_or(refused) } else { Err(refused) }
     }
 
-    /// The CRC values of `received` when its `[routes.integrity]` check fails: what
+    /// The values of the first CRC of `received` that fails: what
     /// [`TranslateError::Integrity`] of [`Plan::execute_rx`] does not carry. `None` for a
-    /// route with no such check, a dataset of the wrong size, and a CRC that holds.
+    /// route with no CRC, a dataset of the wrong size, and CRCs that hold.
     #[must_use]
     pub fn crc_mismatch(&self, received: &[u8]) -> Option<CrcMismatch> {
         let dataset = self.dataset(received).ok()?;
-        let plan = self.crc.as_ref()?;
-        let computed = plan.bytes(dataset);
-        let carried: [u8; 4] = dataset.get(plan.crc_range.clone())?.try_into().ok()?;
-        (computed != carried)
-            .then(|| CrcMismatch { computed: plan.value(computed), received: plan.value(carried) })
+        self.crcs.iter().find_map(|crc| crc.mismatch(dataset))
     }
 
     /// Translate the fieldbus bytes `received` into the ROS 1 message `out`. Returns the
@@ -327,7 +346,7 @@ impl Plan {
     /// a value the ROS field cannot hold, and [`TranslateError::OutputTooSmall`].
     pub fn execute_rx(&self, received: &[u8], out: &mut [u8]) -> Result<usize, TranslateError> {
         let dataset = self.dataset(received)?;
-        if !self.integrity_holds(dataset) {
+        if !self.crcs.iter().all(|crc| crc.holds(dataset)) {
             return Err(TranslateError::Integrity);
         }
         let needed = TranslateError::OutputTooSmall { needed: self.written_len };
@@ -361,8 +380,8 @@ impl Plan {
     }
 
     /// Translate the ROS 1 message `message` into the dataset `out`, at `now_nanos` on the
-    /// framework clock, which the supervision of the bus input reads. Returns the bytes
-    /// written, the dataset size.
+    /// caller's scheduling clock, which never steps back and which [`Plan::health`] reads
+    /// too. Returns the bytes written, the dataset size.
     ///
     /// # Errors
     /// [`TranslateError::Truncated`] or [`TranslateError::TrailingBytes`] for a message
@@ -387,8 +406,9 @@ impl Plan {
         };
         self.ros.read(message, &mut writer)?;
         let alive = writer.alive;
-        self.seal_message_crc(dataset)?;
-        self.seal(dataset)?;
+        for crc in &self.crcs {
+            crc.seal(dataset)?;
+        }
         self.supervisor.observe(now_nanos, alive);
         Ok(self.dataset_size)
     }
@@ -397,42 +417,6 @@ impl Plan {
     #[must_use]
     pub fn health(&self, now_nanos: i64) -> Health {
         self.supervisor.health(now_nanos)
-    }
-
-    #[inline]
-    fn integrity_holds(&self, dataset: &[u8]) -> bool {
-        self.crc.as_ref().is_none_or(|plan| {
-            dataset.get(plan.crc_range.clone()) == Some(plan.bytes(dataset).as_slice())
-        })
-    }
-
-    /// Write the CRC of `dataset` into it, when the route has one.
-    #[inline]
-    fn seal(&self, dataset: &mut [u8]) -> Result<(), TranslateError> {
-        let Some(plan) = &self.crc else {
-            return Ok(());
-        };
-        let bytes = plan.bytes(dataset);
-        let slot = dataset.get_mut(plan.crc_range.clone()).ok_or(TranslateError::Integrity)?;
-        slot.copy_from_slice(&bytes);
-        Ok(())
-    }
-
-    /// Writes the schema-declared inline FCS-32 field, covering the bytes before it.
-    #[inline]
-    fn seal_message_crc(&self, dataset: &mut [u8]) -> Result<(), TranslateError> {
-        let Some(plan) = &self.message_crc else {
-            return Ok(());
-        };
-        let covered = dataset.get(plan.covered.clone()).ok_or(TranslateError::Integrity)?;
-        let crc = crc32_parts(&[covered]);
-        let bytes = match self.order {
-            Endianness::Little => crc.to_le_bytes(),
-            Endianness::Big => crc.to_be_bytes(),
-        };
-        let slot = dataset.get_mut(plan.crc_range.clone()).ok_or(TranslateError::Integrity)?;
-        slot.copy_from_slice(&bytes);
-        Ok(())
     }
 }
 
@@ -443,7 +427,7 @@ fn message_crc_plan(
     fields: &[RouteField],
     dataset_size: usize,
     context: &str,
-) -> Result<Option<MessageCrcPlan>, ConfigError> {
+) -> Result<Option<CrcPlan>, ConfigError> {
     let root = schema.root();
     let root_spec = schema
         .specs()
@@ -480,15 +464,23 @@ fn message_crc_plan(
                 field.name
             ))
         })?;
+    if mapped.codec.offset == 0 {
+        return Err(invalid(format!(
+            "{context}: the `##@CRC` field `{}` is the first of the dataset, so it covers no byte",
+            field.name
+        )));
+    }
     let end = mapped
         .codec
         .offset
         .checked_add(4)
         .filter(|end| *end <= dataset_size)
         .ok_or_else(|| invalid(format!("{context}: the `##@CRC` field is out of bounds")))?;
-    Ok(Some(MessageCrcPlan {
+    Ok(Some(CrcPlan {
         crc_range: mapped.codec.offset..end,
-        covered: 0..mapped.codec.offset,
+        first: 0..mapped.codec.offset,
+        second: 0..0,
+        byte_order: route.endianness,
     }))
 }
 

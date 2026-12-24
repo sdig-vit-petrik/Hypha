@@ -38,7 +38,7 @@ fn lock_file(path: &Path) -> Result<File, LogError> {
 }
 
 /// `<path>.<suffix>`.
-fn numbered(path: &Path, suffix: impl std::fmt::Display) -> PathBuf {
+pub(crate) fn numbered(path: &Path, suffix: impl std::fmt::Display) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{suffix}"));
     PathBuf::from(name)

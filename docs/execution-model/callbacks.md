@@ -67,14 +67,13 @@ stays alive until the detach, but the context is only borrowed: a callback on a 
 context is a use-after-free. After a detach from a callback, keep the context valid until
 its `release` runs.
 
-### 10.2.1 What a callback returns
+### 10.2.1 How a callback ends the run
 
-| Action | Effect |
+| The callback | Effect |
 |---|---|
-| continue | Keep running (the default). |
-| continue, with a nonzero status | Keep running; node health counts the failure. |
-| stop | End the run; a normal stop. |
-| fail | End the run with the callback's status. |
+| returns (C ABI: `hypha_waitset_done` with status 0) | The run goes on. |
+| calls `requestStop()` | The run ends after its turn; a normal stop. |
+| throws (C ABI: `hypha_waitset_done` with any other status) | The run fails with `Panic` (with that status). |
 
 ### 10.3 How long the data lives
 
@@ -88,12 +87,11 @@ A raw span lives only for the call, unlike a ROS 1 `ConstPtr`.
 
 ### 10.4 Exceptions
 
-An exception from a subscription or timer callback does not propagate. The C++ SDK catches
-it at the C ABI and returns continue with the status `Panic`: the run goes on. It logs the first failure of each callback, then at most one line every 10 s.
-A cycle's own count is `Cycle::health()`; a subscription or timer callback has none. Handle your own
-errors; do not rely on an exception reaching `main`.
+An exception from a subscription or timer callback does not reach `main`. The C++ SDK catches
+it, logs it and fails the run with `Panic`. It logs the first failure of each callback, then
+at most one line every 10 s. A cycle also counts it in `Cycle::health()`.
 
 ### 10.5 A frame that does not parse
 
-A sample that is not a hypha frame is still delivered, with `payload` null and only the
-topic set, so a node that counts foreign traffic sees it.
+A sample that is not a valid hypha frame is refused and counted, and no callback sees it. The
+frames behind it are still delivered.

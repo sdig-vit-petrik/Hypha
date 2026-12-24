@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::rules::clock_barrier::{
     Activity, CLOCK_DEFINITION, DriverAction, DriverOptions, DriverSchedule, clock_payload,
+    clock_send_time,
 };
 use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
@@ -141,7 +142,7 @@ impl CycleClock for DriverClock {
             return decision;
         }
         self.stepped = true;
-        match publish_clock(steps.node().host_clock(), self, deadline) {
+        match publish_clock(steps.node().host_clock(), self, deadline, None) {
             Ok(()) => Progression::Continue,
             Err(status) => steps.fail(status),
         }
@@ -183,8 +184,8 @@ impl DriverClock {
                 log::error!(target: "hypha", "hypha: clock driver '{}': the next clock value is not representable", cycle.name());
                 Err(Error::InvalidState)
             }
-            DriverAction::Announce { value } => {
-                publish_clock(clock, state, value)?;
+            DriverAction::Announce { value, repeats } => {
+                publish_clock(clock, state, value, repeats)?;
                 Ok(ClockTurn::End(Progression::Continue))
             }
             DriverAction::Unsettled { busy } => {
@@ -209,14 +210,23 @@ impl DriverClock {
     }
 }
 
-/// Publish `/clock = nanos` and tell the schedule, with the floor taken just before.
-fn publish_clock(clock: &dyn HostClock, state: &mut DriverClock, nanos: i64) -> Result<(), Error> {
+/// Publish `/clock = nanos` and tell the schedule. The sample carries the send time
+/// `repeats` of the sample it repeats, or [`clock_send_time`] now.
+fn publish_clock(
+    clock: &dyn HostClock,
+    state: &mut DriverClock,
+    nanos: i64,
+    repeats: Option<u64>,
+) -> Result<(), Error> {
     let payload = clock_payload(nanos).ok_or(Error::InvalidState)?;
-    let floor = u64::try_from(clock.steady().nanos()).map_err(|_| Error::InvalidState)?;
-    state.clock.send_with(payload.len(), |buffer| {
+    let sent = match repeats {
+        Some(sent) => sent,
+        None => clock_send_time(clock.steady().nanos()).ok_or(Error::InvalidState)?,
+    };
+    state.clock.send_with(payload.len(), Some(sent), |buffer| {
         buffer.copy_from_slice(&payload);
         Ok(())
     })?;
-    state.schedule.sent(nanos, floor, clock.instant());
+    state.schedule.sent(nanos, sent, clock.instant());
     Ok(())
 }

@@ -36,7 +36,7 @@ use atomic::{AtomicU64, Ordering};
 use loom::cell::UnsafeCell;
 use loom::sync::Arc;
 use loom::thread;
-use masks::{Masks, clear_hold, hold_words, pub_flag_words};
+use masks::{Handed, Masks, clear_hold, hold_words, pub_flag_words};
 use ring::{Ring, ring_words};
 
 /// The model runner. No preemption bound: each model is small enough that loom runs every
@@ -47,6 +47,12 @@ fn model(body: impl Fn() + Sync + Send + 'static) {
 
 fn words(count: usize) -> Arc<Vec<AtomicU64>> {
     Arc::new((0..count).map(|_| AtomicU64::new(0)).collect())
+}
+
+/// The publisher's records of the slots it handed to each of `subscribers`, over `slots`
+/// slots. They are the publisher's own: no model thread but the publisher's reads them.
+fn records(subscribers: usize, slots: usize) -> Vec<Handed> {
+    (0..subscribers).map(|_| Handed::new(slots)).collect()
 }
 
 /// SHM-R1, SHM-R2, SHM-R4: a publisher pushes into a full ring while the subscriber
@@ -82,7 +88,7 @@ fn ring_every_entry_is_taken_once() {
 
 /// A push into a full ring of two entries evicts one and appends one: the ring holds an
 /// entry at every moment. A pop that reads `head` before the push and `tail` after it must
-/// not take the ring for an empty or a corrupt one, and `is_empty` must say no (#743). A
+/// not take the ring for an empty or a corrupt one, nor may a peek; `is_empty` must say no (#743). A
 /// ring of one entry is no model of this: it is empty between the eviction and the append.
 #[test]
 fn ring_a_full_ring_is_never_seen_empty_while_a_push_evicts() {
@@ -94,11 +100,12 @@ fn ring_a_full_ring_is_never_seen_empty_while_a_push_evicts() {
         let consumer_words = Arc::clone(&shared);
         let consumer = thread::spawn(move || {
             let ring = Ring::new(&consumer_words).expect("ring");
-            (ring.is_empty(), ring.pop())
+            (ring.is_empty(), ring.peek(), ring.pop())
         });
         ring.push(2, 2, |_| {});
-        let (empty, popped) = consumer.join().expect("consumer");
+        let (empty, peeked, popped) = consumer.join().expect("consumer");
         assert!(!empty, "the ring held an entry at every moment");
+        assert!(peeked.is_some(), "a peek sees one");
         assert!(popped.is_some(), "and the pop took one");
     });
 }
@@ -210,7 +217,8 @@ fn slot_reuse(subscribers: usize) {
             }
             seen
         });
-        let masks = Masks::compact(&pf, &sh, 1, subscribers).expect("masks");
+        let handed = records(subscribers, 1);
+        let masks = Masks::compact(&pf, &sh, &handed, 1).expect("masks");
         let ring = Ring::new(&ring_words_).expect("ring");
         let word = payload.first().expect("payload word");
         let mut sent = 0_u64;
@@ -276,6 +284,39 @@ fn wake_a_push_is_seen_by_the_scan_or_changes_the_word_after_the_read() {
     });
 }
 
+/// SHM-W1, SHM-W2 while a subscriber moves from one `WaitSet` (bell 1) to another (bell 2): the
+/// push is found by the scan of the second, or it rings the second one's bell after the read of
+/// its word. The steps are those of `Waker::wake_entry` and of an attach to an open run.
+#[test]
+fn wake_a_push_during_a_move_to_another_waitset_is_scanned_or_rings_the_new_one() {
+    model(|| {
+        let ring_words_ = words(ring_words(2));
+        // The waker, the pending flag, and the wait word of each bell.
+        let state = words(4);
+        state[0].store(1, Ordering::Relaxed);
+        let (publisher_words, publisher_state) = (Arc::clone(&ring_words_), Arc::clone(&state));
+        let publisher = thread::spawn(move || {
+            let ring = Ring::new(&publisher_words).expect("ring");
+            ring.push(2, 0, |_| {});
+            if publisher_state[0].load(Ordering::Acquire) != 0
+                && publisher_state[1].swap(1, Ordering::AcqRel) == 0
+            {
+                let bell = if publisher_state[0].load(Ordering::Acquire) == 1 { 2 } else { 3 };
+                publisher_state[bell].fetch_add(1, Ordering::AcqRel);
+            }
+        });
+        let ring = Ring::new(&ring_words_).expect("ring");
+        let seen = state[3].load(Ordering::Acquire);
+        state[0].store(2, Ordering::Release);
+        if state[1].swap(0, Ordering::AcqRel) != 0 {
+            assert!(ring.pop().is_some(), "a raised flag shows its push");
+        }
+        publisher.join().expect("publisher");
+        let rung = state[3].load(Ordering::Acquire) != seen;
+        assert!(ring.is_empty() || rung, "the second WaitSet sleeps over an entry");
+    });
+}
+
 /// SHM-P2, SHM-P3 with two subscribers: the publisher hands one slot to both, each pops it
 /// from its own ring, reads it and lets it go, while the publisher waits to write the slot
 /// again. It claims the slot only after both reads, and the slot ends free.
@@ -286,7 +327,8 @@ fn masks_a_slot_of_two_subscribers_is_reused_only_after_both_let_go() {
         let sh = words(2 * hold_words(1));
         let rings: Vec<_> = (0..2).map(|_| words(ring_words(2))).collect();
         let bytes = Arc::new(UnsafeCell::new(0_u64));
-        let masks = Masks::compact(&pf, &sh, 1, 2).expect("masks");
+        let handed = records(2, 1);
+        let masks = Masks::compact(&pf, &sh, &handed, 1).expect("masks");
         assert!(masks.claim(0));
         bytes.with_mut(|_| ());
         masks.hand_over(0, [0, 1], false);
@@ -451,7 +493,8 @@ fn latch_a_replayed_slot_is_read_or_evicted_and_freed() {
         let sh = words(hold_words(2));
         let ring_words_ = words(ring_words(2));
         let bytes: Arc<Vec<_>> = Arc::new((0..2).map(|_| UnsafeCell::new(0_u64)).collect());
-        let masks = Masks::compact(&pf, &sh, 2, 1).expect("masks");
+        let handed = records(1, 2);
+        let masks = Masks::compact(&pf, &sh, &handed, 2).expect("masks");
         assert!(masks.claim(0));
         masks.hand_over(0, [], true);
         let (sub_holds, sub_ring, sub_bytes) =

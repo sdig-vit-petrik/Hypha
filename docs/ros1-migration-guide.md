@@ -103,7 +103,7 @@ Sort every line of the ROS node into one of three classes:
   hypha never invents a safe output, and neither may you: ask the user which output is safe when the ROS
   node had no rule for it.
 - An out-of-range value stops the node: the constructor or `setup()` throws, or `required<T>(key,
-  constraint)` refuses it (`hypha::constraints::positive()`, `finite()`, `range(a, b)`).
+  constraint)` refuses it (`hypha::constraints::positive()`, `range(a, b)`).
   `hypha::runNode()` logs it. A `hypha::ParameterError` or `hypha::ConfigError` returns 78, the
   configuration code a supervisor does not restart; any other exception returns 70.
 - A parameter key nothing read stops the node at start.

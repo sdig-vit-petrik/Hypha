@@ -17,7 +17,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <optional>
 #include <string>
 #include <thread>
@@ -151,25 +150,6 @@ bool refusedNothing(const hypha::InputState& state)
         && transport.schemaMismatch == 0;
 }
 
-/// Runs short slices of simulated time until @p done holds, or fails after a generous
-/// real-time bound. Ages are judged on the simulated clock; the real sleep only gives
-/// the transport time to deliver.
-bool runUntil(hypha::Node& node, const std::function<bool()>& done)
-{
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (!done()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        hypha_test::advance(10_ms);
-        if (!node.runFor(1_ms).ok()) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return true;
-}
-
 /// Runs @p slices slices of 10 ms of simulated time, with no event awaited.
 bool runSlices(hypha::Node& node, int slices)
 {
@@ -278,7 +258,7 @@ TEST_F(OverloadingFixture, ALatestAndAnArrivalsOfTwoTypesOnOnePortNameAreEachUsa
     ASSERT_TRUE(readingPublisher.publish(reading(11)));
     ASSERT_TRUE(commandPublisher.publish(command(1.5)));
     ASSERT_TRUE(commandPublisher.publish(command(2.5)));
-    ASSERT_TRUE(runUntil(*this->node, [&cycle] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&cycle] {
         return cycle.lastReading.has_value() && cycle.commands.size() >= 2U;
     }));
 
@@ -311,14 +291,14 @@ TEST_F(OverloadingFixture, EachInputOfTheNameHasItsOwnVerdictAndItsOwnSilence)
 
     // One Reading arrives: the Latest is usable, with the value of the Reading.
     ASSERT_TRUE(readingPublisher.publish(reading(5)));
-    ASSERT_TRUE(runUntil(*this->node, [&cycle] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&cycle] {
         return cycle.latestVerdict == hypha::InputVerdict::Usable;
     }));
     EXPECT_EQ(cycle.lastReading, 5);
 
     // The Readings stop while the Commands go on: the Latest goes stale on its own, the
     // Arrivals stays usable.
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&] {
         static_cast<void>(commandPublisher.publish(command(static_cast<double>(++sent))));
         return cycle.latestVerdict == hypha::InputVerdict::Stale;
     }));
@@ -328,7 +308,7 @@ TEST_F(OverloadingFixture, EachInputOfTheNameHasItsOwnVerdictAndItsOwnSilence)
 
     // The Commands stop while the Readings go on: the verdicts swap.
     int readingValue = 6;
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&] {
         static_cast<void>(readingPublisher.publish(reading(readingValue++)));
         return cycle.arrivalsVerdict == hypha::InputVerdict::Stale;
     }));
@@ -387,7 +367,7 @@ TEST_F(OverloadingFixture, TwoOutputsOfTwoTypesOnOnePortNameReachTheSubscriberOf
     ASSERT_TRUE(cycle.start(*this->node).has_value());
     ASSERT_TRUE(readingSubscriber.enabled());
     ASSERT_TRUE(commandSubscriber.enabled());
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&] {
         return readings.size() >= 3U && commands.size() >= 3U;
     }));
 
@@ -418,7 +398,7 @@ TEST_F(OverloadingFixture, ATypedWildcardSubscriberReadsOnlyItsTypeOfAnOverloade
 
     ASSERT_TRUE(readingPublisher.publish(reading(3)));
     ASSERT_TRUE(commandPublisher.publish(command(4.5)));
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&] {
         return !readings.empty() && !commands.empty();
     }));
     ASSERT_TRUE(runSlices(*this->node, 5));
@@ -471,7 +451,7 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
     heavier.weight = 1.5;
     ASSERT_TRUE(v1->publish(reading(10)));
     ASSERT_TRUE(v2.publish(heavier));
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&] {
         return cycle.lastValue == 10 && !secondVersion.empty();
     }));
     EXPECT_EQ(secondVersion, std::vector<int>{20});
@@ -501,7 +481,7 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
     EXPECT_EQ(state->inputs[0].rejected, 0U);
 
     auto back = hypha::Node().advertise<Reading>(hypha::Topic{this->topic});
-    ASSERT_TRUE(runUntil(*this->node, [&] {
+    ASSERT_TRUE(hypha_test::advanceUntil(*this->node, [&] {
         static_cast<void>(back.publish(reading(11)));
         return cycle.lastValue == 11;
     }));

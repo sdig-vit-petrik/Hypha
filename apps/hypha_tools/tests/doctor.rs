@@ -72,7 +72,12 @@ impl Drop for ReportingNode {
 }
 
 fn usable(name: &str) -> NodeState {
-    let ok = NodeCheck { name: "DEVICE".into(), level: NodeCheck::OK, message: "connected".into() };
+    let ok = NodeCheck {
+        name: "DEVICE".into(),
+        level: NodeCheck::OK,
+        message: "connected".into(),
+        ..NodeCheck::default()
+    };
     NodeState { node: name.into(), checks: vec![ok], ..NodeState::default() }
 }
 
@@ -124,8 +129,14 @@ fn a_degraded_node_is_explained_by_its_stale_input_and_failed_check() {
                 name: "GNSS_FIX".into(),
                 level: NodeCheck::ERROR,
                 message: "no fix".into(),
+                ..NodeCheck::default()
             },
-            NodeCheck { name: "RATE".into(), level: NodeCheck::WARN, message: "8 Hz".into() },
+            NodeCheck {
+                name: "RATE".into(),
+                level: NodeCheck::WARN,
+                message: "8 Hz".into(),
+                ..NodeCheck::default()
+            },
         ],
         ..NodeState::default()
     });

@@ -37,7 +37,8 @@ system clock. A forward gap shows in `dt` and `missed`, with no catch-up burst. 
 time a clock that goes back ends the run with `ClockRewound` (section 11.1). A paused
 simulation stops cycles while ingress and housekeeping go on.
 
-Capture: a `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
+Capture: a step first drains the queue of every publisher of its inputs; on host time the
+samples of one drain are kept in send order. A `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
 input has its own cursor, examines up to its share per step (section 6.5) and keeps the
 rest for a later step. A step can see no new sample while its input is healthy: test
 `samples().empty()` for "nothing new", and the verdict for health (`Usable` within the
@@ -138,7 +139,7 @@ untimed input keeps the node `WAITING` until its first sample.
 
 The runtime (`hypha_cycle`) detects; the application decides what a fault means. There are
 two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale`) and
-`stale()`; `age_rejections_total` counts the samples it refused. Stagnation is `stagnant()`.
+`stale()`; `age_rejections_total` counts the samples it refused, each once. Stagnation is `stagnant()`.
 
 1. Every port with a limit is judged once per step, at capture, before the step: the
    resolution is one cycle period.
@@ -158,8 +159,9 @@ two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale
    and `silence_ms` catches a stopped sender. An unchanging payload is not stagnant. The
    C++ port reads the life sign; the runtime applies it after the step.
 6. The stagnation timer starts at the first alive value and restarts at any change (a wrap
-   included). It runs only while the port is not stale, so a port is never both; a port
-   with no sample is stale, not stagnant. It runs on the step's deadline
+   included). A stale port is not reported stagnant, so a port is never both; a port with no
+   sample is stale, not stagnant. The timer runs on while the port is stale: a fresh sample
+   with the old alive value can be stagnant at once. It runs on the step's deadline
    (`CycleTime::scheduled_nanos`: monotonic on host time, simulated time in a replay), not on
    the wall clock.
 7. A disabled port (an `Optional` port whose `topic` is empty or unset) reads nothing
@@ -238,7 +240,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      lockstep replay (#231).
      - On simulated time the step reads every other input through T, whatever the input's
        mode: stamped T is in, stamped after T is out. Two upstream steps at one T count as
-       one. A fallback at T reads through T too. Item 5's hold makes this deterministic. A
+       one. A fallback at T reads through T too. Item 5's rounds make this deterministic. A
        publisher that reports no progress (a plain callback) is not waited for, so whether
        its sample stamped T is in the step depends on arrival
        ([replay-flow-control.md](../replay-flow-control.md) §4.3). Several trigger samples
@@ -261,15 +263,24 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
    - The limit counts from the last step, or from the cycle's first evaluation if later; a
      trigger stamped before the first evaluation moves it no earlier. In the fallback step
      every trigger is empty; one without a sample for its own limit is stale.
-   - A trigger stamped exactly at the fallback time runs instead of the fallback.
-   - On host time a trigger older than its own limit (exactly at the limit still steps), or
-     stamped before its port's last trigger step, runs no step: it is consumed and counted
-     in `age_rejections_total`. A trigger stamped before another port's last step, or
-     before a fallback, steps at that step's time, so step time never goes back.
+   - A trigger stamped exactly at the fallback time runs instead of the fallback if it is
+     queued when the fallback is due. In the lockstep that is one sent before `/clock`
+     reached that time, such as a trigger from the recording. A trigger that another node
+     sends at that time arrives a round later (item 5): the fallback runs first, then the
+     trigger steps at the same time. With a silence limit equal to the period of that node,
+     this happens every period; a limit longer than the period avoids it.
+   - On host time a trigger older than its own limit (exactly at the limit still steps) runs
+     no step: it is consumed and counted in `age_rejections_total`.
+   - On host time a trigger stamped before the last step, of any port or a fallback, steps at
+     that step's time, so step time never goes back. Two cycles that publish one topic send
+     in any order: an output carries the time its step began (item 2), so the longer step
+     sends the earlier stamp later. A step can therefore hold an older sample than the step
+     before it. A node that wants only newer data compares the payload's `header.stamp`.
    - The send stamp is aged once, on receipt; the silence then runs on the monotonic clock,
      so a wall-clock step moves no fallback. Fallbacks a late turn missed run as one step at
-     the latest due time. On simulated time each fallback runs, at the last trigger stamp
-     plus multiples of the limit, so replays repeat them.
+     the latest due time before the next trigger or step deadline (item 8). On simulated time
+     each fallback runs, at the last trigger stamp plus multiples of the limit, so replays
+     repeat them.
 4. Wake-up: each trigger wakes the `WaitSet` when its publisher notifies, and the
    `WaitSet` wakes at the next fallback or step deadline (item 8). A cycle input names one
    topic: a subscriber of a pattern is refused (`InvalidTopic`). On simulated time the wake
@@ -286,9 +297,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      `SequenceGap`, and the log names both times.
    - Outside the lockstep (`HYPHA_OPEN_LOOP=1`) two publishers' samples arrive in any
      order (#412). A step at T runs once the clock is at least T. A trigger stamped before
-     another port's last step steps at that step's time, as on host time. One stamped before
-     its own port's last step runs no step and is counted in `age_rejections_total`. Neither
-     stops the run.
+     the last step steps at that step's time, as on host time, and does not stop the run.
 6. Loops: a feedback loop made only of triggered cycles, or a cycle triggered by its own
    output, has no delay element: its instant never settles, and the scheduler stops after
    1000 rounds with an error naming the loop's nodes. Give a loop a delay element: a rate

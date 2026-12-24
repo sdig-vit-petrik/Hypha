@@ -213,7 +213,8 @@ auto imu = this->subscribe<sensor_msgs::Imu>("imu", onImu, hypha::queueSize(200)
   is refused with `InvalidArgument`, and `subscribe` throws.
 - Each subscriber has its own queue. The publisher and the other subscribers need no change, and
   the nodes may start in any order. There is no QoS to declare (cpp-api.md §7).
-- An `Arrivals` port takes `hypha::perStep(n)`, which is also its queue.
+- A `Latest` port takes the same `hypha::queueSize(n)`. An `Arrivals` port takes
+  `hypha::perStep(n)`, which is also its queue.
 
 ### 10.6 Threads
 
@@ -384,23 +385,22 @@ its lookup throws `std::logic_error` outside a step.
 
 ### 10.8 A list of scalars in the parameter file
 
-A TOML array of numbers, flags or text is read with `requiredArray`:
+A TOML array of numbers, flags or text is read with `required` and `optional`, like a scalar:
 
 ```cpp
-const std::vector<double> weights = hypha::config().requiredArray<double>("voxel_weights");
-const std::array<double, 3> extrinsic = hypha::config().requiredArray<double, 3>("lidar_extrinsic");
-const std::optional<std::vector<double>> offsets = hypha::config().optionalArray<double>("offsets");
+const auto weights = hypha::config().required<std::vector<double>>("voxel_weights");
+const auto extrinsic = hypha::config().required<std::array<double, 3>>("lidar_extrinsic");
+const std::vector<double> offsets = hypha::config().optional<std::vector<double>>("offsets", {});
 ```
 
-- `requiredArray<T>` returns a `std::vector<T>`; `requiredArray<T, N>` a `std::array<T, N>`, and throws
-  `ParameterError` for another length (`hypha: parameter 'lidar_extrinsic': expected 3 elements, found
-  4`). `optionalArray` is empty only when the key is absent.
-- Each element gets the conversion and range check of `required<T>`, and an error names the element
-  (`lidar_extrinsic[2]`). Check the values' range in the application.
+- A `std::array<T, N>` throws `ParameterError` for another length (`hypha: parameter
+  'lidar_extrinsic': expected 3 elements, found 4`).
+- Each element gets the conversion, the range check and the constraint of `required<T>`, and an error
+  names the element (`lidar_extrinsic[2]`).
 - A list of tables (`[[sensors]]`) is a `ConfigList`, whose entries may hold arrays and lists themselves.
 - A parameter ROS accepts as one value or a list is written as an array in the TOML file (`topic =
-  ["/a"]`) and read with `requiredArray<T>(key)`. A matrix is its flat row-major list, read with
-  `requiredArray<T>(key)`. A list of lists (`[[1, 0], [0, 1]]`) is not read: write the flat list.
+  ["/a"]`) and read with `required<std::vector<T>>(key)`. A matrix is its flat row-major list, read with
+  `required<std::vector<T>>(key)`. A list of lists (`[[1, 0], [0, 1]]`) is not read: write the flat list.
 
 ### 10.9 A runnable sensor node and its replay check
 

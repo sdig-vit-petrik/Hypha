@@ -4,110 +4,136 @@ Part of the [C++ API guide](../cpp-api.md) (sections 9). Section numbers are tho
 
 ## 9. Parameters
 
-A node reads its one parameter file (the program argument of `runNode`, or the second argument of
-`Node`) through `hypha::config()`. `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` reads checked
-scalars, `crates/hypha-cxx/test/test_config_views.cpp` a `[[sensors]]` list, and
-`examples/sensor_pipeline/config/processor_slow.toml` includes another file. The file is read once, at start:
-there is no parameter server and no mutation API.
+A node reads one TOML file: the program argument of `runNode`, or the second argument of `Node`.
 
-A process has one parameter file, whatever its `Node`s and `ConfigContext`s. The first one that names a
-file loads it; each later one names no file (to share it) or the same file (to join it). A different
-file throws `hypha::StatusError` naming both (`hypha: node 'beta' creation failed: InvalidState: the
-process already loaded '/etc/a.toml', so '/etc/b.toml' is refused: a process reads one parameter file;
-name '/etc/a.toml' or no file to share it`), and so does a file after a first `Node` that named none
-(#208). A test's client `Node` therefore needs no file of its own.
+```toml
+rate_hz = 50
+weights = [0.5, 1.5, 2.5]
+# old_gain = 2.0       a key the node does not read is commented out
+
+[controller]
+kp = 1.2
+
+[[sensors]]
+topic = "/imu"
+```
 
 ```cpp
-const auto settings = hypha::config();                       // config("controller") scopes reads
-const double rate = settings.required<double>("rate_hz", hypha::constraints::positive());
-const double gain = settings.optional<double>("gain", 1.0);  // the fallback only when absent
-for (const auto sensor : settings.list("sensors")) {
-    const auto topic = sensor.required<std::string>("topic", hypha::constraints::nonempty());
+const auto config = hypha::config();
+const double rate = config.required<double>("rate_hz", hypha::constraints::positive());
+const double gain = config.optional<double>("gain", 1.0);  // 1.0 when the file does not set it
+const auto weights = config.required<std::vector<double>>("weights");
+const double kp = config.required<double>("controller.kp");
+for (const auto sensor : config.list("sensors")) {
+    const auto topic = sensor.required<std::string>("topic");
 }
 ```
 
-- Reads: `required<T>()` refuses an absent or malformed value. `optional<T>()` gives `std::nullopt`
-  or the fallback only for an absent key; a present value that does not read as `T` throws
-  `ParameterError`. The fallback is validated too. Integers read by width and signedness; out of range
-  throws. `constraints::range(min, max)` is inclusive: two integer bounds compare an integer exactly
-  (`required<uint8_t>("channels", constraints::range(1, 8))`); a floating-point bound gives a
-  floating-point range, which also refuses non-finite values. Relations between fields are the
-  application's to check.
-- Dotted names: a key in `[section]` is the name `section.key`, so `config().required<T>("section.key")` and `config("section").required<T>("key")` read the same value. Use it to keep a ROS name such as `probability_matrix.free_to_free` unchanged.
-- Types: a value keeps its TOML type: `"5"` is no number, `5` no text, `1` no `bool`. A whole number
-  reads as a floating-point type. `${NAME}` always gives text.
-- Lists: an array is a list of scalars or of tables (`[[name]]`), never mixed and never a list of
-  lists (a ROS matrix parameter is a flat list: read it with `requiredArray<T>()`); an empty array has length zero. `list(name)` throws for a
-  missing or scalar name, `at(index)` past the end. A scalar element reads with the key `""`, a table
-  element by field, a nested table by dotted name (`limits.max`). Elements read as `bool`, `int64_t`,
-  `double` or `std::string`. A list name may not equal a scalar name or be a dotted prefix of one
-  (`InvalidArgument`). Errors name the entry: `sensors[2].topic`.
-- Lists in a list entry. An entry of a table list may hold arrays or `[[sensors.points]]` tables,
-  read through the entry: `for (const auto sensor : cfg.list("sensors")) { auto w =
-  sensor.requiredArray<double>("weights"); for (const auto point : sensor.list("points")) ... }`.
-  Errors name them (`sensors[1].weights[2]`), and `unreadKeys()` lists them as `sensors[1].weights`. The
-  C ABI reads them by entry name: `hypha_config_list_len(config, "sensors[1].weights")`, and
-  `hypha_config_value` a scalar of an entry the same way.
-- Arrays of scalars: `cfg.requiredArray<T>(key)` returns `std::vector<T>`;
-  `cfg.requiredArray<T, N>(key)` returns `std::array<T, N>` and refuses another length.
-  `optionalArray<T>` and `optionalArray<T, N>` return a `std::optional`, empty only when the key is
-  absent. `T` is any type `required<T>` reads, with the same conversion and range check per element. A
-  non-array, an element of the wrong type, an array of tables or a wrong length throws `ParameterError`
-  in both forms, naming the key and the element's index (`hypha: parameter 'voxel_weights[2]': expected
-  a number, found "x"`; `hypha: parameter 'extrinsic_t': expected 3 elements, found 4`). An empty array
-  is an empty vector (a length error for N > 0). Reading an array marks it read.
-- A required key that is set in another scope. A key written after a `[table]` header belongs to that
-  table. When `required<T>()`, `requiredArray<T>()` or `list()` finds the key unset, but the file sets
-  the same last name in other tables, the message names the nearest ones:
-  `hypha: required parameter not set: max_queue_size (found in [height_filter])`, or `(found at the top
-  level)` when a section's key is set at the top level. It reads nothing. C ABI: `hypha_config_key_hint(config,
-  key, ...)` (`abi.revision` 24).
-- Environment: any string value (list elements, `[log]` and `include` too) may hold `${NAME}`,
-  expanded when its file is read. An unset or empty variable fails node creation: ``could not load TOML
-  configuration `<file>` at `<key>`: environment variable `<NAME>` is unset`` (or `is empty`). `$NAME`
-  stays literal. An empty variable does not switch off an optional port: its topic is refused.
-- Port tables. A bare string names `[ports.inputs.<name>]` or `[ports.outputs.<name>]`, which hold
-  `topic` (section 5.3); an input and an output may share a name. A plain entry `speed = "/odom_speed"`
-  is `InvalidArgument`. A table may hold a key of the application's, such as each input's `priority`
-  in a multiplexer; read it with `config("ports.inputs.<name>")`, so no second table names every input.
-  A cycle input accepts such a key only if the application read it before `start()` (constructor or
-  `setup()`; `started()` comes after), else `start()` fails as unknown key (section 5.4). Framework keys
-  are never application keys: `silence_mss`, or `stagnation_ms` without `setAlive()`, is refused even
-  when read. An output's table, or a subscriber's of an `ApplicationNode`, has no check at `start()`: a
-  key never read there is an unread key (below).
-- Reserved names: `node`, `ports` and `log` are the framework's: `node.name` (section 2), the port
-  tables, and `[log]` (section 11), whose keys the parameter API does not return. The top-level keys
-  `include` (below) and `unused` are not parameters either. Simulated time is `HYPHA_USE_SIM_TIME` only;
-  a `use_sim_time` key is ordinary.
-- Unread keys: `unreadKeys()` lists, sorted, the keys under a view that nothing read (`node.name`
-  excluded; a list field as `list[index].field`). `runNode` exits 78 if one remains after `setup()` and
-  cycle start; a custom `main()` checks `hypha::config().unreadKeys()` itself. The parameter file is
-  the node's configuration: `hypha param dump <file>` reads it (#333).
-- Keys set on purpose and not read (#119). Two ways keep a key out of `unreadKeys()` without
-  deleting it; a typo beside them is still refused. Each is logged once at info with its reason.
-  - In code, `cfg.ignore(keyOrPrefix, reason)` marks a key, table or list entry as read by a branch the
-    code did not take (`config().ignore("model_params", "no TensorRT in this build")`). A key the file
-    does not set is fine. An empty key or reason throws `ParameterError`.
-  - In the file, a top-level `unused = ["pose_measurement.pose_measure_uncertainty_time"]` lists keys
-    or tables a vendored file sets and this node does not read. Every file of a composition may list
-    its own. An entry the composed file does not set (a typo) refuses the file at load, so the list
-    cannot go stale.
+These calls are enough for most nodes. Three rules hold for all of them:
 
-  The check is in the C ABI layer (`hypha_config_ignore`; `hypha_config_unread_keys` leaves ignored
-  keys out), so every SDK has it.
-- Another TOML file: `hypha::ConfigFile file(path)` loads a TOML file with the parameter-file loader
-  (`include`, `${NAME}`), apart from the node's configuration; `file.view(prefix)` reads it with every
-  `ConfigView` reader. `path()` resolves against that file's directory, `unreadKeys()` lists its unread
-  keys, and its reads are not node parameters. A missing or non-TOML file throws
-  `ConfigError` (the loader logs the reason and line). Views borrow the file. C ABI:
+- Read every parameter in the constructor or in `setup()`. The file is read once, at start. There is no
+  parameter server.
+- A value that does not fit stops the node at start: a wrong type, a number out of range, `nan` or `inf`.
+- A key that nothing read stops the node at start, so a misspelt key cannot leave a default in force
+  unseen. Correct the key, delete it or comment it out.
+
+Each refusal returns exit code 78 and names the file or the key:
+
+```text
+unread parameter(s) in /etc/hypha/control.toml: max_sped (did you mean `max_speed`?), old_gain; delete or comment out a key the node does not need
+```
+
+The rest of this section is reference. `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` reads checked
+scalars, and `crates/hypha-cxx/test/test_config_views.cpp` a `[[sensors]]` list.
+
+### Reads and types
+
+- `required<T>(key)` refuses an absent or malformed value. `optional<T>(key)` gives `std::nullopt` only
+  for an absent key, and `optional<T>(key, fallback)` the fallback. A value that is set and does not read
+  as `T` throws `ParameterError` in every form.
+- `T` is `bool`, an integer, `float`, `double` or `std::string`, or an array of these:
+  `std::vector<U>`, or `std::array<U, N>` for exactly `N` elements.
+- A value keeps its TOML type: `"5"` is no number, `5` no text, `1` no `bool`. A whole number reads as a
+  floating-point type. An integer out of the range of `T` throws. `${NAME}` always gives text.
+- A number in a file is finite. `nan` or `inf` refuses the file when it is loaded.
+- A constraint is the last argument: `positive()`, `nonNegative()`, `negative()`, `nonPositive()`,
+  `range(min, max)` or `nonempty()`. It checks the fallback too, and each element of an
+  array. `range` is inclusive. Two integer bounds compare an integer exactly
+  (`required<uint8_t>("channels", constraints::range(1, 8))`). Relations between fields are the
+  application's to check.
+- A key in `[section]` is the name `section.key`. `config().required<T>("section.key")` and
+  `config("section").required<T>("key")` read the same value. Use it to keep a ROS name such as
+  `probability_matrix.free_to_free` unchanged.
+- An error of an array names the key and the element: `hypha: parameter 'voxel_weights[2]': expected a
+  number, found "x"`, or `hypha: parameter 'extrinsic_t': expected 3 elements, found 4`. An empty array is
+  an empty vector.
+
+### Lists of tables
+
+- A TOML array holds scalars or tables (`[[name]]`), never both and never another list. A ROS matrix
+  parameter is a flat list.
+- `list(name)` throws for a missing or scalar name, and `at(index)` past the end. An entry is read like
+  any view: a field by name, a nested table by dotted name (`limits.max`). The key `""` reads a scalar
+  element.
+- An entry may hold arrays and lists of its own: `sensor.required<std::vector<double>>("weights")`,
+  `sensor.list("points")`. Errors and `unreadKeys()` name them by entry: `sensors[1].weights`.
+- A list name may not equal a scalar name or be a dotted prefix of one (`InvalidArgument`).
+- C ABI: `hypha_config_list_len(config, "sensors[1].weights")`, and `hypha_config_value` for a scalar of
+  an entry.
+
+### Keys that are not set, or not read
+
+- A key written after a `[table]` header belongs to that table. When a required key is not set, but the
+  file sets the same last name in another table, the message names the nearest one: `hypha: required
+  parameter not set: max_queue_size (found in [height_filter])`, or `(found at the top level)`. C ABI:
+  `hypha_config_key_hint` (`abi.revision` 24).
+- `runNode` checks for unread keys after `setup()` and cycle start. The message names a key that an
+  included file sets with that file. It suggests a name that the node asked for and did not find: a near
+  spelling in the same table, or the same name in another table. A custom `main()` checks
+  `hypha::config().unreadKeys()` itself, which lists the names in sorted order. `node.name` is never unread.
+- `config.ignore(key, reason)` is for a key that a run-time choice skips, such as
+  `config().ignore("model_params", "no TensorRT in this build")` (#119). It covers a key, a table or a list
+  entry, and is logged once at info. A key the file does not set is accepted. An empty key or reason throws
+  `ParameterError`. C ABI: `hypha_config_ignore`.
+
+### Names of the framework
+
+- `node`, `ports` and `log` are the framework's: `node.name` (section 2), the port tables, and `[log]`
+  (section 11), whose keys the parameter API does not return. The top-level key `include` is no parameter.
+  Simulated time is `HYPHA_USE_SIM_TIME` only; a `use_sim_time` key is ordinary.
+- A bare string names `[ports.inputs.<name>]` or `[ports.outputs.<name>]`, which hold `topic`
+  (section 5.3). An input and an output may share a name. A plain entry `speed = "/odom_speed"` is
+  `InvalidArgument`.
+- A port table may hold a key of the application's, such as the `priority` of each input of a
+  multiplexer. Read it with `config("ports.inputs.<name>")`, so no second table names every input. A cycle
+  input accepts such a key only if the application read it before `start()` (constructor or `setup()`;
+  `started()` comes after); else `start()` fails as unknown key (section 5.4). Framework keys are never
+  application keys: `silence_mss`, or `stagnation_ms` without `setAlive()`, is refused even when read. An
+  output's table, or a subscriber's of an `ApplicationNode`, has no check at `start()`: a key never read
+  there is an unread key.
+
+### Files
+
+- A process has one parameter file, whatever its `Node`s and `ConfigContext`s. The first one that names a
+  file loads it. Each later one names no file, to share it, or the same file. A different file throws
+  `hypha::StatusError` naming both (`hypha: node 'beta' creation failed: InvalidState: the process already
+  loaded '/etc/a.toml', so '/etc/b.toml' is refused: a process reads one parameter file; name
+  '/etc/a.toml' or no file to share it`), and so does a file after a first `Node` that named none (#208). A
+  test's client `Node` therefore needs no file of its own.
+- Any string value (list elements, `[log]` and `include` too) may hold `${NAME}`, expanded when its file is
+  read. An unset or empty variable fails node creation: ``could not load TOML configuration `<file>` at
+  `<key>`: environment variable `<NAME>` is unset`` (or `is empty`). `$NAME` stays literal. An empty
+  variable does not switch off an optional port: its topic is refused.
+- `hypha::ConfigFile file(path)` loads another TOML file with the same loader (`include`, `${NAME}`), apart
+  from the node's configuration. `file.view(prefix)` reads it with every `ConfigView` reader. `path()`
+  resolves against that file's directory, and `unreadKeys()` lists its unread keys. A missing or non-TOML
+  file throws `ConfigError`; the loader logs the reason and line. Views borrow the file. C ABI:
   `hypha_config_create` and the configuration readers.
-- Camera calibration in TOML as `sensor_msgs::CameraInfo` (`readCameraInfo`, `writeCameraInfo`)
-  is application code over `ConfigFile`: Hypha-playground's `ports/hypha_companions` has it
+- `hypha param validate` checks a file and `hypha param dump` prints it (#333). A `hypha::ConfigContext`
+  serves `hypha::config()` in a test without a bus.
+- Camera calibration in TOML as `sensor_msgs::CameraInfo` (`readCameraInfo`, `writeCameraInfo`) is
+  application code over `ConfigFile`: Hypha-playground's `ports/hypha_companions` has it
   (`hypha/camera_info.h`, #550).
-- Porting: a ROS 1 list parameter, with the fixed-size form:
-  [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#108-a-list-of-scalars-in-the-parameter-file).
-- Without a bus: a `hypha::ConfigContext` serves `hypha::config()` in a test;
-  `hypha param validate` checks a file.
 
 ### Composing files
 
@@ -116,7 +142,7 @@ relative path in `include`, in `path(key)` or in a `[log]` sink resolves against
 file that wrote it. Tables merge key by key. Each file overrides its own includes, and its includer
 overrides it in turn: the nearest file wins. An overriding scalar or list replaces the key at any depth,
 with one debug line `hypha: <key> from <file> overrides <included file>`. So a variant of a config
-includes it and sets only the keys it changes. One file may appear in two branches with disjoint keys.
+includes it and sets only the keys it changes (`examples/sensor_pipeline/config/processor_slow.toml`). One file may appear in two branches with disjoint keys.
 Node creation fails with `InvalidArgument`, naming file and key, for:
 
 - a file that cannot be read, or an `include` that is not an array of strings;
@@ -131,7 +157,8 @@ Reference: `hypha/config.h` and `hypha/config_list.h`, which it includes.
 
 `hypha::nodeState()` returns the `hypha_msgs::NodeState` that `runNode` publishes on `~/state`. Its
 `state` is `WAITING` while a required input never arrived, else `DEGRADED` while one is not ok or an
-application check is at `ERROR` or `STALE` (`hypha::reportChecks`, section 2.7), else `INPUTS_USABLE`.
+application check is at `ERROR` or `STALE` (`hypha::Check`, section 2.7), else `INPUTS_USABLE`. A
+check never set holds the node `WAITING`.
 
 A cycle's step times are `cycle.health()` (steps, last and longest step, overruns), in the
 process only. `hypha topic delay <input> <output>` gives the time from an input to an output

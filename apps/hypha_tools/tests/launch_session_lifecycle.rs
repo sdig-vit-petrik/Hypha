@@ -230,10 +230,17 @@ fn down_kills_the_process_group_after_the_wait_limit() {
 #[test]
 fn down_and_attach_on_a_missing_session_are_refused() {
     let server = PrivateServer::new("missing");
-    let down_error = session_down(&server.tmux, "absent", Duration::from_secs(1)).unwrap_err();
-    assert!(down_error.contains("no session 'absent'"), "{down_error}");
-    let attach_error = session_attach(&server.tmux, "absent").unwrap_err();
-    assert!(attach_error.contains("no session 'absent'"), "{attach_error}");
+    let assert_refused = |server_state: &str| {
+        let wait_limit = Duration::from_secs(1);
+        let down_error = session_down(&server.tmux, "absent", wait_limit).unwrap_err();
+        assert!(down_error.contains("no session 'absent'"), "{server_state}: {down_error}");
+        let attach_error = session_attach(&server.tmux, "absent").unwrap_err();
+        assert!(attach_error.contains("no session 'absent'"), "{server_state}: {attach_error}");
+    };
+    assert_refused("no server");
+    // A server that is ending answers the same as one that stays with no session.
+    server.run(&["start-server", ";", "set-option", "-g", "exit-empty", "off"]);
+    assert_refused("a server with no session");
 }
 
 #[test]

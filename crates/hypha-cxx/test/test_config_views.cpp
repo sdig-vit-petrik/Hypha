@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+using hypha_test::refusal;
+
 namespace {
 
 class ConfigViewFixture : public ::testing::Test
@@ -57,18 +59,6 @@ class ConfigViewFixture : public ::testing::Test
     std::optional<hypha::Node> node;
     std::filesystem::path      path;
 };
-
-/// The text of the ParameterError that @p read throws, or an empty string.
-template <typename Read>
-std::string refusal(Read read)
-{
-    try {
-        read();
-    } catch (const hypha::ParameterError& error) {
-        return error.what();
-    }
-    return {};
-}
 
 bool contains(const std::string& text, const std::string& part)
 {
@@ -280,8 +270,7 @@ TEST(ConfigConstraints, NumberConstraintsRefuseNonFiniteAndOutOfRangeValues)
 {
     const double infinity = std::numeric_limits<double>::infinity();
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_TRUE(hypha::constraints::finite().accepts(-3.0));
-    EXPECT_FALSE(hypha::constraints::finite().accepts(nan));
+    EXPECT_FALSE(hypha::constraints::positive().accepts(nan));
     EXPECT_FALSE(hypha::constraints::positive().accepts(0.0));
     EXPECT_FALSE(hypha::constraints::positive().accepts(infinity));
     EXPECT_TRUE(hypha::constraints::range(0.0, 1.0).accepts(1.0));
@@ -475,7 +464,8 @@ TEST(ConfigFileTest, ReadsAFileApartFromTheConfigurationOfTheProcess)
         EXPECT_EQ(file.view().path("model"), (directory / "m.bin").string());
         EXPECT_EQ(file.view("limits").unreadKeys(), (std::vector<std::string>{"limits.max"}));
         EXPECT_EQ(
-            (file.view("limits").requiredArray<double, 2>("max")), (std::array<double, 2>{1.0, 2.0})
+            (file.view("limits").required<std::array<double, 2>>("max")),
+            (std::array<double, 2>{1.0, 2.0})
         );
         EXPECT_TRUE(file.view().unreadKeys().empty());
         EXPECT_TRUE(hypha::config().unreadKeys().empty());

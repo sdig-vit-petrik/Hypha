@@ -104,10 +104,9 @@ bool nodeIsOnTheBus(const std::string& name)
     });
 }
 
-TEST(IgnoredParameters, KeysSetOnPurposeInTheFileAndInCodePassTheUnreadCheck)
+TEST(IgnoredParameters, KeysIgnoredInCodePassTheUnreadCheck)
 {
     const std::filesystem::path file = configFile(
-        "unused = ['vendor.stale']\n[vendor]\nstale = 0.01\n"
         "[model_params]\nprecision = 'fp32'\nbatch_size = 32\n"
         "[diagnostic_updater]\nperiod = 0.5\n"
     );
@@ -132,22 +131,21 @@ TEST(IgnoredParameters, AnUnreadKeyBesideIgnoredOnesStillRefusesTheStart)
     const std::string errors = testing::internal::GetCapturedStderr();
     std::filesystem::remove(file);
     EXPECT_EQ(result, hypha::kExitConfiguration);
-    EXPECT_NE(errors.find("unread parameter(s): typo"), std::string::npos) << errors;
+    const std::string refused = "unread parameter(s) in " + file.string() + ": typo;";
+    EXPECT_NE(errors.find(refused), std::string::npos) << errors;
 }
 
-TEST(IgnoredParameters, AListedKeyTheFileDoesNotSetRefusesTheStart)
+TEST(StartupConfiguration, ANumberThatIsNotFiniteRefusesTheStart)
 {
-    const std::filesystem::path file = configFile(
-        "unused = ['pose_measure_uncertainty_time']\n[model_params]\nprecision = 'fp32'\n"
-    );
+    const std::filesystem::path file = configFile("[model_params]\ngain = nan\n");
     testing::internal::CaptureStderr();
 
-    const int result = runWithConfig<IgnoringApp>(file, "ignoring_app_stale");
+    const int result = runWithConfig<IgnoringApp>(file, "ignoring_app_nan");
 
     const std::string errors = testing::internal::GetCapturedStderr();
     std::filesystem::remove(file);
     EXPECT_EQ(result, hypha::kExitConfiguration);
-    EXPECT_NE(errors.find("`pose_measure_uncertainty_time` is not set"), std::string::npos)
+    EXPECT_NE(errors.find("`model_params.gain`: the number must be finite"), std::string::npos)
         << errors;
 }
 

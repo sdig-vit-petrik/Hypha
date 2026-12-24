@@ -34,9 +34,8 @@ fn detect_backend() -> u8 {
     detected
 }
 
-fn probe_backend() -> u8 {
-    let sse42 = std::is_x86_feature_detected!("sse4.2");
-    let pclmul = std::is_x86_feature_detected!("pclmulqdq");
+/// The fastest kernel for a CPU with these features.
+const fn backend_for(sse42: bool, pclmul: bool) -> u8 {
     if sse42 && pclmul {
         BACKEND_FUSED
     } else if sse42 {
@@ -44,6 +43,10 @@ fn probe_backend() -> u8 {
     } else {
         BACKEND_SOFTWARE
     }
+}
+
+fn probe_backend() -> u8 {
+    backend_for(std::is_x86_feature_detected!("sse4.2"), std::is_x86_feature_detected!("pclmulqdq"))
 }
 
 /// Dispatch to the fastest supported CRC-32C kernel on this CPU.
@@ -57,6 +60,9 @@ pub(super) fn update_raw(state: u32, bytes: &[u8]) -> u32 {
                 update_fused(state, bytes)
             }
         }
+        // COVERAGE: the test host has PCLMULQDQ and probes as FUSED, so the two arms below run
+        // only on a CPU without it or SSE4.2; `try_crc_only` and the software tests cover their
+        // kernels.
         BACKEND_CRC => {
             // SAFETY: `detect_backend` verified `sse4.2`.
             #[expect(unsafe_code, reason = "verified CPU feature dispatch for CRC-32C hardware")]
@@ -76,6 +82,8 @@ pub(super) fn try_crc_only(state: u32, bytes: &[u8]) -> Option<u32> {
         #[expect(unsafe_code, reason = "verified CPU feature dispatch for CRC-32C test")]
         Some(unsafe { update_crc_only(state, bytes) })
     } else {
+        // COVERAGE: the test host has SSE4.2, so this arm is reached only on a CPU without it;
+        // the caller then gets None.
         None
     }
 }
@@ -88,6 +96,8 @@ pub(super) fn try_fused(state: u32, bytes: &[u8]) -> Option<u32> {
         #[expect(unsafe_code, reason = "verified CPU feature dispatch for CRC-32C test")]
         Some(unsafe { update_fused(state, bytes) })
     } else {
+        // COVERAGE: the test host has SSE4.2 and PCLMULQDQ, so this arm is reached only on a
+        // CPU without them; the caller then gets None.
         None
     }
 }
@@ -332,6 +342,9 @@ unsafe fn update_fused(mut state: u32, bytes: &[u8]) -> u32 {
         let pmull_bytes = iters.wrapping_add(1).wrapping_mul(PMULL_STRIDE);
         let lane_bytes = iters.wrapping_mul(CRC_LANE_STRIDE);
         let consumed = pmull_bytes.wrapping_add(lane_bytes.wrapping_mul(4));
+        // COVERAGE: from 1024 bytes `iters` is at least 4 and `consumed` is at most
+        // `rest.len()`, so this guard of the pointer loop never fails; only its closing
+        // line shows as unrun.
         if iters > 0 && consumed <= rest.len() {
             let base = rest.as_ptr();
             // SAFETY: `consumed <= rest.len()` guarantees every offset in `0..consumed` is in bounds.
@@ -429,4 +442,23 @@ unsafe fn update_fused(mut state: u32, bytes: &[u8]) -> u32 {
 
     // SAFETY: Caller has `sse4.2` enabled.
     unsafe { update_crc_scalar(state, rest) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BACKEND_CRC, BACKEND_FUSED, BACKEND_SOFTWARE, backend_for};
+
+    #[test]
+    fn the_fastest_kernel_the_cpu_features_allow_is_chosen() {
+        // (sse42, pclmul, kernel): PCLMULQDQ adds nothing without the CRC instructions.
+        let rows = [
+            (true, true, BACKEND_FUSED),
+            (true, false, BACKEND_CRC),
+            (false, true, BACKEND_SOFTWARE),
+            (false, false, BACKEND_SOFTWARE),
+        ];
+        for (sse42, pclmul, kernel) in rows {
+            assert_eq!(backend_for(sse42, pclmul), kernel, "sse4.2 {sse42} pclmulqdq {pclmul}");
+        }
+    }
 }

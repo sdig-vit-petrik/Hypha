@@ -2,8 +2,8 @@
 //! gives each item back with [`waitset_done`].
 //!
 //! The first `waitset_next` opens a run and claims the `WaitSet` for the calling thread until
-//! the run ends. A step of a cycle runs inside `waitset_next`; a sample or a timer period is
-//! handed out as a [`Work`] item, which the caller works on and gives to `waitset_done`.
+//! the run ends. A sample, a timer period or a step of a cycle is handed out as a [`Work`]
+//! item, which the caller works on and gives to `waitset_done`.
 //!
 //! `hypha_waitset_request_stop` is idempotent and always records the stop, even before
 //! the run starts; the run consumes it, so a stop never carries into a later run. It
@@ -16,6 +16,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hypha_core::dispatch::DISPATCH_BUDGET;
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::RunReport;
 
@@ -211,7 +212,12 @@ fn with_run<R>(
 /// `InvalidState` when no run is open, or inside another call of it.
 fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
     with_run(set, |dispatcher, cursor, native| {
-        if cursor.item.is_some() {
+        if let Some((_, step)) = cursor.item.take() {
+            // A step is ended as a failed one, or the next step would read what it left.
+            if let Some(cycle) = step.and_then(|cycle| set.cycle(cycle).ok()) {
+                let failed = CallbackAction::Fail(Error::InvalidState);
+                let _ = crate::cycle::step_end(&cycle, set, Some(failed));
+            }
             return RunStep::End(RunReport::runtime_failed(PortError::InvalidState, None));
         }
         loop {
@@ -303,11 +309,11 @@ fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
     run_done(set, item, CallbackAction::Continue)
 } // COVERAGE: see the first line of the function
 
-/// Open a run of `set` with `budget` calls a turn, for at most `limit`.
+/// Open a run of `set` for at most `limit`.
 ///
 /// # Errors
 /// `InvalidState` when a cell is borrowed.
-fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<(), Error> {
+fn open_run(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<(), Error> {
     let deadline = limit.and_then(|limit| set.node().host_clock().instant().checked_add(limit));
     let (Ok(native), Ok(registrations), Ok(mut open)) =
         (set.native.try_borrow(), set.registrations.try_borrow(), set.open_run.try_borrow_mut())
@@ -316,23 +322,23 @@ fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<
         // one caller, and a callback that borrows a cell is a bug no test writes.
         return Err(Error::InvalidState);
     };
-    let batch_size = set.limits.batch_size();
     if let Some(open) = open.as_mut() {
-        open.core.reset(batch_size);
-        native.restart_run(&mut open.cursor.native, budget, deadline);
+        open.core.reset();
+        native.restart_run(&mut open.cursor.native, DISPATCH_BUDGET, deadline);
         open.cursor.call = None;
         open.cursor.ended = None;
         open.cursor.item = None;
         open.active = true;
         return Ok(());
     }
-    let core = DispatchCore {
-        batch_size,
-        due: Vec::with_capacity(registrations.len()),
-        ..DispatchCore::default()
+    let core =
+        DispatchCore { due: Vec::with_capacity(registrations.len()), ..DispatchCore::default() };
+    let cursor = Cursor {
+        native: native.start_run(DISPATCH_BUDGET, deadline),
+        call: None,
+        ended: None,
+        item: None,
     };
-    let cursor =
-        Cursor { native: native.start_run(budget, deadline), call: None, ended: None, item: None };
     *open = Some(OpenRun { active: true, core, cursor });
     Ok(())
 }
@@ -359,7 +365,7 @@ fn start(
         set.shared.release_claim();
         return Err(Error::InvalidState);
     }
-    if open_run(set, set.limits.dispatch_budget(), limit).is_err() {
+    if open_run(set, limit).is_err() {
         // COVERAGE: `running` is claimed above, so no caller holds these cells; a held
         // borrow would end the run with SetupFailed and InvalidState.
         let report = RunReport {
@@ -424,9 +430,8 @@ fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
 
 /// The next item of the run of `set`, or its end. The first call of a run opens it, with
 /// `limit` of host time at most (`None`: until a stop or a failure); a later call reads no
-/// `limit`. A step of a cycle runs inside this call. A sample or a timer period comes as a
-/// [`Work`], which the caller works on on this thread and gives to [`waitset_done`] before
-/// it calls again; a call with an item still open ends the run as failed with
+/// `limit`. A sample, a timer period or a step of a cycle comes as a [`Work`], which the
+/// caller works on on this thread and gives to [`waitset_done`] before it calls again; a call with an item still open ends the run as failed with
 /// `InvalidState`. A run that ends, also by failure, returns its report as [`Next::End`];
 /// the next call opens a new run.
 ///

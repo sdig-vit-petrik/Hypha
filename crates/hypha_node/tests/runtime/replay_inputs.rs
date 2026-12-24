@@ -437,16 +437,20 @@ fn a_replay_loss_fails_the_run_unless_the_input_is_advisory_and_is_always_counte
     // (case, binding, the run's status)
     let required = |mode, per_step| options(mode, per_step);
     let advisory = HyphaCycleBindingOptions { optional: true, ..queued(64) };
-    for (case, bind, expected) in [
-        ("a required queued input", required(Queued, 64), GAP),
-        ("a required latest input", required(Latest, 1), GAP),
-        ("an advisory queued input", advisory, OK),
+    // With `co_reader`, a required binding reads the same source behind the first one.
+    for (case, bind, co_reader, expected) in [
+        ("a required queued input", required(Queued, 64), false, GAP),
+        ("a required latest input", required(Latest, 1), false, GAP),
+        ("an advisory queued input", advisory, false, OK),
+        ("an advisory input beside a required one", advisory, true, GAP),
     ] {
         let mut chunks = vec![(vec![(0, 1)], 25)];
         let lines = hypha_log::health().lines_written;
         chunks.push(((1..=16).map(|value| (0, 30 + 10 * value)).collect(), 200));
         let input = Input { bind, queue: 4, period_ms: 20, publishers: 1 };
-        let (statuses, health, _) = replay_into(input, 0, &chunks, None);
+        // No step runs at -1: the co-reader rejects nothing.
+        let reject = co_reader.then_some((-1, 1));
+        let (statuses, health, _) = replay_into(input, 0, &chunks, reject);
         assert_eq!(statuses.last(), Some(&expected), "{case}: {health:?}");
         assert!(health.overrun > 0, "{case}: the losses are counted, never silent");
         assert!(hypha_log::health().lines_written > lines, "{case}: the loss is written");

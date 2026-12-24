@@ -2,6 +2,7 @@
 
 How hypha's Rust code is written. Read it before writing or reviewing Rust in
 `crates/` or `apps/`. C++ follows its own rules ([cpp-style.md](cpp-style.md)).
+A C++ developer who reads this code starts with [rust-for-cpp-readers.md](rust-for-cpp-readers.md).
 
 ## Sources, in order of precedence
 
@@ -29,7 +30,7 @@ Every crate takes the lints of one tier (#692).
 | Tier | Crates | Lints |
 |---|---|---|
 | A | The shipped library and the SDK: every crate of `crates/` except the two below | `[workspace.lints]` in `Cargo.toml` |
-| B | `apps/hypha_tools`, `apps/hypha_ros_bridge`, `hypha_testkit`, `hypha_testing_mcap` | Tier A with `missing_docs`, `clippy::indexing_slicing` and `clippy::arithmetic_side_effects` allowed |
+| B | `apps/hypha_tools`, `apps/hypha_ros_bridge`, `apps/hypha_sovd`, `hypha_testkit`, `hypha_testing_mcap` | Tier A with `missing_docs`, `clippy::indexing_slicing` and `clippy::arithmetic_side_effects` allowed |
 
 The tools carry no safety claim. In them, an index out of range panics instead of
 being read as zero. A crate of tier A takes `[lints] workspace = true`. A crate that

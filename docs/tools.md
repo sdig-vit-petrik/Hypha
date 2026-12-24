@@ -35,3 +35,4 @@ authority on its flags, and this page is a map.
 | [running a system](tools/running.md) | Running a system |
 | [testing and measuring](tools/testing-and-measuring.md) | Testing communication; Measuring the framework |
 | [bridging](tools/bridging.md) | Bridging |
+| [diagnostics](tools/diagnostics.md) | Diagnostics for technicians: the health and load of every node, and the fault memory |

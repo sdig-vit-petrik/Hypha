@@ -18,7 +18,7 @@ use hypha_node::safe::{
     HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
     PublisherSettings, SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
-use hypha_node::timeline::TimelineSource;
+use hypha_node::timeline::{CycleClock, HostClock, NodeSetup, TimeMode, Timeline, TimelineSource};
 
 pub(crate) use step::{Log, Seen, Step, log, recording, run_pulled, tick};
 
@@ -30,6 +30,40 @@ pub(crate) const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
 /// How long [`run_until`] runs before it calls the wait a hang. Only a hang reaches it: a
 /// loaded host may take seconds, and a tighter bound would test its speed (#64).
 pub(crate) const HANG_LIMIT: Duration = Duration::from_secs(60);
+
+/// The replay source with another host clock.
+pub(crate) struct ReplayOn(pub(crate) &'static dyn HostClock);
+
+impl TimelineSource for ReplayOn {
+    fn mode(&self) -> Result<TimeMode, safe::Error> {
+        hypha_replay::source().mode()
+    }
+
+    fn open(
+        &self,
+        mode: TimeMode,
+        setup: &NodeSetup<'_>,
+    ) -> Result<Box<dyn Timeline>, safe::Error> {
+        hypha_replay::source().open(mode, setup)
+    }
+
+    fn host_clock(&self) -> &dyn HostClock {
+        self.0
+    }
+
+    fn grid_clock(&self, cadence: hypha_time::Cadence) -> Result<Box<dyn CycleClock>, safe::Error> {
+        hypha_replay::source().grid_clock(cadence)
+    }
+
+    fn driver_clock(
+        &self,
+        set: &safe::HyphaWaitSet,
+        cycle: &hypha_node::cycle::Cycle,
+        setup: &hypha_node::cycle::DriverSetup,
+    ) -> Result<(Box<dyn CycleClock>, Duration), safe::Error> {
+        hypha_replay::source().driver_clock(set, cycle, setup)
+    }
+}
 
 /// Simulated time is process-wide: under `cargo test` the cases of this binary take turns.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -280,11 +314,25 @@ pub(crate) fn clock_publisher(bus: &Bus) -> HyphaPublisher {
 
 /// Publish `/clock` at `nanos`, as the ROS `secs` and `nsecs` pair.
 pub(crate) fn publish_clock(clock: &HyphaPublisher, nanos: u64) {
+    send_clock(clock, nanos, None);
+}
+
+/// [`publish_clock`] as the repeat of a sample: with its send time `sent_nanos`.
+pub(crate) fn repeat_clock(clock: &HyphaPublisher, nanos: u64, sent_nanos: u64) {
+    send_clock(clock, nanos, Some(sent_nanos));
+}
+
+fn send_clock(clock: &HyphaPublisher, nanos: u64, sent_nanos: Option<u64>) {
     let secs = u32::try_from(nanos / 1_000_000_000).expect("secs");
     let nsecs = u32::try_from(nanos % 1_000_000_000).expect("nsecs");
     let mut payload = secs.to_le_bytes().to_vec();
     payload.extend_from_slice(&nsecs.to_le_bytes());
-    send(clock, &payload);
+    let mut loan = safe::publisher_loan_frame(clock, payload.len()).expect("a loan");
+    loan.payload_mut().expect("the loan's bytes").copy_from_slice(&payload);
+    if let Some(sent_nanos) = sent_nanos {
+        loan.stand_since(sent_nanos);
+    }
+    safe::loan_send(loan, -1).expect("a send");
 }
 
 /// The next frame `subscriber` holds: its payload, and its transport and framework send

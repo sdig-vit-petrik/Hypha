@@ -283,45 +283,65 @@ static ROWS: &[Row] = rows! {
         );
         assert!(length > 0);
     }
-    hypha_node_set_checks => |live| {
-        let name = c_text("Device");
-        let one = HyphaNodeCheck {
+    hypha_node_check_declare => |live| {
+        let name = c_text("gnss/fix");
+        let one = HyphaCheckDeclaration {
+            size: u32::try_from(size_of::<HyphaCheckDeclaration>()).unwrap_or(0),
             name: name.as_ptr(),
-            name_len: 6,
-            level: 0,
-            message: null(),
-            message_len: 0,
+            name_len: 8,
+            description: null(),
+            description_len: 0,
+            freshness: 2,
+            cycle: null(),
+            cycle_len: 0,
+            silence_nanos: 0,
         };
-        assert_eq!(unsafe { hypha_node_set_checks(null(), 1, &raw const one, 1) }, INVALID);
+        let mut id = 0_u32;
+        assert_eq!(unsafe { hypha_node_check_declare(null(), &raw const one, &raw mut id) }, INVALID);
         assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, null(), 1) },
+            unsafe { hypha_node_check_declare(live.node, null(), &raw mut id) },
             INVALID,
-            "a null array with a count"
+            "a null declaration"
         );
-        let null_name = HyphaNodeCheck { name: null(), ..one };
         assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, &raw const null_name, 1) },
+            unsafe { hypha_node_check_declare(live.node, &raw const one, null_mut()) },
             INVALID,
-            "a null name"
+            "a null id"
         );
-        let null_message = HyphaNodeCheck { message_len: 3, ..one };
+        let wrong_size = HyphaCheckDeclaration { size: 1, ..one };
         assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, &raw const null_message, 1) },
+            unsafe { hypha_node_check_declare(live.node, &raw const wrong_size, &raw mut id) },
             INVALID,
-            "a null message with a length"
+            "a size other than the struct's"
         );
-        let not_utf8 = [0xff_u8, 0xfe];
-        let bad_text = HyphaNodeCheck { name: not_utf8.as_ptr().cast(), name_len: 2, ..one };
+        let null_name = HyphaCheckDeclaration { name: null(), ..one };
         assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, &raw const bad_text, 1) },
+            unsafe { hypha_node_check_declare(live.node, &raw const null_name, &raw mut id) },
             INVALID,
-            "a name that is not UTF-8"
+            "a null name with a length"
         );
+        let unknown_rule = HyphaCheckDeclaration { freshness: 3, ..one };
         assert_eq!(
-            unsafe { hypha_node_set_checks(live.node, 1, null(), 0) },
-            HyphaStatus::Ok,
-            "no checks need no array"
+            unsafe { hypha_node_check_declare(live.node, &raw const unknown_rule, &raw mut id) },
+            INVALID,
+            "an unknown rule"
         );
+    }
+    hypha_node_check_set => |live| {
+        assert_eq!(unsafe { hypha_node_check_set(null(), 0, 0, null(), 0) }, INVALID);
+        assert_eq!(
+            unsafe { hypha_node_check_set(live.node, 99, 0, null(), 0) },
+            INVALID,
+            "an id the node did not return"
+        );
+    }
+    hypha_node_check_release => |live| {
+        assert_eq!(unsafe { hypha_node_check_release(null(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_node_check_release(live.node, 99) }, INVALID);
+    }
+    hypha_node_checks_tick => |live| {
+        assert_eq!(unsafe { hypha_node_checks_tick(null()) }, INVALID);
+        assert_eq!(unsafe { hypha_node_checks_tick(live.node) }, HyphaStatus::Ok);
     }
     hypha_last_error => |_live| {
         assert_eq!(unsafe { hypha_last_error(null_mut(), 0, null_mut()) }, INVALID);

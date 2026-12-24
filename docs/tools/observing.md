@@ -179,6 +179,11 @@ outside <dir>`.
 
 An interactive terminal view of topic rates and bandwidth, a node registry, and a message inspector.
 It resolves frame hashes against each publisher's schema record before showing type and fields.
+The screen is redrawn ten times a second, and at once after a key or a resize; the rates change twice
+a second. Each redraw sends only the changed cells, in the 256-colour palette and in one write, so it
+stays light over SSH (about 3 KiB/s on a busy topics tab). The node
+registry and the CPU and memory of each node are read once a second, and the registry also when the
+graph changes.
 
 - Nodes: the node registry lists them. A `/<node>/state` topic gives a node its state only if its
   frames carry the `hypha_msgs/NodeState` hash; a same-named topic of another type is ignored. A
@@ -188,12 +193,12 @@ It resolves frame hashes against each publisher's schema record before showing t
   listing of the ports. Node details: the health, the log counters, the required inputs (per input the
   verdict, its age, the word `STAGNANT` and the `DROP/REJ/UNDEC` counts) and the
   node's topics. Step times are not on the bus: `hypha topic delay` measures an input to an output.
-- Application checks (`hypha::reportChecks`, `NodeState.checks`) show under the health line:
+- Application checks (`hypha::Check`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
   reports none shows no line. A node degraded by a check says so in its badge (`DEGRADED / FAILED
-  CHECK`, or `STALE INPUTS, FAILED CHECK` when an input is also not usable), and the node list and Graph
-  tab show it `DEGR` and `✖`. A `WARN` check changes neither.
+  CHECK`, or `STALE INPUTS, FAILED CHECK` when an input is also not usable), and the node list shows
+  it `DEGR` and `✖`. A `WARN` check changes neither.
 - Streams: a topic of several streams is one row per stream, each with its type and MD5 start
   (`nav_msgs/Odometry (cd5e73d1)`); a stream that joins later is followed through the graph event. An
   input binding shows its type and MD5, is judged by its own stream, and shows in `OTHER SCHEMAS` the
@@ -202,7 +207,7 @@ It resolves frame hashes against each publisher's schema record before showing t
   has resolved its schema). A version that is published while the input has no publisher of its own is
   red, one published beside it yellow (a migration), and the node list's `INPUTS` column adds `1 OTHER
   VERSION` to the count.
-- Keys: `1` to `5` select a view, `j`/`k` or the arrows move, `PgUp`/`PgDn` move a page, `Home`/`End`
+- Keys: `1` to `4` select a view, `j`/`k` or the arrows move, `PgUp`/`PgDn` move a page, `Home`/`End`
   jump to the ends, `Enter` opens the inspector, `/` searches, `s` changes the sort (name, then
   bandwidth, rate, messages), `Space` pauses, `q` quits. A long list scrolls to keep the selection
   visible.
@@ -258,28 +263,13 @@ from traffic it already receives; it needs no type of the intercepted topic.
 In the Override pane every printable key is text, so `q` and the digits do not switch tabs; `Esc` leaves
 the pane.
 
-The Graph tab (`5`) draws who publishes to whom, left to right as `rqt_graph` does, from the
-transport's listing of the ports and the node that holds each one.
-
-- Health: `●` ok, `▲` waiting for an input, `✖` degraded, `◌` silent (no `~/state` for 3 s), `○`
-  dead, `?` no state (Rust nodes and tools such as `hypha play`). CLI tool nodes are not drawn.
-- Keys: `g` switches between nodes only (one edge per node pair) and nodes with topics (rounded
-  boxes; a topic with no publisher or no subscriber is grey). `i` shows `/clock`, `/hypha/...` and the
-  `~/state` topics, hidden by default. `/` keeps the matching nodes and topics and
-  their direct neighbours. `↑↓` select, `←→` and `PgUp`/`PgDn` pan, `Enter` opens the selection in its
-  tab, `e` writes `hypha_graph.dot` in the working directory for Graphviz.
-- A wildcard subscription is drawn to every topic it has opened. The graph follows the listing, so an
-  endpoint created later is drawn once the graph event announces it.
-- Loops: nodes that reach each other through topics form a loop: two nodes that feed each other, a
-  longer ring, or a node that reads its own output (`↻`). A loop is a warning, not an error: it may be
-  intended, but it can surprise. Loops are listed under the graph in the warning colour, and the edge
-  that closes one points back (`◀`). The bus does not say whether a rate cycle bounds the loop.
-
 ### `hypha node` — what is running
 
 ```text
 hypha node list           every process the node registry knows about, alive or dead
 hypha node info <name>    detail for each node of that name
+hypha node graph [--topics] [--infrastructure] [--filter <text>] [--window <s>]
+                          the node graph in Graphviz DOT on standard output
 ```
 
 It reads the transport's node registry within `HYPHA_DOMAIN`. The processes of one CLI tool share its
@@ -287,6 +277,24 @@ name, so `info _hyphacli_topic` can list several nodes. `info` shows the domain 
 their ports. A C++ node's input health is on `/<node>/state` (watch it with `hypha topic echo`); Rust
 app nodes do not publish that state. `info` shows no stream version: `hypha top` does. A detail the backend
 cannot supply is printed as unavailable, never invented.
+
+`graph` draws who publishes to whom, left to right as `rqt_graph` does, from the transport's listing
+of the ports and the node that holds each one. Render it with `hypha node graph | dot -Tsvg -o
+graph.svg`.
+
+- Vertices: one box per node, filled by its health: green ok, khaki waiting for an input, pink
+  degraded or silent (no `~/state` within `--window`, 2 s by default), grey dead, white no state (Rust
+  nodes and tools such as `hypha play`). CLI tool nodes are not drawn.
+- Edges: one edge per node pair, labelled with its topics. `--topics` draws each topic as an ellipse
+  of its own instead. `/clock`, `/hypha/...` and the `~/state` topics are hidden unless
+  `--infrastructure` is given. `--filter <text>` keeps the vertices whose name contains the text and
+  their direct neighbours.
+- Loops: nodes that reach each other through topics form a loop: two nodes that feed each other, a
+  longer ring, or a node that reads its own output. A loop is a warning, not an error: it may be
+  intended, but it can surprise. Its edges are orange, and each loop is listed as a `// loop:` comment.
+  The bus does not say whether a rate cycle bounds the loop.
+- Foxglove's Topic Graph panel draws the same graph live through `hypha foxglove`
+  ([bridging.md](bridging.md)).
 
 ### `hypha doctor` — is the domain healthy
 
@@ -313,7 +321,7 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 | `NODE_STATE_UNKNOWN`, `INPUT_VERDICT_UNKNOWN`, `CHECK_LEVEL_UNKNOWN` | error | a code this tool does not know |
 | `NODE_WAITING`, `NODE_DEGRADED` | error | the state holds the node back and names no input or check that explains it |
 | `INPUT_NEVER_ARRIVED`, `INPUT_STALE`, `INPUT_STAGNANT` | error or warning | a required input as the state judges it |
-| `CHECK_ERROR`, `CHECK_STALE` | error or warning | an application check (`hypha::reportChecks`) |
+| `CHECK_ERROR`, `CHECK_STALE`, `CHECK_NOT_SET` | error or warning | a declared application check (`hypha::Check`); `CHECK_NOT_SET` is one never set, with its description |
 | `CHECK_WARN` | warning | an application check at `WARN` |
 | `INPUT_LOSS` | warning | a required input dropped, rejected or could not decode samples since the start |
 | `LOG_LINES_DROPPED`, `LOG_WRITE_FAILED` | warning | the log engine lost lines |
@@ -323,7 +331,7 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 | `SUBSCRIBER_WAITING` | warning | a publisher has not admitted a subscriber of the topic yet (`hypha topic list -v` shows `(n waiting)`) |
 
 The last line names the domain, its shared memory, the nodes checked and the verdict. The rules that make
-a finding are the ones `hypha top` shows on a node card (`apps/hypha_tools/src/health.rs`).
+a finding are the ones `hypha top` shows on a node card (`crates/hypha_sdk/src/health.rs`).
 
 ### Messages as TOML
 

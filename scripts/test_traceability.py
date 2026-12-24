@@ -43,6 +43,16 @@ FAILURE_ANALYSIS = """\
 | FM-02 | Insertion | Peer | Accepted. | — | U | AoU-01 |
 """
 
+SAFETY_MANUAL = """\
+## 6. Reaction to detected faults
+
+| Fault | Failure modes |
+|---|---|
+| A frame is wrong | FM-01 |
+
+## 7. Assumptions of use
+"""
+
 UNIT_TESTS = """\
 #[cfg(test)]
 mod tests {
@@ -112,7 +122,11 @@ class Tree:
         self.root = Path(self.holder.name)
         self.write("docs/requirements-specification.md", SPECIFICATION)
         self.write("docs/traceability.toml", source)
+        for name in traceability.SAFETY_DOCUMENTS:
+            if not (self.root / "docs" / name).exists():
+                self.write(f"docs/{name}", "")
         self.write("docs/failure-analysis.md", FAILURE_ANALYSIS)
+        self.write("docs/safety-manual.md", SAFETY_MANUAL)
         self.write("crates/alpha/Cargo.toml", "")
         self.write("crates/alpha/tests/sends.rs", "")
         self.write("crates/alpha/src/send.rs", UNIT_TESTS)
@@ -201,6 +215,32 @@ class SourceChecks(unittest.TestCase):
         message = self.refused(source)
         self.assertIn("FM-01 (class C) has no requirement of class SR", message)
         self.assertNotIn("FM-02 (class U)", message)
+
+    def test_a_document_that_an_assessor_cannot_follow_is_refused(self) -> None:
+        plan, manual = "docs/safety-plan.md", "docs/safety-manual.md"
+        long_cell = " ".join(["word"] * 61)
+        for path, text, message in (
+            (manual, SAFETY_MANUAL.replace("FM-01", "—"), "§6 does not name FM-01"),
+            (manual, SAFETY_MANUAL.replace("FM-01", "FM-01, FM-02"), "§6 names FM-02, which"),
+            (manual, "## 7. Assumptions of use\n", "no section 6"),
+            (plan, "`unit:alpha::send::tests::gone`", "no #[test] fn 'gone'"),
+            (plan, "`cxx:test_gone`", "no gtest source file of that name"),
+            (plan, "`a_test_that_is_gone`", "no function 'a_test_that_is_gone'"),
+            (plan, f"| A | {long_cell} |", "safety-plan.md:1: a table cell of 61 words"),
+        ):
+            with self.subTest(message):
+                tree = Tree(self)
+                tree.write(path, text)
+                with self.assertRaises(traceability.InputError) as raised:
+                    traceability.load_checked(tree.root)
+                self.assertIn(message, str(raised.exception))
+
+    def test_a_range_a_known_test_and_a_cell_at_the_limit_are_accepted(self) -> None:
+        tree = Tree(self)
+        tree.write("docs/safety-manual.md", SAFETY_MANUAL.replace("FM-01", "FM-01 to FM-01"))
+        cell = " ".join(["word"] * 60)
+        tree.write("docs/safety-plan.md", f"`unit:alpha::send::tests::unit`\n| A | {cell} |\n")
+        self.assertEqual(len(traceability.load_checked(tree.root)), 2)
 
     def test_an_unknown_key_is_refused(self) -> None:
         message = self.refused(SOURCE + 'note = "x"\n')
@@ -474,6 +514,15 @@ class Report(unittest.TestCase):
             unmarked, stale = traceability.uncovered_lines(cobertura, ["alpha"])
         self.assertEqual(unmarked, ["crates/alpha/src/lib.rs:2"])
         self.assertEqual(stale, ["crates/alpha/src/send.rs:1"], "a mark over lines all run")
+
+    def test_a_mark_in_a_file_the_build_left_out_is_not_stale(self) -> None:
+        tree = Tree(self)
+        tree.write("crates/alpha/src/lib.rs", "fn a() {\n    b(); // COVERAGE: no peer\n}\n")
+        tree.write("crates/alpha/src/send.rs", "fn s() {}\n")
+        tree.write("crates/alpha/src/other_cpu.rs", "// COVERAGE: never taken\nfn o() {}\n")
+        cobertura = tree.write("cobertura.xml", COBERTURA)
+        with mock.patch.object(traceability, "REPO", tree.root):
+            self.assertEqual(traceability.uncovered_lines(cobertura, ["alpha"]), ([], []))
 
     def test_a_module_declared_for_tests_alone_is_left_out(self) -> None:
         tree = Tree(self)

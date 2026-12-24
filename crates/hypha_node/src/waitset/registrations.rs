@@ -9,6 +9,7 @@ use super::{
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::timeline::CycleClock;
+use hypha_core::port::dispatch::MAX_REGISTRATIONS;
 use hypha_time::Cadence;
 
 /// How often a wildcard subscription, which has no event service, is read.
@@ -79,7 +80,7 @@ fn framework_period(period_nanos: u64) -> Result<hypha_time::Duration, Error> {
 pub(crate) fn attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentId, Error> {
     // Held across the native attach, so an accepted registration is always recorded.
     let mut registrations = set.registrations.try_borrow_mut().map_err(|_| Error::InvalidState)?;
-    if registrations.len() >= registration_limit(set) {
+    if registrations.len() >= MAX_REGISTRATIONS {
         return Err(Error::ResourceLimit);
     }
     let (id, target) = register(set, request)?;
@@ -91,10 +92,6 @@ pub(crate) fn attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttach
 /// the event's time inside a replayed callback, else the host's monotonic scheduling clock.
 fn clock_now(sim_time: bool) -> hypha_time::Time {
     if sim_time { hypha_time::framework_now() } else { hypha_time::scheduling_now() }
-}
-
-fn registration_limit(set: &HyphaWaitSet) -> usize {
-    usize::try_from(set.limits.max_registrations()).unwrap_or(usize::MAX)
 }
 
 /// Attach `subscriber` to the `WaitSet`: each sample it takes comes out of the run as a work
@@ -115,7 +112,8 @@ pub fn waitset_attach_subscription(
 /// Attach a timer on framework time: each due period comes out of the run as a work item
 /// with the periods missed since the previous one (0 on time; not a running total). Simulated
 /// time earlier than the timer has seen fires nothing and ends the run with `ClockRewound`,
-/// canceled or not. Its first period comes one period after the attach.
+/// canceled or not. Its first period comes one period after the attach; on host time, one
+/// period after the first run starts.
 ///
 /// # Errors
 /// `InvalidArgument` for a period that is zero or longer than the largest framework duration,
@@ -212,7 +210,8 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 }
             };
             let id = set.native_attach(Vec::new(), wake)?;
-            let target = target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored });
+            let target =
+                target.unwrap_or_else(|cadence| Target::Timer { cadence, run_anchored, due: None });
             Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest } => {

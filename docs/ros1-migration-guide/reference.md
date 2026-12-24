@@ -9,12 +9,12 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | `ros::init`, `ros::NodeHandle` | `hypha::runNode<App>(argc, argv, name)`, with the TOML file as `argv[1]` |
 | `ros::spin()` | `hypha::runNode` runs `node.run()` |
 | `pnh.param("x", v, d)`, rosparam YAML | Top-level TOML key, `hypha::config().required<T>("x")` |
-| `pnh.getParam("list", std::vector<T>&)`, a YAML list | TOML array, `hypha::config().requiredArray<T>("list")`; a parameter that is one value or a list is written as an array ([section 10.8](application-node.md#108-a-list-of-scalars-in-the-parameter-file)) |
-| `XmlRpc::XmlRpcValue` of a struct or array, `getParam("sensors", xmlrpc_value)` | `hypha::config().list("sensors")`, one table for each entry, and in an entry arrays and lists of its own (`entry.requiredArray<double>("weights")`, `entry.list("points")`) |
+| `pnh.getParam("list", std::vector<T>&)`, a YAML list | TOML array, `hypha::config().required<std::vector<T>>("list")`; a parameter that is one value or a list is written as an array ([section 10.8](application-node.md#108-a-list-of-scalars-in-the-parameter-file)) |
+| `XmlRpc::XmlRpcValue` of a struct or array, `getParam("sensors", xmlrpc_value)` | `hypha::config().list("sensors")`, one table for each entry, and in an entry arrays and lists of its own (`entry.required<std::vector<double>>("weights")`, `entry.list("points")`) |
 | A namespace of parameters (`~inputs/a/..`, `~inputs/b/..`) whose names the node finds with `getParamNames` or `XmlRpc` | A list of tables (`[[inputs]]`) read with `hypha::config().list("inputs")`, each entry with a `name` key |
 | A dotted parameter name (`probability_matrix.free_to_free`) a core declares through a parameters interface | A TOML table and key, `[probability_matrix]` with `free_to_free = 0.3`. Read the dotted name as it is: `hypha::config().required<double>("probability_matrix.free_to_free")`, or `hypha::config("probability_matrix").required<double>("free_to_free")`. No adapter is needed ([parameters](../cpp-api/parameters.md#9-parameters)) |
-| An upstream parameter file key the node never reads | Drop it, or keep the file mirrored and list it: `unused = ["section.key"]` at the top of the file, or `hypha::config().ignore("section.key", "reason")` in code. An unread key that is not listed stops the node at start (exit 78) ([parameters](../cpp-api/parameters.md#9-parameters)) |
-| A matrix parameter, a flat list read into a matrix by hand | `hypha::config().requiredArray<double>("mixer")`, the flat row-major list; check its length against the shape |
+| An upstream parameter file key the node never reads | Delete it, or comment it out to keep it for reference. An unread key stops the node at start (exit 78). A key that a run-time choice skips: `hypha::config().ignore("section.key", "reason")` in code ([parameters](../cpp-api/parameters.md#9-parameters)) |
+| A matrix parameter, a flat list read into a matrix by hand | `hypha::config().required<std::vector<double>>("mixer")`, the flat row-major list; check its length against the shape |
 | `<remap>`, `ns=` | `[ports.inputs.<name>]` or `[ports.outputs.<name>]` table with the full `topic` |
 | Private topic `~x` | `~/x` in a ports table |
 | A topic under `/hypha/` | A topic of another namespace: `/hypha` and the names under it are the framework's, and a port on one is refused with `InvalidTopic` |
@@ -86,14 +86,15 @@ Three kinds of diagnostic are not tasks:
 Queue sizing: a subscriber's `queue_size` maps to its queue depth. There is no QoS, history or byte
 limit to tune: every topic has one shape (cpp-api.md §7).
 
-- `queue_size` 1, "only the newest", is the reader's choice alone: `newestOnly` on an `Arrivals<T>` port
-  (trigger or not) keeps the queue of its `perStep()`, examines the newest pending sample and counts the
-  older ones in `state()->loss.workLimit` and, for a required input, the `dropped` of its
-  `~/state` row. Publishers do not change, and a replay steps the same on every run
+- `queue_size` 1 for a value the step only reads is a `Latest<T>`: it always holds the newest sample.
+- `queue_size` 1 for work on each message, "only the newest", is the reader's choice alone: `newestOnly`
+  on an `Arrivals<T>` port (trigger or not) keeps the queue of its `perStep()`, examines the newest
+  pending sample and counts the older ones in `state()->loss.workLimit` and, for a required input, the
+  `dropped` of its `~/state` row. Publishers do not change, and a replay steps the same on every run
   (execution-model.md §6.6). A plain `subscribe` callback has no such option: port a `queue_size` 1
   callback as a triggered cycle.
-- A plain `subscribe` takes `queue_size` as `hypha::queueSize(n)`: 1 to 256 samples, 32 without it.
-  A `Latest<T>` cycle input queues 32.
+- A plain `subscribe` and a `Latest<T>` cycle input take `queue_size` as `hypha::queueSize(n)`: 1 to
+  256 samples, 32 without it.
 - On an `Arrivals<T>` input, `perStep(n)` sets both the step's share and the queue: it is the ROS queue
   size of a node that processed every message. A `perStep` above 256 fails `start()` with
   `InvalidArgument`.

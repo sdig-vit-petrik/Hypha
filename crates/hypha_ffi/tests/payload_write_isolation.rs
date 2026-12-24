@@ -111,4 +111,10 @@ fn a_write_into_a_received_message_ends_that_subscriber_and_no_other() {
     let received: Vec<Vec<u8>> =
         std::iter::from_fn(|| unsafe { receive_payload(reader) }).collect();
     assert_eq!(received, [pattern(1), pattern(2), pattern(3), pattern(4)]);
+    // SAFETY: each handle is live and used no more; the node goes last.
+    unsafe { hypha_ffi::hypha_publisher_destroy(publisher) };
+    // SAFETY: as above.
+    unsafe { hypha_ffi::hypha_subscriber_destroy(reader) };
+    // SAFETY: as above.
+    unsafe { hypha_ffi::hypha_node_destroy(node) };
 }

@@ -6,7 +6,7 @@
 #
 # Runs the Rust tests that need no transport under Miri, which interprets them and
 # fails on undefined behaviour, a data race or a leak. Miri cannot run a node: it
-# calls getrlimit, opens shared memory and spawns peers.
+# maps shared files, which Miri does not support, and many tests spawn a second process.
 #
 # HYPHA_NIGHTLY overrides the nightly toolchain docker/rust-nightly names.
 # HYPHA_MIRI_PACKAGES narrows the crates (see below). The build

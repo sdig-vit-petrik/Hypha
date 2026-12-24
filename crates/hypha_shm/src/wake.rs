@@ -72,6 +72,12 @@ fn decode_handle(handle: u64) -> Option<(usize, u64)> {
     (slot < BELL_SLOTS).then_some((slot, handle >> 16))
 }
 
+/// The bytes of a domain's bell table file.
+fn table_len() -> u64 {
+    let needed = u64::try_from(bell_table_bytes(BELL_SLOTS).unwrap_or(0)).unwrap_or(u64::MAX);
+    needed.max(hypha_sys::shm::page_size())
+}
+
 /// Open (creating and sizing if needed) the domain's shared bell table under the registry
 /// write lock.
 ///
@@ -81,12 +87,9 @@ pub(crate) fn open_bell_table(directory: &Path) -> Result<Arc<BellTable>, PortEr
     let path = bells_path(directory);
     let file =
         open_private(&path, true).map_err(|cause| failed("cannot open the bell table", cause))?;
-    let needed = u64::try_from(bell_table_bytes(BELL_SLOTS).unwrap_or(0)).unwrap_or(u64::MAX);
-    let page = hypha_sys::shm::page_size();
-    let target_len = needed.max(page);
     let len = file.metadata().map_err(|cause| failed("cannot read the bell table", cause))?.len();
-    if len < target_len {
-        hypha_sys::shm::preallocate(&file, 0, target_len)
+    if len < table_len() {
+        hypha_sys::shm::preallocate(&file, 0, table_len())
             .map_err(|cause| failed("cannot size the bell table", cause))?;
     }
     let table = BellTable::map(&file, BELL_SLOTS)
@@ -105,7 +108,9 @@ pub(crate) fn open_bell_table(directory: &Path) -> Result<Arc<BellTable>, PortEr
 
 /// Free every open slot of `table` whose owning node is dead. A node whose file is gone keeps
 /// its slots, as the transport's reclaim keeps its ports: the file of a live node can be removed
-/// by hand or by a `/tmp` cleaner (#878).
+/// by hand or by a `/tmp` cleaner (#878). The caller holds the registry write lock, as every
+/// [`Doorbell::bind`] does: without it, a live node could take the slot between the probe and
+/// the store, and lose its bell to the store.
 fn reclaim_dead_slots(directory: &Path, table: &BellTable) {
     for slot in 0..table.slots() {
         let Some(flags) = table.slot_flags(slot) else { continue };
@@ -116,9 +121,6 @@ fn reclaim_dead_slots(directory: &Path, table: &BellTable) {
             table.slot_u64(slot, FIELD_OWNER).map_or(0, |word| word.load(Ordering::Acquire));
         if owner == 0 || crate::registry::probe(directory, owner) == Liveness::Dead {
             flags.store(0, Ordering::Release);
-            if let Some(word) = table.slot_u64(slot, FIELD_OWNER) {
-                word.store(0, Ordering::Release);
-            }
         }
     }
 }
@@ -135,6 +137,11 @@ pub(crate) fn remove_dead_bells(directory: &Path) -> Result<(), String> {
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(cause) => return Err(format!("cannot open {}: {cause}", path.display())),
     };
+    // A node killed while it made the table left it short, and no bell was ever bound in it.
+    // The next node to open it sizes it.
+    if file.metadata().is_ok_and(|metadata| metadata.len() < table_len()) {
+        return Ok(());
+    }
     let table = BellTable::map(&file, BELL_SLOTS)
         .map_err(|cause| format!("cannot map {}: {cause}", path.display()))?;
     reclaim_dead_slots(directory, &table);
@@ -218,11 +225,28 @@ impl Waker {
     /// Wake a subscriber whose entry holds `waker` and `pending`: once, until its `WaitSet`
     /// takes the pending flag (SHM-W1). A subscriber with the flag raised costs no system call.
     pub(crate) fn wake_entry(&self, waker: &AtomicU64, pending: &AtomicU64) {
-        let handle = waker.load(Ordering::Acquire);
-        if handle == 0 || pending.swap(1, Ordering::AcqRel) != 0 {
+        self.wake_entry_interleaved(waker, pending, || {});
+    }
+
+    /// [`Self::wake_entry`] with `between` run before the flag is raised: the interleaving test
+    /// moves the subscriber to another `WaitSet` there.
+    fn wake_entry_interleaved(
+        &self,
+        waker: &AtomicU64,
+        pending: &AtomicU64,
+        between: impl FnOnce(),
+    ) {
+        if waker.load(Ordering::Acquire) == 0 {
             return;
         }
-        match self.wake(handle) {
+        between();
+        if pending.swap(1, Ordering::AcqRel) != 0 {
+            return;
+        }
+        // The bell is read after the flag is raised. A `WaitSet` that took the subscriber over
+        // meanwhile sets its bell and then takes the flag: it finds this flag, or this load
+        // finds its bell.
+        match self.wake(waker.load(Ordering::Acquire)) {
             Woken::Sent => {}
             Woken::Gone => {
                 FAILED_NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
@@ -335,11 +359,10 @@ impl Doorbell {
 
 impl Drop for Doorbell {
     fn drop(&mut self) {
+        // One store ends the ownership. The owner word stays: another node may bind the slot
+        // right after it, and a store to that word would then be to the other node's bell.
         if let Some(flags) = self.table.slot_flags(self.slot) {
             flags.store(0, Ordering::Release);
-        }
-        if let Some(owner) = self.table.slot_u64(self.slot, FIELD_OWNER) {
-            owner.store(0, Ordering::Release);
         }
     }
 }
@@ -348,13 +371,12 @@ impl Drop for Doorbell {
 #[derive(Debug)]
 pub(crate) struct Graph {
     table: Arc<BellTable>,
-    directory: PathBuf,
 }
 
 impl Graph {
-    /// View the graph event in `table` for the domain in `directory`.
-    pub(crate) fn new(directory: &Path, table: Arc<BellTable>) -> Self {
-        Self { table, directory: directory.to_path_buf() }
+    /// View the graph event in `table`.
+    pub(crate) const fn new(table: Arc<BellTable>) -> Self {
+        Self { table }
     }
 
     /// The epoch: it changes whenever an endpoint comes or goes.
@@ -362,9 +384,8 @@ impl Graph {
         self.table.header_u64(HEADER_GRAPH_EPOCH).map_or(0, |word| word.load(Ordering::Acquire))
     }
 
-    /// An endpoint came or went: bump the epoch and ring every live graph watcher. A watcher
-    /// whose owning node died (`SIGKILL`) is cleared immediately (#771); one whose node file is
-    /// gone is kept (#878).
+    /// An endpoint came or went: bump the epoch and ring every graph watcher. The bell of a
+    /// node that died is rung in vain until a reclaim clears it under the registry lock.
     pub(crate) fn notify(&self) {
         if let Some(word) = self.table.header_u64(HEADER_GRAPH_EPOCH) {
             word.fetch_add(1, Ordering::AcqRel);
@@ -373,17 +394,6 @@ impl Graph {
             let Some(flags) = self.table.slot_flags(slot) else { continue };
             if flags.load(Ordering::Acquire) & (FLAG_OPEN | FLAG_GRAPH) != (FLAG_OPEN | FLAG_GRAPH)
             {
-                continue;
-            }
-            let owner = self
-                .table
-                .slot_u64(slot, FIELD_OWNER)
-                .map_or(0, |word| word.load(Ordering::Acquire));
-            if owner != 0 && crate::registry::probe(&self.directory, owner) == Liveness::Dead {
-                flags.store(0, Ordering::Release);
-                if let Some(word) = self.table.slot_u64(slot, FIELD_OWNER) {
-                    word.store(0, Ordering::Release);
-                }
                 continue;
             }
             let _ = self.table.ring(slot);
@@ -405,8 +415,8 @@ mod tests {
     use hypha_sys::bell::BellTable;
 
     use super::{
-        BELL_CORRUPTED, Doorbell, Graph, Waker, Woken, bells_path, failed_notifications,
-        open_bell_table, remove_dead_bells,
+        BELL_CORRUPTED, Doorbell, FIELD_OWNER, Graph, Waker, Woken, bells_path,
+        failed_notifications, open_bell_table, remove_dead_bells,
     };
     use crate::fault_tests::{send, spec};
     use crate::registry::{Access, BACKEND_REGISTRY, NodeFile, Registry, node_path};
@@ -543,10 +553,34 @@ mod tests {
         assert_eq!(transport.wake_calls() - before, 1, "the admission woke it once");
     }
 
-    /// The graph event bumps its epoch, rings live watchers, and clears a dead (`SIGKILL`ed)
-    /// watcher immediately (#771).
+    /// SHM-W1: a subscriber that moves to another `WaitSet` while a publisher is about to raise
+    /// its flag is woken there: the old bell would leave the flag raised and the new `WaitSet`
+    /// asleep.
     #[test]
-    fn the_graph_event_rings_live_watchers_and_clears_dead_ones() {
+    fn a_wake_during_a_move_to_another_waitset_rings_the_new_bell() {
+        let directory = directory("move");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let table = open_bell_table(&directory).expect("table");
+        let node = NodeFile::register(&registry, "move").expect("node");
+        let bind = || Doorbell::bind(&registry, &table, node.id()).expect("bind");
+        let (old, new) = (bind(), bind());
+        let (waker, pending) = (AtomicU64::new(old.handle()), AtomicU64::new(0));
+        let seen = new.current();
+        Waker::new(std::sync::Arc::clone(&table)).wake_entry_interleaved(&waker, &pending, || {
+            waker.store(new.handle(), Ordering::Release);
+            assert_eq!(pending.swap(0, Ordering::AcqRel), 0, "the new WaitSet finds no flag");
+        });
+        assert!(rung_since(&new, seen), "the bell of the new WaitSet");
+        assert_eq!(pending.load(Ordering::Acquire), 1);
+        drop((old, new, node, registry));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// The graph event bumps its epoch and rings the watchers. It clears no slot, not even one of
+    /// a dead (`SIGKILL`ed) watcher: it holds no lock, so a live node could have taken the slot
+    /// since it looked. The reclaim clears it.
+    #[test]
+    fn the_graph_event_rings_the_watchers_and_the_reclaim_clears_the_dead_ones() {
         let directory = directory("graph");
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
         let table = open_bell_table(&directory).expect("table");
@@ -560,26 +594,33 @@ mod tests {
         let dead_handle = dead_bell.handle();
         drop(registry);
 
-        let graph = Graph::new(&directory, std::sync::Arc::clone(&table));
+        let graph = Graph::new(std::sync::Arc::clone(&table));
         let waker = Waker::new(std::sync::Arc::clone(&table));
         let before = graph.epoch();
         let seen = live_bell.current();
         graph.notify();
         assert_eq!(graph.epoch(), before + 1);
         assert!(rung_since(&live_bell, seen), "live watcher was rung");
-        assert_eq!(waker.wake(dead_handle), Woken::Gone, "dead watcher was cleared");
+        assert_eq!(waker.wake(dead_handle), Woken::Sent, "a graph event clears no slot");
 
         // Reclaiming dead bells frees any remaining dead non-graph bell slots too.
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
         dead_node(&directory, 100);
         let dead_only = Doorbell::bind(&registry, &table, 100).expect("dead non-graph bell");
         let dead_only_handle = dead_only.handle();
-        std::mem::forget(dead_only); // simulate SIGKILL (no Drop)
+        // As after a SIGKILL, the bell is not dropped before the reclaim.
         drop(registry);
         remove_dead_bells(&directory).expect("reclaim");
         assert_eq!(waker.wake(dead_only_handle), Woken::Gone, "reclaim freed dead bell slot");
+        assert_eq!(waker.wake(dead_handle), Woken::Gone, "and the slot of the dead watcher");
 
-        drop((dead_bell, live_bell, live));
+        // A bell that drops gives its slot back in one store: the owner word may be the next
+        // owner's right after it, and a reclaim clears an open slot without an owner.
+        let slot = live_bell.slot;
+        drop((dead_only, dead_bell, live_bell));
+        let owner = table.slot_u64(slot, FIELD_OWNER).expect("the slot's owner");
+        assert_eq!(owner.load(Ordering::Acquire), live.id());
+        drop(live);
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
@@ -596,7 +637,7 @@ mod tests {
         drop(registry);
         std::fs::remove_file(node_path(&directory, node.id())).expect("remove the node file");
 
-        Graph::new(&directory, std::sync::Arc::clone(&table)).notify();
+        Graph::new(std::sync::Arc::clone(&table)).notify();
         remove_dead_bells(&directory).expect("reclaim");
         let seen = bell.current();
         assert_eq!(Waker::new(table).wake(bell.handle()), Woken::Sent, "the bell is kept");

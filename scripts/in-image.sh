@@ -12,8 +12,8 @@
 # its memory.
 #
 # On a host that is not Linux, the build outputs of this checkout (build/, build-asan/,
-# build-tsan/, target/, coverage/, fuzz/target/) and the cargo registry live in Docker
-# volumes (hypha-<dir>-<checkout hash>), not on the host:
+# build-tsan/, target/, target-asan/, target-tsan/, coverage/, fuzz/target/) and the cargo
+# registry live in Docker volumes (hypha-<dir>-<checkout hash>), not on the host:
 # they hold Linux artifacts, and Docker Desktop's file sharing serves stale entries for a
 # file deleted and written again, so a rebuild in place fails (missing rlibs, failed
 # links). Read their files through this script, e.g. in-image.sh cat target/x.
@@ -46,7 +46,7 @@ if [[ "$(uname)" == Linux ]]; then
 else
   key="$(printf '%s' "$top" | shasum | cut -c1-12)"
   volumes=("hypha-registry-$key:/usr/local/cargo/registry")
-  for dir in build build-asan build-tsan target coverage fuzz/target; do
+  for dir in build build-asan build-tsan target target-asan target-tsan coverage fuzz/target; do
     volumes+=("hypha-${dir//\//-}-$key:$top/$dir")
   done
   owner=()

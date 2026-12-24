@@ -16,7 +16,6 @@
 #include <std_msgs/Bool.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -395,13 +394,7 @@ class TwistMuxBus : public ::testing::Test
     /// Runs the node in 1 ms slices until @p done holds, or a real-time bound passes.
     bool runUntil(const std::function<bool()>& done)
     {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (!done()) {
-            if (std::chrono::steady_clock::now() >= deadline || !this->node->runFor(1_ms).ok()) {
-                return false;
-            }
-        }
-        return true;
+        return hypha_test::runUntil(*this->node, done);
     }
 
     std::optional<hypha::Node> node;

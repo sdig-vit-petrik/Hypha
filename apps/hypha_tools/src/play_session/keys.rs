@@ -73,7 +73,7 @@ impl Session<'_> {
         self.term.render_progress(
             elapsed_log,
             self.total_duration,
-            &self.config.pace.to_string(),
+            self.config.pace,
             self.playback != Playback::Running,
             self.current_msg,
             self.total_messages,

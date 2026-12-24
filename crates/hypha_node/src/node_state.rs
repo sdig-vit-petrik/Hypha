@@ -4,9 +4,10 @@
 //! counted binding that never arrived is not ok, else `DEGRADED` while any counted
 //! binding is not ok, else `INPUTS_USABLE`. Bindings of one stream (one topic, type and
 //! MD5) give one input with the worst verdict; two schemas of one topic are two inputs.
-//! A check the application reports (`node_checks`) at `ERROR` or `STALE` counts as a
-//! counted binding that is not ok: the node is `DEGRADED`, or `WAITING` when an input never
-//! arrived. A `WARN` check shows in the state and changes nothing else. Reading the state
+//! A check the application declared (`node_checks`), judged at `ERROR` or `STALE`, counts as
+//! a counted binding that is not ok: the node is `DEGRADED`, or `WAITING` when an input never
+//! arrived. A `NOT_SET` check counts as an input that never arrived: the node is `WAITING`. A
+//! `WARN` check shows in the state and changes nothing else. Reading the state
 //! has no side effect, and needs neither the `WaitSet` slot (it may be lent to a Rust owner)
 //! nor a step: the node lists the snapshots of its cycles.
 
@@ -30,7 +31,7 @@ pub struct NodeRecord {
     pub name: String,
     /// The state of each cycle, in creation order.
     pub cycles: Vec<CycleState>,
-    /// The checks the application reports.
+    /// The checks the application declared, judged when the record was read.
     pub checks: Vec<NodeCheck>,
     /// Console log lines the log engine dropped.
     pub log_lines_dropped: u64,
@@ -38,8 +39,8 @@ pub struct NodeRecord {
     pub log_write_failures: u64,
 }
 
-/// Whether a check says the node cannot do its work: `ERROR`, and `STALE` (a check that
-/// cannot say is not one that passed). A level this code does not know is a fault too.
+/// Whether a check says the node cannot do its work: `ERROR`, `STALE` (a check that cannot
+/// say is not one that passed) and `NOT_SET`. A level this code does not know is a fault too.
 fn blocks_readiness(check: &NodeCheck) -> bool {
     !matches!(check.level, NodeCheck::OK | NodeCheck::WARN)
 }
@@ -53,7 +54,7 @@ fn state_of<'a>(
 ) -> NodeState {
     // One row per stream, with the worst verdict that its row's code stands for.
     let mut rows: Vec<(InputVerdict, RequiredInput)> = Vec::new();
-    let mut waiting = false;
+    let mut waiting = checks.iter().any(|check| check.level == NodeCheck::NOT_SET);
     let mut degraded = checks.iter().any(blocks_readiness);
     for input in inputs {
         let capture = input.capture.unwrap_or_default();
@@ -116,7 +117,7 @@ pub fn node_record(node: &HyphaNode) -> NodeRecord {
     NodeRecord {
         name: node.name.clone(),
         cycles: node.cycle_list.all().iter().map(|cycle| cycle_state(cycle)).collect(),
-        checks: crate::locked(&node.checks).all(),
+        checks: crate::node_checks::judged_checks(node),
         log_lines_dropped: log.console_lines_dropped,
         log_write_failures: log.write_failures,
     }
@@ -268,7 +269,8 @@ mod tests {
     }
 
     fn check(name: &str, level: u8) -> NodeCheck {
-        NodeCheck { name: name.to_owned(), level, message: format!("{name} says {level}") }
+        let message = format!("{name} says {level}");
+        NodeCheck { name: name.to_owned(), level, message, ..NodeCheck::default() }
     }
 
     fn judged(rows: &[(&str, InputVerdict, bool)]) -> Vec<InputState> {
@@ -408,6 +410,13 @@ mod tests {
     fn a_level_nobody_defined_is_a_fault_not_a_pass() {
         let state = state_of("n", &[], vec![check("Device", 9)]);
         assert_eq!(state.state, NodeState::DEGRADED);
+    }
+
+    #[test]
+    fn a_check_never_set_holds_the_node_waiting() {
+        let ok = judged(&[("/a", InputVerdict::Usable, true)]);
+        let state = state_of("n", &ok, vec![check("gnss/fix", NodeCheck::NOT_SET)]);
+        assert_eq!(state.state, NodeState::WAITING);
     }
 
     #[test]

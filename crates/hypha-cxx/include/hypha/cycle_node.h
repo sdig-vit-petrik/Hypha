@@ -55,6 +55,11 @@ class CycleNode
         return hypha::perStep(count);
     }
 
+    static constexpr QueueSize queueSize(std::size_t samples)
+    {
+        return hypha::queueSize(samples);
+    }
+
     static constexpr MaxPayloadDynamic maxPayloadDynamic(uint64_t bytes)
     {
         return hypha::maxPayloadDynamic(bytes);

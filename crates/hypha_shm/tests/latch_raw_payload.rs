@@ -24,7 +24,7 @@ fn a_latch_retains_only_the_last_raw_payload() {
     send(&mut publisher, b"raw-data-0000002");
 
     let subscriber = transport.subscribe(&spec).expect("subscribe");
-    transport.replay_latched();
+    transport.housekeep();
     let last = subscriber.try_receive().expect("receive").expect("the last sample");
     assert_eq!(last.payload(), b"raw-data-0000002");
     assert!(subscriber.try_receive().expect("receive").is_none(), "the latch keeps one sample");

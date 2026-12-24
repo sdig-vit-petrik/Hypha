@@ -30,7 +30,6 @@ fn field(
 fn the_trdp_example_loads_to_its_golden_routes() {
     let manifest = common::example("trdp");
     assert_eq!(manifest.rate_hz, 100);
-    assert_eq!(manifest.supervision, Supervision { silence_ms: 50, stagnation_ms: 200 });
     let status = Route {
         name: "door_status".into(),
         direction: Direction::In,
@@ -49,6 +48,7 @@ fn the_trdp_example_loads_to_its_golden_routes() {
         dataset_size: 16,
         min_len: None,
         alive_field: None,
+        supervision: Supervision::default(),
         fields: vec![
             field("door_id", 0, ScalarType::U16, None, 1.0),
             field("open", 2, ScalarType::Bool, Some((0, 1)), 1.0),
@@ -79,6 +79,7 @@ fn the_trdp_example_loads_to_its_golden_routes() {
         dataset_size: 8,
         min_len: None,
         alive_field: Some("life_sign".into()),
+        supervision: Supervision { silence_ms: 50, stagnation_ms: 200 },
         fields: vec![
             field("door_id", 0, ScalarType::U16, None, 1.0),
             field("release", 2, ScalarType::Bool, None, 1.0),
@@ -171,6 +172,7 @@ rate_hz = 100
 
 [supervision]
 silence_ms = 50
+stagnation_ms = 200
 
 [[routes]]
 name = "r"
@@ -198,14 +200,25 @@ kind = "none"
 #[test]
 fn each_wrong_manifest_is_refused_with_its_reason() {
     assert!(parse_manifest(BASE).is_ok(), "the base case is valid");
-    let cases: [(&str, &str, &str); 30] = [
+    let cases: [(&str, &str, &str); 33] = [
         ("rate_hz = 100", "rate_hz = 0", "`rate_hz` must be an integer of at least 1"),
         ("silence_ms = 50", "silence_ms = 3600001", "`silence_ms` = 3600001: a supervision limit"),
-        ("silence_ms = 50", "silence_ms = 50\nstagnation_ms = 3600001", "1 ms to one hour"),
+        ("stagnation_ms = 200", "stagnation_ms = 3600001", "1 ms to one hour"),
         ("rate_hz = 100", "rate_hz = 1000000001", "is above 1000000000"),
         ("rate_hz = 100", "rate_hz = 100\nextra = 1", "unknown key `extra`"),
         ("[cycle]", "msg_paths = [\"msg\"]\n[cycle]", "unknown key `msg_paths`"),
-        ("silence_ms = 50", "silence_ms = 0", "an `out` route needs `[supervision] silence_ms`"),
+        ("silence_ms = 50", "silence_ms = 0", "an `out` route needs `silence_ms` above 0"),
+        ("stagnation_ms = 200\n", "", "`alive_field` needs `stagnation_ms` above 0"),
+        (
+            "alive_field = \"life_sign\"",
+            "stagnation_ms = 5",
+            "`stagnation_ms` needs an `alive_field`",
+        ),
+        (
+            "dataset_size = 8",
+            "dataset_size = 8\nsilence_ms = 3600001",
+            "route `r`: `silence_ms` = 3600001: a supervision limit",
+        ),
         (
             "direction = \"out\"",
             "direction = \"bidirectional\"",
@@ -262,6 +275,38 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         .replace("dataset_size = 8", "dataset_size = 8\nmin_len = 4");
     let error = parse_manifest(&min_len_short).expect_err("min_len below dataset_size");
     assert!(error.reason().contains("`min_len` = 4 is below `dataset_size` = 8"), "{error}");
+
+    let min_len_long = min_len_short.replace("min_len = 4", "min_len = 65508");
+    let error = parse_manifest(&min_len_long).expect_err("min_len no datagram reaches");
+    assert!(error.reason().contains("`min_len` = 65508 is above 65507"), "{error}");
+}
+
+#[test]
+fn a_route_sets_its_own_limits_over_the_shared_ones() {
+    let limits = |text: &str| -> Vec<(u32, u32)> {
+        let manifest = parse_manifest(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+        let supervision = manifest.routes.iter().map(|route| route.supervision);
+        supervision.map(|limits| (limits.silence_ms, limits.stagnation_ms)).collect()
+    };
+    let shared = "silence_ms = 50\nstagnation_ms = 200\n";
+    let own = |keys: &str| BASE.replace("dataset_size = 8", &format!("dataset_size = 8\n{keys}"));
+    assert_eq!(limits(BASE), [(50, 200)]);
+    assert_eq!(limits(&own("silence_ms = 20")), [(20, 200)]);
+    assert_eq!(limits(&own("stagnation_ms = 500")), [(50, 500)]);
+    let alone = own("silence_ms = 20\nstagnation_ms = 500");
+    assert_eq!(limits(&alone.replacen(&format!("[supervision]\n{shared}"), "", 1)), [(20, 500)]);
+
+    // An incoming route has no bus input: the shared limits pass it by, its own are refused.
+    let incoming = |text: &str| {
+        text.replace("direction = \"out\"", "direction = \"in\"")
+            .replace("alive_field = \"life_sign\"\n", "")
+    };
+    assert_eq!(limits(&incoming(BASE)), [(0, 0)]);
+    for key in ["silence_ms", "stagnation_ms"] {
+        let error = parse_manifest(&incoming(&own(&format!("{key} = 20")))).expect_err(key);
+        let reason = format!("`{key}` supervises a bus input: it needs `direction = \"out\"`");
+        assert!(error.reason().contains(&reason), "{error}");
+    }
 }
 
 #[test]
@@ -299,6 +344,7 @@ rate_hz = 100
 
 [supervision]
 silence_ms = 50
+stagnation_ms = 200
 
 [[routes]]
 name = "cmd"

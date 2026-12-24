@@ -58,4 +58,5 @@ for c in "${crates[@]}"; do
   pkg_args+=(-p "$c")
 done
 
-exec cargo mutants "${pkg_args[@]}" --no-shuffle
+# Only Kani builds the proofs, so no test can find a mistake in them.
+exec cargo mutants "${pkg_args[@]}" --exclude '**/proofs.rs' --no-shuffle

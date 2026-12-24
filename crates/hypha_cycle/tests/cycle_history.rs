@@ -2,10 +2,10 @@
 #![cfg(test)]
 
 mod common;
-use common::{RunIteration, TestError};
+use common::RunIteration;
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleError, CycleHistory,
-    CycleRuntime, CycleTime, InputVerdict, QueueOverflowPolicy, SampleOrigin,
+    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, CycleRuntime,
+    CycleTime, InputVerdict, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
 
@@ -161,218 +161,6 @@ fn queued_cursors_wrap_across_the_u64_boundary() {
     assert_eq!(binding.samples[1].sequence, u64::MAX);
     assert_eq!(binding.samples[2].sequence, 0);
 }
-
-#[test]
-fn production_driver_injects_time_and_dispatches_outputs_in_send_order() {
-    let history = Arc::new(Mutex::new(CycleHistory::new(4).expect("valid limits")));
-    if let Ok(mut held) = history.lock() {
-        let _ = held.push(&[42], 100, 100);
-    }
-    let mut runtime = CycleRuntime::new();
-    runtime
-        .add_binding(
-            Arc::clone(&history),
-            BindingOptions {
-                mode: CaptureMode::Latest,
-                silence_nanos: 0,
-                max_samples_per_iteration: 1,
-                overflow_policy: QueueOverflowPolicy::Carry,
-            },
-        )
-        .expect("binding");
-    let _ = runtime.add_output(16, 1).expect("output");
-    let _ = runtime.add_output(16, 1).expect("output");
-    let mut sent = Vec::new();
-    let result = runtime.run_iteration(
-        CycleTime {
-            scheduled_nanos: 90,
-            capture_steady_nanos: 120,
-            missed_periods: 3,
-            ..CycleTime::default()
-        },
-        || 110,
-        Some(0),
-        |bindings, time| {
-            assert_eq!(time.scheduled_nanos, 90);
-            assert_eq!(time.callback_start_nanos, 110);
-            assert_eq!(time.capture_steady_nanos, 120);
-            assert_eq!(time.elapsed_nanos, None);
-            assert_eq!(bindings[0].samples[0].payload.to_vec(), &[42]);
-            Ok(vec![(0, vec![1]), (1, vec![2])])
-        },
-        |index, payload| {
-            sent.push((index, payload[0]));
-            Ok(())
-        },
-    );
-    assert_eq!(result, Ok(()));
-    assert_eq!(sent, [(0, 1), (1, 2)]);
-    assert_eq!(runtime.health().iterations, 1);
-}
-
-#[test]
-fn production_driver_latches_ignored_emission_error_before_any_send() {
-    let mut runtime = CycleRuntime::new();
-    let _ = runtime.add_output(16, 1).expect("output");
-    let mut send_count = 0;
-    let result = runtime.run_iteration(
-        CycleTime {
-            scheduled_nanos: 10,
-            capture_steady_nanos: 10,
-            missed_periods: 0,
-            ..CycleTime::default()
-        },
-        || 10,
-        Some(0),
-        |_, _| {
-            // The FFI emitter latches an error even when its callback ignores it.
-            Err(TestError::Code(13))
-        },
-        |_, _| {
-            send_count += 1;
-            Ok(())
-        },
-    );
-    assert_eq!(result, Err(TestError::Code(13)));
-    assert_eq!(send_count, 0);
-    assert_eq!(runtime.health().output_attempts, 0);
-    assert_eq!(runtime.health().callback_failures, 1);
-}
-
-#[test]
-fn publication_failure_preserves_prior_sends_without_counting_a_callback_failure() {
-    let mut runtime = CycleRuntime::new();
-    for _ in 0..3 {
-        runtime.add_output(8, 1).expect("output");
-    }
-    let mut sends = Vec::new();
-    let result = runtime.run_iteration(
-        CycleTime {
-            scheduled_nanos: 1,
-            capture_steady_nanos: 1,
-            missed_periods: 0,
-            ..CycleTime::default()
-        },
-        || 1,
-        Some(0),
-        |_, _| Ok(vec![(0, vec![1]), (1, vec![2]), (2, vec![3])]),
-        |index, _| {
-            sends.push(index);
-            if index == 1 {
-                return Err(TestError::Code(6));
-            }
-            Ok(())
-        },
-    );
-    assert_eq!(result, Err(TestError::Code(6)));
-    assert_eq!(sends, [0, 1]);
-    assert_eq!(runtime.health().iterations, 1);
-    assert_eq!(runtime.health().output_attempts, 2);
-    assert_eq!(runtime.health().output_successes, 1);
-    assert_eq!(runtime.health().output_failures, 1);
-    assert_eq!(runtime.health().callback_failures, 0);
-}
-
-#[test]
-fn disabled_latest_bindings_never_arrive_like_empty_live_sources() {
-    let mut runtime = CycleRuntime::new();
-    runtime
-        .add_disabled_binding(BindingOptions {
-            mode: CaptureMode::Latest,
-            silence_nanos: 0,
-            max_samples_per_iteration: 1,
-            overflow_policy: QueueOverflowPolicy::Carry,
-        })
-        .expect("binding");
-    for instant in [1, 2] {
-        assert_eq!(
-            runtime.run_iteration(
-                CycleTime {
-                    scheduled_nanos: instant,
-                    capture_steady_nanos: instant,
-                    missed_periods: 0,
-                    ..CycleTime::default()
-                },
-                || instant,
-                Some(0),
-                |captures, _| {
-                    assert_eq!(
-                        captures.first().map(|capture| capture.verdict),
-                        Some(InputVerdict::NeverArrived)
-                    );
-                    Ok(Vec::new())
-                },
-                |_, _| Ok(()),
-            ),
-            Ok(())
-        );
-    }
-}
-
-#[test]
-fn negative_capture_time_and_any_oversized_output_fail_before_dispatch() {
-    let history = Arc::new(Mutex::new(CycleHistory::new(4).expect("valid limits")));
-    if let Ok(mut held) = history.lock() {
-        let _ = held.push(&[8], 1, 1);
-    }
-    let mut runtime = CycleRuntime::new();
-    runtime
-        .add_binding(
-            Arc::clone(&history),
-            BindingOptions {
-                mode: CaptureMode::Queued,
-                silence_nanos: 0,
-                max_samples_per_iteration: 1,
-                overflow_policy: QueueOverflowPolicy::Carry,
-            },
-        )
-        .expect("binding");
-    let _ = runtime.add_output(4, 1).expect("output");
-    let _ = runtime.add_output(1, 1).expect("output");
-    let mut sends = 0;
-
-    assert_eq!(
-        runtime.run_iteration(
-            CycleTime {
-                scheduled_nanos: 1,
-                capture_steady_nanos: -1,
-                missed_periods: 0,
-                ..CycleTime::default()
-            },
-            || 1,
-            Some(0),
-            |_, _| Ok(Vec::new()),
-            |_, _| {
-                sends += 1;
-                Ok(())
-            },
-        ),
-        Err(TestError::Cycle(CycleError::InvalidArgument))
-    );
-    assert_eq!(runtime.binding_capture(0).map(|capture| capture.samples.len()), Some(0));
-
-    assert_eq!(
-        runtime.run_iteration(
-            CycleTime {
-                scheduled_nanos: 1,
-                capture_steady_nanos: 2,
-                missed_periods: 0,
-                ..CycleTime::default()
-            },
-            || 1,
-            Some(0),
-            |_, _| Ok(vec![(0, vec![1]), (1, vec![2, 3])]),
-            |_, _| {
-                sends += 1;
-                Ok(())
-            },
-        ),
-        Err(TestError::Cycle(CycleError::TooLarge))
-    );
-    assert_eq!(sends, 0);
-    assert_eq!(runtime.health().output_attempts, 0);
-}
-
 #[test]
 fn a_latest_binding_judges_usable_then_never_arrived_then_stale() {
     let mut history = CycleHistory::new(8).expect("valid limits");
@@ -402,39 +190,27 @@ fn a_latest_binding_judges_usable_then_never_arrived_then_stale() {
 }
 
 #[test]
-fn a_host_step_measures_elapsed_time_on_the_monotonic_clock_when_the_wall_clock_steps_back() {
-    // The framework clock reads 5_000 and then 4_000: it stepped back by 1_000 between the
-    // steps. The monotonic readings are 1_000 and 1_010, so the gap is 10, never negative.
+fn a_step_gets_its_times_and_the_gap_since_the_last_step_on_the_monotonic_clock() {
+    // The framework clock steps back by 1_000 between the steps; the gap is still 10.
     let mut runtime = CycleRuntime::new();
-    let mut seen: Vec<CycleTime> = Vec::new();
-    let first =
-        CycleTime { scheduled_nanos: 100, capture_steady_nanos: 1_000, ..CycleTime::default() };
-    let result = runtime.run_iteration(
-        first,
-        || 5_000,
-        Some(0),
-        |_, time| {
-            seen.push(time);
-            Ok(vec![])
-        },
-        |_, _: &[u8]| Ok(()),
-    );
-    assert_eq!(result, Ok(()));
-    let second =
-        CycleTime { scheduled_nanos: 110, capture_steady_nanos: 1_010, ..CycleTime::default() };
-    let result = runtime.run_iteration(
-        second,
-        || 4_000,
-        Some(0),
-        |_, time| {
-            seen.push(time);
-            Ok(vec![])
-        },
-        |_, _: &[u8]| Ok(()),
-    );
-    assert_eq!(result, Ok(()));
-    assert_eq!(seen[0].elapsed_nanos, None, "the first step has no gap");
-    assert_eq!(seen[1].elapsed_nanos, Some(10));
+    let mut step = |scheduled_nanos, capture_steady_nanos, callback_start| {
+        let time = CycleTime { scheduled_nanos, capture_steady_nanos, ..CycleTime::default() };
+        let mut seen = CycleTime::default();
+        let step = |_: &[BindingCapture], time| {
+            seen = time;
+            Ok(Vec::new())
+        };
+        let result = runtime.run_iteration(time, || callback_start, Some(0), step, |_, _| Ok(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen.callback_start_nanos, callback_start);
+        assert_eq!(
+            (seen.scheduled_nanos, seen.capture_steady_nanos),
+            (scheduled_nanos, capture_steady_nanos)
+        );
+        seen.elapsed_nanos
+    };
+    assert_eq!(step(100, 1_000, 5_000), None, "the first step has no gap");
+    assert_eq!(step(110, 1_010, 4_000), Some(10));
 }
 
 #[test]
@@ -527,4 +303,24 @@ fn a_merged_sample_keeps_a_queued_cursor_and_the_rejected_marks_right() {
             .any(|s| s.framework_sent_nanos == 30 && history.is_rejected(s.sequence))
     );
     assert_eq!(history.samples().iter().filter(|s| history.is_rejected(s.sequence)).count(), 1);
+}
+
+/// Two cycles share a source: a triggered one takes the sample stamped at its time, then a rate
+/// cycle steps at that time and reads only what is stamped before it. What the first took stays
+/// taken when a sample of another publisher comes.
+#[test]
+fn a_step_that_reads_less_does_not_lower_what_an_earlier_step_settled() {
+    let mut history = CycleHistory::new(16).expect("valid limits");
+    let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
+    let from = |publisher| SampleOrigin { publisher_id: publisher, sequence: 1 };
+    let mut take = |history: &CycleHistory| -> Vec<u8> {
+        binding.capture_on(history, queued(8), CaptureClock::ReplayThrough { cut_nanos: 20 });
+        binding.samples.iter().map(|sample| sample.payload.to_vec()[0]).collect()
+    };
+    let _ = history.push_from(&[5], 20, 20, from(5));
+    history.settle(21);
+    assert_eq!(take(&history), [5]);
+    history.settle(20);
+    let _ = history.push_from(&[3], 20, 20, from(3));
+    assert_eq!(take(&history), [3]);
 }

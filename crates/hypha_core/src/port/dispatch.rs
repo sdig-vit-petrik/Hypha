@@ -68,12 +68,6 @@ impl RunReport {
         Self { reason: StopReason::Deadline, error: None, attachment: None }
     }
 
-    /// Building the native attachments failed before any callback ran.
-    #[must_use]
-    pub const fn setup_failed(error: PortError) -> Self {
-        Self { reason: StopReason::SetupFailed, error: Some(error), attachment: None }
-    }
-
     /// The run failed after it started.
     #[must_use]
     pub const fn runtime_failed(error: PortError, attachment: Option<AttachmentId>) -> Self {
@@ -255,7 +249,8 @@ impl TurnState {
     }
 
     /// The next call of the bounded turn that `walk` follows, or `None` when the turn is
-    /// over. A due registration gets its [`TurnCall::Interval`] before its
+    /// over. A turn has `budget` calls, and at least one for each registration: a run may end
+    /// after one turn, and the next one starts at the first registration again. A due registration gets its [`TurnCall::Interval`] before its
     /// [`TurnCall::Event`]; the answer to an event goes to [`Self::event_answered`], the
     /// answer to an interval to [`terminal`].
     pub fn next_call(
@@ -269,6 +264,7 @@ impl TurnState {
             return Some(TurnCall::Event(attachment));
         }
         let count = ids.len();
+        let budget = u32::try_from(count).map_or(budget, |count| budget.max(count));
         while walk.spent < budget && walk.examined < count {
             let index = self.cursor.checked_rem(count)?;
             self.cursor = index.wrapping_add(1).checked_rem(count)?;
