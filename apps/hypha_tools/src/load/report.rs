@@ -1,7 +1,11 @@
 //! The one report of a `hypha load` run, written as JSON.
 
+use std::fmt;
+use std::process::{Command, Stdio};
+
 use serde::{Deserialize, Serialize};
 
+use crate::load::histogram::HistogramSummary;
 use crate::load::protocol::{PublisherResult, SubscriberResult};
 use crate::load::series::SeriesPoint;
 use crate::load::workload::Workload;
@@ -19,6 +23,37 @@ pub enum Outcome {
     LimitFailed,
     /// The run itself failed; its numbers are incomplete.
     RunFailed,
+}
+
+/// How late the host wakes a thread that only sleeps: no bus and no other process of the run.
+/// The share of a latency or a missed period that is the host's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimerBaseline {
+    /// The time between two deadlines.
+    pub period_ns: u64,
+    /// The deadlines that passed before the thread woke for an earlier one.
+    pub missed_periods: u64,
+    /// The time from each deadline to the wake-up for it.
+    pub overshoot: HistogramSummary,
+}
+
+impl fmt::Display for TimerBaseline {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let micros =
+            |nanos: Option<u64>| nanos.map_or(0.0, |nanos| hypha_sdk::approx_f64(nanos) / 1e3);
+        write!(
+            out,
+            "host timer, every {} us: {} wake-ups late by {:.1} us (median), {:.1} us (p99), \
+             {:.1} us (worst); {} periods missed",
+            micros(Some(self.period_ns)),
+            self.overshoot.count,
+            micros(self.overshoot.p50_ns),
+            micros(self.overshoot.p99_ns),
+            micros(self.overshoot.max_ns),
+            self.missed_periods
+        )
+    }
 }
 
 /// The host the run measured.
@@ -39,6 +74,33 @@ pub struct Host {
     pub hypha_version: String,
     /// `release` or `debug`: a debug build measures unoptimised code.
     pub build: String,
+    /// Its timer, measured before the workers start; `None` in a report of an older version.
+    #[serde(default)]
+    pub timer: Option<TimerBaseline>,
+}
+
+/// One word of `uname`, such as `-n` for the host name.
+fn uname(flag: &str) -> Option<String> {
+    let output = Command::new("uname").arg(flag).stderr(Stdio::null()).output().ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let text = text.trim();
+    (output.status.success() && !text.is_empty()).then(|| text.to_owned())
+}
+
+impl Host {
+    /// This machine, with its timer not measured.
+    pub(crate) fn of_this_machine() -> Self {
+        Self {
+            hostname: uname("-n"),
+            os: std::env::consts::OS.to_owned(),
+            os_release: uname("-r"),
+            arch: std::env::consts::ARCH.to_owned(),
+            cpus: std::thread::available_parallelism().ok().map(std::num::NonZeroUsize::get),
+            hypha_version: env!("CARGO_PKG_VERSION").to_owned(),
+            build: if cfg!(debug_assertions) { "debug" } else { "release" }.to_owned(),
+            timer: None,
+        }
+    }
 }
 
 /// The run's setup.
