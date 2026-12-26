@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
+use crate::msgs::hypha_msgs::{NodeCheck, NodeCycle, NodeState, RequiredInput};
 use crate::{NodeInfo, TopicInfo, approx_f64};
 
 /// How much a finding weighs: an error makes the domain unhealthy, a warning only shows.
@@ -114,6 +114,7 @@ pub fn state_findings(node: &str, state: &NodeState) -> Vec<Finding> {
         let code = if state.state == NodeState::WAITING { "NODE_WAITING" } else { "NODE_DEGRADED" };
         findings.push(Finding::of_node(Severity::Error, code, node, state.reason.clone()));
     }
+    findings.extend(state.cycles.iter().filter_map(|cycle| overdue_finding(node, cycle)));
     for input in &state.inputs {
         findings.extend(input_findings(node, input, weight));
     }
@@ -145,6 +146,26 @@ pub fn state_findings(node: &str, state: &NodeState) -> Vec<Finding> {
         findings.push(Finding::of_node(Severity::Warn, "LOG_WRITE_FAILED", node, detail));
     }
     findings
+}
+
+/// A cycle that has a longest time between two steps is overdue past three of them, and never
+/// within one report period.
+const OVERDUE_FLOOR_NANOS: u64 = 1_000_000_000;
+
+/// The warning about a cycle that stopped stepping: its node keeps the state the last step
+/// returned, which can be `READY`. A cycle before its first step is `WAITING` already.
+fn overdue_finding(node: &str, cycle: &NodeCycle) -> Option<Finding> {
+    let limit = cycle.due_nanos.saturating_mul(3).max(OVERDUE_FLOOR_NANOS);
+    if cycle.due_nanos == 0 || cycle.steps == 0 || cycle.age_nanos <= limit {
+        return None;
+    }
+    let detail = format!(
+        "cycle '{}': the last step was {:.2} s ago, one is due every {:.3} s",
+        cycle.name,
+        approx_f64(cycle.age_nanos) / 1e9,
+        approx_f64(cycle.due_nanos) / 1e9
+    );
+    Some(Finding::of_node(Severity::Warn, "CYCLE_OVERDUE", node, detail))
 }
 
 fn input_findings(node: &str, input: &RequiredInput, weight: Severity) -> Vec<Finding> {

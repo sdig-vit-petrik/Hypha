@@ -87,8 +87,8 @@ delays no sample; it only delays the caller's own loop.
 
 ### 2.4 Counters
 
-`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its state, required
-inputs, checks and log counters, as `hypha top` shows them. A cycle's step times are
+`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its state, cycles,
+required inputs, checks and log counters, as `hypha top` shows them. A cycle's step times are
 `cycle.health()`. A subscriber's state is `sub.state()` ([qos.md](qos.md) §7).
 
 ### 2.5 A worker thread ends at the node's stop

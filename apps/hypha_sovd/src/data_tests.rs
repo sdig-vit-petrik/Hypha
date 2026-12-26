@@ -48,6 +48,7 @@ fn topic(name: &str, schema_hash: u64, publishes: bool, subscribes: bool) -> Top
 fn full() -> App {
     let state = NodeState {
         state: NodeState::DEGRADED,
+        reason: "no position".into(),
         checks: vec![
             check("gnss/fix", NodeCheck::ERROR, "only 3 satellites in view"),
             check("temp", NodeCheck::NOT_SET, ""),
@@ -108,7 +109,7 @@ fn rows(items: &[Json]) -> Vec<(String, Option<String>)> {
 #[test]
 fn an_app_lists_its_health_load_identity_and_topics_in_this_order() {
     let expected = [
-        ("state", Some("DEGRADED at 14:32:05 UTC")),
+        ("state", Some("DEGRADED at 14:32:05 UTC: no position")),
         ("check:gnss/fix", Some("ERROR: only 3 satellites in view")),
         ("check:temp", Some("NOT_SET: what temp is")),
         ("check:lidar", Some("OK")),
@@ -142,7 +143,7 @@ fn every_health_row_of_a_silent_node_says_since_when() {
     let mut app = full();
     app.silent = true;
     let expected = [
-        ("state", "DEGRADED"),
+        ("state", "DEGRADED: no position"),
         ("check:gnss/fix", "ERROR: only 3 satellites in view"),
         ("check:temp", "NOT_SET: what temp is"),
         ("check:lidar", "OK"),
@@ -255,7 +256,7 @@ fn a_single_item_gives_the_facts_apart() {
     let expected = [
         (
             "state",
-            r#"{"state":"DEGRADED","reported":"2026-12-21T14:32:05Z","silent":false,"log_lines_dropped":0,"log_write_failures":0}"#,
+            r#"{"state":"DEGRADED","reason":"no position","reported":"2026-12-21T14:32:05Z","silent":false,"log_lines_dropped":0,"log_write_failures":0}"#,
         ),
         (
             "check:gnss/fix",

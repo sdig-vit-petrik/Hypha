@@ -43,6 +43,10 @@ pub(crate) struct LastStep {
     pub(crate) inputs: Vec<InputState>,
     /// What the last completed step said of the node.
     pub(crate) reported: ReportedState,
+    /// When that step ended, on the node's event clock.
+    pub(crate) stepped_at_nanos: Option<i64>,
+    /// [`CycleState::due_nanos`], fixed at commit.
+    pub(crate) due_nanos: Option<i64>,
 }
 
 // Another thread reads it during a run (`hypha_cycle_state`).
@@ -252,25 +256,29 @@ pub fn cycle_state(snapshots: &CycleSnapshots) -> CycleState {
         name: snapshots.name.clone(),
         health: last_step.health,
         reported: last_step.reported.clone(),
+        steps: snapshots.completed_steps.load(Ordering::Acquire),
+        stepped_at_nanos: last_step.stepped_at_nanos,
+        due_nanos: last_step.due_nanos,
         inputs: last_step.inputs.clone(),
     }
 }
 
 /// Store what the finished step of `runtime` leaves for other threads: the health of the cycle,
-/// the state of each input and, for a step that `completed`, what it said of the node.
+/// the state of each input and, for a step that `completed`, what it said of the node and when.
 pub(super) fn store_step(
     snapshots: &CycleSnapshots,
     inputs: &[CycleInputSource],
     runtime: &hypha_cycle::CycleRuntime,
     is_replay: bool,
-    completed: Option<&mut ReportedState>,
+    completed: Option<(&mut ReportedState, i64)>,
 ) {
     let mut last_step = crate::locked(&snapshots.last_step);
     let last_step = &mut *last_step;
     last_step.health = runtime.health();
-    if let Some(reported) = completed {
+    if let Some((reported, at_nanos)) = completed {
         // The buffers change places, so a step allocates no text.
         std::mem::swap(&mut last_step.reported, reported);
+        last_step.stepped_at_nanos = Some(at_nanos);
     }
     for (index, item) in last_step.inputs.iter_mut().enumerate() {
         let input = inputs.get(index);

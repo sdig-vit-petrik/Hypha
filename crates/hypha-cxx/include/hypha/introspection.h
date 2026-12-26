@@ -129,7 +129,7 @@ class State
 /// @throws std::runtime_error before a Node exists; std::logic_error when the node has a cycle.
 void setState(const State& state);
 
-/// @brief The `~/state` of this node now: its state and reason, its required inputs and its
+/// @brief The `~/state` of this node now: its state and reason, its cycles, required inputs and
 ///        checks. Call it on the thread that runs the node.
 /// @throws std::runtime_error before a Node exists.
 inline std::expected<hypha_msgs::NodeState, Status> nodeState()
