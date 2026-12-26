@@ -59,11 +59,8 @@ fn fixture_on(label: &str, topic: &str, warn_after_nanos: u64) -> Fixture {
     let topic_c = c_text(topic);
     let data_type = c_text(DATA_TYPE);
     let md5 = c_text(MD5);
-    let qos = HyphaSubscriberOptions {
-        depth: 4,
-        no_publisher_warning_after_nanos: warn_after_nanos,
-        ..Default::default()
-    };
+    let qos =
+        HyphaSubscriberOptions { depth: 4, no_publisher_warning_after_nanos: warn_after_nanos };
     let mut subscriber = ptr::null_mut();
     assert_eq!(
         unsafe {

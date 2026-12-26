@@ -344,7 +344,7 @@ fn bind_supervised_input(
         check_stagnation: false,
         takes_topic: false,
     };
-    let attached = safe::cycle_bind_input_supervision(set, cycle, node, &request, port, binding);
+    let attached = safe::cycle_bind_input_supervision(set, cycle, &request, port, binding);
     assert!(attached.expect("supervision bound").is_some(), "the silence limit of '{port}'");
 }
 

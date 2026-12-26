@@ -549,7 +549,6 @@ std::expected<uint32_t, Status> declareCheck(
 )
 {
     const ::HyphaCheckDeclaration declaration{
-        .size = sizeof(::HyphaCheckDeclaration),
         .name = name.data(),
         .name_len = name.size(),
         .description = description.data(),

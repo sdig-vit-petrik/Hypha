@@ -740,6 +740,20 @@ struct NoStep
     }
 };
 
+TEST_F(CycleNodeFixture, ARefusedBindTakesThePublisherItsHandleReleased)
+{
+    hypha::backend::PublisherHandle<Float64> publisher(
+        topicFor("refused_bind"), hypha::backend::typedPublisherOptions({}, 1)
+    );
+    ASSERT_EQ(publisher.creationStatus(), hypha::Status::Ok);
+    HyphaPublisher* endpoint = publisher.transfer();
+    uint32_t        index = 0;
+    // With no cycle the bind is refused and the library destroys the publisher. The handle
+    // gave it up before the call, so its destructor destroys nothing.
+    EXPECT_EQ(hypha_cycle_bind_output(nullptr, endpoint, 1, &index), HYPHA_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(publisher.transfer(), nullptr);
+}
+
 TEST_F(CycleNodeFixture, APerStepOfZeroIsRefusedAtConstruction)
 {
     hypha::Cycle cycle("zero_depth");

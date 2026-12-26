@@ -92,7 +92,6 @@ TEST(SubscriberDiagnostics, AFreshSubscriberHasOnlyALoanBudget)
 TEST(SubscriberDiagnostics, TheStateCopiesEveryTransportFieldOfTheLibrary)
 {
     HyphaInputState raw{};
-    raw.size = sizeof(raw);
     raw.transport = {
         .not_newer = 1,
         .invalid_frame = 2,

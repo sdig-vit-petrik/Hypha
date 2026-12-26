@@ -31,7 +31,6 @@ fn state(node: *const HyphaNode) -> NodeState {
 fn declaration(name: &[u8], freshness: u8, silence_nanos: i64) -> HyphaCheckDeclaration {
     let description = b"receiver holds a fix";
     HyphaCheckDeclaration {
-        size: u32::try_from(size_of::<HyphaCheckDeclaration>()).unwrap_or(0),
         name: name.as_ptr().cast(),
         name_len: name.len(),
         description: description.as_ptr().cast(),

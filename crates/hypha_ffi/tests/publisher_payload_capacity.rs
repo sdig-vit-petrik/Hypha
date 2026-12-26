@@ -60,18 +60,11 @@ fn a_growable_publisher_has_no_limit() {
 const INVALID: HyphaStatus = HyphaStatus::InvalidArgument;
 
 #[test]
-fn an_options_struct_of_another_size_or_an_unknown_value_opens_no_endpoint() {
+fn an_options_struct_with_an_unknown_value_opens_no_endpoint() {
     let node = create_unique_node("endpoint_options");
     let live = Live { node };
-    // An options struct of another size, or a latch that is no flag, is refused and opens
-    // no publisher.
-    let size = HyphaPublisherOptions::default().size;
-    let refused = [
-        HyphaPublisherOptions { size: size.wrapping_sub(1), ..Default::default() },
-        HyphaPublisherOptions { size: size.wrapping_add(1), ..Default::default() },
-        HyphaPublisherOptions { size: 0, ..Default::default() },
-        HyphaPublisherOptions { latch: 2, ..Default::default() },
-    ];
+    // A latch that is no flag is refused and opens no publisher.
+    let refused = [HyphaPublisherOptions { latch: 2, ..Default::default() }];
     let topic = format!("/{}", unique("preamble_publish"));
     for options in refused {
         let mut out = null_mut();
@@ -92,12 +85,9 @@ fn an_options_struct_of_another_size_or_an_unknown_value_opens_no_endpoint() {
         };
         assert_eq!((status, out.is_null()), (INVALID, true), "{options:?}");
     }
-    // An options struct of another size, or a queue deeper than 256, is refused and opens
-    // no subscriber; 256 is the deepest queue admitted.
-    let size = HyphaSubscriberOptions::default().size;
+    // A queue deeper than 256 is refused and opens no subscriber; 256 is the deepest queue
+    // admitted.
     let rows = [
-        (HyphaSubscriberOptions { size: size.wrapping_sub(1), ..Default::default() }, INVALID),
-        (HyphaSubscriberOptions { size: 0, ..Default::default() }, INVALID),
         (HyphaSubscriberOptions { depth: 257, ..Default::default() }, INVALID),
         (HyphaSubscriberOptions { depth: 256, ..Default::default() }, HyphaStatus::Ok),
     ];

@@ -81,11 +81,7 @@ fn a_small_buffer_reports_the_length_it_needs() {
 fn a_null_data_type_with_a_length_is_refused_and_with_no_length_is_empty() {
     let node = create_node(&unique("subscribe_type"));
     let topic = format!("/{}", unique("subscribe_type"));
-    let options = HyphaSubscriberOptions {
-        depth: 1,
-        no_publisher_warning_after_nanos: 0,
-        ..Default::default()
-    };
+    let options = HyphaSubscriberOptions { depth: 1, no_publisher_warning_after_nanos: 0 };
     let subscribe = |data_type_len: usize| {
         let mut subscriber = std::ptr::null_mut();
         let status = unsafe {

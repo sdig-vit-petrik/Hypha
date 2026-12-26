@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 51
+#define HYPHA_ABI_REVISION 52
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -466,12 +466,7 @@ typedef struct HyphaCycleHealth {
 // The head of `hypha_cycle_state`: the number of inputs of the cycle and its cumulative
 // outcomes as of the last finished step. The caller owns the struct, which holds no pointer
 // and needs no destroy.
-//
-// `size` is `sizeof(HyphaCycleState)` of the caller's header, set by the caller; it must
-// equal the library's, or the call is `HYPHA_STATUS_INVALID_ARGUMENT`.
 typedef struct HyphaCycleState {
-  // Set by the caller to `sizeof(HyphaCycleState)`; the library checks it exactly.
-  uint32_t size;
   // The number of inputs of the cycle: the entries `hypha_cycle_state` fills, one per
   // binding, in binding order. Set also when the call is `HYPHA_STATUS_TOO_LARGE`.
   uint32_t input_count;
@@ -545,14 +540,9 @@ typedef struct HyphaInputTransport {
 } HyphaInputTransport;
 
 // The state of one input: what `hypha_subscriber_state` writes for a subscriber. The
-// library fills every field; the caller sets `size` and nothing else, and owns the struct.
-// There is nothing to destroy and no pointer in it.
-//
-// `size` is `sizeof(HyphaInputState)` of the caller's header, and it must equal the
-// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT` and nothing is written.
+// library fills every field; the caller owns the struct. There is nothing to destroy and no
+// pointer in it.
 typedef struct HyphaInputState {
-  // Set by the caller to `sizeof(HyphaInputState)`; the library checks it exactly.
-  uint32_t size;
   // 1 when `capture` holds a cycle's capture, else 0. Always 0 for a subscriber.
   uint8_t has_capture;
   // The last step's capture. Zero when `has_capture` is 0.
@@ -611,8 +601,6 @@ typedef struct HyphaCycleBindingOptions {
 // `InvalidArgument`;
 // a declared limit that is missing is `NotAvailable`.
 typedef struct HyphaInputSupervisionRequest {
-  // The node whose parameter file holds `ports.inputs.<name>`. Not null.
-  const struct HyphaNode *node;
   // The port name, `name_len` UTF-8 bytes. Empty for an unnamed port, which
   // accepts no declared check.
   const char *name;
@@ -685,8 +673,6 @@ typedef struct HyphaTopicInfo {
 // One check declaration as the C ABI passes it: borrowed for the call that receives it and
 // copied before that call returns. A null pointer is allowed only for a length of zero.
 typedef struct HyphaCheckDeclaration {
-  // `sizeof(HyphaCheckDeclaration)`; any other value is refused.
-  uint32_t size;
   // The name bytes: UTF-8, not NUL-terminated, 1 to 128 bytes of `[a-z0-9_/]`.
   const char *name;
   // The byte count of `name`.
@@ -708,13 +694,9 @@ typedef struct HyphaCheckDeclaration {
 // Endpoint options of a publisher, passed to `hypha_publish`. The caller owns the struct;
 // it holds no pointer and needs no destruction. A topic's service is not configured: every
 // topic admits 64 publishers and 64 subscribers, and a 65th is
-// `HYPHA_STATUS_RESOURCE_LIMIT`.
-//
-// `size` is `sizeof(HyphaPublisherOptions)` of the caller's header, and it must equal the
-// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
+// `HYPHA_STATUS_RESOURCE_LIMIT`. All zero is a publisher that does not latch, holds the
+// default loans and grows from the default slot size.
 typedef struct HyphaPublisherOptions {
-  // Set by the caller to `sizeof(HyphaPublisherOptions)`; the library checks it exactly.
-  uint32_t size;
   // 1: a late subscriber still receives the most recent sample; 0: it does not. Any other
   // value is `HYPHA_STATUS_INVALID_ARGUMENT`.
   uint8_t latch;
@@ -782,13 +764,9 @@ typedef struct HyphaStepPayload {
 // Endpoint options of a subscriber, passed to `hypha_subscribe_typed`. The caller owns
 // the struct; it holds no pointer and needs no destruction. Every subscriber of a topic is
 // equal, and a subscriber may open a topic before its publishers: a topic admits 64
-// subscribers, and a 65th is `HYPHA_STATUS_RESOURCE_LIMIT`.
-//
-// `size` is `sizeof(HyphaSubscriberOptions)` of the caller's header, and it must equal the
-// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
+// subscribers, and a 65th is `HYPHA_STATUS_RESOURCE_LIMIT`. All zero is a subscriber of
+// the default queue that never warns.
 typedef struct HyphaSubscriberOptions {
-  // Set by the caller to `sizeof(HyphaSubscriberOptions)`; the library checks it exactly.
-  uint32_t size;
   // Number of pending samples retained for this subscriber: 1 to 256. Zero selects the
   // default, 32. A depth above 256 is `HYPHA_STATUS_INVALID_ARGUMENT`.
   size_t depth;
@@ -1172,12 +1150,10 @@ HyphaStatus hypha_cycle_expect_participant(struct HyphaCycle *cycle,
 // does). Before the first step the counters are zero and an input has no capture. Any thread
 // may call it, while the cycle runs too.
 //
-// The caller owns `*head` and `inputs`; nothing is allocated and nothing is destroyed. The
-// caller sets `head->size` to `sizeof(HyphaCycleState)` and the `size` of each of the first
-// `head->input_count` entries of `inputs` to `sizeof(HyphaInputState)`, and nothing else.
-// The library checks every size exactly: any other value is `InvalidArgument`, and nothing
-// is written. A null `cycle` or `head`, or a null `inputs` with a `capacity` above zero, is
-// `InvalidArgument` too. `inputs` may be null with a `capacity` of 0, to ask for the count.
+// The caller owns `*head` and `inputs`; nothing is allocated and nothing is destroyed. A
+// null `cycle` or `head`, or a null `inputs` with a `capacity` above zero, is
+// `InvalidArgument`, and nothing is written. `inputs` may be null with a `capacity` of 0, to
+// ask for the count.
 //
 // `Ok` fills `*head` and the first `head->input_count` entries. When `capacity` is less than
 // the count, `TooLarge` is returned, `head->input_count` holds the count, and nothing else is
@@ -1185,8 +1161,7 @@ HyphaStatus hypha_cycle_expect_participant(struct HyphaCycle *cycle,
 //
 // # Safety
 // `cycle` is null or a live cycle handle. `head` is null or one writable
-// `HyphaCycleState` whose `size` is initialised. `inputs` is null or `capacity` writable
-// `HyphaInputState`, each with an initialised `size`.
+// `HyphaCycleState`. `inputs` is null or `capacity` writable `HyphaInputState`.
 HyphaStatus hypha_cycle_state(const struct HyphaCycle *cycle,
                               struct HyphaCycleState *head,
                               struct HyphaInputState *inputs,
@@ -1304,14 +1279,13 @@ HyphaStatus hypha_cycle_image_alive(HyphaStep step,
 // Fill `*out` with the state of binding `binding_index` at this step: its capture (verdict,
 // flags, age, held sample, sample count), its loss and age rejections, and the counters of
 // its subscriber as of this call. `has_capture` is always 1. The caller owns `*out`, which
-// holds no pointer and needs no destroy; it sets `out->size` to `sizeof(HyphaInputState)`
-// and nothing else.
+// holds no pointer and needs no destroy.
 //
-// `InvalidArgument`, with `*out` unchanged: a null `out`, a `size` that is not the library's
-// exactly, an index past the last binding, a token that names no step.
+// `InvalidArgument`, with `*out` unchanged: a null `out`, an index past the last binding, a
+// token that names no step.
 //
 // # Safety
-// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
+// `out` is null or one writable `HyphaInputState`.
 HyphaStatus hypha_cycle_image_binding(HyphaStep step,
                                       uint32_t binding_index,
                                       struct HyphaInputState *out);
@@ -1320,12 +1294,11 @@ HyphaStatus hypha_cycle_image_binding(HyphaStep step,
 //
 // For a sample this capture selected. No binding selects it again; the binding is judged
 // again without it and `*out` receives its state, as `hypha_cycle_image_binding` writes it.
-// The caller sets `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`:
-// null `out`, a wrong `size`, an index past the last binding, a token that names no step.
+// `InvalidArgument`: null `out`, an index past the last binding, a token that names no step.
 // `NotAvailable`: a sequence the capture did not select. Calling it twice is harmless.
 //
 // # Safety
-// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
+// `out` is null or one writable `HyphaInputState`.
 HyphaStatus hypha_cycle_image_reject_sample(HyphaStep step,
                                             uint32_t binding_index,
                                             uint64_t sequence,
@@ -1418,8 +1391,8 @@ HyphaStatus hypha_cycle_bind_input(struct HyphaCycle *cycle,
 // receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
 // committed or its `WaitSet` runs. `InvalidArgument` for a request flag that is not 0 or 1.
 // # Safety
-// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
-// is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
+// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's
+// `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
 // writable bytes.
 HyphaStatus hypha_cycle_bind_input_supervision(struct HyphaCycle *cycle,
                                                uint32_t binding_index,
@@ -1431,14 +1404,20 @@ HyphaStatus hypha_cycle_bind_input_supervision(struct HyphaCycle *cycle,
 
 // Bind and take exclusive ownership of one publisher, as an output that sends at most
 // `max_messages_per_step` messages a step; a refused send fails the run.
-// `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
-// `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
-// it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
-// `InvalidArgument`: a zero count, a publisher of another node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
-// cycle owns, a committed cycle or a running `WaitSet`.
+// `out_index` counts outputs from zero, apart from inputs.
+//
+// The call consumes `publisher` whatever it returns, as `hypha_loan_send` does its loan: the
+// caller must not destroy it afterwards. On `Ok` the cycle owns it until
+// `hypha_cycle_destroy`, and the caller may still read it with
+// `hypha_publisher_subscriber_count`. A refused bind destroys it. The one exception is a
+// publisher a cycle already owns, which is refused and stays that cycle's.
+// `InvalidArgument`: a null pointer, a zero count, a publisher of another node.
+// `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher a cycle owns, a
+// committed cycle or a running `WaitSet`.
 //
 // # Safety
-// `cycle`, `publisher`, and `out_index` must be live pointers.
+// `cycle` is null or a live cycle handle. `publisher` is null, or a handle of
+// `hypha_publish` that the caller has not destroyed. `out_index` is null or writable.
 HyphaStatus hypha_cycle_bind_output(struct HyphaCycle *cycle,
                                     struct HyphaPublisher *publisher,
                                     uint32_t max_messages_per_step,
@@ -1794,11 +1773,10 @@ HyphaStatus hypha_node_set_state(const struct HyphaNode *node,
 // fix is held), which `~/state` carries in `hypha_msgs/NodeState.checks`, judged by its
 // freshness rule. `*out_id` receives the id that [`hypha_node_check_set`] takes.
 //
-// `declaration.size` is `sizeof(HyphaCheckDeclaration)`. `freshness` is 0 every step (of the
+// `freshness` is 0 every step (of the
 // cycle named in `cycle`), 1 silence (`silence_nanos` above zero, no cycle) or 2 holds (no
 // cycle). A name is 1 to 128 bytes of `[a-z0-9_/]`, a description at most 128 bytes; at most
-// 64 checks. `InvalidArgument`: a null `node`, `declaration` or `out_id`, a size other than
-// the struct's, a null text with a length, text that is not UTF-8, a bad name or description,
+// 64 checks. `InvalidArgument`: a null `node`, `declaration` or `out_id`, a null text with a length, text that is not UTF-8, a bad name or description,
 // an unknown rule, a rule that does not fit, or a name declared before. `TooLarge`: a 65th
 // check. A refusal declares nothing and records its reason for `hypha_last_error`. The texts
 // are copied; the caller keeps them. No check changes the state of the node.
@@ -1844,17 +1822,15 @@ HyphaStatus hypha_node_checks_tick(const struct HyphaNode *node);
 // topic admits 64 publishers, and a 65th is `ResourceLimit`.
 //
 // `topic`, `data_type`, `md5` and `definition` are UTF-8 of their lengths, borrowed for the
-// call. `options` is the caller's, read during the call; its `size` must be
-// `sizeof(HyphaPublisherOptions)`. On `Ok`, `*out` holds a publisher the caller owns and
+// call. `options` is the caller's, read during the call. On `Ok`, `*out` holds a publisher the caller owns and
 // releases with `hypha_publisher_destroy`; on any other status `*out` is unwritten.
 // `InvalidArgument`: a null `node`, `options` or `out`, a null string with a nonzero length,
-// an `options.size` or `options.latch` the library does not know, or a payload bound that
+// an `options.latch` the library does not know, or a payload bound that
 // does not fit `size_t`. `InvalidTopic`: a `definition` that does not match `md5`, or a
 // `~/` topic on a CLI tool node.
 // # Safety
 // `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
-// `options` is null or points to a readable `uint32_t` `size` and, when that is
-// `sizeof(HyphaPublisherOptions)`, to an initialized [`HyphaPublisherOptions`]. `node` is
+// `options` is null or points to an initialized [`HyphaPublisherOptions`]. `node` is
 // null or a live node handle. `out` is null or writable.
 HyphaStatus hypha_publish(struct HyphaNode *node,
                           const char *topic,
@@ -2019,7 +1995,7 @@ HyphaStatus hypha_step_cycle_deliver_input(struct HyphaStepCycle *cycle,
 //
 // # Safety
 // `cycle` is live; `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`;
-// `out_state` is null or one writable `HyphaInputState` whose `size` is initialised.
+// `out_state` is null or one writable `HyphaInputState`.
 HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
                                        uint32_t binding,
                                        uint32_t action,
@@ -2036,17 +2012,16 @@ HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
 // one, a non-empty `data_type` and a valid `expected_md5` are required (`InvalidSchema`
 // otherwise). A subscriber with an MD5 creates the topic's stream when no publisher has.
 // `options` is the caller's, read during the
-// call; its `size` must be `sizeof(HyphaSubscriberOptions)`. `InvalidArgument`: a null
+// call. `InvalidArgument`: a null
 // `node`, `options` or `out`, a null `data_type`, `expected_md5` or `definition` with a
-// length above zero, an `options.size` the library does not know, or a depth above 256.
+// length above zero, or a depth above 256.
 // `ResourceLimit`: the topic holds its 64 subscribers. `InvalidTopic`: a name that is not a
 // public topic name, such as one with `*`, or a `~/` topic on a CLI tool node. On `Ok`,
 // `*out` holds a subscriber the caller owns and releases with `hypha_subscriber_destroy`; on
 // any other status `*out` is unwritten.
 // # Safety
 // `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
-// `options` is null or points to a readable `uint32_t` `size` and, when that is
-// `sizeof(HyphaSubscriberOptions)`, to an initialized [`HyphaSubscriberOptions`]. `node` is
+// `options` is null or points to an initialized [`HyphaSubscriberOptions`]. `node` is
 // null or a live node handle. `out` is null or writable.
 HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const char *topic,
@@ -2064,13 +2039,12 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
 // cause (`loss`), the frames it refused and its loan budget (`transport`). It is a bare
 // reader: `has_capture` is 0 and the age rejections are 0. Each counter is read
 // atomically, the whole not at one instant. Any thread may call it. `*out` is caller
-// storage of one `HyphaInputState`, with nothing to destroy; the caller sets
-// `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`, with
-// `*out` unwritten, when `subscriber` or `out` is null or `out->size` is another value.
+// storage of one `HyphaInputState`, with nothing to destroy. `InvalidArgument`, with
+// `*out` unwritten, when `subscriber` or `out` is null.
 //
 // # Safety
 // `subscriber` is null or live for the call. `out` is null or one writable
-// `HyphaInputState` whose `size` is initialised.
+// `HyphaInputState`.
 HyphaStatus hypha_subscriber_state(const struct HyphaSubscriber *subscriber,
                                    struct HyphaInputState *out);
 

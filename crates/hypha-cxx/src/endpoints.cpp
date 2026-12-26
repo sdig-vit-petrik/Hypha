@@ -265,7 +265,6 @@ hypha::InputState SubscriberHandle::state() const
         return {};
     }
     HyphaInputState raw{};
-    raw.size = sizeof(raw);
     require(Status(hypha_subscriber_state(subscriber, &raw)), "subscriber state");
     return toInputState(raw);
 }
@@ -547,17 +546,13 @@ hypha::InputState toInputState(const HyphaInputState& raw)
 std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cycle)
 {
     HyphaCycleState head{};
-    head.size = sizeof(head);
     // A cycle with inputs answers the call without room with its count and TooLarge.
     const ::HyphaStatus counted = hypha_cycle_state(cycle, &head, nullptr, 0);
     if (counted != HYPHA_STATUS_OK && counted != HYPHA_STATUS_TOO_LARGE) {
         return std::unexpected(counted);
     }
     std::vector<HyphaInputState> raw(head.input_count);
-    for (HyphaInputState& input : raw) {
-        input.size = sizeof(input);
-    }
-    const ::HyphaStatus read = hypha_cycle_state(cycle, &head, raw.data(), raw.size());
+    const ::HyphaStatus          read = hypha_cycle_state(cycle, &head, raw.data(), raw.size());
     if (read != HYPHA_STATUS_OK) {
         return std::unexpected(read);
     }
@@ -567,18 +562,6 @@ std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cy
         state.inputs.push_back(toInputState(input));
     }
     return state;
-}
-
-::HyphaStatus cycleBindOutput(
-    HyphaCycle* cycle, HyphaPublisher* endpoint, uint32_t maxMessagesPerStep, uint32_t* outIndex
-)
-{
-    const ::HyphaStatus bound =
-        hypha_cycle_bind_output(cycle, endpoint, maxMessagesPerStep, outIndex);
-    if (bound != HYPHA_STATUS_OK) {
-        hypha_publisher_destroy(endpoint);
-    }
-    return bound;
 }
 
 namespace {
@@ -592,7 +575,6 @@ namespace {
 )
 {
     HyphaInputSupervisionRequest raw{};
-    raw.node = request.node;
     raw.name = request.name.data();
     raw.name_len = request.name.size();
     raw.unsupervised = request.unsupervised;

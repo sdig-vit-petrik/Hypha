@@ -70,11 +70,10 @@ pub unsafe extern "C" fn hypha_node_set_state(
 /// fix is held), which `~/state` carries in `hypha_msgs/NodeState.checks`, judged by its
 /// freshness rule. `*out_id` receives the id that [`hypha_node_check_set`] takes.
 ///
-/// `declaration.size` is `sizeof(HyphaCheckDeclaration)`. `freshness` is 0 every step (of the
+/// `freshness` is 0 every step (of the
 /// cycle named in `cycle`), 1 silence (`silence_nanos` above zero, no cycle) or 2 holds (no
 /// cycle). A name is 1 to 128 bytes of `[a-z0-9_/]`, a description at most 128 bytes; at most
-/// 64 checks. `InvalidArgument`: a null `node`, `declaration` or `out_id`, a size other than
-/// the struct's, a null text with a length, text that is not UTF-8, a bad name or description,
+/// 64 checks. `InvalidArgument`: a null `node`, `declaration` or `out_id`, a null text with a length, text that is not UTF-8, a bad name or description,
 /// an unknown rule, a rule that does not fit, or a name declared before. `TooLarge`: a 65th
 /// check. A refusal declares nothing and records its reason for `hypha_last_error`. The texts
 /// are copied; the caller keeps them. No check changes the state of the node.
@@ -94,9 +93,6 @@ pub unsafe extern "C" fn hypha_node_check_declare(
         let session = unsafe { handle_ref(node) }?;
         // SAFETY: `declaration` is null or readable (`# Safety` of this function).
         let given = unsafe { declaration.as_ref() }.ok_or(HyphaStatus::InvalidArgument)?;
-        if usize::try_from(given.size).ok() != Some(size_of::<HyphaCheckDeclaration>()) {
-            return Err(HyphaStatus::InvalidArgument);
-        }
         // SAFETY: each text points to as many readable bytes as its length (`# Safety` of this
         // function); so for the three below.
         let name = unsafe { optional_text(given.name, given.name_len) }?;

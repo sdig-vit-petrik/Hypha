@@ -279,14 +279,9 @@ std::expected<InputState, Status> InputSupervision::state(const HyphaCycle* cycl
 ::HyphaStatus
 InputSupervision::bind(HyphaCycle* cycle, uint32_t index, const InputSettings& settings, bool alive)
 {
-    HyphaNode* node = backend::nodeHandle();
-    if (node == nullptr) {
-        return HYPHA_STATUS_INVALID_STATE;
-    }
     backend::InputSupervisionRequest request;
     request.cycle = cycle;
     request.index = index;
-    request.node = node;
     request.name = this->name_;
     request.unsupervised = settings.unsupervised ? 1 : 0;
     request.checkStagnation = alive ? 1 : 0;

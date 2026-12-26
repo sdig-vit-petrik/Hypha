@@ -20,6 +20,7 @@ pub use crate::cycle::{
     cycle_step_close, cycle_step_open, cycle_tick, emission_commit, emission_lend,
     emission_reserve, emission_return, emission_send, emission_set_deadline, emission_set_state,
     image_alive, image_binding, image_held, image_in_place, image_reject_sample, image_sample,
+    publisher_cycle_owned,
 };
 #[cfg(feature = "testing")]
 pub use crate::cycle::{HyphaStepCycle, step_cycle_create};
