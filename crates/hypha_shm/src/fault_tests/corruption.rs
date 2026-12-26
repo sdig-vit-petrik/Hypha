@@ -163,10 +163,10 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             // base slots again.
             Expect { accepted: &[4], newcomer: Ok(&[]), warns: Some(NO_CHUNK), ..INTACT },
         ),
-        // A control segment is read by its shape at open: a later opener is refused (22).
+        // A control segment is checked by its magic word at open: a later opener is refused (22).
         (
             "control header",
-            |_, s| header_word(s, control::SUBSCRIBERS, |_| u64::MAX),
+            |_, s| header_word(s, control::MAGIC, |_| u64::MAX),
             Expect { newcomer: Err(PortError::Backend(22)), ..INTACT },
         ),
     ];
@@ -543,8 +543,7 @@ fn entry_word(subscriber: &Subscriber, field: usize, value: u64) {
 /// Set word `field` of the first publisher table entry.
 fn publisher_word(subscriber: &Subscriber, field: usize, value: u64) {
     subscriber.with_entry(|table, _| {
-        let at = control::HEADER_WORDS.saturating_add(control::TEXT_WORDS);
-        store(table.words(), at.saturating_add(field), value);
+        store(table.words(), control::PUBLISHERS_AT.saturating_add(field), value);
     });
 }
 

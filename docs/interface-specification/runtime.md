@@ -51,13 +51,9 @@ owned by the caller, so the C, C++ and Rust numbers cannot differ. Any thread ma
 also during a run that dispatches the subscriber. A subscriber has no capture: `has_capture` and
 `age_rejections` are 0. `loss` counts the samples the subscriber never delivered, by cause;
 for a subscriber only `loss.sequence` is nonzero, the frames it lost before it read them.
-`transport` holds the eight transport fields, one `uint64_t` each. `transport.not_newer`
+`transport` holds the five transport fields, one `uint64_t` each. `transport.not_newer`
 counts refused duplicate or reordered frames; a lost frame is counted in `loss.sequence`.
-`loan_budget` is the effective
-per-subscriber budget of owning samples, or for a subscriber a `WaitSet` dispatches, of
-deliveries its callbacks keep (1); `loan_held` is the number of samples the subscriber
-holds; `loan_refused` counts receives, or keeps of a delivery, refused because the budget
-was full; `waiting_publishers` is the number of live publishers of the subscriber's streams that
+`waiting_publishers` is the number of live publishers of the subscriber's streams that
 have not admitted it yet (a state, not a counter): its stream from each starts at admission
 ([architecture/shm-transport.md](../architecture/shm-transport.md) §6.5).
 

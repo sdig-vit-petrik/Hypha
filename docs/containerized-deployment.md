@@ -28,7 +28,7 @@ Every container of one system also has:
   `/dev/shm` is refused; a subscriber whose queue does not fit waits (§3).
 - The same hypha build. Every topic has one stream shape, so containers start in any order.
   A different build refuses the stream layout with `Backend` (status 6), and the log names the
-  segment: processes of abi.revision 44 (`HYCTL002`) and of this build (`HYCTL007`) cannot share a domain,
+  segment: processes of 0.5.0 (`HYCTL006`) and of this build (`HYCTL007`) cannot share a domain,
   and a mixed domain needs `hypha clean` with every process stopped ("Resetting the bus", §4).
 
 ## 2. Example: three Compose projects

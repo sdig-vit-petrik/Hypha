@@ -411,7 +411,6 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use hypha_core::port::PortError;
-    use hypha_core::port::dispatch::AttachmentId;
     use hypha_sys::bell::BellTable;
 
     use super::{
@@ -421,7 +420,7 @@ mod tests {
     use crate::fault_tests::{send, spec};
     use crate::registry::{Access, BACKEND_REGISTRY, NodeFile, Registry, node_path};
     use crate::test_log::{install, logged};
-    use crate::waitset::{Dispatcher, EventOutcome, Trigger};
+    use crate::waitset::{Answer, Call, EventOutcome, Next, Progression, Trigger, WaitSet};
     use crate::{Subscriber, Transport};
 
     /// Gives every slot of a bell table back when it drops. A test that fills the table of the
@@ -494,15 +493,21 @@ mod tests {
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
-    struct Drain(Subscriber);
-
-    impl Dispatcher for Drain {
-        fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
-            match self.0.try_receive() {
-                Ok(Some(_)) => EventOutcome::MoreWork,
-                Ok(None) => EventOutcome::Drained,
-                Err(cause) => EventOutcome::Fail(cause),
-            }
+    /// One turn of `waitset`, whose ready registrations take a sample of `subscriber`.
+    fn one_turn(waitset: &WaitSet, subscriber: &Subscriber) {
+        let mut run = waitset.start_run(Some(Duration::ZERO));
+        loop {
+            let answer = match run.next(waitset, |_| None) {
+                Next::Call(Call::Event(_)) => {
+                    Answer::Event(match subscriber.try_receive().expect("a receive") {
+                        Some(_) => EventOutcome::MoreWork,
+                        None => EventOutcome::Drained,
+                    })
+                }
+                Next::Call(_) => Answer::Progress(Progression::Continue),
+                Next::End(_) => return,
+            };
+            assert!(run.answer(answer).is_none(), "the turn does not end the run");
         }
     }
 
@@ -517,15 +522,14 @@ mod tests {
         let mut waitset = transport.waitset("wake_calls_ctl").expect("a WaitSet");
         let listeners = subscriber.open_listeners().expect("listeners");
         waitset.attach(listeners, Trigger::Event).expect("attach");
-        let mut drain = Drain(subscriber);
-        let _ = waitset.run_for(Duration::ZERO, &mut drain);
+        one_turn(&waitset, &subscriber);
 
         let before = transport.wake_calls();
         for sequence in 1..=5 {
             send(&publisher, 1, sequence).expect("a send");
         }
         assert_eq!(transport.wake_calls() - before, 1, "five sends to an idle subscriber");
-        let _ = waitset.run_for(Duration::ZERO, &mut drain);
+        one_turn(&waitset, &subscriber);
         send(&publisher, 1, 6).expect("a send");
         assert_eq!(transport.wake_calls() - before, 2, "the WaitSet took the flag");
     }
@@ -543,8 +547,7 @@ mod tests {
         let mut waitset = transport.waitset("wake_admit_ctl").expect("a WaitSet");
         let listeners = subscriber.open_listeners().expect("listeners");
         waitset.attach(listeners, Trigger::Event).expect("attach");
-        let mut drain = Drain(subscriber);
-        let _ = waitset.run_for(Duration::ZERO, &mut drain);
+        one_turn(&waitset, &subscriber);
         let before = transport.wake_calls();
         publisher.housekeep();
         assert_eq!(transport.wake_calls() - before, 1, "the admission woke it once");

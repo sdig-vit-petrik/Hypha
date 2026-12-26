@@ -252,7 +252,7 @@ fn control_words_written_from_another_process_cost_samples_never_the_survivor() 
         ),
         (
             "control header",
-            |p, s| damage_from_another_process(p, s, "control 2 set 18446744073709551615"),
+            |p, s| damage_from_another_process(p, s, "control 0 set 18446744073709551615"),
             Expect { newcomer: Err(hypha_core::port::PortError::Backend(22)), ..INTACT },
         ),
     ];

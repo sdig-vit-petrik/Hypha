@@ -535,9 +535,6 @@ hypha::InputState toInputState(const HyphaInputState& raw)
         raw.transport.invalid_frame,
         raw.transport.corrupt_payload,
         raw.transport.schema_mismatch,
-        raw.transport.loan_budget,
-        raw.transport.loan_held,
-        raw.transport.loan_refused,
         raw.transport.waiting_publishers,
     };
     return state;

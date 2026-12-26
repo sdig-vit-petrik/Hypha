@@ -5,6 +5,7 @@
 use hypha_node::cycle::HyphaCycleInputMode;
 use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaWaitSet};
 
+use crate::common::step::stopper;
 use crate::common::{
     Bus, Cycle, HANG_LIMIT, MS, clock_publisher, cycle, cycle_answering, publish_clock, run,
     run_pulled, run_until, send, set_clock, trigger_tables,
@@ -30,9 +31,10 @@ fn idle_50_hz(
 /// span of host time (#64).
 const STEPS: u64 = 10;
 
-/// Stop at step [`STEPS`].
-fn stop_at_last(step: u64) -> CallbackAction {
-    if step >= STEPS { CallbackAction::Stop } else { CallbackAction::Continue }
+/// A step answer that stops the run of `set` at step `last`.
+fn stop_at(set: &HyphaWaitSet, last: u64) -> impl FnMut(u64) -> CallbackAction + Send + 'static {
+    let stop = stopper(set);
+    move |step| if step >= last { stop() } else { CallbackAction::Continue }
 }
 
 /// Run `set` until a step stops it; only a hang reaches the limit.
@@ -46,7 +48,7 @@ fn an_idle_50_hz_cycle_wakes_its_waitset_once_per_step() {
     let bus = Bus::new("wakeups");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let cycle = idle_50_hz(&bus, set, stop_at_last);
+    let cycle = idle_50_hz(&bus, set, stop_at(set, STEPS));
     let before = bus.sweeps();
     until_stopped(set);
     let turns = bus.sweeps().saturating_sub(before);
@@ -60,8 +62,7 @@ fn an_idle_50_hz_cycle_on_simulated_time_wakes_per_clock_event_not_per_milliseco
     let bus = Bus::on_clock_topic("wakeups_sim", true);
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let last = |step| if step >= EVENTS { CallbackAction::Stop } else { CallbackAction::Continue };
-    let cycle = idle_50_hz(&bus, set, last);
+    let cycle = idle_50_hz(&bus, set, stop_at(set, EVENTS));
     let clock = clock_publisher(&bus);
     let before = bus.sweeps();
     let report = std::thread::scope(|scope| {
@@ -111,7 +112,7 @@ fn an_idle_trigger_wakes_its_waitset_for_its_silence_limit_alone() {
     let bus = Bus::with_parameters("trigger_idle", &trigger_tables(&[50]));
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let cycle = cycle_answering(set, 0, stop_at_last);
+    let cycle = cycle_answering(set, 0, stop_at(set, STEPS));
     let _publishers = triggers(&bus, set, &cycle, &[50]);
     let before = bus.sweeps();
     until_stopped(set);
@@ -126,7 +127,8 @@ fn each_trigger_wakes_the_waitset() {
         let bus = Bus::with_parameters("trigger_wake", &trigger_tables(&[10_000, 20_000]));
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
-        let cycle = cycle_answering(set, 0, |_| CallbackAction::Stop);
+        let stop = stopper(set);
+        let cycle = cycle_answering(set, 0, move |_| stop());
         let publishers = triggers(&bus, set, &cycle, &[10_000, 20_000]);
         let publisher = publishers.get(port as usize).expect("a trigger");
         let before = bus.sweeps();

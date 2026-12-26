@@ -13,7 +13,7 @@ use hypha_node::safe::{
     self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport, Next, WorkKind,
 };
 
-use crate::common::step::{Log, attach_subscription, attach_timer, push, recording};
+use crate::common::step::{Log, attach_subscription, attach_timer, push, recording, stopper};
 use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_pulled, send, set_clock};
 
 /// Run `set` until a callback stops it; only a hang reaches the limit.
@@ -24,12 +24,12 @@ fn until_stopped(set: &HyphaWaitSet) -> HyphaWaitSetRunReport {
 /// A callback that counts its calls in `calls` and answers `answer`.
 fn counting(
     calls: &Arc<AtomicU64>,
-    answer: CallbackAction,
+    answer: impl Fn() -> CallbackAction + Send + 'static,
 ) -> impl FnMut(u64) -> CallbackAction + Send + 'static {
     let calls = Arc::clone(calls);
     move |_| {
         calls.fetch_add(1, Ordering::SeqCst);
-        answer
+        answer()
     }
 }
 
@@ -40,7 +40,7 @@ fn a_run_ends_at_its_deadline_or_when_a_callback_stops_it() {
     let set = lease.waitset().expect("the WaitSet");
     assert_eq!(run(set, 30 * MS).reason, safe::HYPHA_RUN_REASON_DEADLINE);
     let calls = Arc::new(AtomicU64::new(0));
-    attach_timer(set, 10 * MS, counting(&calls, CallbackAction::Stop));
+    attach_timer(set, 10 * MS, counting(&calls, stopper(set)));
     let report = until_stopped(set);
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -84,7 +84,7 @@ fn a_timer_follows_a_forward_jump_on_the_next_turn_and_a_rewind_ends_the_run() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let calls = Arc::new(AtomicU64::new(0));
-    let timer = attach_timer(set, 100 * MS, counting(&calls, CallbackAction::Continue));
+    let timer = attach_timer(set, 100 * MS, counting(&calls, || CallbackAction::Continue));
     set_clock(START + 350_000_000);
     assert_eq!(calls.load(Ordering::SeqCst), 0, "a clock change fires nothing by itself");
     assert_eq!(run(set, 0).status, 0);
@@ -124,9 +124,10 @@ fn an_event_driven_subscription_wakes_its_run_for_its_data_alone() {
     let (_, publisher, subscriber) = bus.topic(8);
     let deliveries = Arc::new(AtomicU64::new(0));
     let counted = Arc::clone(&deliveries);
+    let stop = stopper(set);
     attach_subscription(set, subscriber, move |_| {
         counted.fetch_add(1, Ordering::SeqCst);
-        CallbackAction::Stop
+        stop()
     });
     let before = bus.sweeps();
     assert_eq!(run(set, 1_000 * MS).reason, safe::HYPHA_RUN_REASON_DEADLINE);
@@ -168,9 +169,10 @@ fn a_subscription_that_never_runs_empty_lets_a_timer_of_its_waitset_run_after_on
     });
     let seen = Arc::new(AtomicU64::new(0));
     let (at_timer, so_far) = (Arc::clone(&seen), Arc::clone(&deliveries));
+    let stop = stopper(set);
     attach_timer(set, 10 * MS, move |_| {
         at_timer.store(so_far.load(Ordering::SeqCst), Ordering::SeqCst);
-        CallbackAction::Stop
+        stop()
     });
     assert_eq!(until_stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
     assert_eq!(seen.load(Ordering::SeqCst), 8, "one batch before the timer");
@@ -184,9 +186,10 @@ fn a_delivery_reports_the_age_of_its_frame() {
     let (_, publisher, subscriber) = bus.topic(8);
     let delivered: Log<(u64, u64)> = Log::default();
     let kept = Arc::clone(&delivered);
+    let stop = stopper(set);
     attach_subscription(set, subscriber, move |delivery| {
         push(&kept, (delivery.transport_age_nanos, delivery.identity.transport_sent_nanos));
-        CallbackAction::Stop
+        stop()
     });
     send(&publisher, &[1]);
     let steady = || u64::try_from(safe::clock_steady_now_nanos()).expect("monotonic time");
@@ -206,7 +209,8 @@ fn reasons_after(answers: Vec<CallbackAction>, runs: usize) -> Vec<u32> {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let mut answers = answers.into_iter();
-    attach_timer(set, 5 * MS, move |_| answers.next().unwrap_or(CallbackAction::Stop));
+    let stop = stopper(set);
+    attach_timer(set, 5 * MS, move |_| answers.next().unwrap_or_else(&stop));
     (0..runs).map(|_| run(set, 500 * MS).reason).collect()
 }
 
@@ -442,6 +446,7 @@ fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_runnin
     let record = Arc::clone(&turns);
     let mut left = None;
     let mut turn = 0_u64;
+    let stop = stopper(set);
     attach_timer(set, MS, move |_| {
         turn += 1;
         let waiting =
@@ -455,11 +460,7 @@ fn an_idle_publisher_admits_a_join_and_releases_its_unit_with_its_waitset_runnin
             left = Some(now);
         }
         STEPPED_NANOS.fetch_add(1_000_000_000, Ordering::AcqRel);
-        if files == base && left.is_some() || turn > 60 {
-            CallbackAction::Stop
-        } else {
-            CallbackAction::Continue
-        }
+        if files == base && left.is_some() || turn > 60 { stop() } else { CallbackAction::Continue }
     });
     // The first run anchors the timer at its first turn; from there the timer moves the clock.
     // A turn count stops a run that never releases.

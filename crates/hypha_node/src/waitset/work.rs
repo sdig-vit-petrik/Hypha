@@ -368,7 +368,7 @@ impl CallbackDispatcher<'_> {
         if slow {
             drain.slow = drain.slow.saturating_add(1);
         }
-        let stop_early = !result.continues();
+        let stop_early = result != CallbackAction::Continue;
         if stop_early {
             drain.answer = Some(result);
         }

@@ -304,7 +304,7 @@ pub unsafe fn cycle_tick_open(
         // COVERAGE: `cycle_step_open` refuses a step with `Fail` for a cycle the set does not
         // hold; a live handle's cycle is held, and the destroy of its node ends the handle first.
         CallbackAction::Fail(error) => HyphaStatus::from(error),
-        _ => HyphaStatus::InvalidState,
+        CallbackAction::Continue => HyphaStatus::InvalidState,
     })?; // COVERAGE: the error return of the call above
     let token = mint_token();
     if start.time.is_some() {
@@ -345,6 +345,6 @@ pub unsafe fn cycle_tick_close(
     };
     match cycle_step_close(&set, id, answer) {
         CallbackAction::Fail(error) => HyphaStatus::from(error),
-        _ => HyphaStatus::Ok,
+        CallbackAction::Continue => HyphaStatus::Ok,
     }
 }

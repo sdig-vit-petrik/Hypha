@@ -17,7 +17,7 @@ use hypha_node::safe::{
 };
 
 use crate::common::step::{
-    Log, attach_subscription_with_set, attach_timer, log, push, try_attach_timer,
+    Log, attach_subscription_with_set, attach_timer, log, push, stopper, try_attach_timer,
 };
 use crate::common::{
     Bus, HANG_LIMIT, MS, cycle, options, run, run_pulled, send, supervise_port, trigger_tables,
@@ -175,7 +175,7 @@ fn each_call_gives_the_same_result_idle_and_inside_a_work_item_of_its_run() {
         for call in calls.iter_mut() {
             push(&kept, call(set));
         }
-        CallbackAction::Stop
+        stopper(set)()
     });
     send(&publisher, &[1]);
     let report = run_pulled(set, Some(HANG_LIMIT));

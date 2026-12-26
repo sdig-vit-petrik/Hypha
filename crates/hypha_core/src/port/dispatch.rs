@@ -87,8 +87,7 @@ pub enum Trigger {
     Wake,
     /// Run on a fixed period, whatever the publisher does.
     Periodic(core::time::Duration),
-    /// Run when the dispatcher's own deadline is due, with no native guard (see
-    /// [`Dispatcher::next_deadline`]).
+    /// Run when the deadline that the driver of the run names is due, with no native guard.
     Timed,
 }
 
@@ -114,29 +113,6 @@ pub enum EventOutcome {
     Stop,
     /// Stop this run and report a failure.
     Fail(PortError),
-}
-
-/// What the run loop reports to the application; borrowed for the whole run.
-pub trait Dispatcher {
-    /// An attachment is ready, or its period came. Take one bounded turn of work from it.
-    fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome;
-
-    /// Runs before every bounded dispatch turn, so work it publishes goes out the same turn.
-    fn on_timers(&mut self) -> Progression {
-        Progression::Continue
-    }
-
-    /// Runs after every bounded dispatch turn, whatever else happened.
-    fn on_tick(&mut self) -> Progression {
-        Progression::Continue
-    }
-
-    /// The earliest [`Trigger::Timed`] deadline on the host's monotonic clock
-    /// ([`hypha_time::steady_now`]), or `None`. A deadline that has passed is due now.
-    /// `now` is the run loop's reading of that clock before this wait.
-    fn next_deadline(&mut self, _now: hypha_time::Time) -> Option<hypha_time::Time> {
-        None
-    }
 }
 
 /// How many registrations one `WaitSet` accepts, including internal ones.
@@ -210,24 +186,6 @@ impl TurnState {
         walk.answering = walk
             .answering
             .and_then(|(_, id)| new.iter().position(|held| *held == id).map(|at| (at, id)));
-    }
-
-    /// Deliver one bounded turn of work to the registrations `ids`: one event for each
-    /// ready one, so a busy one cannot starve the others, a timer or a stop. `Some` ends
-    /// the run.
-    pub fn dispatch_turn(
-        &mut self,
-        ids: &[AttachmentId],
-        dispatcher: &mut impl Dispatcher,
-    ) -> Option<RunReport> {
-        let mut walk = TurnWalk::default();
-        while let Some(attachment) = self.next_event(&mut walk, ids) {
-            let report = self.event_answered(&mut walk, dispatcher.on_event(attachment));
-            if report.is_some() {
-                return report;
-            }
-        }
-        None
     }
 
     /// The registration whose event the bounded turn that `walk` follows calls next, or `None`

@@ -16,7 +16,7 @@ Every call that can fail returns `HyphaStatus`:
 | 5 | `Disconnected` | The endpoint is closed. |
 | 6 | `Backend` | The transport failed for a reason of its own: a send that fails inside the transport, or an internal loan failure. Each cause has its own backend code in the table of `crates/hypha_shm/src/lib.rs`. |
 | 7 | `Panic` | A foreign callback threw, or returned this status. What the callback did before it threw stays done. A Rust fault inside the library never returns this status: it aborts the process. |
-| 8 | `BorrowLimit` | The subscriber already holds its effective maximum. No sample was consumed. |
+| 8 | `BorrowLimit` | The subscriber already holds two samples of a publisher that has more. No sample was consumed. |
 | 9 | `InvalidFrame` | The received bytes are not an hypha frame. Accessor outputs are unchanged. |
 | 10 | `InvalidOperation` | A subscriber was used in a second delivery style: owning receive or `WaitSet` dispatch. No sample was consumed. |
 | 11 | `NotAvailable` | The requested value exists in principle but the backend cannot supply it right now (e.g. an unresolved schema). |

@@ -187,7 +187,7 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
 
     // Initial port (4 KiB), then grow to 8 KiB, then grow again to 16 KiB after draining.
     // If retiring port 1 leaked its latch bit, port 1 would never drain and the 2nd growth
-    // would fail with ResourceLimit (ControlShape holds 2 * max_publishers = 2 entries).
+    // would fail with ResourceLimit.
     send_sized(1, 64, 1);
     assert_eq!(drain(&mut subscriber), vec![1]);
     send_sized(2, 5_000, 2);

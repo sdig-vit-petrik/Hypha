@@ -73,7 +73,6 @@ fn publisher_and_subscriber_exchange_framed_samples() {
     let mut state = HyphaInputState { ..Default::default() };
     let counted = unsafe { hypha_subscriber_state(owner_subscriber, &raw mut state) };
     assert_eq!(counted, HyphaStatus::Ok);
-    assert!(state.transport.loan_budget > 0);
     unsafe { hypha_subscriber_destroy(owner_subscriber) };
     unsafe { hypha_publisher_destroy(publisher) };
     unsafe { hypha_subscriber_destroy(subscriber) };

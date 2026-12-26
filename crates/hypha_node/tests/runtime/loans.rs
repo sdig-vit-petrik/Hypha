@@ -172,7 +172,7 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
 
     let mut received = 0_usize;
     while let Some(sample) = safe::subscriber_receive(&subscriber).expect("receive") {
-        let payload = safe::sample_payload(&sample).expect("payload");
+        let payload = safe::sample_payload(&sample);
         assert!(!payload.is_empty(), "non-empty verified payload");
         received += 1;
     }

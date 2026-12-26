@@ -211,13 +211,9 @@ pub(super) fn record_action(
     answer: CallbackAction,
 ) -> Progression {
     match answer {
-        CallbackAction::Stop | CallbackAction::StopAfter(_) => Progression::Stop,
         CallbackAction::Fail(error) => fail_with(attachment, error),
-        // A continue after a failure is a failure the run survives.
-        CallbackAction::Continue | CallbackAction::ContinueAfter(_) if !running => {
-            Progression::Stop
-        }
-        CallbackAction::Continue | CallbackAction::ContinueAfter(_) => Progression::Continue,
+        CallbackAction::Continue if !running => Progression::Stop,
+        CallbackAction::Continue => Progression::Continue,
     }
 }
 

@@ -52,16 +52,16 @@ pub struct ReceivedSample {
 }
 
 impl ReceivedSample {
-    /// The message payload, or `None` when the sample is unavailable.
+    /// The message payload. Always there: the receive validated the frame.
     #[must_use]
     pub fn bytes(&self) -> Option<&[u8]> {
-        ffi::sample_payload(&self.sample).ok()
+        Some(ffi::sample_payload(&self.sample))
     }
 
-    /// Identity from the frame and subscription, or `None` for a malformed frame.
+    /// Identity from the frame and subscription. Always there, as [`Self::bytes`].
     #[must_use]
     pub fn identity(&self) -> Option<SampleIdentity<'_>> {
-        ffi::sample_identity(&self.sample).ok()
+        Some(ffi::sample_identity(&self.sample))
     }
 
     /// Copies this sample into an owned raw value.
@@ -88,8 +88,8 @@ impl RawSubscriber {
     /// Takes one sample, or `None` when the queue is empty.
     ///
     /// # Errors
-    /// Returns an error when the ABI refuses the operation, including a full
-    /// owning-sample budget or a mixed receive mode.
+    /// Returns an error when the library refuses the operation: two samples of a publisher
+    /// that has more are held already, or the subscriber is in another receive mode.
     pub fn try_receive(&mut self) -> Result<Option<ReceivedSample>, ReceiveError> {
         match ffi::subscriber_receive(&self.subscriber) {
             Ok(Some(sample)) => Ok(Some(ReceivedSample { sample })),

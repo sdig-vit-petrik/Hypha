@@ -73,9 +73,7 @@ pub use crate::qos::PortBytes;
 pub use crate::schema::ResolvedSchema;
 pub use crate::subscriber::{Sample, Subscriber};
 pub use crate::transport::{GraphWatch, Steady, Transport};
-pub use crate::waitset::{
-    Dispatcher, EventOutcome, Listener, Progression, StopHandle, Trigger, WaitSet,
-};
+pub use crate::waitset::{EventOutcome, Listener, Progression, StopHandle, Trigger, WaitSet};
 pub use crate::wake::failed_notifications;
 
 // COVERAGE: these two functions are only evaluated by the compiler, in the `const _`
