@@ -1,4 +1,4 @@
-//! Safe, transport-independent cycle policy, scheduling, replay, and schema state.
+//! Safe, transport-independent cycle policy, scheduling and replay.
 //!
 //! # Module map
 //! - `check_freshness`: when a declared application check is fresh, stale or not set
@@ -9,7 +9,6 @@
 //! - `trigger`: the set of trigger ports of a cycle
 //! - `replay_fidelity`: the report of samples a replay step lost
 //! - `runtime`: cycle execution state machine and per-step emission budgets
-//! - `schema`: the schema identity and definition cache of one node
 //! - `port_limits`: the keys and limits of an input port (`silence_ms`, `stagnation_ms`)
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
 
@@ -22,7 +21,6 @@ mod judgement;
 pub mod port_limits;
 mod replay_fidelity;
 mod runtime;
-mod schema;
 mod supervision;
 pub mod timer_schedule;
 mod trigger;
@@ -45,7 +43,6 @@ pub use runtime::{
     BindingSlot, CycleError, CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OpenIteration,
     StagedMessage,
 };
-pub use schema::{ResolvedIdentity, SchemaFailure, SchemaState, SchemaTransport};
 pub use supervision::{
     FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits, beyond_limit, elapsed_since,
 };

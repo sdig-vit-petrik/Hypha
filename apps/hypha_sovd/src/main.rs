@@ -178,12 +178,9 @@ fn read_topic(bus: &BusNode, listing: &[TopicInfo], topic: &str) -> ReadAnswer {
         .iter()
         .find(|stream| stream.name == topic && stream.publishers > 0)
         .ok_or_else(|| RequestError::NoResource(format!("'{topic}' has no publisher")))?;
-    let schema = bus
-        .resolve_schema_hash_now(topic, stream.schema_hash)
-        .map_err(|error| RequestError::Failed(error.to_string()))?
-        .ok_or_else(|| {
-            RequestError::Unavailable(format!("the schema of '{topic}' is not known yet"))
-        })?;
+    let schema = bus.resolve_schema_hash(topic, stream.schema_hash).ok_or_else(|| {
+        RequestError::Unavailable(format!("the schema of '{topic}' is not known yet"))
+    })?;
     let mut reflected = MessageSchema::from_definition(&schema.data_type, &schema.definition)
         .map_err(RequestError::Failed)?;
     let options = SubscriberOptions::default().keeping(1);
@@ -287,7 +284,7 @@ impl Known {
         self.processes.retain(|pid, _| alive.contains(pid));
         self.load.sample(&alive, Instant::now());
         self.types.learn(&self.listing, |topic, hash| {
-            bus.resolve_schema_hash_now(topic, hash).ok().flatten().map(|schema| schema.data_type)
+            bus.resolve_schema_hash(topic, hash).map(|schema| schema.data_type)
         });
         Host {
             name,

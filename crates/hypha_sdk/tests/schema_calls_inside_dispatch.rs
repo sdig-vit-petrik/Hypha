@@ -1,13 +1,11 @@
-//! Schema resolution from a dispatcher callback is refused with `InvalidState`, even for
-//! a hash the node resolved before the run.
+//! A dispatcher callback resolves the schema of the frame it was called with: a lookup reads
+//! a file and waits for nobody.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hypha_node::status::Error;
 use hypha_sdk::{
-    BusNode, Delivery, ResolvedSchema, SchemaError, SubscriberOptions, WaitSet,
-    schema_hash_from_md5,
+    BusNode, Delivery, ResolvedSchema, SubscriberOptions, WaitSet, schema_hash_from_md5,
 };
 use hypha_testkit::unique_name;
 
@@ -15,7 +13,7 @@ const DATA_TYPE: &str = "std_msgs/String";
 const MD5: &str = "992ce8a1687cec8c8bd883ec73ca41d1";
 const DEFINITION: &str = "string data\n";
 
-type Resolution = Result<Option<ResolvedSchema>, SchemaError>;
+type Resolution = Option<ResolvedSchema>;
 
 /// The subscription callback: resolve `hash` on `topic` once, from inside the run.
 struct ResolveInCallback {
@@ -34,13 +32,11 @@ impl ResolveInCallback {
 }
 
 #[test]
-fn a_callback_refuses_resolve_hash_even_for_a_known_hash() {
+fn a_callback_resolves_a_schema_the_node_never_asked_for() {
     let bus = Arc::new(BusNode::new(&unique_name("resolve_in_callback")).expect("node"));
     let topic = format!("/{}", unique_name("topic"));
     let mut publisher = bus.publish_raw(&topic, DATA_TYPE, MD5, DEFINITION).expect("publisher");
     let hash = schema_hash_from_md5(MD5).expect("a valid MD5");
-    let before = bus.resolve_schema_hash(&topic, hash);
-    assert!(matches!(before, Ok(Some(_))), "the hash resolves before the run: {before:?}");
 
     let options = SubscriberOptions::default().keeping(4);
     let subscriber = bus.subscribe_raw_with_options(&topic, options).expect("subscriber");
@@ -67,9 +63,5 @@ fn a_callback_refuses_resolve_hash_even_for_a_known_hash() {
 
     let resolved = observed.lock().unwrap_or_else(PoisonError::into_inner).take();
     let resolved = resolved.expect("the callback ran inside the run");
-    assert_eq!(
-        resolved,
-        Err(SchemaError::Unknown(Error::InvalidState as i32)),
-        "resolve_hash never answers inside a callback, even from what it already knows"
-    );
+    assert_eq!(resolved.map(|schema| schema.definition).as_deref(), Some(DEFINITION));
 }

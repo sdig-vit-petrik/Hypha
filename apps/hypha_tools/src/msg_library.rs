@@ -121,7 +121,7 @@ pub fn installed_message_path(executable: &Path) -> Option<PathBuf> {
 /// only those named `wanted` when it is given.
 ///
 /// # Errors
-/// The text of a listing or a schema lookup that failed.
+/// The text of a listing that failed.
 pub fn types_on_topic(
     bus: &BusNode,
     topic: &str,
@@ -129,10 +129,7 @@ pub fn types_on_topic(
 ) -> Result<Vec<Resolved>, String> {
     let mut types: Vec<Resolved> = Vec::new();
     for stream in bus.list_topics()?.iter().filter(|stream| stream.name == topic) {
-        let schema = bus
-            .resolve_schema_hash_now(topic, stream.schema_hash)
-            .map_err(|cause| format!("schema lookup failed for '{topic}': {cause}"))?;
-        let Some(schema) = schema else { continue };
+        let Some(schema) = bus.resolve_schema_hash(topic, stream.schema_hash) else { continue };
         let named = wanted.is_none_or(|wanted| wanted == schema.data_type);
         if named && !types.iter().any(|known| known.md5 == schema.md5) {
             types.push(Resolved {

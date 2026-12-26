@@ -20,7 +20,7 @@ Every call that can fail returns `HyphaStatus`:
 | 9 | `InvalidFrame` | The received bytes are not an hypha frame. Accessor outputs are unchanged. |
 | 10 | `InvalidOperation` | A subscriber was used in a second delivery style: owning receive or `WaitSet` dispatch. No sample was consumed. |
 | 11 | `NotAvailable` | The requested value exists in principle but the backend cannot supply it right now (e.g. an unresolved schema). |
-| 12 | `InvalidSchema` | A schema record failed validation, or a lookup found a record that does not match the requested identity. |
+| 12 | `InvalidSchema` | A typed endpoint names no type or no valid MD5, or a cycle's optional port table is malformed. |
 | 13 | `ResourceLimit` | A fixed internal capacity (schema publishers, resolver subscribers, the command queue) is exhausted. |
 | 14 | — | Retired. No function returns it. |
 | 15 | `CorruptPayload` | The frame CRC-32C does not match the sample's header fields, payload and topic. |

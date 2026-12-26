@@ -42,11 +42,11 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Time, duration, cadence, clocks | `hypha_time` | ad-hoc clock math in `hypha_ffi` / `hypha-cxx` / `apps/` |
 | `.msg`/`.srv` parsing, MD5, codegen | `hypha_msgdef`, `hypha_msggen` | runtime crates or `apps/` |
 | Frame validation, params, ports | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
-| Cycle history, capture, input supervision, schema cache, timer and trigger schedules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
+| Cycle history, capture, input supervision, timer and trigger schedules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
 | Simulated time, replay lockstep, clock driver, replay rules | `hypha_replay` (behind `hypha_node::timeline`) | `hypha_node`, `hypha_cycle`, `hypha_ffi` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
 | Fieldbus manifest, transfer plan, dataset integrity, route supervision | `hypha_fieldbus` | `hypha_node`, `hypha_ffi`, `hypha-cxx` |
-| Native shared-memory transport on Linux and macOS: segments, rings, registry, wake-ups, QoS, loans | `hypha_shm` | any other crate or `apps/` |
+| Native shared-memory transport on Linux and macOS: segments, rings, registry, wake-ups, QoS, loans, schema records | `hypha_shm` | any other crate or `apps/` |
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
 | Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe`, installs `hypha_replay`) | `hypha_node`, `apps/` |
 | C ABI shims & raw-pointer conversion | `hypha_ffi` (thin wrappers, ≤500 lines/file) | policy, state machines, or retry loops |

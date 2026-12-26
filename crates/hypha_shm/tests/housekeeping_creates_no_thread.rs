@@ -40,7 +40,7 @@ fn many_schema_publishers_create_no_thread() {
         publishers.push(transport.publish(&spec).expect("publish with definition"));
     }
 
-    assert_eq!(thread_count(), before, "a schema server must not start a worker");
+    assert_eq!(thread_count(), before, "a schema record must not start a worker");
 }
 
 #[test]

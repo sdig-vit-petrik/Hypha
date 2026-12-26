@@ -239,7 +239,7 @@ fn armed_override_reaches_the_consumer() {
         &hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).unwrap(),
     )
     .unwrap();
-    let identity = bench.bus.resolve_schema_hash(&bench.output, hash).expect("resolve");
+    let identity = bench.bus.resolve_schema_hash(&bench.output, hash);
     assert_eq!(identity.map(|schema| schema.data_type), Some(DATA_TYPE.to_owned()));
 }
 

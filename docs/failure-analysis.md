@@ -276,7 +276,7 @@ effect: the descriptors are close-on-exec, and `exec` drops the mappings.
 |---|---|---|
 | Registry | `HYREG001` | is refused at node creation |
 | Bell table | `HYBEL001` | is refused at node creation |
-| Control segment of a stream | `HYCTL006` | is refused at the open of a port |
+| Control segment of a stream | `HYCTL007` | is refused at the open of a port |
 | Slot chunk | `HYSLT001` | is refused when a subscriber maps it (FM-117) |
 
 - The port tables and the deepest queue are part of the check of a control segment. A build

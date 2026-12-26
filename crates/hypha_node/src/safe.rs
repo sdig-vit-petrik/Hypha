@@ -48,7 +48,7 @@ pub use crate::publisher::{
     publisher_subscriber_count,
 };
 pub use crate::sample::{HyphaReceivedSample, sample_identity, sample_payload};
-pub use crate::schema::{schema_lookup, schema_resolve_hash, schema_resolve_hash_now};
+pub use crate::schema::{ResolvedSchema, schema_resolve_hash};
 pub use crate::status::{CallbackAction, Error};
 pub use crate::subscriber::{
     FrameIdentity, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
@@ -77,7 +77,7 @@ pub use hypha_core::port::{
     PUBLISHER_LOANED_SAMPLES, PayloadCapacity, is_cli_node_name, topic_matches_pattern,
 };
 pub use hypha_core::{locked, message, parameters};
-pub use hypha_cycle::{HistorySample, ResolvedIdentity};
+pub use hypha_cycle::HistorySample;
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
 pub use hypha_sys::{FilesystemSpace, Policy, Scheduling, filesystem_space, set_scheduling};

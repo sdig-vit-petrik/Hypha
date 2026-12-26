@@ -449,7 +449,7 @@ impl StreamFollower {
                 continue;
             }
             let schema = (!self.selector.is_open())
-                .then(|| bus.resolve_schema_hash_now(&key.topic, key.schema_hash).ok().flatten())
+                .then(|| bus.resolve_schema_hash(&key.topic, key.schema_hash))
                 .flatten();
             if !self.selector.selects(schema.as_ref()) {
                 self.skipped.insert(key, schema);

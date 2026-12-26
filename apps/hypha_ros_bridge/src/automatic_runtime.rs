@@ -266,18 +266,12 @@ impl AutoBusRuntime {
             }
         }
         // A retained record always holds a type, a valid MD5 and a definition.
-        let schema =
-            match self.schema_resolver.resolve(bus, topic, identity.schema_hash, Instant::now()) {
-                Ok(Some(schema)) => schema,
-                Ok(None) => {
-                    log::debug!("ignoring automatic sample on {topic} without a retained schema");
-                    return Ok(());
-                }
-                Err(error) => {
-                    log::warn!("automatic schema lookup failed on {topic}: {error}");
-                    return Ok(());
-                }
-            };
+        let now = Instant::now();
+        let Some(schema) = self.schema_resolver.resolve(bus, topic, identity.schema_hash, now)
+        else {
+            log::debug!("ignoring automatic sample on {topic} without a schema record");
+            return Ok(());
+        };
         let topic = Arc::clone(
             self.topic_names.entry(topic.to_owned()).or_insert_with(|| Arc::from(topic)),
         );
@@ -302,10 +296,10 @@ impl AutoBusRuntime {
             schema_hash,
             Instant::now(),
         ) {
-            Ok(Some(schema)) => {
+            Some(schema) => {
                 format!("{} ({})", schema.data_type, schema.md5.get(..8).unwrap_or(&schema.md5))
             }
-            Ok(None) | Err(_) => format!("schema {schema_hash:016x}"),
+            None => format!("schema {schema_hash:016x}"),
         };
         log::warn!(
             "{topic} carries more than one stream and a ROS 1 topic carries one type: bridging \

@@ -118,8 +118,8 @@ requested while nothing runs is kept, so the next run returns at once. The C ABI
 A `WaitSet` may run again after it stops. Timers count the stopped time as missed
 periods, with no catch-up calls. A timer or cycle that was due when another callback failed
 the run is due still in the next run. A cycle's input history carries over, so the first step
-judges the kept samples on host time and a value may already be stale. Registrations,
-schema caches and sequence state are kept.
+judges the kept samples on host time and a value may already be stale. Registrations and
+sequence state are kept.
 
 ## 5. Bounded dispatch
 
@@ -146,15 +146,6 @@ suppressed` (or `of timer 100 ms`, `of cycle 'ekf'`). The count is
 cycles and subscriptions are timed; a replay cycle on simulated time and a triggered cycle
 are not, so simulated time never makes a callback slow. A 10 Hz timer or cycle is judged
 against its 100 ms period, so a 45 ms step logs nothing.
-
-### 5.1 Asking a question whose answer arrives later
-
-A callback runs on the thread that must deliver every other answer, so a call that waits
-for a round trip would stop the loop that completes it. Such calls are refused inside a
-dispatch with `InvalidState`:
-
-- Schema lookups: resolve before the run (Rust `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
-  also inside a callback.
 
 ## Parts
 
