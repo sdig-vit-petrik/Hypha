@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
-use hypha_node::safe::{self, CallbackAction, Error, HyphaNode};
+use hypha_node::safe::{self, Error, HyphaNode};
 
+use crate::common::step::stopper;
 use crate::common::{
     Bus, HANG_LIMIT, MS, clock_publisher, cycle_answering, publish_clock, run, run_pulled,
     set_clock,
@@ -80,7 +81,8 @@ fn a_clock_sample_wakes_a_waiting_cycle_on_simulated_time() {
     let bus = Bus::on_clock_topic("sim_cycle", false);
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let cycle = cycle_answering(set, 20 * MS, |_| CallbackAction::Stop);
+    let stop = stopper(set);
+    let cycle = cycle_answering(set, 20 * MS, move |_| stop());
     cycle.commit(set);
     let clock = clock_publisher(&bus);
     // The first value gives the cycle its phase and runs no step.

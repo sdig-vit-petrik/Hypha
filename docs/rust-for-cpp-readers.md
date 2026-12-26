@@ -188,12 +188,11 @@ An `enum` case can carry data. `match` must cover every case, so a new case is a
 error at each `match` without a `_ =>` arm.
 
 ```rust
-// crates/hypha_node/src/status.rs
-pub const fn failure(self) -> Option<Error> {
-    match self {
-        Self::Continue | Self::Stop => None,
-        Self::ContinueAfter(error) | Self::StopAfter(error) | Self::Fail(error) => Some(error),
-    }
+// crates/hypha_node/src/waitset/dispatch.rs
+match answer {
+    CallbackAction::Fail(error) => fail_with(attachment, error),
+    CallbackAction::Continue if !running => Progression::Stop,
+    CallbackAction::Continue => Progression::Continue,
 }
 ```
 

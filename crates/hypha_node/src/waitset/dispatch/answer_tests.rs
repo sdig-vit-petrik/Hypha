@@ -30,13 +30,9 @@ fn an_answer_decides_the_run() {
     let timeout = Error::Timeout;
     let cases = [
         (CallbackAction::Continue, true, Read::Continue),
-        (CallbackAction::ContinueAfter(timeout), true, Read::Continue),
-        (CallbackAction::Stop, true, Read::Stop),
-        (CallbackAction::StopAfter(timeout), true, Read::Stop),
         (CallbackAction::Fail(timeout), true, Read::Fail(Some(Error::Timeout))),
         // A node asked to stop ends the run on any answer that would continue it.
         (CallbackAction::Continue, false, Read::Stop),
-        (CallbackAction::ContinueAfter(timeout), false, Read::Stop),
         (CallbackAction::Fail(timeout), false, Read::Fail(Some(Error::Timeout))),
     ];
     for (answer, running, decision) in cases {

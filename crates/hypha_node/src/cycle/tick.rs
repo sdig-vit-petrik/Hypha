@@ -459,8 +459,7 @@ pub(super) fn end_step(
 /// What the finished step means for its iteration: Ok to send what it staged, or the status
 /// that fails the iteration.
 ///
-/// A latched emission error wins over a successful callback result. A callback
-/// that stops the run or continues with a status authorizes no publication.
+/// A latched emission error wins over a successful callback result.
 fn step_result(
     failure_requested: bool,
     emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
@@ -480,10 +479,6 @@ fn step_result(
     }
     match end.answer.0 {
         CallbackAction::Continue => Ok(()),
-        CallbackAction::ContinueAfter(_) | CallbackAction::Stop | CallbackAction::StopAfter(_) => {
-            emissions.clear();
-            Ok(())
-        }
         CallbackAction::Fail(error) => Err(error),
     }
 }

@@ -229,15 +229,20 @@ pub(crate) fn try_attach_timer(
 }
 
 /// What a handler's answer asks of the run, as the pull API takes it: a failure ends the run
-/// with its error, a stop is a requested stop, and a continue goes on. An item has no answer
-/// that continues after a failure (only a cycle step does), so a test that gives one fails.
-fn answered(set: &HyphaWaitSet, answer: CallbackAction) -> Result<(), Error> {
+/// with its error and a continue goes on.
+fn answered(answer: CallbackAction) -> Result<(), Error> {
     match answer {
         CallbackAction::Continue => Ok(()),
-        CallbackAction::Stop => safe::waitset_request_stop(set).map(drop),
-        CallbackAction::Fail(error)
-        | CallbackAction::ContinueAfter(error)
-        | CallbackAction::StopAfter(error) => Err(error),
+        CallbackAction::Fail(error) => Err(error),
+    }
+}
+
+/// A handler's way to stop the run of `set`: ask for the stop, as a shutdown does, and go on.
+pub(crate) fn stopper(set: &HyphaWaitSet) -> impl Fn() -> CallbackAction + Send + 'static {
+    let shared = Arc::clone(&set.shared);
+    move || {
+        shared.request_stop().expect("a stop request");
+        CallbackAction::Continue
     }
 }
 
@@ -249,7 +254,7 @@ pub(crate) fn serve(set: &HyphaWaitSet, work: &safe::Work) -> Result<(), Error> 
             serve_step(set, cycle, &time, image, emission)
         })
         .unwrap_or_else(CallbackAction::Fail);
-        return answered(set, answer);
+        return answered(answer);
     }
     let key = (set.id(), work.attachment());
     let Some(mut handler) = handlers().remove(&key) else {
@@ -261,7 +266,7 @@ pub(crate) fn serve(set: &HyphaWaitSet, work: &safe::Work) -> Result<(), Error> 
         _ => CallbackAction::Fail(Error::InvalidState),
     };
     handlers().insert(key, handler);
-    answered(set, answer)
+    answered(answer)
 }
 
 /// Run `set` for at most `limit` (`None`: until a stop or a failure), serving each item
