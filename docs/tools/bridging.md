@@ -53,9 +53,9 @@ Run it, then connect Studio to the address it prints.
   reconnect the viewers to go from a replay to a live system.
 - When a client's time goes back (a replay that loops, or one that starts under a live view), the viewer
   clears what it shows, and the bridge sends each channel's last value again.
-- With `--allow-publish` a viewer can publish on the bus: the Publish and Teleop panels work. It is off
-  by default, and the bridge then does not offer it. Whoever reaches the port can command the system,
-  so bind the bridge to `--address 127.0.0.1` or to a network you trust.
+- A viewer can publish on the bus: the Publish and Teleop panels work. Whoever reaches the port can
+  command the system, and the bridge listens on every interface by default. `--address 127.0.0.1` keeps
+  it to this host.
   - The type is that of the definition the viewer sends, else that of the topic's stream on the bus, else
     the installed one of `share/hypha/msg`. The messages are in the ROS 1 encoding.
   - While a process publishes `/clock`, a message carries the `/clock` value the bridge read last, so a
