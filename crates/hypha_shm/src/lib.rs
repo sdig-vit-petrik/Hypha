@@ -70,9 +70,7 @@ pub use crate::discovery::{DiscoveredNode, DiscoveredService, list_nodes};
 pub use crate::domain::MAX_BORROWED_SAMPLES;
 pub use crate::publisher::{Loan, Publisher};
 pub use crate::qos::PortBytes;
-pub use crate::schema::{
-    RecordedStream, invalid_record_count, lookup_schema, schema_file_path, topic_records,
-};
+pub use crate::schema::ResolvedSchema;
 pub use crate::subscriber::{Sample, Subscriber};
 pub use crate::transport::{GraphWatch, Steady, Transport};
 pub use crate::waitset::{

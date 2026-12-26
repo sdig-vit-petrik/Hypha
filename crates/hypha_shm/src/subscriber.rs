@@ -39,7 +39,6 @@ pub(crate) struct StreamEntry {
     created_nanos: u64,
     /// The publisher ports of the stream when the entry was added (SHM-C2).
     before: Box<[u64]>,
-    _schema_release: crate::schema::SchemaRelease,
 }
 
 impl StreamEntry {
@@ -189,7 +188,6 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
         depth,
         created_nanos: settings.created_nanos,
         before,
-        _schema_release: crate::schema::SchemaRelease::new(&settings.stream),
         topic: Arc::from(topic),
     })
 }

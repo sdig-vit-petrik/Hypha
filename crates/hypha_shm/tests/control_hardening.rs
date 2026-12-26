@@ -6,8 +6,8 @@ use std::sync::Barrier;
 use std::time::Duration;
 
 use hypha_core::port::dispatch::{AttachmentId, Dispatcher, EventOutcome, Trigger};
-use hypha_core::port::{PayloadCapacity, PortError, SchemaSelector, TopicSpec};
-use hypha_shm::{Publisher, Transport, lookup_schema};
+use hypha_core::port::{PayloadCapacity, PortError, TopicSpec};
+use hypha_shm::{Publisher, Transport};
 use hypha_testkit::unique_name;
 use hypha_wire::frame::FrameMetadata;
 
@@ -85,13 +85,14 @@ fn concurrent_two_schemas_on_one_topic_never_race_schema_directory() {
     });
 }
 
-/// Concurrent empty-definition and full-definition publishers never overwrite the full
-/// schema record with an empty file (#768).
+/// A publisher without a definition that comes at the same time as one with it does not cost
+/// the stream its record (#768).
 #[test]
 fn empty_definition_never_clobbers_full_schema_record_under_concurrency() {
     let run = unique_name("schema_no_clobber");
     let def = "string data\n";
     let hash = md5("std_msgs/String", def);
+    let schema_hash = hypha_wire::schema_hash_from_md5(&hash).expect("a valid MD5");
     let t1 = Transport::with_name(&format!("{run}_a")).expect("t1");
     let t2 = Transport::with_name(&format!("{run}_b")).expect("t2");
 
@@ -117,9 +118,7 @@ fn empty_definition_never_clobbers_full_schema_record_under_concurrency() {
         // A full publisher that was locked out wrote no record.
         if p2.is_some() {
             assert!(
-                lookup_schema(&topic, SchemaSelector::Md5(hash.clone()), Duration::ZERO)
-                    .expect("lookup")
-                    .is_some(),
+                t1.schema(&topic, schema_hash).is_some(),
                 "round {round}: full schema record was clobbered by empty writer"
             );
         }

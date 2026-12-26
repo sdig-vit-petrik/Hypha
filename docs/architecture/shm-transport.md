@@ -50,11 +50,11 @@ reserved before it is sized.
                            counter, magic, listing epoch, release wake word
   bells                    shared bell table: domain graph epoch and 512 cache-line bell slots
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
-  streams/<key>/ctl        a stream's control segment: name, port tables, flags (HYCTL006)
+  streams/<key>/ctl        a stream's control segment: name, port tables, flags (HYCTL007)
+  streams/<key>/schema     the stream's schema record: type, MD5 and definition
   streams/<key>/p<id>.s<n> slot chunk n of port id: 64-byte header, then slots (HYSLT001)
   streams/<key>/p<id>.g<j>-<g>  region of subscriber slot j, generation g: its ring and hold bits
   streams/<key>/t<id>-<n>.new   a file of port id being made
-  schemas/<topic md5>_<hash>  schema records
 ```
 
 `<key>` is the hex MD5 of the stream's service name (`odom@<hash>`): a topic name may hold
@@ -97,7 +97,7 @@ holds it too, so the node counts as alive until the last copy ends or calls `exe
 A stream's control segment holds:
 
 - the header: table sizes, the deepest queue (256), schema hash, and a text of the full service
-  name and the creator node (control magic `HYCTL006`);
+  name and the creator node (control magic `HYCTL007`);
 - a publisher table of 64 entries of 4 words: state, node id, port id and `ADMITTED` (bit `j` set
   while subscriber slot `j` is admitted at the generation the publisher saw). A publisher has one
   port for life;
@@ -113,7 +113,7 @@ created, a publisher or a subscriber alike. An opener refuses a header whose mag
 deepest queue differ from its own build's (`Backend`, status 6, with a line that names the
 segment), and a subscriber refuses a slot chunk of another magic, port or serial, or of a shape
 past the port's index space, with the same line. A process of abi.revision 44 (`HYCTL002`) and
-one of this build (`HYCTL006`) cannot share a domain: run `./clean-shm.sh` or `hypha clean` after
+one of this build (`HYCTL007`) cannot share a domain: run `./clean-shm.sh` or `hypha clean` after
 an upgrade. Table entries are added and removed under the registry lock only, so creation order is
 total: a publisher registered after a subscriber reads the subscriber in its first scan, and a
 subscriber lists the publishers registered before it exactly (`SHM-C2`).

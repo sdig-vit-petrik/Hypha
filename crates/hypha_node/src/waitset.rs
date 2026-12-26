@@ -282,9 +282,7 @@ impl HyphaWaitSet {
     }
 }
 
-/// True while this thread has a `WaitSet` run open.
-/// A call that would wait for a round trip is refused here: the run's thread is the one
-/// that has to deliver that round trip's answer.
+/// True while this thread has a `WaitSet` run open, inside which another run is refused.
 pub(crate) fn in_dispatch() -> bool {
     IN_DISPATCH.with(std::cell::Cell::get)
 }

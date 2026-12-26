@@ -1,12 +1,9 @@
-//! Service discovery, and the non-blocking schema primitives above it.
+//! Service discovery, and the lookup of a stream's schema.
 
-use std::time::Duration;
-
-use hypha_core::port::{SchemaSelector, TopicSpec};
+use hypha_core::port::TopicSpec;
 use hypha_shm::Transport;
 use hypha_testkit::unique_name as unique;
 use hypha_wire::schema_hash_from_md5;
-use hypha_wire::schema_record::parse_schema_record;
 
 const DATA_TYPE: &str = "std_msgs/String";
 const MD5: &str = "992ce8a1687cec8c8bd883ec73ca41d1";
@@ -53,14 +50,10 @@ fn a_schema_hash_resolves_to_the_identity_that_published_it() {
     let _publisher = transport.publish(&schema_spec(&topic)).expect("publisher");
 
     let hash = schema_hash_from_md5(MD5).expect("a valid MD5");
-    let bytes = transport
-        .schema_lookup(&topic, SchemaSelector::Hash(hash), Duration::from_millis(200))
-        .expect("resolution")
-        .expect("the publisher answers for its own hash");
-    let resolved = parse_schema_record(&bytes).expect("schema record");
-    assert_eq!(resolved.md5(), MD5);
-    assert_eq!(resolved.data_type(), DATA_TYPE);
-    assert_eq!(resolved.definition(), DEFINITION);
+    let resolved = transport.schema(&topic, hash).expect("the publisher wrote its record");
+    assert_eq!(resolved.md5, MD5);
+    assert_eq!(resolved.data_type, DATA_TYPE);
+    assert_eq!(resolved.definition, DEFINITION);
 }
 
 #[test]
@@ -69,49 +62,8 @@ fn a_hash_no_publisher_carries_is_not_available() {
     let topic = format!("/{}", unique("miss_topic"));
     let _publisher = transport.publish(&schema_spec(&topic)).expect("publisher");
 
-    // The topic answers, but not for this hash: not-available, never another definition.
-    let resolved = transport
-        .schema_lookup(&topic, SchemaSelector::Hash(0xDEAD_BEEF), Duration::from_millis(200))
-        .expect("resolution");
-    assert!(resolved.is_none(), "a hash nobody publishes resolves to nothing");
-}
-
-#[test]
-fn a_submitted_schema_request_is_answered_without_blocking() {
-    let transport = Transport::with_name(&unique("submit_node")).expect("transport");
-    let topic = format!("/{}", unique("submit_topic"));
-    let _publisher = transport.publish(&schema_spec(&topic)).expect("publisher");
-
-    let bytes = transport
-        .schema_lookup(&topic, SchemaSelector::Md5(MD5.to_owned()), Duration::ZERO)
-        .expect("lookup")
-        .expect("the request was answered");
-    let record = parse_schema_record(&bytes).expect("a valid schema record");
-    assert_eq!(record.md5(), MD5);
-    assert_eq!(record.data_type(), DATA_TYPE);
-}
-
-#[test]
-fn a_submission_for_an_identity_nobody_serves_finds_no_server() {
-    let transport = Transport::with_name(&unique("noserver_node")).expect("transport");
-    let topic = format!("/{}", unique("noserver_topic"));
-
-    // Asking must not be the reason the service starts existing.
-    let resolved = transport
-        .schema_lookup(&topic, SchemaSelector::Md5(MD5.to_owned()), Duration::from_millis(100))
-        .expect("resolution");
-    assert!(resolved.is_none(), "no server exists, so nothing answers");
-}
-
-#[test]
-fn a_hash_submission_with_no_candidate_finishes_as_not_available() {
-    let transport = Transport::with_name(&unique("nocand_node")).expect("transport");
-    let topic = format!("/{}", unique("nocand_topic"));
-
-    let outcome = transport
-        .schema_lookup(&topic, SchemaSelector::Hash(0x1234), Duration::ZERO)
-        .expect("lookup");
-    assert!(outcome.is_none());
+    // The topic exists, but not with this hash: nothing, never another definition.
+    assert_eq!(transport.schema(&topic, 0xDEAD_BEEF), None);
 }
 
 #[test]
@@ -140,14 +92,8 @@ fn every_identity_on_a_crowded_topic_stays_resolvable() {
     let mut unresolved: Vec<String> = Vec::new();
     for md5 in &identities {
         let hash = schema_hash_from_md5(md5).expect("a valid MD5");
-        let answer = transport
-            .schema_lookup(&topic, SchemaSelector::Hash(hash), Duration::from_millis(500))
-            .expect("resolution");
-        match answer {
-            Some(bytes) => {
-                let resolved = parse_schema_record(&bytes).expect("schema record");
-                assert_eq!(resolved.md5(), md5, "a hash resolved to the wrong identity");
-            }
+        match transport.schema(&topic, hash) {
+            Some(resolved) => assert_eq!(resolved.md5, *md5, "a hash resolved to the wrong one"),
             None => unresolved.push(md5.clone()),
         }
     }

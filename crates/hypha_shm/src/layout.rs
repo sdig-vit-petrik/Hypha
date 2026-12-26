@@ -8,8 +8,8 @@ use hypha_wire::frame::FrameHeader;
 use crate::masks::hold_words;
 use crate::ring::ring_words;
 
-/// The magic word of a control segment: `HYCTL006`.
-pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL006");
+/// The magic word of a control segment: `HYCTL007`.
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL007");
 
 /// The magic word of a slot chunk: `HYSLT001`.
 pub(crate) const SLOT_CHUNK_MAGIC: u64 = u64::from_le_bytes(*b"HYSLT001");

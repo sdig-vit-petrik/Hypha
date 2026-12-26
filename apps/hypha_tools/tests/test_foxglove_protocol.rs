@@ -133,9 +133,8 @@ fn a_channel_follows_the_stream_that_is_published_on_its_topic() {
     let streams = bus.list_topics().expect("a listing");
     let stream_of = |definition: &str| {
         let is_it = |stream: &&TopicInfo| {
-            let schema = bus.resolve_schema_hash_now(&topic, stream.schema_hash);
-            stream.name == topic
-                && schema.expect("a schema").is_some_and(|schema| schema.definition == definition)
+            let schema = bus.resolve_schema_hash(&topic, stream.schema_hash);
+            stream.name == topic && schema.is_some_and(|schema| schema.definition == definition)
         };
         streams.iter().find(is_it).expect("a listed stream").clone()
     };

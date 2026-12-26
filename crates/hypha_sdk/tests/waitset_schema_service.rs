@@ -60,11 +60,9 @@ fn publisher_without_waitset_has_schema_resolved_by_second_process() {
 
     let mut resolved_schema = None;
     hypha_testkit::wait_until(RESOLVE_LIMIT, || {
-        resolved_schema = reader.resolve_schema_hash(&topic, schema_hash).ok().flatten();
+        resolved_schema = reader.resolve_schema_hash(&topic, schema_hash);
         resolved_schema.is_some()
     });
-
-    let definition_res = reader.lookup_definition(&topic, DATA_TYPE, MD5);
 
     stop_child(child);
 
@@ -72,7 +70,4 @@ fn publisher_without_waitset_has_schema_resolved_by_second_process() {
     assert_eq!(schema.data_type, DATA_TYPE);
     assert_eq!(schema.md5, MD5);
     assert_eq!(schema.definition, DEFINITION);
-
-    let def = definition_res.expect("definition looked up from child that never ran a WaitSet");
-    assert_eq!(def.as_deref(), Some(DEFINITION));
 }

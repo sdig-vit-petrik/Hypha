@@ -155,7 +155,7 @@ pub use raw::{
     BusNode, DiagnosticsReport, GraphWatch, NodeInfo, RawPublisher, StateReport, TopicInfo, domain,
     is_cli_node_name, list_nodes, topic_matches_pattern,
 };
-pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
+pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaIdentityCache};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
 /// What a publisher's pool reserves, and how many loans a publisher holds by default.

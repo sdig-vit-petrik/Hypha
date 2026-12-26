@@ -13,8 +13,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How long a strict session waits for a topic's retained schema record.
-const SCHEMA_WAIT: Duration = Duration::from_secs(5);
 /// The most payload bytes of frames that wait for a framework send time.
 const HELD_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 
@@ -43,7 +41,7 @@ pub struct RecorderSession<'bus> {
     bus: &'bus BusNode,
     recorder: Recorder,
     /// A frame carries only a schema hash, so the complete type identity comes
-    /// from the retained schema service.
+    /// from the schema record of its stream.
     identities: SchemaIdentityCache,
     strict: bool,
     /// The first drop of a strict session, which stops the recording.
@@ -230,20 +228,9 @@ impl<'bus> RecorderSession<'bus> {
         if sample.schema_hash == 0 {
             return Err("the frame carries no schema hash".to_string());
         }
-        let resolved = if self.strict {
-            let deadline = Instant::now().checked_add(SCHEMA_WAIT).unwrap_or_else(Instant::now);
-            self.identities.resolve_until(self.bus, sample.topic, sample.schema_hash, deadline)
-        } else {
-            self.identities.resolve(self.bus, sample.topic, sample.schema_hash, Instant::now())
-        };
-        match resolved {
-            Ok(Some(identity)) => Ok(identity),
-            Ok(None) if self.strict => {
-                Err(format!("no retained schema record arrived within {}s", SCHEMA_WAIT.as_secs()))
-            }
-            Ok(None) => Err("its retained schema record is not available yet".to_string()),
-            Err(cause) => Err(format!("schema hash lookup failed: {cause}")),
-        }
+        self.identities
+            .resolve(self.bus, sample.topic, sample.schema_hash, Instant::now())
+            .ok_or_else(|| "no endpoint of its stream gives a definition".to_string())
     }
 }
 

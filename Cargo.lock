@@ -1387,7 +1387,6 @@ version = "0.5.0"
 dependencies = [
  "hypha_core",
  "hypha_time",
- "hypha_wire",
  "log",
  "proptest",
 ]

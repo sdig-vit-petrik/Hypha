@@ -158,7 +158,7 @@ pub struct FoxgloveBridge {
     server: FoxgloveServer,
     state: Mutex<BridgeState>,
     /// A frame carries only a schema hash, so the complete type identity comes
-    /// from the retained schema service.
+    /// from the schema record of its stream.
     identities: SchemaIdentityCache,
 }
 
@@ -220,7 +220,7 @@ impl FoxgloveBridge {
                 .any(|pattern| hypha_sdk::topic_matches_pattern(pattern, topic))
     }
 
-    /// Reports a schema failure once per topic.
+    /// Reports once per topic why its samples are not served.
     fn warn_unresolved(&self, topic: &str, cause: &str) {
         let mut state = lock(&self.state);
         let should_report = state.unresolved_reported.insert(topic.to_owned());
@@ -339,15 +339,8 @@ impl FoxgloveBridge {
         // A report takes this lock itself.
         drop(state);
 
-        let identity =
-            match self.identities.resolve(bus, topic, schema_hash, std::time::Instant::now()) {
-                Ok(identity) => identity,
-                Err(cause) => {
-                    self.warn_unresolved(topic, &format!("schema lookup failed: {cause}"));
-                    None
-                }
-            };
-        let Some(identity) = identity else {
+        let now = std::time::Instant::now();
+        let Some(identity) = self.identities.resolve(bus, topic, schema_hash, now) else {
             self.lock_state().pending_by_topic.insert(topic.to_owned(), pending());
             return None;
         };
@@ -404,14 +397,8 @@ impl FoxgloveBridge {
             if !opens {
                 continue;
             }
-            match bus.resolve_schema_hash_now(&stream.name, stream.schema_hash) {
-                Ok(Some(identity)) => {
-                    self.open_channel(&stream.name, stream.schema_hash, &identity, false);
-                }
-                Ok(None) => {}
-                Err(cause) => {
-                    self.warn_unresolved(&stream.name, &format!("schema lookup failed: {cause}"));
-                }
+            if let Some(identity) = bus.resolve_schema_hash(&stream.name, stream.schema_hash) {
+                self.open_channel(&stream.name, stream.schema_hash, &identity, false);
             }
         }
     }
