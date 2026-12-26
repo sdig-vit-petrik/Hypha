@@ -51,7 +51,7 @@ unsafe fn two_triggers(
                 let index = bind_input(cycle, subscriber, HyphaCycleInputMode::Queued, 1);
                 // The cycle shares the subscriber it binds.
                 hypha_subscriber_destroy(subscriber);
-                let bound = bind_trigger(cycle, node, index, silence_ms);
+                let bound = bind_trigger(cycle, index, silence_ms);
                 assert_eq!(bound.status, HyphaStatus::Ok, "{}", bound.detail);
                 assert_eq!(hypha_cycle_set_trigger(cycle, index), HyphaStatus::Ok);
                 publisher

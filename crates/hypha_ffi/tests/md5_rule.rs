@@ -13,11 +13,7 @@ use std::ptr;
 use hypha_ffi::*;
 
 fn subscribe(node: *mut HyphaNode, topic: &str, md5: &str) -> HyphaStatus {
-    let options = HyphaSubscriberOptions {
-        depth: 1,
-        no_publisher_warning_after_nanos: 0,
-        ..Default::default()
-    };
+    let options = HyphaSubscriberOptions { depth: 1, no_publisher_warning_after_nanos: 0 };
     let data_type = "test/Bytes";
     let mut subscriber = ptr::null_mut();
     let status = unsafe {

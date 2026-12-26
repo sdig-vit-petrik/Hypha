@@ -232,6 +232,7 @@ impl Bus {
 
     /// Attach the supervision of `port` to binding `index`: `(silence, stagnation)` are the
     /// checks the port declares, and it reads its topic from its table.
+    #[expect(clippy::unused_self, reason = "it reads as what the bus does to its cycle")]
     pub(crate) fn supervise(
         &self,
         set: &HyphaWaitSet,
@@ -240,7 +241,7 @@ impl Bus {
         port: &str,
         checks: (bool, bool),
     ) -> Result<Option<HyphaSupervisionLimits>, (Error, String)> {
-        supervise_port(&self.node, set, cycle.id, index, port, checks)
+        supervise_port(set, cycle.id, index, port, checks)
     }
 
     /// Make binding `index` of `cycle` a trigger read as the port `port`, whose table gives
@@ -260,9 +261,8 @@ impl Drop for Bus {
     }
 }
 
-/// [`Bus::supervise`] for the node `node` and the cycle `cycle`.
+/// [`Bus::supervise`] for the cycle `cycle`.
 pub(crate) fn supervise_port(
-    node: &HyphaNode,
     set: &HyphaWaitSet,
     cycle: CycleId,
     index: u32,
@@ -274,7 +274,7 @@ pub(crate) fn supervise_port(
         check_stagnation: checks.1,
         takes_topic: true,
     };
-    safe::cycle_bind_input_supervision(set, cycle, node, &request, port, index)
+    safe::cycle_bind_input_supervision(set, cycle, &request, port, index)
 }
 
 /// A parameter table with one input port `trigger_<ms>` per silence limit in `limits_ms`.

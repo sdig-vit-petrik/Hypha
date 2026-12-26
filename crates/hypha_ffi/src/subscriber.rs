@@ -5,13 +5,9 @@ use std::sync::Arc;
 
 use crate::HyphaStatus;
 use crate::boundary::{
-    borrow_str, handle_ref, read_in, require_non_null, require_size, try_guard, write_out,
-    write_text,
+    borrow_str, handle_ref, read_in, require_non_null, try_guard, write_out, write_text,
 };
-use crate::endpoint_types::{
-    HyphaInputState, HyphaSampleIdentity, HyphaSubscriberOptions, INPUT_STATE_SIZE,
-    SUBSCRIBER_OPTIONS_SIZE,
-};
+use crate::endpoint_types::{HyphaInputState, HyphaSampleIdentity, HyphaSubscriberOptions};
 use hypha_node::safe::SampleDelivery;
 use hypha_node::safe::{
     HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
@@ -51,17 +47,16 @@ impl HyphaDelivery {
 /// one, a non-empty `data_type` and a valid `expected_md5` are required (`InvalidSchema`
 /// otherwise). A subscriber with an MD5 creates the topic's stream when no publisher has.
 /// `options` is the caller's, read during the
-/// call; its `size` must be `sizeof(HyphaSubscriberOptions)`. `InvalidArgument`: a null
+/// call. `InvalidArgument`: a null
 /// `node`, `options` or `out`, a null `data_type`, `expected_md5` or `definition` with a
-/// length above zero, an `options.size` the library does not know, or a depth above 256.
+/// length above zero, or a depth above 256.
 /// `ResourceLimit`: the topic holds its 64 subscribers. `InvalidTopic`: a name that is not a
 /// public topic name, such as one with `*`, or a `~/` topic on a CLI tool node. On `Ok`,
 /// `*out` holds a subscriber the caller owns and releases with `hypha_subscriber_destroy`; on
 /// any other status `*out` is unwritten.
 /// # Safety
 /// `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
-/// `options` is null or points to a readable `uint32_t` `size` and, when that is
-/// `sizeof(HyphaSubscriberOptions)`, to an initialized [`HyphaSubscriberOptions`]. `node` is
+/// `options` is null or points to an initialized [`HyphaSubscriberOptions`]. `node` is
 /// null or a live node handle. `out` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_subscribe_typed(
@@ -82,11 +77,8 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
             // SAFETY: `data_type` is null or points to `data_type_len` readable bytes (`# Safety`
             // of this function).
             if data_type_len == 0 { "" } else { unsafe { borrow_str(data_type, data_type_len) }? };
-        // SAFETY: `options` is null or points to a readable `size` (`# Safety` of this
+        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
         // function).
-        unsafe { require_size(options, SUBSCRIBER_OPTIONS_SIZE) }?;
-        // SAFETY: `options` is non-null and, its size checked, an initialised value (`# Safety`
-        // of this function).
         let options = unsafe { read_in(options) }?;
         let expected_md5 = if expected_md5_len == 0 {
             None
@@ -125,13 +117,12 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
 /// cause (`loss`), the frames it refused and its loan budget (`transport`). It is a bare
 /// reader: `has_capture` is 0 and the age rejections are 0. Each counter is read
 /// atomically, the whole not at one instant. Any thread may call it. `*out` is caller
-/// storage of one `HyphaInputState`, with nothing to destroy; the caller sets
-/// `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`, with
-/// `*out` unwritten, when `subscriber` or `out` is null or `out->size` is another value.
+/// storage of one `HyphaInputState`, with nothing to destroy. `InvalidArgument`, with
+/// `*out` unwritten, when `subscriber` or `out` is null.
 ///
 /// # Safety
 /// `subscriber` is null or live for the call. `out` is null or one writable
-/// `HyphaInputState` whose `size` is initialised.
+/// `HyphaInputState`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_subscriber_state(
     subscriber: *const HyphaSubscriber,
@@ -140,9 +131,7 @@ pub unsafe extern "C" fn hypha_subscriber_state(
     try_guard("hypha_subscriber_state", || {
         // SAFETY: `subscriber` is null or live by the caller's contract.
         let endpoint = unsafe { handle_ref(subscriber) }?;
-        // SAFETY: `out` is null or readable for its `size` (`# Safety` of this function).
-        unsafe { require_size(out, INPUT_STATE_SIZE) }?;
-        // SAFETY: `out` is non-null (checked above) and writable by the caller's contract.
+        // SAFETY: `out` is null or writable by the caller's contract.
         unsafe { write_out(out, subscriber_state(endpoint).into()) }
     })
 }

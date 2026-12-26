@@ -8,7 +8,6 @@ use hypha_cycle::port_limits::{Declared, Port, PortError, supervise};
 use super::registration::CycleStep;
 use super::state::CycleId;
 use super::types::HyphaSupervisionLimits;
-use crate::node::HyphaNode;
 use crate::status::Error;
 
 /// What one input's supervision binding reads besides the port name and the node's parameter
@@ -37,7 +36,6 @@ pub struct HyphaInputSupervisionRequest {
 pub fn cycle_bind_input_supervision(
     set: &crate::waitset::HyphaWaitSet,
     cycle: CycleId,
-    session: &HyphaNode,
     request: &HyphaInputSupervisionRequest,
     port_name: &str,
     binding_index: u32,
@@ -59,7 +57,7 @@ pub fn cycle_bind_input_supervision(
         port_name.clone_into(name);
     }
     let entry = format!("ports.inputs.{port_name}");
-    let port = Port { parameters: &session.parameters, entry: &entry };
+    let port = Port { parameters: &set.node().parameters, entry: &entry };
     let limits = supervise(port, declared, request.takes_topic, enabled).map_err(refusal)?;
     let has_limit = limits.silence_nanos != 0 || declared.stagnation;
     let attach_limits = has_limit && enabled;

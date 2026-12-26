@@ -25,11 +25,7 @@ fn subscribe(
     md5: &str,
     definition: &str,
 ) -> (HyphaStatus, *mut HyphaSubscriber) {
-    let options = HyphaSubscriberOptions {
-        depth: 1,
-        no_publisher_warning_after_nanos: 0,
-        ..Default::default()
-    };
+    let options = HyphaSubscriberOptions { depth: 1, no_publisher_warning_after_nanos: 0 };
     let mut subscriber = ptr::null_mut();
     let status = unsafe {
         hypha_subscribe_typed(

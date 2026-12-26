@@ -31,10 +31,9 @@ pub(crate) struct Bound {
 /// `capacity`.
 ///
 /// # Safety
-/// `cycle` and `node` must be live handles.
+/// `cycle` must be a live handle.
 pub(crate) unsafe fn bind_with_capacity(
     cycle: *mut HyphaCycle,
-    node: *const HyphaNode,
     binding: u32,
     name: &str,
     checks: (bool, bool, bool),
@@ -45,7 +44,6 @@ pub(crate) unsafe fn bind_with_capacity(
     let mut length = 0_usize;
     let (silence, stagnation, takes_topic) = checks;
     let request = HyphaInputSupervisionRequest {
-        node,
         name: name_c.as_ptr(),
         name_len: name_c.as_bytes().len(),
         // A port that does not require its limit is tagged unsupervised.
@@ -74,15 +72,14 @@ pub(crate) unsafe fn bind_with_capacity(
 /// Bind with a detail buffer large enough for any reason the tests use.
 ///
 /// # Safety
-/// `cycle` and `node` must be live handles.
+/// `cycle` must be a live handle.
 pub(crate) unsafe fn bind(
     cycle: *mut HyphaCycle,
-    node: *const HyphaNode,
     binding: u32,
     name: &str,
     checks: (bool, bool, bool),
 ) -> Bound {
-    unsafe { bind_with_capacity(cycle, node, binding, name, checks, 256) }
+    unsafe { bind_with_capacity(cycle, binding, name, checks, 256) }
 }
 
 /// The input port whose table [`node_with_triggers`] gives a silence limit of `silence_ms`.
@@ -103,14 +100,9 @@ pub(crate) fn node_with_triggers(label: &str, silences_ms: &[i64]) -> *mut Hypha
 /// Bind the trigger binding `binding` as the port with a silence limit of `silence_ms`.
 ///
 /// # Safety
-/// `cycle` and `node` must be live handles; the node came from [`node_with_triggers`].
-pub(crate) unsafe fn bind_trigger(
-    cycle: *mut HyphaCycle,
-    node: *const HyphaNode,
-    binding: u32,
-    silence_ms: i64,
-) -> Bound {
-    unsafe { bind(cycle, node, binding, &trigger_port(silence_ms), (true, false, true)) }
+/// `cycle` must be a live handle of a node that came from [`node_with_triggers`].
+pub(crate) unsafe fn bind_trigger(cycle: *mut HyphaCycle, binding: u32, silence_ms: i64) -> Bound {
+    unsafe { bind(cycle, binding, &trigger_port(silence_ms), (true, false, true)) }
 }
 
 /// A cycle on `node` with one input, bound to a fresh topic. A disabled input reads its
@@ -141,11 +133,7 @@ pub(crate) unsafe fn cycle_with_input_mode(
         let topic = c_text(&format!("/{}", unique("supervised_input")));
         let data_type = c_text(DATA_TYPE);
         let md5 = c_text(MD5);
-        let qos = HyphaSubscriberOptions {
-            depth: 4,
-            no_publisher_warning_after_nanos: 0,
-            ..Default::default()
-        };
+        let qos = HyphaSubscriberOptions { depth: 4, no_publisher_warning_after_nanos: 0 };
         assert_eq!(
             unsafe {
                 hypha_subscribe_typed(

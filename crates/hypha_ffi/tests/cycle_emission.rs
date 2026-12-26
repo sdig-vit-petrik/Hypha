@@ -384,8 +384,8 @@ struct Reentrant {
 /// The work of a step: read its own cycle through the C handle.
 fn reentrant_step(plan: &Reentrant) -> HyphaStatus {
     let cycle = plan.cycle.load(Ordering::SeqCst);
-    let mut head = HyphaCycleState { size: common::cycle::head_size(), ..Default::default() };
-    let mut input = HyphaInputState { size: common::cycle::input_size(), ..Default::default() };
+    let mut head = HyphaCycleState::default();
+    let mut input = HyphaInputState::default();
     let statuses = unsafe {
         [
             hypha_cycle_state(cycle, &raw mut head, &raw mut input, 1),

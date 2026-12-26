@@ -19,7 +19,7 @@ pub use image::{
 pub use input_supervision::{HyphaInputSupervisionRequest, cycle_bind_input_supervision};
 pub use registration::{
     cycle_bind_input, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy, cycle_release,
-    cycle_set_class_based, cycle_set_trigger, cycle_snapshots,
+    cycle_set_class_based, cycle_set_trigger, cycle_snapshots, publisher_cycle_owned,
 };
 pub use types::{
     CycleHealth, CycleState, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,

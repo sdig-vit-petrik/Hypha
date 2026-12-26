@@ -84,7 +84,7 @@ fn hold_claim(waitset: *mut HyphaWaitSet) -> (std::thread::JoinHandle<()>, mpsc:
 /// # Safety
 /// Every handle must be live.
 unsafe fn calls_during_the_claim(handles: &Handles) {
-    let Handles { node, waitset, publisher, subscriber, timer_id, cycle } = *handles;
+    let Handles { node: _, waitset, publisher, subscriber, timer_id, cycle } = *handles;
     // Not cleared: a refused `next` clears it before the claim, so it never holds garbage.
     let mut work = HyphaWork::none();
     work.kind = 77;
@@ -103,7 +103,6 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     };
     let port = b"port";
     let request = HyphaInputSupervisionRequest {
-        node,
         name: port.as_ptr().cast(),
         name_len: port.len(),
         unsupervised: 1,
@@ -160,7 +159,7 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     assert!(created.is_null(), "no handle");
 
     // The calls that take no claim are answered meanwhile.
-    let mut head = HyphaCycleState { size: common::cycle::head_size(), ..Default::default() };
+    let mut head = HyphaCycleState::default();
     // SAFETY: as above; `head` is a local, and a null `inputs` has capacity 0.
     let counted = unsafe { hypha_cycle_state(cycle, &raw mut head, ptr::null_mut(), 0) };
     assert_eq!((counted, head.input_count), (HyphaStatus::Ok, 0), "a cycle with no input");
@@ -169,7 +168,7 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
 #[test]
 fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_nothing() {
     let handles = handles();
-    let Handles { node, waitset, publisher, subscriber, timer_id, cycle } = handles;
+    let Handles { node, waitset, publisher: _, subscriber, timer_id, cycle } = handles;
     let (holder, let_go) = hold_claim(waitset);
     // SAFETY: every handle is live; the thread that holds the claim is the only other user.
     unsafe { calls_during_the_claim(&handles) };
@@ -196,7 +195,6 @@ fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_
         assert_eq!(hypha_waitset_detach(waitset, timer_id), HyphaStatus::Ok);
         hypha_cycle_destroy(cycle);
         hypha_subscriber_destroy(subscriber);
-        hypha_publisher_destroy(publisher);
         hypha_node_destroy(node);
     }
 }

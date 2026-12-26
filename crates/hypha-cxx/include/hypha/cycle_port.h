@@ -46,6 +46,7 @@ struct HeadlessBinder
     ::HyphaStatus (*bindInput)(HyphaStepCycle*, const HyphaStepInputSpec*, uint32_t*, uint8_t*);
     ::HyphaStatus (*bindOutput)(HyphaStepCycle*, const HyphaStepOutputSpec*, uint32_t*, uint8_t*);
     void (*throwConfigError)(::HyphaStatus, const char*);  // always throws
+    uint32_t* outputCount;  // the outputs bound so far
 };
 #endif
 

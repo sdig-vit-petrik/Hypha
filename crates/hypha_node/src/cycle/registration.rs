@@ -113,6 +113,12 @@ pub fn cycle_bind_input(
     Ok(index)
 }
 
+/// True when a cycle owns `publisher`.
+#[must_use]
+pub fn publisher_cycle_owned(publisher: &HyphaPublisher) -> bool {
+    publisher.cycle_owned.load(Ordering::Acquire)
+}
+
 /// Binds the publisher `owned` to the uncommitted cycle `cycle` of `set`; returns the
 /// binding index. The cycle owns the publisher from then on. A refusal gives the
 /// publisher back with the error.

@@ -219,7 +219,6 @@ fn bind_input(env: &Env, options: HyphaCycleBindingOptions) -> Seen {
 
 fn supervision(env: &Env, flags: [u8; 3]) -> Seen {
     let request = HyphaInputSupervisionRequest {
-        node: env.node,
         name: c"".as_ptr(),
         name_len: 0,
         unsupervised: flags[0],
