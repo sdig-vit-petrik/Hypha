@@ -147,6 +147,36 @@ fn an_event_driven_subscription_wakes_its_run_for_its_data_alone() {
 }
 
 #[test]
+fn a_subscription_that_never_runs_empty_lets_a_timer_of_its_waitset_run_after_one_batch() {
+    const START: i64 = 1_000_000_000_000;
+    let bus = Bus::simulated("never_empty", START);
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, publisher, subscriber) = bus.topic(8);
+    for _ in 0..8 {
+        send(&publisher, &[1]);
+    }
+    let deliveries = Arc::new(AtomicU64::new(0));
+    let counted = Arc::clone(&deliveries);
+    // Each call sends a sample, so the queue stays full; the first one makes the timer due.
+    attach_subscription(set, subscriber, move |_| {
+        send(&publisher, &[1]);
+        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+            set_clock(START + 10_000_000);
+        }
+        CallbackAction::Continue
+    });
+    let seen = Arc::new(AtomicU64::new(0));
+    let (at_timer, so_far) = (Arc::clone(&seen), Arc::clone(&deliveries));
+    attach_timer(set, 10 * MS, move |_| {
+        at_timer.store(so_far.load(Ordering::SeqCst), Ordering::SeqCst);
+        CallbackAction::Stop
+    });
+    assert_eq!(until_stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+    assert_eq!(seen.load(Ordering::SeqCst), 8, "one batch before the timer");
+}
+
+#[test]
 fn a_delivery_reports_the_age_of_its_frame() {
     let bus = Bus::new("delivery_age");
     let lease = bus.lease();

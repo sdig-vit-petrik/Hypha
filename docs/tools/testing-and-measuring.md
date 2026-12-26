@@ -131,8 +131,8 @@ report is written; if the report cannot be written, it prints `hypha load: RUN F
 
 - Refused: an unknown key, a process with nothing to do, a topic with two subscribers in one process, and
   a topic with more than 64 subscribers counting the recorder (a topic admits 64 subscribers).
-- A process is refused when its subscribers' full queues times their `work_us` reach the heartbeat bound:
-  one `WaitSet` turn would hold its heartbeat, and the message names both numbers. A slow reader shares
+- A process is refused when 8 samples of each of its subscribers, times their `work_us`, reach the
+  heartbeat bound: one `WaitSet` turn would hold its heartbeat, and the message names both numbers. A slow reader shares
   its process's `WaitSet` and holds up every other callback there, so give it a process of its own.
 - Each message is a `hypha_load/Probe` (`uint64 sent_nanos`, `uint64 sequence`, `uint8[] fill`), so a
   recording of the run decodes like any other.
@@ -177,13 +177,20 @@ Every key is optional; an absent key is not checked. A limit whose value was not
   `RssShmem` from `/proc/<pid>/status`, and the domain's written shared memory as the allocated blocks of
   its `/dev/shm` objects. macOS gives only the resident size from `ps`; the report marks shared-memory
   values `null` and says why under `not_measured`.
-- The report holds the host (name, OS, kernel, CPUs, build profile), the parsed workload and its MD5,
+- The report holds the host (name, OS, kernel, CPUs, build profile, timer), the parsed workload and its MD5,
   the domain, each topic's publisher and subscriber results, each process's memory, the recorder's counts,
   a time series and every checked limit. The series keeps at most 512 points; when full, neighbouring
   points merge, keeping the larger values. Neither harness nor report grows with the run's length.
 
 A latency figure is a property of the host that produced it: the report names the host, and the test
 suite asserts no latency or speed (#64).
+
+- The host's own timer: before it starts a worker, each run sleeps from deadline to deadline for 1 s at
+  1 kHz and counts how late each wake-up came. No bus and no shared memory is involved, so this part of a
+  latency or a missed period is the host's (scheduler, power states, timer coalescing) and not hypha's.
+  `host.timer` holds it: the histogram of the lateness and the periods missed.
+- `hypha load --timer-baseline <s>` measures only that, for `<s>` seconds, prints it and exits. Run it first
+  on a new target, with the scheduling policy the nodes will have (for example under `chrt`).
 
 #### The rated load
 

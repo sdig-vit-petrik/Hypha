@@ -201,23 +201,23 @@ fn a_process_named_as_the_recorder_is_refused() {
 
 #[test]
 fn a_slow_reader_that_would_hold_the_heartbeat_is_refused_with_both_numbers() {
-    // 32 queued samples (depth 0 is the service's 32) of 400 ms work are 12.8 s, above
-    // the 10 s heartbeat bound of a 0.5 s sample interval.
+    // A turn's 8 samples of 1.3 s work are 10.4 s, above the 10 s heartbeat bound of a
+    // 0.5 s sample interval.
     let text = VALID.replace(
         "subscribers = [{ process = \"sub_b\" }]",
-        "subscribers = [{ process = \"sub_b\", work_us = 400000 }]",
+        "subscribers = [{ process = \"sub_b\", work_us = 1300000 }]",
     );
     let error = refusal(&text);
     assert_eq!(
         error,
         WorkloadError::StarvedHeartbeat {
             process: "sub_b".into(),
-            work_us: 32 * 400_000 + 4 * 10,
+            work_us: 8 * 1_300_000 + 8 * 10,
             bound_us: 10_000_000,
         }
     );
     let message = error.to_string();
-    assert!(message.contains("12800040") && message.contains("10000000"), "{message}");
+    assert!(message.contains("10400080") && message.contains("10000000"), "{message}");
 }
 
 #[test]

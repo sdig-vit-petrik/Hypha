@@ -9,10 +9,6 @@ use std::time::Duration;
 /// An engineering choice, not a safety-derived limit.
 pub const BATCH_SIZE: u32 = 8;
 
-/// How many work items a turn runs before the loop checks native readiness again. An
-/// engineering choice, not a safety-derived limit.
-pub const DISPATCH_BUDGET: u32 = 64;
-
 /// The time a callback may take before it is slow, when nothing says otherwise, and the
 /// budget of a subscription: 10 ms of host time. A timer or a cycle is judged against its
 /// own period instead.

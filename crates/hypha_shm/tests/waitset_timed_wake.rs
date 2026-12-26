@@ -15,8 +15,6 @@ use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
 use hypha_testkit::unique_name;
 use hypha_time::{Time, steady_now};
 
-const BUDGET: u32 = 64;
-
 /// Each deadline lies this far after the wake that set it: a whole millisecond and a fraction.
 const OFFSET: hypha_time::Duration = hypha_time::Duration::from_nanos(1_300_000);
 
@@ -50,7 +48,7 @@ impl DeadlineDispatcher {
         let period = Trigger::Periodic(Duration::from_millis(30));
         let mover = has_mover.then(|| waitset.attach(Vec::new(), period).expect("attach"));
         let mut dispatcher = Self::new(wakes, mover);
-        let _report = waitset.run_for(BUDGET, Duration::from_secs(10), &mut dispatcher);
+        let _report = waitset.run_for(Duration::from_secs(10), &mut dispatcher);
 
         assert_eq!(dispatcher.fired.len(), wakes, "the run ended before its last deadline");
         for deadline in &dispatcher.fired {

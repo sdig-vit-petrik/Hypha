@@ -274,18 +274,16 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     };
     drop(registration);
     let attached = match attach {
-        Attach::Driver(setup) => {
-            crate::waitset::attach_driver_cycle(set, cycle, &setup).map(|id| (id, Vec::new()))
-        }
+        Attach::Driver(setup) => crate::waitset::attach_driver_cycle(set, cycle, &setup),
         Attach::Triggered { silences, newest, listeners } => {
             crate::waitset::attach_triggered_cycle(set, cycle, silences, newest, listeners)
         }
         Attach::Timer => crate::waitset::attach_cycle_timer(set, cycle).map(|id| (id, Vec::new())),
     };
-    let (attachment, trigger_attachments) = attached?;
+    let (attachment, wake_attachments) = attached?;
     let mut registration = cycle.step_mut()?;
     registration.attachment = attachment;
-    registration.trigger_attachments = trigger_attachments;
+    registration.wake_attachments = wake_attachments;
     node.committed_cycles.fetch_add(1, Ordering::AcqRel);
     node.drives_clock.fetch_or(driver, Ordering::AcqRel);
     crate::locked(&cycle.snapshots.last_step).due_nanos = due_nanos;
@@ -463,7 +461,7 @@ pub fn cycle_destroy(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     let (attachments, committed_driver) = {
         let held = set.cycle(cycle)?;
         let step = held.step_ref()?;
-        let listeners = step.trigger_attachments.iter().copied();
+        let listeners = step.wake_attachments.iter().copied();
         let attachments: Vec<_> = std::iter::once(step.attachment).chain(listeners).collect();
         (attachments, step.driver.is_some())
     };
@@ -476,7 +474,7 @@ pub fn cycle_destroy(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
             if step.attachment == attachment {
                 step.attachment = 0;
             } else {
-                step.trigger_attachments.retain(|id| *id != attachment);
+                step.wake_attachments.retain(|id| *id != attachment);
             }
         }
     }
