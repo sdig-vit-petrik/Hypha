@@ -518,14 +518,14 @@ mod tests {
         let listeners = subscriber.open_listeners().expect("listeners");
         waitset.attach(listeners, Trigger::Event).expect("attach");
         let mut drain = Drain(subscriber);
-        let _ = waitset.run_for(8, Duration::ZERO, &mut drain);
+        let _ = waitset.run_for(Duration::ZERO, &mut drain);
 
         let before = transport.wake_calls();
         for sequence in 1..=5 {
             send(&publisher, 1, sequence).expect("a send");
         }
         assert_eq!(transport.wake_calls() - before, 1, "five sends to an idle subscriber");
-        let _ = waitset.run_for(8, Duration::ZERO, &mut drain);
+        let _ = waitset.run_for(Duration::ZERO, &mut drain);
         send(&publisher, 1, 6).expect("a send");
         assert_eq!(transport.wake_calls() - before, 2, "the WaitSet took the flag");
     }
@@ -544,7 +544,7 @@ mod tests {
         let listeners = subscriber.open_listeners().expect("listeners");
         waitset.attach(listeners, Trigger::Event).expect("attach");
         let mut drain = Drain(subscriber);
-        let _ = waitset.run_for(8, Duration::ZERO, &mut drain);
+        let _ = waitset.run_for(Duration::ZERO, &mut drain);
         let before = transport.wake_calls();
         publisher.housekeep();
         assert_eq!(transport.wake_calls() - before, 1, "the admission woke it once");

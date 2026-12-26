@@ -16,7 +16,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hypha_core::dispatch::DISPATCH_BUDGET;
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::RunReport;
 
@@ -320,7 +319,7 @@ fn open_run(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<(), Error> {
     };
     if let Some(open) = open.as_mut() {
         open.core.reset();
-        native.restart_run(&mut open.cursor.native, DISPATCH_BUDGET, limit);
+        native.restart_run(&mut open.cursor.native, limit);
         open.cursor.call = None;
         open.cursor.ended = None;
         open.cursor.item = None;
@@ -329,12 +328,7 @@ fn open_run(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<(), Error> {
     }
     let core =
         DispatchCore { due: Vec::with_capacity(registrations.len()), ..DispatchCore::default() };
-    let cursor = Cursor {
-        native: native.start_run(DISPATCH_BUDGET, limit),
-        call: None,
-        ended: None,
-        item: None,
-    };
+    let cursor = Cursor { native: native.start_run(limit), call: None, ended: None, item: None };
     *open = Some(OpenRun { active: true, core, cursor });
     Ok(())
 }

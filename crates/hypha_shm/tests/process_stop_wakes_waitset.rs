@@ -37,7 +37,7 @@ fn a_process_stop_from_another_thread_ends_a_wait_that_has_no_limit() {
     let turns = Arc::new(AtomicU64::new(0));
     let mut dispatcher = StopsWithTheProcess { turns: Arc::clone(&turns) };
 
-    let runner = std::thread::spawn(move || waitset.run(8, &mut dispatcher));
+    let runner = std::thread::spawn(move || waitset.run(&mut dispatcher));
     // The first turn ran, so the run goes on to its wait; a stop that comes first is as good.
     while turns.load(Ordering::SeqCst) == 0 {
         std::thread::yield_now();

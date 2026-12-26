@@ -213,7 +213,8 @@ impl<'node> WaitSet<'node> {
     }
 
     /// As [`WaitSet::attach_subscription`], but a sample the callback takes ends the
-    /// current run as a requested stop once the turn has delivered every queued sample.
+    /// current run as a requested stop at the end of the turn. A turn delivers at most
+    /// 8 queued samples; the rest wait for the next run.
     ///
     /// # Errors
     /// Returns a message when the library refuses the attachment.
@@ -354,8 +355,8 @@ impl<'node> WaitSet<'node> {
                     let called = catch_unwind(AssertUnwindSafe(|| (handler.callback)(&view)));
                     match called {
                         Ok(Ok(())) => {
-                            // The batch goes on, so every queued sample is delivered in this
-                            // turn; the run then ends as a requested stop.
+                            // The batch goes on; the run then ends as a requested stop at the
+                            // end of the turn.
                             if handler.ends_run {
                                 let _requested = ffi::waitset_request_stop(set);
                             }

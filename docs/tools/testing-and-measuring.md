@@ -131,8 +131,8 @@ report is written; if the report cannot be written, it prints `hypha load: RUN F
 
 - Refused: an unknown key, a process with nothing to do, a topic with two subscribers in one process, and
   a topic with more than 64 subscribers counting the recorder (a topic admits 64 subscribers).
-- A process is refused when its subscribers' full queues times their `work_us` reach the heartbeat bound:
-  one `WaitSet` turn would hold its heartbeat, and the message names both numbers. A slow reader shares
+- A process is refused when 8 samples of each of its subscribers, times their `work_us`, reach the
+  heartbeat bound: one `WaitSet` turn would hold its heartbeat, and the message names both numbers. A slow reader shares
   its process's `WaitSet` and holds up every other callback there, so give it a process of its own.
 - Each message is a `hypha_load/Probe` (`uint64 sent_nanos`, `uint64 sequence`, `uint8[] fill`), so a
   recording of the run decodes like any other.
