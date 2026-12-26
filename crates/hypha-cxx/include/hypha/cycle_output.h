@@ -184,6 +184,7 @@ class Output final : public Port
         if (status != HYPHA_STATUS_OK) {
             binder.throwConfigError(status, "hypha: output bind failed");
         }
+        *binder.outputCount = this->index_ + 1U;
         this->enabled_ = enabled != 0;
         this->seq_ = 0;
     }
