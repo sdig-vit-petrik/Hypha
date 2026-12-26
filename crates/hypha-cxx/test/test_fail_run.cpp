@@ -52,12 +52,13 @@ class FailsInItsStep final : public hypha::CycleNode
     hypha::Output<Float64> after{*this, "after"};
     int                    steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->before.send(Float64{1.0});
         this->failRun("the step refused");
         this->after.send(Float64{2.0});
+        return hypha::ready();
     }
 };
 
@@ -69,10 +70,11 @@ class CountsSteps final : public hypha::CycleNode
     hypha::Output<Float64> after{*this, "after"};
     std::atomic<int>       steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->before.send(Float64{1.0});
+        return hypha::ready();
     }
 
     void fail(const std::string& reason)

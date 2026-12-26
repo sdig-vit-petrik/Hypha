@@ -60,7 +60,7 @@ class TwistMux final : public hypha::CycleNode
         }
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         const int64_t locked = this->lockedPriority();
         // Highest priority first: the first usable velocity that no lock masks wins, and
@@ -72,8 +72,9 @@ class TwistMux final : public hypha::CycleNode
             if (!velocity.port->samples().empty()) {
                 this->out.send(velocity.port->samples().front());
             }
-            return;
+            return hypha::ready();
         }
+        return hypha::ready();
     }
 
     /// The velocity port named @p name.
@@ -401,14 +402,6 @@ class TwistMuxBus : public ::testing::Test
     std::filesystem::path      path;
 };
 
-/// The node's state, as `~/state` reports it now.
-uint8_t nodeStateNow()
-{
-    const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
-    EXPECT_TRUE(state.has_value());
-    return state.has_value() ? state->state : hypha_msgs::NodeState::DEGRADED;
-}
-
 struct Collect
 {
     std::vector<double>* xs;
@@ -446,7 +439,7 @@ TEST_F(TwistMuxBus, ATieAtOneInstantOnTheBusForwardsOnlyTheHigher)
     EXPECT_EQ(forwarded, std::vector<double>{1.0});
 }
 
-TEST_F(TwistMuxBus, IdleVelocityInputsDoNotDegradeState)
+TEST_F(TwistMuxBus, IdleVelocityInputsAreNoRequiredInputs)
 {
     this->start(false);
     TwistMux mux(kVelocities, kStop);
@@ -455,10 +448,10 @@ TEST_F(TwistMuxBus, IdleVelocityInputsDoNotDegradeState)
     ASSERT_TRUE(lock.publish(Bool{}));
     // A fallback after the 500 ms of the velocities captures the lock and the idle inputs.
     ASSERT_TRUE(this->node->runFor(700_ms).ok());
-    EXPECT_EQ(nodeStateNow(), hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_TRUE(hypha_test::stateNow().inputs.empty()) << "every input is advisory";
 }
 
-TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedLeaveTheNodeHealthy)
+TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedAreNoRequiredInputs)
 {
     this->start(false, 0);
     TwistMux mux(kVelocities, kStop);
@@ -467,19 +460,19 @@ TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedLeaveTheNodeHealthy)
     ASSERT_TRUE(lock.publish(Bool{}));
     // The joystick's 500 ms are the only fallback: the navigation has no limit.
     ASSERT_TRUE(this->node->runFor(700_ms).ok());
-    EXPECT_EQ(nodeStateNow(), hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_TRUE(hypha_test::stateNow().inputs.empty()) << "every input is advisory";
     EXPECT_TRUE(mux.lock("pause").untimed());
     EXPECT_TRUE(mux.velocity("navigation").untimed());
     EXPECT_EQ(mux.lock("pause").verdict(), hypha::InputVerdict::NeverArrived);
 }
 
-TEST_F(TwistMuxBus, ANeverArrivedTimedLockMasksWithoutDegradingState)
+TEST_F(TwistMuxBus, ANeverArrivedTimedLockMasksAndIsNoRequiredInput)
 {
     this->start(false);
     TwistMux mux(kVelocities, kStop);
     ASSERT_TRUE(mux.start(*this->node));
     ASSERT_TRUE(this->node->runFor(700_ms).ok());
-    EXPECT_EQ(nodeStateNow(), hypha_msgs::NodeState::INPUTS_USABLE) << "every input is advisory";
+    EXPECT_TRUE(hypha_test::stateNow().inputs.empty()) << "every input is advisory";
     EXPECT_EQ(mux.lock("e_stop").verdict(), hypha::InputVerdict::NeverArrived);
     EXPECT_FALSE(mux.lock("e_stop").untimed()) << "so it masks";
 }

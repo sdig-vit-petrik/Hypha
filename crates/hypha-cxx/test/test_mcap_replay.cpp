@@ -75,7 +75,7 @@ class Tracker final : public hypha::CycleNode
     Output<Float64>   estimate{*this, "estimate"};
     std::vector<Seen> steps;
 
-    void step(const hypha::CycleTime& time) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         Seen seen;
         seen.now = time.now.nanos();
@@ -99,6 +99,7 @@ class Tracker final : public hypha::CycleNode
         if (this->position.usable()) {
             this->estimate.send(Float64{this->position->data * 10.0});
         }
+        return hypha::ready();
     }
 };
 
@@ -108,8 +109,9 @@ class Single final : public hypha::CycleNode
   public:
     Latest<Float64> input{*this, "input"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -408,9 +410,10 @@ TEST_F(McapReplayTest, ALiteralTopicNeedsOnlyAConfigContextForItsLimit)
         Latest<Float64>           position{*this, "position", hypha::Topic{"/position"}};
         std::vector<InputVerdict> verdicts;
 
-        void step(const hypha::CycleTime&) override
+        hypha::State step(const hypha::CycleTime&) override
         {
             this->verdicts.push_back(this->position.verdict());
+            return hypha::ready();
         }
     };
 
@@ -450,7 +453,7 @@ TEST_F(McapReplayTest, AViewPortIsFedThePlainMessageOfItsTopic)
         std::vector<std::vector<uint8_t>> latestSeen;
         std::vector<std::vector<uint8_t>> arrived;
 
-        void step(const hypha::CycleTime&) override
+        hypha::State step(const hypha::CycleTime&) override
         {
             if (this->latest.fresh()) {
                 this->latestSeen.emplace_back(this->latest->data.begin(), this->latest->data.end());
@@ -458,6 +461,7 @@ TEST_F(McapReplayTest, AViewPortIsFedThePlainMessageOfItsTopic)
             for (const hypha::ViewPtr<Blob>& sample : this->arrivals.samples()) {
                 this->arrived.emplace_back(sample->data.begin(), sample->data.end());
             }
+            return hypha::ready();
         }
     };
 

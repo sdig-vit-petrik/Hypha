@@ -18,8 +18,8 @@ pub use crate::cycle::{
     cycle_destroy, cycle_expect_participant, cycle_release, cycle_set_class_based,
     cycle_set_clock_driver, cycle_set_trigger, cycle_snapshots, cycle_state, cycle_step_access,
     cycle_step_close, cycle_step_open, cycle_tick, emission_commit, emission_lend,
-    emission_reserve, emission_return, emission_send, emission_set_deadline, image_alive,
-    image_binding, image_held, image_in_place, image_reject_sample, image_sample,
+    emission_reserve, emission_return, emission_send, emission_set_deadline, emission_set_state,
+    image_alive, image_binding, image_held, image_in_place, image_reject_sample, image_sample,
 };
 #[cfg(feature = "testing")]
 pub use crate::cycle::{HyphaStepCycle, step_cycle_create};
@@ -38,7 +38,8 @@ pub use crate::node_discovery::{
     GraphWatch, ListedNode, ListedServicePort, graph_watch, list_nodes, list_service_ports,
 };
 pub use crate::node_state::{
-    NodeRecord, diagnostics_definition, node_record, node_state, node_state_definition,
+    NodeRecord, ReportedState, StateLevel, diagnostics_definition, node_record, node_set_state,
+    node_state, node_state_definition,
 };
 pub use crate::param_topic::param_topic;
 pub use crate::parameter_parse::{ParamRead, config_list_len, config_list_value, config_value};

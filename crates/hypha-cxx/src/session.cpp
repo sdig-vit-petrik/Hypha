@@ -503,6 +503,42 @@ std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node)
     return readEncoded(&hypha_node_state, node);
 }
 
+namespace {
+
+/// The level a step or a node returned counts, whatever its text: a reason the library refuses,
+/// which only bytes that are not UTF-8 are, is replaced by one that says so.
+template <typename Set>
+::HyphaStatus setWithReason(Set set, std::string_view reason)
+{
+    const ::HyphaStatus status = set(reason);
+    if (status != HYPHA_STATUS_INVALID_ARGUMENT) {
+        return status;
+    }
+    return set("the reason is not UTF-8");
+}
+
+}  // namespace
+
+::HyphaStatus setStepState(HyphaStep step, uint8_t level, std::string_view reason) noexcept
+{
+    return setWithReason(
+        [step, level](std::string_view text) {
+            return ::hypha_step_set_state(step, level, text.data(), text.size());
+        },
+        reason
+    );
+}
+
+Status setNodeState(HyphaNode* node, uint8_t level, std::string_view reason)
+{
+    return Status(setWithReason(
+        [node, level](std::string_view text) {
+            return ::hypha_node_set_state(node, level, text.data(), text.size());
+        },
+        reason
+    ));
+}
+
 std::expected<uint32_t, Status> declareCheck(
     HyphaNode*       node,
     std::string_view name,

@@ -65,11 +65,12 @@ class StampedSender final : public hypha::CycleNode
     hypha::Output<hypha_test::StampedReading> output{*this, "out"};
     hypha_test::StampedReading                message{};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->message.header.seq = 999;
         this->message.value += 1;
         this->output.send(this->message);
+        return hypha::ready();
     }
 };
 

@@ -255,21 +255,21 @@ Two stages judge received data, and each rule exists once.
 The C++ SDK judges nothing. A subscriber rejects no frame by age. A cycle judges
 age per binding at capture, so ports of one source can use different limits.
 
-The node state is read from the cycles. Each binding has one freshness judgement
-at its cycle's last capture: the verdict (usable, also when an Arrivals port had no
+The step returns the state of the node, and nothing else changes it (#964). The state of
+a node is the worst its cycles returned last: `DEGRADED`, then `WAITING`, then `READY`. A
+cycle that has not stepped is `WAITING`, and a node without a cycle sets its state itself.
+`hypha_node::node_state` holds the rule. `runNode` publishes the state on `~/state` every
+second.
+
+The required inputs and the declared checks stand beside the state as facts. Each binding has
+one freshness judgement at its cycle's last capture: the verdict (usable, also when an Arrivals port had no
 new sample; stale; or never arrived), the stale fault and the age come from it, and
 the `ok` bit adds the rest (an unwired or advisory input is ok, else ok means usable
-and not stagnant). `hypha_node_state` reads the verdict and the `ok` bit of each input
-that counts for health. The node lists the snapshots of its cycles, so the read needs no
-step and no `WaitSet` slot.
-Bindings of one topic give one input with the worst verdict. The node is `WAITING`
-while a binding that never arrived is not ok, else `DEGRADED` while any is not ok:
-a stagnant input degrades the node. A check that the
-application declared (`hypha_node_check_declare`, `hypha::Check` in C++) at `ERROR` or
-`STALE` degrades the node too, one never set holds it `WAITING`, and one at `WARN` changes
-nothing (`node_state.rs` holds the rule, `hypha_cycle::check_freshness` the freshness).
-`runNode` publishes the state on `~/state` every second. Each cycle logs every change of a
-judgement once, after the step that captured it; reading the state logs nothing.
+and not stagnant). The node lists the snapshots of its cycles, so reading the state needs no
+step and no `WaitSet` slot. Bindings of one topic give one input with the worst verdict.
+`hypha_cycle::check_freshness` judges the checks. Each cycle logs every change of an input's
+judgement once, after the step that captured it. The 1 s report tick logs a change of the
+state or of a check. Reading the state logs nothing.
 
 ### 2.4 The layers of the C++ SDK
 

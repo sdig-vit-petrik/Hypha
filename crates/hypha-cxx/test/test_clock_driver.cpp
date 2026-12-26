@@ -42,9 +42,10 @@ class Simulator final : public hypha::CycleNode
 
     std::vector<int64_t> deadlines;
 
-    void step(const hypha::CycleTime& time) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         this->deadlines.push_back(time.now.nanos());
+        return hypha::ready();
     }
 };
 
@@ -116,8 +117,9 @@ class Alone final : public hypha::CycleNode
         this->setClockDriver({});
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -136,8 +138,9 @@ class NoRate final : public hypha::CycleNode
         this->setClockDriver({});
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -161,8 +164,9 @@ class TriggeredDriver final : public hypha::CycleNode
 
     hypha::Arrivals<std_msgs::Float64> input{*this, "driver_in"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -190,8 +194,9 @@ class LateStart final : public hypha::CycleNode
         );
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 

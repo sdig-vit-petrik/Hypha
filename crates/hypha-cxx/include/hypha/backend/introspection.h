@@ -22,6 +22,12 @@ std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
 /// The encoded NodeState of `node`, judged now.
 std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node);
 
+/// Report the state a step returned (`hypha_step_set_state`): @p level is a State::Level.
+::HyphaStatus setStepState(HyphaStep step, uint8_t level, std::string_view reason) noexcept;
+
+/// Set the state of `node`, which has no cycle (`hypha_node_set_state`).
+Status setNodeState(HyphaNode* node, uint8_t level, std::string_view reason);
+
 /// Declare one check of `node` (`hypha_node_check_declare`): @p freshness 0 every step of
 /// @p cycle, 1 silence of @p silenceNanos, 2 holds. The id names it to setCheck().
 std::expected<uint32_t, Status> declareCheck(

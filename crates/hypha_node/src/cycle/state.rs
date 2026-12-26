@@ -13,6 +13,7 @@ use super::types::{
     CycleHealth, CycleState, HyphaClockDriverOptions, HyphaCycleBindingOptions, InputCapture,
     InputState, Loss,
 };
+use crate::node_state::ReportedState;
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
@@ -40,6 +41,8 @@ pub(crate) struct LastStep {
     pub(crate) health: CycleHealth,
     /// One state per input binding, in binding order.
     pub(crate) inputs: Vec<InputState>,
+    /// What the last completed step said of the node.
+    pub(crate) reported: ReportedState,
 }
 
 // Another thread reads it during a run (`hypha_cycle_state`).
@@ -76,6 +79,11 @@ impl CycleList {
         let weak = Arc::downgrade(snapshots);
         crate::locked(&self.0).push(weak.clone());
         Listed { list: Arc::clone(self), snapshots: weak }
+    }
+
+    /// Whether the node has no cycle.
+    pub(crate) fn is_empty(&self) -> bool {
+        crate::locked(&self.0).is_empty()
     }
 
     /// The snapshots of every cycle listed, in creation order.
@@ -120,6 +128,8 @@ pub(crate) struct CycleStep {
     pub(crate) driver: Option<super::DriverSetup>,
     /// What the last step asked of its wake-up instant. The dispatcher takes it after the step.
     pub(crate) deadline_request: super::types::DeadlineRequest,
+    /// What the open step says of the node; its buffer is kept between steps.
+    pub(crate) reported: ReportedState,
     /// The step that has begun and not ended: `Some` only inside a tick.
     pub(super) open: Option<super::tick::OpenStep>,
 }
@@ -241,7 +251,38 @@ pub fn cycle_state(snapshots: &CycleSnapshots) -> CycleState {
     CycleState {
         name: snapshots.name.clone(),
         health: last_step.health,
+        reported: last_step.reported.clone(),
         inputs: last_step.inputs.clone(),
+    }
+}
+
+/// Store what the finished step of `runtime` leaves for other threads: the health of the cycle,
+/// the state of each input and, for a step that `completed`, what it said of the node.
+pub(super) fn store_step(
+    snapshots: &CycleSnapshots,
+    inputs: &[CycleInputSource],
+    runtime: &hypha_cycle::CycleRuntime,
+    is_replay: bool,
+    completed: Option<&mut ReportedState>,
+) {
+    let mut last_step = crate::locked(&snapshots.last_step);
+    let last_step = &mut *last_step;
+    last_step.health = runtime.health();
+    if let Some(reported) = completed {
+        // The buffers change places, so a step allocates no text.
+        std::mem::swap(&mut last_step.reported, reported);
+    }
+    for (index, item) in last_step.inputs.iter_mut().enumerate() {
+        let input = inputs.get(index);
+        if let Some(input) = input {
+            read_source(item, input);
+        }
+        let Some(capture) = runtime.binding_capture(index) else {
+            // COVERAGE: the state list holds one state per binding, pushed with the binding, so
+            // the runtime has a capture for every index.
+            continue;
+        };
+        fill_input(item, capture, input, is_replay, capture.supervision());
     }
 }
 
@@ -265,7 +306,7 @@ pub(super) fn binding_state(
 
 /// Writes the counts of the source of an input into `state`: what its port could not decode
 /// and what its subscriber counted.
-pub(super) fn read_source(state: &mut InputState, input: &CycleInputSource) {
+fn read_source(state: &mut InputState, input: &CycleInputSource) {
     state.undecodable = input.undecodable.load(Ordering::Acquire);
     if let Some(subscriber) = input.subscriber.as_deref() {
         state.transport = crate::subscriber::subscriber_counters(subscriber);
@@ -274,7 +315,7 @@ pub(super) fn read_source(state: &mut InputState, input: &CycleInputSource) {
 
 /// Writes what `capture` says into `state`. `supervision` is the state to report: the
 /// runtime's after a step, the step's own copy inside it.
-pub(super) fn fill_input(
+fn fill_input(
     state: &mut InputState,
     capture: &BindingCapture,
     input: Option<&CycleInputSource>,

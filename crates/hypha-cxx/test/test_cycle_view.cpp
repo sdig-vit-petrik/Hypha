@@ -81,7 +81,7 @@ class Echo final : public hypha::CycleNode
         this->setTrigger(this->input);
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         for (const hypha::ViewPtr<PointCloud2>& sample : this->input.samples()) {
             this->seen.push_back(hypha::toMessage(*sample));
@@ -92,11 +92,15 @@ class Echo final : public hypha::CycleNode
             // A capacity larger than the cloud: the send shrinks the loan to the bytes used.
             const size_t used = sample->data.size();
             auto         loan = this->output.loan(headOf(*sample), used + 64);
-            ASSERT_TRUE(loan.has_value()) << loan.error().name();
+            if (!loan) {
+                ADD_FAILURE() << loan.error().name();
+                return hypha::degraded("no loan");
+            }
             std::memcpy(loan->data().data(), sample->data.data(), used);
             this->count.send(Float64{static_cast<double>(this->seen.size())});
             this->output.send(std::move(*loan), used);
         }
+        return hypha::ready();
     }
 };
 
@@ -251,18 +255,21 @@ class Hoarder final : public hypha::CycleNode
     int                                     steps{0};
     bool                                    refusedLate{false};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->steps += 1;
         if (this->steps == 1) {
             {
                 auto dropped = this->output.loan(PointCloud2{}, 8);
-                ASSERT_TRUE(dropped.has_value()) << dropped.error().name();
+                EXPECT_TRUE(dropped.has_value());
             }
             auto kept = this->output.loan(PointCloud2{}, 8);
-            ASSERT_TRUE(kept.has_value()) << "a dropped loan gave its count back";
+            if (!kept) {
+                ADD_FAILURE() << "a dropped loan gave its count back";
+                return hypha::degraded("no loan");
+            }
             this->held.emplace(std::move(*kept));
-            return;
+            return hypha::ready();
         }
         if (this->held.has_value()) {
             try {
@@ -272,6 +279,7 @@ class Hoarder final : public hypha::CycleNode
             }
             this->held.reset();
         }
+        return hypha::ready();
     }
 };
 
@@ -341,10 +349,10 @@ class InPlace final : public hypha::CycleNode
         return message;
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         if (this->capacities.empty()) {
-            return;
+            return hypha::ready();
         }
         const size_t capacity = this->capacities.front();
         this->capacities.erase(this->capacities.begin());
@@ -369,6 +377,7 @@ class InPlace final : public hypha::CycleNode
             }
         );
         this->inPlace.push_back(loaned);
+        return hypha::ready();
     }
 };
 

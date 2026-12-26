@@ -78,9 +78,10 @@ class CycleApp final : public hypha::CycleNode
         this->stopper_.arm(node);
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++steps;
+        return hypha::ready();
     }
 
     static inline int steps = 0;
@@ -275,9 +276,10 @@ class SetupRefusesCycleApp final : public hypha::CycleNode
         this->failRun("setup refused the cycle");
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++steps;
+        return hypha::ready();
     }
 
     static inline int steps = 0;
@@ -340,9 +342,10 @@ class StepThrowsApp final : public hypha::CycleNode
         this->stopper_.arm(node, std::chrono::seconds(2));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         throw std::runtime_error("step refused");
+        return hypha::ready();
     }
 
   private:
@@ -360,8 +363,9 @@ class MissingSilenceApp final : public hypha::CycleNode
         this->setRate(hypha::Hz(100.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -376,8 +380,9 @@ class ConstantPerStepApp final : public hypha::CycleNode
         this->setRate(hypha::Hz(100.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -395,8 +400,9 @@ class FilePerStepApp final : public hypha::CycleNode
         this->setRate(hypha::Hz(100.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -418,8 +424,9 @@ class CheckedFilePerStepApp final : public hypha::CycleNode
         this->setRate(hypha::Hz(100.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -435,8 +442,9 @@ class SendsInSetupApp final : public hypha::CycleNode
         this->status.send(std_msgs::Float64{1.0});
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 

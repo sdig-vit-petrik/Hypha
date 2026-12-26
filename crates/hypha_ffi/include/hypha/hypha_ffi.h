@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 50
+#define HYPHA_ABI_REVISION 51
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -1759,6 +1759,35 @@ void hypha_graph_destroy(struct HyphaGraph *graph);
 HyphaStatus hypha_topic_validate_public_name(const char *topic,
                                              size_t topic_len);
 
+// Say that the state of the node is `level` (0 `READY`, 1 `WAITING`, 2 `DEGRADED`) for
+// `reason`, as the step `step` returns it. It counts once the step completes, and the last call
+// of a step counts; a step that makes none leaves its cycle `WAITING`. `~/state` carries the
+// worst state of the node's cycles, and no input and no check changes it. A reason is at most
+// 256 bytes, a longer one cut and ended in `...`; null with a zero length is no reason. It is
+// copied. `InvalidArgument`, with nothing changed: a level above 2, a null reason with a
+// length, a reason that is not UTF-8, or a token that names no step. `InvalidState`: a token
+// that is not open on this thread.
+//
+// # Safety
+// `reason` is null or points to `reason_len` readable bytes. The token is checked.
+HyphaStatus hypha_step_set_state(HyphaStep step,
+                                 uint8_t level,
+                                 const char *reason,
+                                 size_t reason_len);
+
+// Set the state of `node`, which has no cycle, to `level` for `reason`, both as
+// `hypha_step_set_state` takes them. It holds until the next call; until the first the node is
+// `WAITING`. Any thread may call it. `InvalidState`: the node has a cycle, whose step returns
+// the state. `InvalidArgument`, with nothing changed: a null `node`, a level above 2, a null
+// reason with a length or a reason that is not UTF-8.
+//
+// # Safety
+// `node` is live. `reason` is null or points to `reason_len` readable bytes.
+HyphaStatus hypha_node_set_state(const struct HyphaNode *node,
+                                 uint8_t level,
+                                 const char *reason,
+                                 size_t reason_len);
+
 // Declare one check of `node`: a named fact of the application (the device answers, the
 // fix is held), which `~/state` carries in `hypha_msgs/NodeState.checks`, judged by its
 // freshness rule. `*out_id` receives the id that [`hypha_node_check_set`] takes.
@@ -1770,7 +1799,7 @@ HyphaStatus hypha_topic_validate_public_name(const char *topic,
 // the struct's, a null text with a length, text that is not UTF-8, a bad name or description,
 // an unknown rule, a rule that does not fit, or a name declared before. `TooLarge`: a 65th
 // check. A refusal declares nothing and records its reason for `hypha_last_error`. The texts
-// are copied; the caller keeps them. A check never set holds the node `WAITING`.
+// are copied; the caller keeps them. No check changes the state of the node.
 //
 // # Safety
 // `node` is live. `declaration` is null or readable, its texts pointing to as many readable
@@ -1801,8 +1830,8 @@ HyphaStatus hypha_node_check_set(const struct HyphaNode *node,
 HyphaStatus hypha_node_check_release(const struct HyphaNode *node,
                                      uint32_t id);
 
-// The node's report tick, once a second: judge the checks that no step judges and log each
-// one whose verdict changed. Call it whether or not anyone reads `~/state`.
+// The node's report tick, once a second: log the state of the node and each check whose
+// verdict changed since the tick before. Call it whether or not anyone reads `~/state`.
 // `InvalidArgument`: a null `node`.
 //
 // # Safety

@@ -121,10 +121,17 @@ class StepHarness final
         this->step(NodeStep{&node}, time);
     }
 
-    /// @brief Run @p step once, as the cycle would: void operator()(const CycleTime&).
-    template <typename Step>
+    /// @brief Run @p step once, as the cycle would: State operator()(const CycleTime&).
+    template <StepOfCycle Step>
         requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
     void step(Step&& step, CycleTime time = {});
+
+    /// @brief What the last step returned: the state of the node and its reason. A step that
+    ///        threw leaves it.
+    [[nodiscard]] const State& state() const noexcept
+    {
+        return this->state_;
+    }
 
     /// @brief What the last step sent on @p port, in send order.
     template <typename M>
@@ -167,9 +174,9 @@ class StepHarness final
     {
         CycleNode* node;
 
-        void operator()(const CycleTime& time) const
+        State operator()(const CycleTime& time) const
         {
-            this->node->step(time);
+            return this->node->step(time);
         }
     };
 
@@ -188,6 +195,7 @@ class StepHarness final
     std::vector<std::vector<std::vector<uint8_t>>> lastSentRaw_;
     std::vector<std::vector<RawMessage>>           historyRaw_;
     mutable std::vector<DecodedCache>              decodedCache_;
+    State                                          state_ = waiting("not stepped yet");
 };
 
 /// @brief One message an output sent in a StepHarness step, and the time of that step.
@@ -390,7 +398,7 @@ void StepHarness::setStagnant(Input<M>& port, bool stagnant)
     StepHarness::applyView(port, view);
 }
 
-template <typename Step>
+template <StepOfCycle Step>
     requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
 void StepHarness::step(Step&& step, CycleTime time)
 {
@@ -411,6 +419,7 @@ void StepHarness::step(Step&& step, CycleTime time)
         ::HyphaStatus       answer = HYPHA_STATUS_PANIC;
         try {
             answer = runner.invokeWith(token, time);
+            this->state_ = runner.state();
         } catch (...) {
             error = std::current_exception();
         }

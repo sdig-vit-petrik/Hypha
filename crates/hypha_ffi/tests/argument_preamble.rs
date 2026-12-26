@@ -332,6 +332,15 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_node_check_release(null(), 0) }, INVALID);
         assert_eq!(unsafe { hypha_node_check_release(live.node, 99) }, INVALID);
     }
+    hypha_node_set_state => |live| {
+        assert_eq!(unsafe { hypha_node_set_state(null(), 0, null(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_node_set_state(live.node, 3, null(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_node_set_state(live.node, 0, null(), 1) }, INVALID);
+    }
+    hypha_step_set_state => |_live| {
+        assert_eq!(unsafe { hypha_step_set_state(0, 0, null(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_step_set_state(0, 3, null(), 0) }, INVALID);
+    }
     hypha_node_checks_tick => |live| {
         assert_eq!(unsafe { hypha_node_checks_tick(null()) }, INVALID);
         assert_eq!(unsafe { hypha_node_checks_tick(live.node) }, HyphaStatus::Ok);

@@ -61,8 +61,9 @@ class CycleStepFaultFixture : public ::testing::Test
 
 struct NoopStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -70,18 +71,20 @@ struct ThrowingStep
 {
     int* calls;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         ++*this->calls;
         throw std::runtime_error("simulated uncaught step failure");
+        return hypha::ready();
     }
 };
 
 struct AllocatingStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         throw std::bad_alloc();
+        return hypha::ready();
     }
 };
 
@@ -89,11 +92,12 @@ struct LongSendStep
 {
     hypha::Output<std_msgs::String>* output;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         std_msgs::String text;
         text.data = std::string(100, 'x');
         this->output->send(text);
+        return hypha::ready();
     }
 };
 
@@ -103,12 +107,13 @@ struct FlagStep
     bool*                          lastFlag;
     hypha::Latest<std_msgs::Bool>* flag;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         ++*this->calls;
         if (this->flag->usable()) {
             *this->lastFlag = (*this->flag)->data;
         }
+        return hypha::ready();
     }
 };
 
@@ -118,12 +123,13 @@ struct ImuStep
     hypha::Arrivals<Float64>* samples;
     std::vector<double>*      received;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         ++*this->calls;
         for (const Float64& sample : this->samples->samples()) {
             this->received->push_back(sample.data);
         }
+        return hypha::ready();
     }
 };
 
@@ -255,7 +261,7 @@ struct RecordLatest
     LatestSeen*             seen;
     hypha::Latest<Float64>* input;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         ++this->seen->steps;
         this->seen->fresh = this->input->fresh();
@@ -264,6 +270,7 @@ struct RecordLatest
         if (this->input->has()) {
             this->seen->value = (**this->input).data;
         }
+        return hypha::ready();
     }
 };
 
@@ -272,11 +279,12 @@ struct RecordArrivals
     std::vector<double>*      seen;
     hypha::Arrivals<Float64>* input;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         for (const Float64& sample : this->input->samples()) {
             this->seen->push_back(sample.data);
         }
+        return hypha::ready();
     }
 };
 
@@ -453,9 +461,10 @@ struct ReadUnchecked
     hypha::Latest<Float64>* input;
     hypha::Output<Float64>* command;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         this->command->send(Float64{(**this->input).data});
+        return hypha::ready();
     }
 };
 

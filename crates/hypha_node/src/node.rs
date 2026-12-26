@@ -55,6 +55,8 @@ pub struct HyphaNode {
     pub(crate) turns: std::sync::atomic::AtomicU64,
     /// The checks the application reports about itself, for `~/state`.
     pub(crate) checks: std::sync::Mutex<crate::node_checks::NodeChecks>,
+    /// The state an application without a cycle set, and the state logged last.
+    pub(crate) own_state: std::sync::Mutex<crate::node_state::OwnState>,
     /// Set once by [`node_destroy`]: the node has left the bus. Every publisher of the node
     /// holds a share and sends nothing afterwards (#97).
     pub(crate) left: std::sync::Arc<AtomicBool>,
@@ -330,6 +332,7 @@ pub fn node_create(
         slow_callback_ms,
         turns: std::sync::atomic::AtomicU64::new(0),
         checks: std::sync::Mutex::default(),
+        own_state: std::sync::Mutex::default(),
         left: std::sync::Arc::default(),
         visible_before,
         sent_samples: Arc::default(),

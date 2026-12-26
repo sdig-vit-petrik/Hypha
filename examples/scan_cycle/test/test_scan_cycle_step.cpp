@@ -85,6 +85,7 @@ TEST_F(ScanCycleStep, ASpeedThatNeverArrivedCommandsNoMotion)
     EXPECT_DOUBLE_EQ(command.twist.linear.x, 0.0);
     EXPECT_FALSE(this->node->speed.usable());
     EXPECT_EQ(this->node->noSpeedSteps(), 1U);
+    EXPECT_EQ(this->harness->state().level(), hypha::State::Level::Waiting);
 }
 
 TEST_F(ScanCycleStep, AUsableSpeedIsControlledTowardsTheFallbackSetpoint)
@@ -95,6 +96,7 @@ TEST_F(ScanCycleStep, AUsableSpeedIsControlledTowardsTheFallbackSetpoint)
     EXPECT_DOUBLE_EQ(command.twist.linear.x, 3.0);  // (10 - 4) * 0.5
     EXPECT_TRUE(this->node->speed.usable());
     EXPECT_EQ(this->node->noSpeedSteps(), 0U);
+    EXPECT_EQ(this->harness->state().level(), hypha::State::Level::Ready);
 }
 
 TEST_F(ScanCycleStep, TheCommandCarriesTheStampOfItsStepAndTheConfiguredFrame)
@@ -123,6 +125,7 @@ TEST_F(ScanCycleStep, ASilentSpeedCommandsNoMotionOnceItsLimitHasPassed)
     EXPECT_TRUE(this->node->speed.stale());
     EXPECT_DOUBLE_EQ(pastLimit.twist.linear.x, 0.0);
     EXPECT_FALSE(this->node->speed.usable());
+    EXPECT_EQ(this->harness->state().level(), hypha::State::Level::Degraded);
     // The value is still held; the step must not use it.
     EXPECT_TRUE(this->node->speed.has());
     EXPECT_DOUBLE_EQ(this->node->speed.lastKnown().data, 4.0);

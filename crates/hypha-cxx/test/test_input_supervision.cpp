@@ -104,9 +104,10 @@ class LatestPort final : public hypha::CycleNode
     hypha::Latest<UInt32> input;
     int                   steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
+        return hypha::ready();
     }
 };
 
@@ -141,8 +142,9 @@ class OneTopicPorts final : public hypha::CycleNode
     hypha::Latest<UInt32> fast;
     hypha::Latest<UInt32> slow;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -158,8 +160,9 @@ class ArrivalsPort final : public hypha::CycleNode
 
     hypha::Arrivals<UInt32> input;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -319,11 +322,11 @@ TEST_F(SupervisionFixture, NodeStateIsDegradedByAStagnantInput)
     ASSERT_TRUE(advanceSimulated(nodeRef, 10));
 
     EXPECT_EQ(port.input.verdict(), hypha::InputVerdict::Usable);
-    EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::DEGRADED);
+    EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::READY) << "the step decides alone";
     const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
     ASSERT_TRUE(state.has_value());
     ASSERT_EQ(state->inputs.size(), 1U);
-    EXPECT_TRUE(state->inputs[0].stagnant) << "the row says why the node is degraded";
+    EXPECT_TRUE(state->inputs[0].stagnant) << "the row still says it";
 }
 
 TEST_F(SupervisionFixture, NodeStateAndInputStateReportAStaleInput)
@@ -344,7 +347,7 @@ TEST_F(SupervisionFixture, NodeStateAndInputStateReportAStaleInput)
 
     EXPECT_EQ(port.input.verdict(), hypha::InputVerdict::Stale);
     EXPECT_THROW(static_cast<void>(*port.input), hypha::InputNotUsable);
-    EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::DEGRADED);
+    EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::READY) << "the step decides alone";
     const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
     ASSERT_TRUE(state.has_value());
     ASSERT_EQ(state->inputs.size(), 1U);
@@ -369,8 +372,9 @@ class TaggedPort final : public hypha::CycleNode
 
     hypha::Latest<UInt32> input;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 

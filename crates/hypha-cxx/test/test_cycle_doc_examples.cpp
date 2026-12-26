@@ -22,7 +22,7 @@ struct Relay
     std::deque<hypha::Latest<std_msgs::Float64>>* inputs;
     hypha::Output<std_msgs::Float64>*             sum;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         double total = 0.0;
         for (const auto& input : *this->inputs) {
@@ -31,6 +31,7 @@ struct Relay
             }
         }
         this->sum->send({.data = total});
+        return hypha::ready();
     }
 };
 
@@ -59,12 +60,13 @@ class Controller final : public hypha::CycleNode
         this->setRate(hypha::Hz(100.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         if (!this->speed.usable()) {
-            return;
+            return hypha::ready();
         }
         this->command.send({.data = -this->speed->data});
+        return hypha::ready();
     }
 };
 

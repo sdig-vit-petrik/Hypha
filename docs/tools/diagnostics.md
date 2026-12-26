@@ -155,7 +155,7 @@ node does nothing for it.
 
 ## Ready
 
-A node is `ready` while it runs, its report is not older than 3 s and its state is `INPUTS_USABLE`. A
+A node is `ready` while it runs, its report is not older than 3 s and its state is `READY`. A
 node that runs and never sent a state is `ready`. One that restarted and does not report is not. The host is `ready` when every node that runs is, and
 at least one does.
 

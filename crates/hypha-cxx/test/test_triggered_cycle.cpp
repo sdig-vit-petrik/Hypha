@@ -95,9 +95,10 @@ class OnSample final : public hypha::CycleNode
     hypha::Arrivals<Float64> trigger;
     std::vector<Seen>        seen;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->seen.push_back(Seen{this->trigger.samples().size(), this->trigger.stale()});
+        return hypha::ready();
     }
 };
 
@@ -136,8 +137,9 @@ TEST_F(TriggeredFixture, FallsBackBeforeTheFirstTrigger)
 
 struct NoStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -176,8 +178,9 @@ class LatestTrigger final : public hypha::CycleNode
 
     hypha::Latest<Float64> trigger{*this, "trig"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -210,7 +213,8 @@ void expectNoFallbackAndOneStepPerSample(hypha::Node& node, OnSample& cycle)
     ASSERT_TRUE(node.runFor(300_ms).ok());
     EXPECT_TRUE(cycle.seen.empty()) << "no fallback without a limit";
     const hypha_msgs::NodeState waiting = stateNow();
-    EXPECT_EQ(waiting.state, hypha_msgs::NodeState::WAITING) << "it waits for its trigger";
+    EXPECT_EQ(waiting.state, hypha_msgs::NodeState::WAITING) << "it has not stepped";
+    EXPECT_EQ(waiting.reason, "not stepped yet");
     ASSERT_EQ(waiting.inputs.size(), 1U);
     EXPECT_EQ(waiting.inputs[0].verdict, hypha_msgs::RequiredInput::NEVER_ARRIVED);
     auto publisher = hypha::Node().advertise<Float64>(hypha::Topic{topicFor("trig")});
@@ -222,7 +226,7 @@ void expectNoFallbackAndOneStepPerSample(hypha::Node& node, OnSample& cycle)
     ASSERT_EQ(cycle.seen.size(), 1U);
     EXPECT_EQ(cycle.seen[0].samples, 1U);
     EXPECT_FALSE(cycle.seen[0].stale);
-    EXPECT_EQ(stateNow().state, hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_EQ(stateNow().state, hypha_msgs::NodeState::READY);
 }
 
 }  // namespace
@@ -275,13 +279,14 @@ class OnEither final : public hypha::CycleNode
     hypha::Arrivals<Float64> b{*this, "b"};
     std::vector<SeenTwo>     seen;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->seen.push_back(
             SeenTwo{
                 this->a.samples().size(), this->b.samples().size(), this->a.stale(), this->b.stale()
             }
         );
+        return hypha::ready();
     }
 };
 
@@ -378,9 +383,10 @@ class SameTriggerTwice final : public hypha::CycleNode
     hypha::Arrivals<Float64> trigger{*this, "trig"};
     size_t                   steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
+        return hypha::ready();
     }
 };
 
@@ -417,9 +423,10 @@ class RemovedTrigger final : public hypha::CycleNode
     hypha::Arrivals<Float64>                  kept{*this, "b"};
     size_t                                    steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
+        return hypha::ready();
     }
 };
 
@@ -447,9 +454,10 @@ class UsableArrivals final : public hypha::CycleNode
     hypha::Arrivals<Float64>                          port{*this, "trig"};
     std::vector<std::pair<bool, hypha::InputVerdict>> seen;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->seen.emplace_back(this->port.usable(), this->port.verdict());
+        return hypha::ready();
     }
 };
 

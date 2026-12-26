@@ -145,7 +145,7 @@ pub use follow::{
     FollowError, Listing, ListingFeed, ListingWork, Refusal, StreamFollower, StreamKey,
     StreamListings, StreamSelector,
 };
-pub use hypha_node::safe::{CheckId, Freshness, SetLevel};
+pub use hypha_node::safe::{CheckId, Freshness, SetLevel, StateLevel};
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberState,

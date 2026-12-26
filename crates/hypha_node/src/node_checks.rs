@@ -3,14 +3,14 @@
 //! An application knows what its inputs cannot say: the device answers, the fix is held,
 //! the calibration is loaded. It declares each such fact once, with a name, a description and
 //! a freshness rule, and sets it by the id the declaration returns. The rules that judge a
-//! check fresh, stale or not set are in `hypha_cycle::check_freshness`; the rule that turns a
-//! check into the state of the node is in `node_state`.
+//! check fresh, stale or not set are in `hypha_cycle::check_freshness`. A check names one
+//! condition and never sets the state of the node (`node_state`).
 //!
 //! Bounds keep reading the state bounded: at most [`MAX_CHECKS`] checks, a name of at most
 //! [`MAX_NAME_BYTES`] bytes of `[a-z0-9_/]`, a description of at most
 //! [`MAX_DESCRIPTION_BYTES`] bytes, a message cut at [`MAX_MESSAGE_BYTES`] bytes.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
 use hypha_cycle::check_freshness::{CheckVerdict, Freshness, SetLevel, SetMark, judge, same_step};
 use hypha_msgs::hypha_msgs::NodeCheck;
@@ -143,7 +143,7 @@ impl NodeChecks {
 /// Copy `message` into `kept` as at most [`MAX_MESSAGE_BYTES`] bytes: a longer one is cut at a
 /// character boundary and ends in `...`. `kept` holds that many bytes from its declaration,
 /// so a set allocates nothing.
-fn keep_message(kept: &mut String, message: &str) {
+pub(crate) fn keep_message(kept: &mut String, message: &str) {
     kept.clear();
     if message.len() <= MAX_MESSAGE_BYTES {
         kept.push_str(message);
@@ -289,12 +289,13 @@ pub(crate) fn judged_checks(node: &HyphaNode) -> Vec<NodeCheck> {
         .collect()
 }
 
-/// Judge the checks of `node` that `due` selects, and log each one whose verdict changed since
-/// it was last logged, once. The step end of a cycle judges its `EveryStep` checks; the node's
-/// report tick judges the others, whether or not anyone reads `~/state`.
-fn log_transitions(node: &HyphaNode, due: impl Fn(&CheckDeclaration) -> bool) {
+/// The node's report tick, once a second, whether or not anyone reads `~/state`: log each check
+/// whose verdict changed since the tick before, and the state of the node when it did. A
+/// condition near its limit can change in every step, so no step logs one.
+pub fn node_checks_tick(node: &HyphaNode) {
+    crate::node_state::log_state_change(node);
     let mut checks = crate::locked(&node.checks);
-    for check in checks.checks.iter_mut().filter(|check| due(&check.declaration)) {
+    for check in &mut checks.checks {
         let verdict = verdict_of(node, check);
         if verdict == check.logged {
             continue;
@@ -303,27 +304,6 @@ fn log_transitions(node: &HyphaNode, due: impl Fn(&CheckDeclaration) -> bool) {
         let (severity, line) = transition_line(check, verdict);
         log::log!(target: "hypha", severity, "{line}");
     }
-}
-
-/// A step of `cycle` ran: count it in `completed`, then judge the checks of `node` (none for a
-/// step harness).
-pub(crate) fn step_completed(completed: &AtomicU64, node: Option<&HyphaNode>, cycle: &str) {
-    completed.fetch_add(1, Ordering::AcqRel);
-    if let Some(node) = node {
-        judge_step_end(node, cycle);
-    }
-}
-
-/// At the end of a step of `cycle`: log the transitions of the `EveryStep` checks it counts.
-pub(crate) fn judge_step_end(node: &HyphaNode, cycle: &str) {
-    log_transitions(node, |declaration| {
-        declaration.freshness == Freshness::EveryStep && declaration.cycle == cycle
-    });
-}
-
-/// On the node's report tick: log the transitions of the checks no step judges.
-pub fn node_checks_tick(node: &HyphaNode) {
-    log_transitions(node, |declaration| declaration.freshness != Freshness::EveryStep);
 }
 
 #[cfg(test)]

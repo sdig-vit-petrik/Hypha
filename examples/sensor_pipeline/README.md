@@ -9,7 +9,8 @@ Two programs and one header of payload bounds, in the shape of a ported ROS 1 Li
   publishes the centroid of the cloud in the cloud's frame from that worker.
 - `inc/sensor_pipeline_bounds.h` holds the payload bounds of the source's topics.
 
-Both programs are started by `hypha::runNode`, so each publishes `~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
+Both programs are started by `hypha::runNode`, so each publishes `~/state` (without a cycle they
+set the state with `hypha::setState()`) and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
 table; `startup_exit_code.cmake` checks the exit code. `sensor_pipeline_compare` and
 `replay_check.sh` are the replay recipe: they replay a recorded fixture into the processor
 on simulated time and compare two outputs by header stamp. The porting rules behind the code are in

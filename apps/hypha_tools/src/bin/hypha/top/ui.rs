@@ -378,7 +378,7 @@ fn format_node_status(
         (" \u{25cb} DEAD ", tone(is_selected, base, ERR))
     } else if let Some((st, _)) = node_st {
         match st.state {
-            hypha_sdk::msgs::hypha_msgs::NodeState::INPUTS_USABLE => {
+            hypha_sdk::msgs::hypha_msgs::NodeState::READY => {
                 (" \u{25cf} OK ", tone_bold(is_selected, base, OK))
             }
             hypha_sdk::msgs::hypha_msgs::NodeState::WAITING => {

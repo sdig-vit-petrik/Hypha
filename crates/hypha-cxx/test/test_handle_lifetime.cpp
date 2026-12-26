@@ -334,8 +334,9 @@ struct TokenStep
 {
     std::shared_ptr<int> token;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 

@@ -38,7 +38,7 @@ struct Node final : hypha::CycleNode {
   hypha::Latest<Float64> speed{*this, "topic_speed"};
   hypha::Arrivals<String> commands{*this, "topic_commands"};
   hypha::Output<Float64> status{*this, "topic_status"};
-  void step(const hypha::CycleTime&) override {}
+  hypha::State step(const hypha::CycleTime&) override { return hypha::ready(); }
 };
 int run(int argc, char** argv) { return hypha::runNode<Node>(argc, argv, "node"); }
 """,
@@ -53,7 +53,7 @@ struct Node final : hypha::CycleNode {
   Latest<Float64> second{*this, "second", advisory, unsupervised(!required_)};
   Arrivals<String> commands{*this, "commands", perStep(16), hypha::newestOnly(required_)};
   Output<Float64> status{*this, "status", latched, perStep(2), maxPayloadDynamic(1024)};
-  void step(const hypha::CycleTime&) override {}
+  hypha::State step(const hypha::CycleTime&) override { return hypha::ready(); }
 };
 void endpoints(hypha::Node& node) {
   auto pub = node.advertise<Float64>("out", hypha::optionalTopic, hypha::latched, hypha::maxPayloadDynamic(0));
@@ -98,6 +98,15 @@ void use(hypha::Cycle& cycle) {
 }
 """,
             ("StepHarness",),
+        ),
+        "a_step_that_returns_no_state_does_not_compile": (
+            r"""
+struct SilentStep { void operator()(const hypha::CycleTime&) const {} };
+void startSilent(hypha::Cycle& cycle, hypha::Node& node) {
+  (void)cycle.start(node, SilentStep{});
+}
+""",
+            ("StepOfCycle",),
         ),
         "a_step_that_is_not_callable_with_cycle_time_does_not_compile": (
             r"""
@@ -169,7 +178,7 @@ struct Node final : hypha::CycleNode {
   Arrivals<Float64> queued{*this, "queued", perStep(64)};
   Arrivals<String> frames{*this, "frames", perStep(2)};
   Output<String> image{*this, "image", latched, maxPayloadDynamic(1 << 20)};
-  void step(const hypha::CycleTime&) override {}
+  hypha::State step(const hypha::CycleTime&) override { return hypha::ready(); }
 };
 void endpoints(hypha::Node& node) {
   auto pub = node.advertise<Float64>("out", hypha::latched, hypha::maxPayloadDynamic(64));
@@ -212,7 +221,7 @@ int run(int argc, char** argv) { return hypha::runNode<App>(argc, argv, "service
         "cycle_start_cannot_be_overridden": (
             r"""
 struct App final : hypha::CycleNode {
-  void step(const hypha::CycleTime&) override {}
+  hypha::State step(const hypha::CycleTime&) override { return hypha::ready(); }
   std::expected<void, std::string> start(hypha::Node&) { return {}; }
 };
 """,
@@ -232,7 +241,7 @@ void share(hypha::Cycle& cycle) {
             r"""
 struct Node final : hypha::CycleNode {
   Node(int gain, std::string label) : gain_(gain), label_(std::move(label)) {}
-  void step(const hypha::CycleTime&) override {}
+  hypha::State step(const hypha::CycleTime&) override { return hypha::ready(); }
   int gain_;
   std::string label_;
 };
@@ -244,7 +253,7 @@ int run(int argc, char** argv) { return hypha::runNode<Node>(argc, argv, "node",
             r"""
 struct Relay {
   std::deque<hypha::Latest<Float64>>* inputs;
-  void operator()(const hypha::CycleTime&) const {}
+  hypha::State operator()(const hypha::CycleTime&) const { return hypha::ready(); }
 };
 std::expected<void, std::string> start(hypha::Node& node, hypha::Cycle& cycle) {
   std::deque<hypha::Latest<Float64>> inputs;
@@ -279,7 +288,7 @@ struct Node final : hypha::CycleNode {
   hypha::Arrivals<String> commands{*this, "topic_commands"};
   hypha::Output<Float64> status{*this, "topic_status"};
   DoesNotExist broken_;
-  void step(const hypha::CycleTime&) override {}
+  hypha::State step(const hypha::CycleTime&) override { return hypha::ready(); }
 };
 """,
             ("DoesNotExist",),

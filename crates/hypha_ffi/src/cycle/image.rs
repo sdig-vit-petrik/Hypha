@@ -120,7 +120,7 @@ pub(crate) fn close_steps_of_cycle(id: WaitSetId, cycle: CycleId) {
 /// Call `body` on the image and emission of the step `token`, which this thread works on.
 /// `InvalidState` for a token that was handed out and is not open on this thread (done, ended
 /// with its run, or held by another thread); `InvalidArgument` for a token that never was.
-fn with_step<R>(
+pub(crate) fn with_step<R>(
     token: HyphaStep,
     body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
 ) -> Result<R, HyphaStatus> {

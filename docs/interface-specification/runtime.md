@@ -35,9 +35,8 @@ still usable; it reaches the binding only through `hypha_cycle_bind_input_superv
 Subscribers do not reject frames by age. A cycle judges its bindings at one instant on
 the host monotonic clock that `hypha_clock_steady_now_nanos` reads: `NeverArrived`
 before the first frame, `Usable` inside the limit, and `Stale` after it or when the
-frame was sent after that instant. A binding without a limit never expires. Node
-health judges the same bindings with the same rule, so no SDK keeps an age rule of
-its own.
+frame was sent after that instant. A binding without a limit never expires. The input
+rows of `~/state` carry the same verdicts, so no SDK keeps an age rule of its own.
 
 ## Counters
 
@@ -341,9 +340,9 @@ delivery lock so subscribers always receive frames in strict sequence order. For
 real-time scheduling on a single publishing thread, hand data across threads through an
 application queue (`docs/features.md`, "Hand-over to the publishing thread"). The node
 observation calls (`hypha_node_ok`, `hypha_node_shutdown`) are safe to use while another
-thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_check_set` may be called from any thread, as the
-application's checks are read under a lock held for the copy only. Call `hypha_node_state`
-on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
+thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_check_set` and
+`hypha_node_set_state` may be called from any thread, as what they set is read under a lock held for
+the copy only. Call `hypha_node_state` on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
 
 The caller pulls the work of a run. `hypha_waitset_next` returns one item as plain data in a
 `HyphaWork`: a sample (`HYPHA_WORK_SAMPLE`), one due period of a timer (`HYPHA_WORK_TIMER`),

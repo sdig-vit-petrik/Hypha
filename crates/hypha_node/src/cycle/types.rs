@@ -1,5 +1,6 @@
 //! The values of the cycle surface, as plain Rust types. `hypha_ffi` holds the C-layout copies.
 
+use crate::node_state::ReportedState;
 pub use crate::subscriber::Transport;
 pub use hypha_cycle::{CycleHealth, InputVerdict};
 
@@ -159,6 +160,8 @@ pub struct CycleState {
     pub name: String,
     /// The cumulative outcomes as of the last finished step.
     pub health: CycleHealth,
+    /// What the last completed step said of the node.
+    pub reported: ReportedState,
     /// One state per input binding.
     pub inputs: Vec<InputState>,
 }

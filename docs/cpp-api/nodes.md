@@ -87,7 +87,7 @@ delays no sample; it only delays the caller's own loop.
 
 ### 2.4 Counters
 
-`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its required
+`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its state, required
 inputs, checks and log counters, as `hypha top` shows them. A cycle's step times are
 `cycle.health()`. A subscriber's state is `sub.state()` ([qos.md](qos.md) §7).
 
@@ -135,10 +135,12 @@ its oldest message and counts it). Hypha-playground's `ports/hypha_companions` h
 
 ### 2.7 Application status: `hypha::Check`
 
-`~/state` judges a node's inputs. Conditions only the application knows (device absent, fix lost)
-are declared checks: `hypha::Check` of `hypha/introspection.h` (#819). `~/state` gets one row per
-check (`NodeState.checks`) with its description and rule; the node's state follows it and
-`hypha top` and `hypha doctor` show it.
+The state of the node says whether it can do its work now, and the step returns it
+([parameters.md](parameters.md) §9.1). A check names one condition that only the application knows
+(device absent, fix lost), with its own fault code and history: `hypha::Check` of
+`hypha/introspection.h` (#819). One reason cannot replace several checks that fail at the same time.
+`~/state` gets one row per check (`NodeState.checks`) with its description and rule; `hypha top` and
+`hypha doctor` show it. No check changes the state of the node.
 
 ```cpp
 hypha::Check fix{"gnss/fix", "receiver holds a fix", hypha::everyStep("control")};
@@ -150,17 +152,15 @@ fix.errorIf(satellites < 4, "only 3 satellites in view: check the antenna cable"
 - The rule is required. `everyStep(cycle)`: set in every completed step of that cycle. `silence(d)`:
   set at least once every `d`, on the monotonic clock on host time and on simulated time in a
   replay. `holds`: set once, a fact.
-- A check never set is `NOT_SET` and holds the node `WAITING`, as an input that never arrived. One
-  not set within its rule is `STALE`. Destroying the `Check` leaves it `STALE`, "owner destroyed".
-- `ERROR` and `STALE` make the node `DEGRADED`; `WARN` and `OK` change nothing else. Within one step
-  of an every-step check the worst level wins.
+- A check never set is `NOT_SET`. One not set within its rule is `STALE`. Destroying the `Check`
+  leaves it `STALE`, "owner destroyed".
+- Within one step of an every-step check the worst level wins.
 - A name is `component/check`, 1 to 128 bytes of `[a-z0-9_/]`. A description is at most 128 bytes; a
   message over 256 bytes is cut and ends in `...`. At most 64 checks a node.
 - The constructor throws `std::invalid_argument` for a bad name or rule, a name declared before or a
   65th check, and `std::runtime_error` before a `Node` exists. The setters neither allocate nor throw;
   a set after the node is gone does nothing.
-- Each change of a verdict is logged once: at step end for an every-step check, on the 1 s report
-  tick for the others.
+- The 1 s report tick logs each check whose verdict changed since the tick before.
 
 A technician reads the check as a fault ([diagnostics.md](../tools/diagnostics.md)), so write it for
 them:
@@ -169,7 +169,7 @@ them:
 - The name is the fault code. A renamed check starts a new history.
 - The description says what is checked, in the technician's words.
 - The message says what is wrong now and, where you know it, what to look at.
-- `ERROR` is for a node that cannot do its work, `WARN` for what needs attention soon.
+- `ERROR` is for a condition that does not hold, `WARN` for what needs attention soon.
 - A value that helps the diagnosis is an output topic. It needs no check.
 
 ## 3. Time and clock
