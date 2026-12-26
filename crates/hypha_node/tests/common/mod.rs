@@ -31,8 +31,9 @@ pub(crate) const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
 /// loaded host may take seconds, and a tighter bound would test its speed (#64).
 pub(crate) const HANG_LIMIT: Duration = Duration::from_secs(60);
 
-/// The replay source with another host clock.
-pub(crate) struct ReplayOn(pub(crate) &'static dyn HostClock);
+/// The replay source with another host clock, and with another interval at which a clock driver
+/// looks at its timeouts when there is one.
+pub(crate) struct ReplayOn(pub(crate) &'static dyn HostClock, pub(crate) Option<Duration>);
 
 impl TimelineSource for ReplayOn {
     fn mode(&self) -> Result<TimeMode, safe::Error> {
@@ -61,7 +62,8 @@ impl TimelineSource for ReplayOn {
         cycle: &hypha_node::cycle::Cycle,
         setup: &hypha_node::cycle::DriverSetup,
     ) -> Result<(Box<dyn CycleClock>, Duration), safe::Error> {
-        hypha_replay::source().driver_clock(set, cycle, setup)
+        let (clock, wake) = hypha_replay::source().driver_clock(set, cycle, setup)?;
+        Ok((clock, self.1.unwrap_or(wake)))
     }
 }
 
