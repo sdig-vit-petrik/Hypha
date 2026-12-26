@@ -14,11 +14,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use hypha_sdk::msgdef::spec::TypeName;
 use hypha_sdk::reflect::MessageSchema;
 use hypha_sdk::{BusNode, GraphWatch, PublisherOptions, RawPublisher, WaitSet};
 use hypha_tools::following::IDLE_WAIT;
-use hypha_tools::msg_library::{MessageLibrary, installed_message_path};
+use hypha_tools::msg_library::{Resolved, type_in_paths, types_on_topic};
 use hypha_tools::msg_toml::{encode_message, parse_request, template};
 
 use crate::cli::stop_on_signals;
@@ -54,13 +53,6 @@ pub(crate) struct PubArgs {
     /// Seconds to wait for a subscriber before the first send.
     #[arg(long, value_name = "s", default_value_t = 1.0)]
     wait: f64,
-}
-
-/// A type with its full definition and MD5.
-struct Typed {
-    type_name: String,
-    md5: String,
-    definition: String,
 }
 
 pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
@@ -171,23 +163,8 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
 
 /// The type of the message: from the topic's streams on the bus, else from the message
 /// paths, `--msg-path` first, then the SDK's `share/hypha/msg`.
-fn find_type(bus: &BusNode, args: &PubArgs) -> Result<Typed, String> {
-    let streams = bus.list_topics()?;
-    let mut named: Vec<Typed> = Vec::new();
-    for stream in streams.iter().filter(|stream| stream.name == args.topic) {
-        let schema = bus
-            .resolve_schema_hash_now(&stream.name, stream.schema_hash)
-            .map_err(|cause| format!("schema lookup failed for '{}': {cause}", stream.name))?;
-        let Some(schema) = schema else { continue };
-        let wanted = args.type_name.as_ref().is_none_or(|wanted| *wanted == schema.data_type);
-        if wanted && !named.iter().any(|typed| typed.md5 == schema.md5) {
-            named.push(Typed {
-                type_name: schema.data_type,
-                md5: schema.md5,
-                definition: schema.definition,
-            });
-        }
-    }
+fn find_type(bus: &BusNode, args: &PubArgs) -> Result<Resolved, String> {
+    let mut named = types_on_topic(bus, &args.topic, args.type_name.as_deref())?;
     if named.len() > 1 {
         let types: Vec<String> =
             named.iter().map(|typed| format!("{} ({})", typed.type_name, &typed.md5)).collect();
@@ -206,17 +183,9 @@ fn find_type(bus: &BusNode, args: &PubArgs) -> Result<Typed, String> {
             args.topic
         ));
     };
-    let type_name = full
-        .split_once('/')
-        .filter(|(package, name)| !package.is_empty() && !name.is_empty() && !name.contains('/'))
-        .map(|(package, name)| TypeName::new(package, name))
-        .ok_or_else(|| format!("--type {full} is not a package/Name type"))?;
-    let mut paths = args.msg_paths.clone();
-    paths.extend(std::env::current_exe().ok().and_then(|exe| installed_message_path(&exe)));
-    let resolved = MessageLibrary::new(paths).resolve(&type_name).map_err(|cause| {
+    type_in_paths(full, args.msg_paths.clone()).map_err(|cause| {
         format!("{cause}: give a --msg-path that holds {full}, or start a node that uses it")
-    })?;
-    Ok(Typed { type_name: resolved.type_name, md5: resolved.md5, definition: resolved.definition })
+    })
 }
 
 fn has_subscriber(publisher: &RawPublisher) -> bool {
