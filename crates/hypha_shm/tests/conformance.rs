@@ -2,12 +2,12 @@
 #![cfg(test)]
 
 mod support;
-use support::sealed_send;
+use support::send_bytes;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypha_core::port::{PortError, TopicSpec};
-use hypha_shm::{Publisher, Transport};
+use hypha_shm::Transport;
 
 fn session(label: &str) -> Transport {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -15,20 +15,14 @@ fn session(label: &str) -> Transport {
     Transport::with_name(&name).expect("transport: /dev/shm must be writable")
 }
 
-fn send_on(publisher: &mut Publisher, payload: &[u8]) {
-    let mut loan = publisher.loan(payload.len()).expect("loan");
-    loan.as_mut_bytes().copy_from_slice(payload);
-    loan.send_frame(sealed_send::metadata(), 0).expect("send");
-}
-
 #[test]
 fn a_published_sample_reads_back_with_the_same_bytes() {
     let transport = session("round_trip");
     let spec = TopicSpec::new("/conformance/round_trip").with_type("hypha_test/Data");
-    let mut publisher = transport.publish(&spec).expect("publish");
+    let publisher = transport.publish(&spec).expect("publish");
     let subscriber = transport.subscribe(&spec).expect("subscribe");
 
-    send_on(&mut publisher, b"hello");
+    send_bytes(&publisher, b"hello");
 
     let sample = subscriber.try_receive().expect("receive").expect("a sample is pending");
     assert_eq!(sample.payload(), b"hello", "the bytes read back must be the bytes written");
@@ -43,9 +37,9 @@ fn every_byte_value_survives_the_round_trip() {
 
     let transport = session("bytes");
     let spec = TopicSpec::new("/conformance/bytes").with_type("hypha_test/Data");
-    let mut publisher = transport.publish(&spec).expect("publish");
+    let publisher = transport.publish(&spec).expect("publish");
     let subscriber = transport.subscribe(&spec).expect("subscribe");
-    send_on(&mut publisher, &payload);
+    send_bytes(&publisher, &payload);
 
     let sample = subscriber.try_receive().expect("receive").expect("a sample is pending");
     assert_eq!(sample.payload(), &payload[..], "a transport must not alter any byte value");
@@ -69,11 +63,11 @@ fn a_subscriber_with_nothing_pending_answers_none() {
 fn every_subscriber_on_a_topic_receives_every_sample() {
     let transport = session("fan_out");
     let spec = TopicSpec::new("/conformance/fan_out").with_type("hypha_test/Data");
-    let mut publisher = transport.publish(&spec).expect("publish");
+    let publisher = transport.publish(&spec).expect("publish");
     let first = transport.subscribe(&spec).expect("subscribe first");
     let second = transport.subscribe(&spec).expect("subscribe second");
 
-    send_on(&mut publisher, b"both");
+    send_bytes(&publisher, b"both");
 
     let to_first = first.try_receive().expect("receive").expect("first subscriber gets it");
     let to_second = second.try_receive().expect("receive").expect("second subscriber gets it");
@@ -85,8 +79,8 @@ fn every_subscriber_on_a_topic_receives_every_sample() {
 fn a_late_subscriber_gets_no_history() {
     let transport = session("history");
     let spec = TopicSpec::new("/conformance/history").with_type("hypha_test/Data");
-    let mut publisher = transport.publish(&spec).expect("publish");
-    send_on(&mut publisher, b"early");
+    let publisher = transport.publish(&spec).expect("publish");
+    send_bytes(&publisher, b"early");
 
     let subscriber = transport.subscribe(&spec).expect("subscribe");
 
@@ -131,11 +125,11 @@ fn a_dropped_loan_delivers_nothing() {
 fn a_queue_of_depth_one_keeps_the_newest_sample() {
     let transport = session("drop_oldest");
     let spec = TopicSpec::new("/conformance/drop_oldest").with_type("hypha_test/Data").keeping(1);
-    let mut publisher = transport.publish(&spec).expect("publish");
+    let publisher = transport.publish(&spec).expect("publish");
     let subscriber = transport.subscribe(&spec).expect("subscribe");
 
-    send_on(&mut publisher, b"1");
-    send_on(&mut publisher, b"2");
+    send_bytes(&publisher, b"1");
+    send_bytes(&publisher, b"2");
 
     let sample = subscriber.try_receive().expect("receive").expect("a sample is pending");
     assert_eq!(sample.payload(), b"2", "drop-oldest must keep the newest sample");

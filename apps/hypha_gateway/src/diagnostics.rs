@@ -162,7 +162,11 @@ impl Diagnostics {
     /// # Errors
     /// A message when the bus refuses the publisher.
     pub fn new(node: &BusNode) -> Result<Self, String> {
-        Ok(Self { report: node.diagnostics_report()?, node: node.name()?, reported: Vec::new() })
+        Ok(Self {
+            report: node.diagnostics_report()?,
+            node: node.name().to_owned(),
+            reported: Vec::new(),
+        })
     }
 
     /// The inputs each route refused since the last call, with the route's report. One

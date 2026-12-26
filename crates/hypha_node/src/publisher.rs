@@ -222,11 +222,11 @@ pub fn publish(
     Ok(publisher)
 }
 
-/// The smallest queue size among the subscribers connected to `publisher`, or 0 when
+/// The smallest queue size among the subscribers connected to `publisher`, or `None` when
 /// none is connected.
 #[must_use]
-pub fn publisher_min_subscriber_buffer(publisher: &HyphaPublisher) -> usize {
-    publisher.port.min_subscriber_buffer().unwrap_or(0)
+pub fn publisher_min_subscriber_buffer(publisher: &HyphaPublisher) -> Option<usize> {
+    publisher.port.min_subscriber_buffer()
 }
 
 /// Encode directly into a stack-owned loan. Failed writes release it unsent. A pool
@@ -255,10 +255,9 @@ pub(crate) fn send_frame_with(
     Ok(())
 }
 
-/// The number of subscribers `publisher` reaches now, or `None` when the transport
-/// cannot tell.
+/// The number of subscribers `publisher` reaches now.
 #[must_use]
-pub fn publisher_subscriber_count(publisher: &HyphaPublisher) -> Option<usize> {
+pub fn publisher_subscriber_count(publisher: &HyphaPublisher) -> usize {
     publisher.port.subscriber_count()
 }
 

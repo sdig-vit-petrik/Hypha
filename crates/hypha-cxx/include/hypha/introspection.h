@@ -262,14 +262,6 @@ class Check
         );
     }
 
-    /// WARN with @p message while @p doubtful holds, else OK.
-    void warnIf(bool doubtful, std::string_view message) noexcept
-    {
-        this->set(
-            doubtful ? CheckLevel::Warn : CheckLevel::Ok, doubtful ? message : std::string_view{}
-        );
-    }
-
     /// Set @p level, OK, WARN or ERROR, with @p message; STALE and NOT_SET are the framework's
     /// verdicts and are ignored here.
     void set(CheckLevel level, std::string_view message) noexcept

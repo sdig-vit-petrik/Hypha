@@ -154,9 +154,9 @@ fn every_file_and_directory_of_a_node_is_private() {
         .with_definition("uint32 value");
     let _publisher = transport.publish(&spec).expect("publisher");
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-    let mut waitset = transport.waitset("modes").expect("a WaitSet");
-    let mut listeners = subscriber.open_listeners().expect("listeners");
-    listeners.push(transport.graph_listener().expect("a graph listener"));
+    let mut waitset = transport.waitset().expect("a WaitSet");
+    let mut listeners = subscriber.open_listeners();
+    listeners.push(transport.graph_listener());
     waitset.attach(listeners, Trigger::Event).expect("attach");
     let _watch = transport.graph_watch().expect("a graph watch");
 

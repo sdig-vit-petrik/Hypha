@@ -34,7 +34,7 @@ impl Dispatcher for StopsWithTheProcess {
 #[test]
 fn a_process_stop_from_another_thread_ends_a_wait_that_has_no_limit() {
     let transport = Transport::with_name(&unique_name("process_stop")).expect("transport");
-    let mut waitset = transport.waitset(&unique_name("process_stop_ctl")).expect("waitset");
+    let mut waitset = transport.waitset().expect("waitset");
     // A registration is ready at the run's start, so the first turn runs before any wait; the
     // timed trigger has no period and no deadline, so the wait after it has no limit.
     waitset.attach(Vec::new(), Trigger::Timed).expect("attach");

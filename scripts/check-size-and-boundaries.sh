@@ -126,17 +126,15 @@ CAPS = {
 PROD_RATCHET = {
     "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1545,
     "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1039,
-    "apps/hypha_tools/src/load/coordinator.rs": 1048,
+    "apps/hypha_tools/src/load/coordinator.rs": 1038,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 858,
-    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 820,
 }
 
 # Grandfathered test and doc monoliths: warn on growth, fail if stale (dropped <= cap).
 # Prefer topic splits (<suite>/<topic>.rs, docs/<doc>/<topic>.md) when adding to these.
 SOFT_RATCHET = {
     # tests (>600)
-    "crates/hypha-cxx/test/test_step_harness.cpp": 1039,
-    "crates/hypha-cxx/test/test_cycle_node.cpp": 970,
+    "crates/hypha-cxx/test/test_cycle_node.cpp": 944,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 784,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
     "crates/hypha_msggen/tests/emit_cpp.rs": 714,
@@ -208,7 +206,7 @@ if errors:
 # The share of top-layer tests and the hypha_ffi test ratio are reported by
 # scripts/repo-health.sh, not gated here (#694).
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 67
+MAX_TEST_SLEEPS = 64
 SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/base/test/test_clock.cpp",
     "crates/hypha_ffi/tests/slow_callback_budget.rs",  # the sleep is the overrun under test
@@ -218,7 +216,7 @@ SLEEP_ALLOWLIST = frozenset({
 MAX_PROD_ALLOWS = 3
 # 7. Silent defaults in the tier A crates (#652, #692): a broken invariant read as zero, false,
 #    "" or a default value. Shrink-only: fail stop instead (docs/rust-style.md, House rules).
-MAX_KERNEL_DEFAULTS = 107
+MAX_KERNEL_DEFAULTS = 106
 TIER_B_CRATES = ("crates/hypha_testkit/", "crates/hypha_testing_mcap/")
 
 import re

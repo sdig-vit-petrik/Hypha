@@ -24,7 +24,7 @@ fn each_schema_of_a_name_is_its_own_stream() {
 
     assert_eq!(received(&first_in), [1, 3], "no frame of the other schema reaches a reader");
     assert_eq!(received(&second_in), [2]);
-    assert_eq!(first_in.publisher_count().expect("count"), 1, "its own stream's publisher");
+    assert_eq!(first_in.publisher_count(), 1, "its own stream's publisher");
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn a_reader_of_every_schema_reads_each_stream_that_exists() {
     let mut bytes = received(&reader);
     bytes.sort_unstable();
     assert_eq!(bytes, [1, 2]);
-    let listeners = reader.open_listeners().expect("listeners");
+    let listeners = reader.open_listeners();
     assert_eq!(listeners.len(), 2, "a reader of every schema listens to each stream");
 }
 
@@ -72,7 +72,7 @@ fn a_reader_of_every_schema_is_refused_whole() {
         .map(|_| transport.subscribe(&second(&topic)).expect("a subscriber"))
         .collect();
     assert_eq!(refusal(&every), Some(PortError::ResourceLimit));
-    assert_eq!(open.subscriber_count().expect("count"), 0, "no entry stays in the first stream");
+    assert_eq!(open.subscriber_count(), 0, "no entry stays in the first stream");
 }
 
 /// A subscription names one topic, whichever streams of it it reads.

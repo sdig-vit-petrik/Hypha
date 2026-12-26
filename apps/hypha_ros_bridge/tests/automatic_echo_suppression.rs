@@ -90,8 +90,8 @@ fn a_frame_the_bridge_published_is_recognised_when_the_bus_hands_it_back() {
             assert!(sent, "the bus refused the publish");
         }
         if let Some(received) = follower.next_sample().expect("a read") {
-            let identity = received.identity().expect("an identity");
-            let bytes = received.bytes().expect("a payload");
+            let identity = received.identity();
+            let bytes = received.bytes();
             recognised = Some((recent.take_echo(&identity, bytes), format!("{identity:?}")));
         }
         recognised.is_some()

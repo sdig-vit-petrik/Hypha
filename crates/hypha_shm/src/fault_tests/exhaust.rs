@@ -67,15 +67,13 @@ fn child() {
     });
     let mut waitset = transport
         .as_ref()
-        .and_then(|transport| attempt(&mut refused, "WaitSet", transport.waitset("exhaust")));
+        .and_then(|transport| attempt(&mut refused, "WaitSet", transport.waitset()));
     if let (Some(transport), Some(subscriber), Some(waitset)) =
         (&transport, &subscriber, &mut waitset)
     {
-        let attached = subscriber.open_listeners().and_then(|mut listeners| {
-            listeners.push(transport.graph_listener()?);
-            waitset.attach(listeners, Trigger::Event)
-        });
-        attempt(&mut refused, "attach", attached);
+        let mut listeners = subscriber.open_listeners();
+        listeners.push(transport.graph_listener());
+        attempt(&mut refused, "attach", waitset.attach(listeners, Trigger::Event));
     }
     let made_short = subscriber.is_some();
     say("made");

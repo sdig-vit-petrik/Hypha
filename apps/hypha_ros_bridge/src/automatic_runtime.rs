@@ -8,15 +8,15 @@ use std::time::{Duration, Instant};
 
 use hypha_sdk::{
     BusNode, FollowError, Listing, ListingFeed, PublisherOptions, RawPublisher, ReceivedSample,
-    ResolvedSchema, StreamFollower, StreamKey, StreamListings, StreamSelector,
+    ResolvedSchema, SchemaIdentityCache, StreamFollower, StreamKey, StreamListings, StreamSelector,
 };
 use roslibrust::ros1::{NodeHandle, PublisherAny};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::automatic::RosTopicState;
 use crate::automatic::{
-    AutoFlow, HyphaTopicState, RecentSample, RecentSamples, desired_flows, topic_states,
+    AutoFlow, HyphaTopicState, RecentSample, RecentSamples, RosTopicState, desired_flows,
+    topic_states,
 };
 use crate::bridged_streams::{Admission, BridgedStreams, not_bridged_warning};
 use crate::error::BridgeError;
@@ -26,7 +26,6 @@ use crate::routing::{
     BridgeMsg, forward_from_ros, handoff_closed, is_latched_topic, publish_to_ros,
 };
 use crate::runtime::{BridgeConfig, schema_serving_waitset, serve_bus};
-use hypha_sdk::SchemaIdentityCache;
 
 const GRAPH_REFRESH: Duration = Duration::from_millis(500);
 const TOPIC_REFRESH: Duration = Duration::from_millis(500);
@@ -243,15 +242,8 @@ impl AutoBusRuntime {
         if stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        let Some(identity) = sample.identity() else {
-            log::debug!("ignoring automatic hypha sample without identity");
-            return Ok(());
-        };
+        let (identity, bytes) = (sample.identity(), sample.bytes());
         let topic = identity.topic;
-        let Some(bytes) = sample.bytes() else {
-            log::warn!("dropping malformed automatic hypha sample on {topic}");
-            return Ok(());
-        };
         // The bridge's own samples come first: they must not choose the stream of their topic.
         if self.recent.take_echo(&identity, bytes) {
             return Ok(());
@@ -290,16 +282,12 @@ impl AutoBusRuntime {
     /// Says, once for the stream, that ROS 1 carries one type per topic and which of the
     /// topic's streams it is not given.
     fn report_unbridged(&self, bus: &BusNode, topic: &str, bridged: u64, dropped: u64) {
-        let describe = |schema_hash: u64| match self.schema_resolver.resolve(
-            bus,
-            topic,
-            schema_hash,
-            Instant::now(),
-        ) {
-            Some(schema) => {
-                format!("{} ({})", schema.data_type, schema.md5.get(..8).unwrap_or(&schema.md5))
-            }
-            None => format!("schema {schema_hash:016x}"),
+        let describe = |schema_hash: u64| {
+            let schema = self.schema_resolver.resolve(bus, topic, schema_hash, Instant::now());
+            schema.map_or_else(
+                || format!("schema {schema_hash:016x}"),
+                |schema| format!("{} ({:.8})", schema.data_type, schema.md5),
+            )
         };
         log::warn!(
             "{topic} carries more than one stream and a ROS 1 topic carries one type: bridging \
@@ -544,10 +532,9 @@ impl RosIngressSet {
             .topics
             .iter()
             .filter(|(topic, state)| {
-                let Some(hypha_state) = hypha_topics.get(*topic) else {
-                    return false;
-                };
-                desired_flows(state, hypha_state).contains(&AutoFlow::RosToHypha)
+                hypha_topics.get(*topic).is_some_and(|hypha_state| {
+                    desired_flows(state, hypha_state).contains(&AutoFlow::RosToHypha)
+                })
             })
             .map(|(topic, _)| topic.clone())
             .collect();
@@ -619,8 +606,7 @@ impl RosIngressSet {
 
     fn report_probe_failure(&mut self, topic: &str, error: &BridgeError) {
         let message = error.to_string();
-        let already_reported = self.probe_failures.get(topic) == Some(&message);
-        if already_reported {
+        if self.probe_failures.get(topic) == Some(&message) {
             return;
         }
         log::error!("automatic bridge does not route {topic} to hypha: {message}");

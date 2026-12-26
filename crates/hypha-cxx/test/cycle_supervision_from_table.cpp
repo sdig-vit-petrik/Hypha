@@ -22,35 +22,13 @@
 
 using UInt32 = std_msgs::UInt32;
 using namespace hypha::literals;
+using hypha_test::publishUntil;
 
 namespace {
 
 std::string topicFor(const std::string& name)
 {
     return hypha_test::testTopic("/" + name);
-}
-
-/// Calls @p publish once per 10 ms slice until @p done holds. The predicate only observes.
-bool publishUntil(
-    hypha::Node&                 node,
-    const std::function<void()>& publish,
-    const std::function<bool()>& done,
-    std::chrono::seconds         bound
-)
-{
-    const auto deadline = std::chrono::steady_clock::now() + bound;
-    while (!done()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        publish();
-        hypha_test::advance(10_ms);
-        if (!node.runFor(1_ms).ok()) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return true;
 }
 
 class L2SupervisionFixture : public ::testing::Test

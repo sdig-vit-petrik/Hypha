@@ -132,7 +132,7 @@ pub fn waitset_attach_data_wake(
 ) -> Result<HyphaAttachmentId, Error> {
     let mut listeners = Vec::new();
     for subscriber in subscribers {
-        listeners.extend(subscriber.port.open_listeners().map_err(Error::from)?);
+        listeners.extend(subscriber.port.open_listeners());
     }
     attach(set, Request::DataWake { listeners })
 }
@@ -142,12 +142,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
         Request::Subscription { subscriber } => {
             let previous = subscriber.attach_for_dispatch()?;
             // One listener per stream: a sample on any of them wakes the run.
-            let attached = subscriber
-                .port
-                .open_listeners()
-                .map_err(Error::from)
-                .and_then(|listeners| set.native_attach(listeners, Trigger::Event));
-            match attached {
+            match set.native_attach(subscriber.port.open_listeners(), Trigger::Event) {
                 Ok(id) => Ok((id, Target::Subscription { subscriber })),
                 // COVERAGE: the native attach fails only at the backend's registration limit,
                 // which the check before it keeps, or on a faulty transport; the subscriber
@@ -296,7 +291,7 @@ pub(crate) fn attach_driver_cycle(
 ) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let (clock, wake) = set.node().source.driver_clock(set, cycle, setup)?;
     let listeners = match clock.wake_input() {
-        Some(input) => crate::locked(input.subscriber()).port.open_listeners()?,
+        Some(input) => crate::locked(input.subscriber()).port.open_listeners(),
         None => Vec::new(),
     };
     let request = Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) };

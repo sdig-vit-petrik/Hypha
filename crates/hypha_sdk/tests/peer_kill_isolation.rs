@@ -107,7 +107,7 @@ impl Survivors {
     /// Takes every queued sample and files it by its tag.
     fn drain(&mut self) {
         while let Some(sample) = self.subscriber.try_receive().expect("receive") {
-            let bytes = sample.bytes().expect("an accepted sample has a payload");
+            let bytes = sample.bytes();
             let (tag, counter_bytes) = bytes.split_first().expect("a frame starts with its tag");
             let counter =
                 u64::from_le_bytes(counter_bytes.try_into().expect("an eight byte counter"));
@@ -198,7 +198,7 @@ fn a_killed_reader_does_not_stop_its_publisher() {
     survivors.publish_and_read(FRAMES_AFTER_THE_KILL, Duration::ZERO);
 
     survivors.assert_intact();
-    assert_eq!(survivors.subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(survivors.subscriber.missing_sequences(), 0);
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn a_reader_killed_while_it_holds_samples_does_not_exhaust_the_pool() {
     survivors.publish_and_read(FRAMES_AFTER_THE_KILL, Duration::ZERO);
 
     survivors.assert_intact();
-    assert_eq!(survivors.subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(survivors.subscriber.missing_sequences(), 0);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_publisher_killed_with_an_unsent_loan_costs_the_survivors_nothing() {
         .collect();
     assert_eq!(survivors.peer_frames, sent, "the frames of the killed publisher");
     survivors.assert_intact();
-    assert_eq!(survivors.subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(survivors.subscriber.missing_sequences(), 0);
 
     // The dead node's name, with its loan, is free for a new run.
     let second_run = Peer::start("flood", &peer_node, &topic, "b");
@@ -352,7 +352,7 @@ fn bind_supervised_input(
 fn counters(reader: &mut RawSubscriber) -> Vec<u64> {
     std::iter::from_fn(|| reader.try_receive().expect("receive"))
         .map(|sample| {
-            let bytes = sample.bytes().expect("an accepted sample has a payload");
+            let bytes = sample.bytes();
             let counter = bytes.get(1..).expect("a frame starts with its tag");
             u64::from_le_bytes(counter.try_into().expect("an eight byte counter"))
         })
@@ -407,8 +407,8 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
         }
         assert!(started.elapsed() < DEADLINE, "no stale verdict within {DEADLINE:?}");
     }
-    assert_eq!(first_reader.missing_sequences().expect("count"), 0);
-    assert_eq!(second_reader.missing_sequences().expect("count"), 0);
+    assert_eq!(first_reader.missing_sequences(), 0);
+    assert_eq!(second_reader.missing_sequences(), 0);
     assert_eq!(counters(&mut second_reader), Vec::<u64>::new(), "nothing arrives after the kill");
     let health = safe::cycle_state(held).health;
     assert_eq!(health.callback_failures, 0, "no step of the consumer failed");

@@ -64,15 +64,11 @@ pub struct GraphWatch {
 impl GraphWatch {
     /// Whether a publisher or a subscriber of the domain came or went since the last call.
     /// One non-blocking read; it takes every pending notification.
-    ///
-    /// # Errors
-    /// Returns a message when the notification service cannot be read.
-    pub fn changed(&self) -> Result<bool, String> {
-        self.watch.changed().map_err(|error| named_error("graph event failed", error))
+    #[must_use]
+    pub fn changed(&self) -> bool {
+        self.watch.changed()
     }
-}
 
-impl GraphWatch {
     /// Waits up to `timeout` for a publisher or a subscriber of the domain to come or go, and
     /// takes the notifications; true when one came. The thread sleeps in the kernel.
     ///

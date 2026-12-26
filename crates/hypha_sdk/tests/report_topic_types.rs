@@ -17,7 +17,7 @@ fn a_foreign_type_on_the_nodes_own_state_is_refused() {
     let bus = node("t14_state");
     let refused = bus.publish_raw("~/state", "std_msgs/UInt8", UINT8_MD5, "");
     assert!(refused.is_err(), "UInt8 on ~/state must be refused");
-    let absolute = format!("/{}/state", bus.name().expect("the node name"));
+    let absolute = format!("/{}/state", bus.name());
     let refused = bus.publish_raw(&absolute, "std_msgs/UInt8", UINT8_MD5, "");
     assert!(refused.is_err(), "the absolute name is the same topic");
 }

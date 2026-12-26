@@ -402,6 +402,8 @@ if(HYPHA_BUILD_TESTS)
     test/test_fail_run.cpp
     test/test_application_skeleton.cpp
     test/test_step_harness.cpp
+    test/test_step_harness_deliver.cpp
+    test/test_step_harness_optional_ports.cpp
     test/test_raw_endpoints.cpp
     test/test_endpoint_options.cpp
     test/test_topic_overloading.cpp

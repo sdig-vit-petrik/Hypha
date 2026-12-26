@@ -142,7 +142,7 @@ fn a_wake_ends_the_run_on_a_sample_and_leaves_it_to_the_reader() {
     assert!(woken.ok());
     assert_eq!(woken.reason, StopReason::Requested, "a sample queued before the run ends it");
     let received = subscriber.try_receive().expect("receive").expect("the wake left the sample");
-    assert_eq!(received.bytes(), Some(&[7_u8, 0, 0, 0][..]));
+    assert_eq!(received.bytes(), [7_u8, 0, 0, 0]);
     drop(received);
     // The wake took its notification: with the sample read, the next run lasts to its limit.
     let after = waitset.run_for(Duration::from_millis(20));

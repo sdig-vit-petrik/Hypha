@@ -20,14 +20,14 @@ fn a_watch_says_that_an_endpoint_came_and_that_it_went_and_is_quiet_between() {
     let peer = BusNode::new(&unique_name("watch_peer")).expect("peer");
     let watch = reader.graph_watch().expect("watch");
     let topic = format!("/{}/odom", unique_name("watch"));
-    assert!(!watch.changed().expect("read"), "nothing happened yet");
+    assert!(!watch.changed(), "nothing happened yet");
 
     let publisher = peer.publish_raw(&topic, "t/T", V1, "").expect("publisher");
-    assert!(within(2, || watch.changed().expect("read")), "a publisher came");
-    assert!(!watch.changed().expect("read"), "the notification is taken once");
+    assert!(within(2, || watch.changed()), "a publisher came");
+    assert!(!watch.changed(), "the notification is taken once");
 
     drop(publisher);
-    assert!(within(2, || watch.changed().expect("read")), "a publisher went");
+    assert!(within(2, || watch.changed()), "a publisher went");
 }
 
 #[test]
@@ -50,8 +50,8 @@ fn a_stream_is_read_by_its_hash_alone_and_no_other_stream_is() {
     let mut seen = Vec::new();
     within(2, || {
         while let Some(sample) = reading.try_receive().expect("receive") {
-            assert_eq!(sample.identity().expect("identity").schema_hash, hash_1);
-            seen.push(sample.bytes().expect("bytes").to_vec());
+            assert_eq!(sample.identity().schema_hash, hash_1);
+            seen.push(sample.bytes().to_vec());
         }
         seen.len() >= 2
     });

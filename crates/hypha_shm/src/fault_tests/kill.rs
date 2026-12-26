@@ -57,10 +57,10 @@ fn child() {
         }
         "subscriber" => {
             let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
-            let mut waitset = transport.waitset("kill").expect("a WaitSet");
+            let mut waitset = transport.waitset().expect("a WaitSet");
             if step == "waiting" {
-                let mut listeners = subscriber.open_listeners().expect("listeners");
-                listeners.push(transport.graph_listener().expect("a graph listener"));
+                let mut listeners = subscriber.open_listeners();
+                listeners.push(transport.graph_listener());
                 waitset.attach(listeners, Trigger::Event).expect("an attached subscriber");
             }
             say("subscribed");
@@ -235,10 +235,10 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         }
         peer.tell("go");
         peer.wait_for("ready");
-        assert_eq!(publisher.subscriber_count(), Some(1), "{step}: live subscriber counted");
+        assert_eq!(publisher.subscriber_count(), 1, "{step}: live subscriber counted");
         assert_eq!(publisher.min_subscriber_buffer(), Some(DEPTH), "{step}: live depth reported");
         peer.kill();
-        assert_eq!(publisher.subscriber_count(), Some(0), "{step}: dead subscriber not counted");
+        assert_eq!(publisher.subscriber_count(), 0, "{step}: dead subscriber not counted");
         assert_eq!(publisher.min_subscriber_buffer(), None, "{step}: dead depth not reported");
 
         for sequence in 101..=110 {
@@ -250,8 +250,7 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let reclaimer = Transport::with_name(&node).expect("a node that reclaims its dead run");
         assert_eq!(publisher.pool(), (slots, slots), "{step}: every slot is free again");
         let mut expected = before;
-        let id = reclaimer.node_id().and_then(|id| u64::try_from(id).ok());
-        expected.insert(crate::registry::node_path(directory, id.expect("a node id")));
+        expected.insert(crate::registry::node_path(directory, reclaimer.node_id()));
         // The publisher keeps the dead subscriber's chunk and region until its next
         // housekeeping.
         let port = publisher.port_id();
@@ -296,7 +295,7 @@ fn a_publisher_killed_at_any_step_leaves_only_whole_frames() {
         peer.tell("go");
         peer.wait_for("ready");
         peer.kill();
-        assert_eq!(subscriber.publisher_count(), Ok(0), "a dead publisher is not counted");
+        assert_eq!(subscriber.publisher_count(), 0, "a dead publisher is not counted");
 
         let first = subscriber.try_receive().expect("a receive");
         let rest = drain(&subscriber);

@@ -19,6 +19,8 @@
 
 using UInt32 = std_msgs::UInt32;
 using namespace hypha::literals;
+using hypha_test::occurrences;
+using hypha_test::publishUntil;
 
 namespace {
 
@@ -35,29 +37,6 @@ bool advanceSimulated(hypha::Node& node, int milliseconds)
         if (!node.runFor(1_ms).ok()) {
             return false;
         }
-    }
-    return true;
-}
-
-/// Calls @p publish once per 10 ms slice until @p done holds. The predicate only observes.
-bool publishUntil(
-    hypha::Node&                 node,
-    const std::function<void()>& publish,
-    const std::function<bool()>& done,
-    std::chrono::seconds         bound
-)
-{
-    const auto deadline = std::chrono::steady_clock::now() + bound;
-    while (!done()) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        publish();
-        hypha_test::advance(10_ms);
-        if (!node.runFor(1_ms).ok()) {
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return true;
 }
@@ -117,17 +96,6 @@ uint8_t currentNodeState()
     const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
     EXPECT_TRUE(state.has_value());
     return state.has_value() ? state->state : hypha_msgs::NodeState::WAITING;
-}
-
-int countOf(const std::string& output, const std::string& text)
-{
-    int         count = 0;
-    std::size_t position = output.find(text);
-    while (position != std::string::npos) {
-        ++count;
-        position = output.find(text, position + text.size());
-    }
-    return count;
 }
 
 /// Two Latest ports on one topic, each with its own subscriber and silence limit.
@@ -280,8 +248,8 @@ TEST_F(SupervisionFixture, TwoPortsOfOneCycleOnOneTopicKeepTheirOwnLimits)
     EXPECT_TRUE(ports.slow.stale());
     const std::string output = ::testing::internal::GetCapturedStderr();
     // Each port logs its own change under its own name.
-    EXPECT_EQ(countOf(output, "input 'fast' (" + topic + ") is stale: "), 1) << output;
-    EXPECT_EQ(countOf(output, "input 'slow' (" + topic + ") is stale: "), 1) << output;
+    EXPECT_EQ(occurrences(output, "input 'fast' (" + topic + ") is stale: "), 1) << output;
+    EXPECT_EQ(occurrences(output, "input 'slow' (" + topic + ") is stale: "), 1) << output;
 }
 
 TEST_F(SupervisionFixture, SupervisionSettersAfterStartThrow)

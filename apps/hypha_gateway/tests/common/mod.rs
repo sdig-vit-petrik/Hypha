@@ -114,6 +114,5 @@ fn list(directory: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// The payload of the next message `subscriber` holds.
 pub(crate) fn next_message(subscriber: &mut RawSubscriber) -> Option<Vec<u8>> {
-    let sample = subscriber.try_receive().ok().flatten()?;
-    sample.bytes().map(<[u8]>::to_vec)
+    Some(subscriber.try_receive().ok().flatten()?.bytes().to_vec())
 }

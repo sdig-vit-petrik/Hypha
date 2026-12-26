@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 mod support;
-use support::{Dispatcher, drive, sealed_send};
+use support::{Dispatcher, drive, sealed_send, thread_count};
 
 use core::time::Duration;
 use std::sync::Arc;
@@ -78,9 +78,9 @@ fn an_event_driven_subscription_delivers_queued_data_on_the_calling_thread() {
     let publisher = sender.publish(&spec).expect("publish");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
 
-    let mut waitset = receiver.waitset(&unique_name("waitset_event_ctl")).expect("waitset");
+    let mut waitset = receiver.waitset().expect("waitset");
     let subscriber = subscriber;
-    let listener = subscriber.open_listeners().expect("open a listener");
+    let listener = subscriber.open_listeners();
     let attachment = waitset.attach(listener, Trigger::Event).expect("attach");
 
     let mut loan = publisher.loan(4).expect("loan");
@@ -103,9 +103,9 @@ fn a_periodic_subscription_ticks_without_any_publisher() {
     let receiver = Transport::with_name(&unique_name("waitset_periodic_rx")).expect("rx");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
 
-    let mut waitset = receiver.waitset(&unique_name("waitset_periodic_ctl")).expect("waitset");
+    let mut waitset = receiver.waitset().expect("waitset");
     let subscriber = subscriber;
-    let listener = subscriber.open_listeners().expect("open a listener");
+    let listener = subscriber.open_listeners();
     let attachment =
         waitset.attach(listener, Trigger::Periodic(Duration::from_millis(10))).expect("attach");
 
@@ -125,9 +125,9 @@ fn a_stop_handle_ends_a_run_from_another_thread() {
 
     let receiver = Transport::with_name(&unique_name("waitset_stop_rx")).expect("rx");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
-    let mut waitset = receiver.waitset(&unique_name("waitset_stop_ctl")).expect("waitset");
+    let mut waitset = receiver.waitset().expect("waitset");
     let subscriber = subscriber;
-    let listener = subscriber.open_listeners().expect("open a listener");
+    let listener = subscriber.open_listeners();
     let attachment =
         waitset.attach(listener, Trigger::Periodic(Duration::from_millis(10))).expect("attach");
 
@@ -163,12 +163,12 @@ fn two_waitsets_run_on_two_application_threads() {
         .subscribe(&TopicSpec::new(&topic_b).with_type("hypha_test/Data"))
         .expect("sub b");
 
-    let mut waitset_a = transport_a.waitset(&unique_name("waitset_pair_ctl_a")).expect("ws a");
-    let mut waitset_b = transport_b.waitset(&unique_name("waitset_pair_ctl_b")).expect("ws b");
+    let mut waitset_a = transport_a.waitset().expect("ws a");
+    let mut waitset_b = transport_b.waitset().expect("ws b");
     let subscriber_a = subscriber_a;
     let subscriber_b = subscriber_b;
-    let listener_a = subscriber_a.open_listeners().expect("open a listener");
-    let listener_b = subscriber_b.open_listeners().expect("open a listener");
+    let listener_a = subscriber_a.open_listeners();
+    let listener_b = subscriber_b.open_listeners();
     let attachment_a =
         waitset_a.attach(listener_a, Trigger::Periodic(Duration::from_millis(10))).expect("a");
     let attachment_b =
@@ -191,16 +191,6 @@ fn two_waitsets_run_on_two_application_threads() {
     assert_eq!((dispatcher.empty, empty_b), (3, 3), "each run made its own calls");
 }
 
-/// Count the threads of this process through the operating system.
-///
-/// Process-global: needs one process per test, as nextest gives.
-fn thread_count() -> usize {
-    let pid = std::process::id();
-    let output =
-        std::process::Command::new("ps").args(["-M", &pid.to_string()]).output().expect("ps -M");
-    String::from_utf8_lossy(&output.stdout).lines().count().saturating_sub(1)
-}
-
 #[test]
 fn the_caller_owned_path_adds_no_thread() {
     let topic = format!("/{}", unique_name("waitset_nothread"));
@@ -209,9 +199,9 @@ fn the_caller_owned_path_adds_no_thread() {
     let before = thread_count();
     let receiver = Transport::with_name(&unique_name("waitset_nothread_rx")).expect("rx");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
-    let mut waitset = receiver.waitset(&unique_name("waitset_nothread_ctl")).expect("waitset");
+    let mut waitset = receiver.waitset().expect("waitset");
     let subscriber = subscriber;
-    let listener = subscriber.open_listeners().expect("open a listener");
+    let listener = subscriber.open_listeners();
     waitset.attach(listener, Trigger::Event).expect("attach");
     let after = thread_count();
 
@@ -230,8 +220,8 @@ fn a_bounded_run_takes_one_turn_even_when_its_limit_passed_during_setup() {
     let publisher = sender.publish(&spec).expect("publish");
     let subscriber = receiver.subscribe(&spec).expect("subscribe");
 
-    let mut waitset = receiver.waitset(&unique_name("waitset_one_turn_ctl")).expect("waitset");
-    let listener = subscriber.open_listeners().expect("open a listener");
+    let mut waitset = receiver.waitset().expect("waitset");
+    let listener = subscriber.open_listeners();
     let attachment = waitset.attach(listener, Trigger::Event).expect("attach");
 
     let mut loan = publisher.loan(4).expect("loan");
@@ -278,8 +268,8 @@ fn a_tick_that_ends_the_run_is_reported_after_its_turn() {
             Some(PortError::InvalidState),
         ),
     ] {
-        let mut waitset = receiver.waitset(&unique_name("waitset_tick_ctl")).expect("waitset");
-        let listener = subscriber.open_listeners().expect("open a listener");
+        let mut waitset = receiver.waitset().expect("waitset");
+        let listener = subscriber.open_listeners();
         waitset.attach(listener, Trigger::Event).expect("attach");
         let report = drive(&waitset, None, &mut EndingTick { ending });
         assert_eq!((report.reason, report.error), (reason, error), "{ending:?}");
@@ -290,7 +280,7 @@ fn a_tick_that_ends_the_run_is_reported_after_its_turn() {
 #[test]
 fn a_waitset_refuses_an_event_without_a_listener_and_a_full_table() {
     let receiver = Transport::with_name(&unique_name("waitset_limit_rx")).expect("rx");
-    let mut waitset = receiver.waitset(&unique_name("waitset_limit_ctl")).expect("waitset");
+    let mut waitset = receiver.waitset().expect("waitset");
     assert_eq!(waitset.attach(Vec::new(), Trigger::Event), Err(PortError::InvalidTopic));
     let mut ids = Vec::new();
     for _ in 0..MAX_REGISTRATIONS {
@@ -311,7 +301,7 @@ fn a_waitset_refuses_an_event_without_a_listener_and_a_full_table() {
 #[test]
 fn a_stop_handle_of_a_dropped_waitset_is_disconnected() {
     let receiver = Transport::with_name(&unique_name("waitset_gone_rx")).expect("rx");
-    let waitset = receiver.waitset(&unique_name("waitset_gone_ctl")).expect("waitset");
+    let waitset = receiver.waitset().expect("waitset");
     let handle = waitset.stop_handle();
     assert_eq!(handle.request_stop(), Ok(()), "a live WaitSet is woken");
     drop(waitset);
@@ -343,10 +333,10 @@ impl Dispatcher for GraphWakeDisp {
 fn detaching_one_of_two_graph_listeners_keeps_waitset_waking() {
     let run = unique_name("graph_detach_two");
     let transport = Transport::with_name(&run).expect("transport");
-    let mut waitset = transport.waitset("ctl").expect("waitset");
+    let mut waitset = transport.waitset().expect("waitset");
 
-    let g1 = transport.graph_listener().expect("g1");
-    let g2 = transport.graph_listener().expect("g2");
+    let g1 = transport.graph_listener();
+    let g2 = transport.graph_listener();
     let id1 = waitset.attach(vec![g1], Trigger::Wake).expect("attach 1");
     let _id2 = waitset.attach(vec![g2], Trigger::Wake).expect("attach 2");
     waitset.detach(id1).expect("detach 1");
@@ -359,11 +349,11 @@ fn detaching_one_of_two_graph_listeners_keeps_waitset_waking() {
 fn a_graph_listener_attached_after_the_last_one_left_wakes_the_waitset() {
     let run = unique_name("graph_detach_all");
     let transport = Transport::with_name(&run).expect("transport");
-    let mut waitset = transport.waitset("ctl").expect("waitset");
-    let first = transport.graph_listener().expect("first");
+    let mut waitset = transport.waitset().expect("waitset");
+    let first = transport.graph_listener();
     let id = waitset.attach(vec![first], Trigger::Wake).expect("attach");
     waitset.detach(id).expect("detach the last graph listener");
-    let second = transport.graph_listener().expect("second");
+    let second = transport.graph_listener();
     waitset.attach(vec![second], Trigger::Wake).expect("attach again");
     graph_event_wakes(&mut waitset, &run);
 }
@@ -412,7 +402,7 @@ impl Dispatcher for Turns {
 #[test]
 fn a_waitset_counts_the_native_wait_it_enters() {
     let transport = Transport::with_name(&unique_name("waitset_host_rx")).expect("rx");
-    let waitset = transport.waitset("host_ctl").expect("waitset");
+    let waitset = transport.waitset().expect("waitset");
     let stop = waitset.stop_handle();
     let mut dispatcher = Turns { stop_after: u32::MAX, ticks: 0, events: 0 };
     let report = std::thread::scope(|scope| {
@@ -440,10 +430,10 @@ fn a_wake_registration_attached_to_an_open_run_starts_idle() {
         transport.subscribe(&spec).expect("a subscriber"),
         transport.subscribe(&spec).expect("another subscriber"),
     );
-    let mut waitset = transport.waitset("open_run_ctl").expect("waitset");
+    let mut waitset = transport.waitset().expect("waitset");
     let mut run = waitset.start_run(None);
-    let woken = waitset.attach(idle.open_listeners().expect("listeners"), Trigger::Wake);
-    let evented = waitset.attach(eager.open_listeners().expect("listeners"), Trigger::Event);
+    let woken = waitset.attach(idle.open_listeners(), Trigger::Wake);
+    let evented = waitset.attach(eager.open_listeners(), Trigger::Event);
     let (woken, evented) = (woken.expect("attach"), evented.expect("attach"));
     let mut called = Vec::new();
     let report = loop {
@@ -474,10 +464,8 @@ fn a_wake_registration_whose_flag_is_up_is_called_before_the_run_sleeps() {
     let spec = TopicSpec::new(&format!("/{name}")).with_type("hypha_test/Data");
     let subscriber = transport.subscribe(&spec).expect("a subscriber");
     let publisher = transport.publish(&spec).expect("a publisher");
-    let mut waitset = transport.waitset("raised_ctl").expect("waitset");
-    let attach = |waitset: &mut WaitSet| {
-        waitset.attach(subscriber.open_listeners().expect("listeners"), Trigger::Wake)
-    };
+    let mut waitset = transport.waitset().expect("waitset");
+    let attach = |waitset: &mut WaitSet| waitset.attach(subscriber.open_listeners(), Trigger::Wake);
     for open_run in [false, true] {
         let first = attach(&mut waitset).expect("attach");
         let loan = publisher.loan(1).expect("a loan");

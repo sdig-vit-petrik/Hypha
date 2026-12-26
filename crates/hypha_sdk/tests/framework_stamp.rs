@@ -42,7 +42,7 @@ fn an_unoverridden_frame_is_stamped_with_the_wall_clock() {
         received = subscriber.try_receive().expect("receive");
         received.is_some()
     });
-    let identity = received.expect("no frame arrived").to_raw_sample().expect("identity");
+    let identity = received.expect("no frame arrived").to_raw_sample();
     assert!(
         (before..=after).contains(&identity.framework_sent_nanos),
         "framework stamp {} is outside [{before}, {after}]",

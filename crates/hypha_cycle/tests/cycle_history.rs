@@ -2,21 +2,12 @@
 #![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, queued};
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, CycleRuntime,
     CycleTime, InputVerdict, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
-
-fn queued(max_samples_per_iteration: usize) -> BindingOptions {
-    BindingOptions {
-        mode: CaptureMode::Queued,
-        silence_nanos: 0,
-        max_samples_per_iteration,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    }
-}
 
 #[test]
 fn shared_bindings_acknowledge_overrun_independently() {
@@ -26,13 +17,13 @@ fn shared_bindings_acknowledge_overrun_independently() {
     let mut fast = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
     let mut slow = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
 
-    fast.capture(&history, queued(8), 10);
+    fast.capture(&history, queued(8, 0), 10);
     assert_eq!(fast.samples.len(), 2);
     let _ = history.push(&[3], 3, 3);
     let _ = history.push(&[4], 4, 4);
 
-    fast.capture(&history, queued(8), 10);
-    slow.capture(&history, queued(8), 10);
+    fast.capture(&history, queued(8, 0), 10);
+    slow.capture(&history, queued(8, 0), 10);
     assert_eq!(fast.lost_since_capture, 0);
     assert_eq!(fast.counters.overrun_total, 0);
     assert_eq!(slow.lost_since_capture, 2);
@@ -47,12 +38,12 @@ fn queued_capture_keeps_backlog_and_consumes_only_examined_samples() {
     }
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
 
-    binding.capture(&history, queued(2), 10);
+    binding.capture(&history, queued(2, 0), 10);
     assert_eq!(binding.samples.len(), 2);
     assert_eq!(binding.verdict, InputVerdict::Usable);
     assert_eq!(binding.samples[0].payload.to_vec(), &[0]);
 
-    binding.capture(&history, queued(2), 10);
+    binding.capture(&history, queued(2, 0), 10);
     assert_eq!(binding.samples.len(), 2);
     assert_eq!(binding.samples[0].payload.to_vec(), &[2]);
 }
@@ -123,7 +114,7 @@ fn a_history_is_unlocked_during_the_step_and_each_mode_captures_its_own() {
             },
         )
         .expect("latest binding");
-    runtime.add_binding(Arc::clone(&histories[1]), queued(2)).expect("queued binding");
+    runtime.add_binding(Arc::clone(&histories[1]), queued(2, 0)).expect("queued binding");
 
     let result = runtime.run_iteration(
         CycleTime { capture_steady_nanos: 3, ..CycleTime::default() },
@@ -153,7 +144,7 @@ fn queued_cursors_wrap_across_the_u64_boundary() {
     let _ = history.push(&[3], 3, 3);
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 4).expect("binding");
 
-    binding.capture(&history, queued(4), 10);
+    binding.capture(&history, queued(4, 0), 10);
 
     assert_eq!(binding.samples.len(), 3);
     assert_eq!(binding.samples[0].sequence, u64::MAX - 1);
@@ -287,12 +278,12 @@ fn a_merged_sample_keeps_a_queued_cursor_and_the_rejected_marks_right() {
     assert!(history.reject(late), "the sample stamped 30 is undecodable");
     // The step at 20 takes what is stamped below it.
     history.settle(20);
-    binding.capture_on(&history, queued(8), CaptureClock::Replay { cut_nanos: 20 });
+    binding.capture_on(&history, queued(8, 0), CaptureClock::Replay { cut_nanos: 20 });
     assert_eq!(binding.samples.iter().map(|s| s.payload.to_vec()[0]).collect::<Vec<_>>(), [10]);
     // The other publisher's 25 slots in before the rejected 30.
     let _ = history.push_from(&[25], 25, 25, from(2, 25));
     history.settle(40);
-    binding.capture_on(&history, queued(8), CaptureClock::Replay { cut_nanos: 40 });
+    binding.capture_on(&history, queued(8, 0), CaptureClock::Replay { cut_nanos: 40 });
     let taken: Vec<u8> = binding.samples.iter().map(|s| s.payload.to_vec()[0]).collect();
     assert_eq!(taken, [25], "the 30 is rejected, the 10 was taken before");
     assert!(
@@ -312,7 +303,7 @@ fn a_lower_bound_does_not_lower_what_an_earlier_step_settled() {
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
     let from = |publisher| SampleOrigin { publisher_id: publisher, sequence: 1 };
     let mut take = |history: &CycleHistory| -> Vec<u8> {
-        binding.capture_on(history, queued(8), CaptureClock::ReplayThrough { cut_nanos: 20 });
+        binding.capture_on(history, queued(8, 0), CaptureClock::ReplayThrough { cut_nanos: 20 });
         binding.samples.iter().map(|sample| sample.payload.to_vec()[0]).collect()
     };
     let _ = history.push_from(&[5], 20, 20, from(5));

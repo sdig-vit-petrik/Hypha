@@ -21,7 +21,7 @@ impl Session<'_> {
             let now = Instant::now();
             let named = &self.config.sync.nodes;
             // A publisher that has connected but not reported yet is a participant still to hear from.
-            let publishers = self.progress_publisher_count()?;
+            let publishers = self.progress_publisher_count();
             let state = start_state(
                 &self.participants,
                 named,
@@ -79,7 +79,7 @@ impl Session<'_> {
     fn warn_of_lockstep_nodes(&self) -> Result<(), String> {
         let reporting = replay_bus::progress_subscriber(self.bus)
             .map_err(|error| format!("cannot read {PROGRESS_TOPIC}: {error}"))?
-            .publisher_count()?;
+            .publisher_count();
         if reporting > 0 {
             eprintln!(
                 "hypha play: {reporting} process(es) report on {PROGRESS_TOPIC}: they run in the replay lockstep (no {OPEN_LOOP_VARIABLE}), but this player plays in the open loop and waits for none; set {OPEN_LOOP_VARIABLE} alike for the player and every node"

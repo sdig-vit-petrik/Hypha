@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::Responder;
+use common::{Responder, stderr_text};
 use hypha_sdk::clock_barrier::PROGRESS_DEPTH;
 use hypha_sdk::md5::md5_from_definition;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, WaitSet};
@@ -128,7 +128,7 @@ fn spawn_player(input: &Path) -> Child {
 
 fn drain_reports(reports: &mut RawSubscriber, into: &mut Vec<Progress>) {
     while let Some(sample) = reports.try_receive().expect("a report receive") {
-        let bytes = sample.bytes().expect("a report payload");
+        let bytes = sample.bytes();
         into.push(decode_progress(bytes).expect("a valid report"));
     }
 }
@@ -208,12 +208,6 @@ fn read_messages(path: &Path) -> Vec<(String, u64)> {
         messages.push((message.channel.topic.clone(), message.log_time));
     }
     messages
-}
-
-fn stderr_text(child: &mut Child) -> String {
-    let mut text = String::new();
-    child.stderr.take().expect("stderr").read_to_string(&mut text).expect("stderr text");
-    text
 }
 
 /// Stops the recorder the way an operator does, so that it finishes its MCAP file.

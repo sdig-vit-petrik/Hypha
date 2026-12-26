@@ -153,7 +153,7 @@ fn encode(values: &[Value]) -> Result<Vec<u8>, TestCaseError> {
         write(&mut writer, value)
             .map_err(|error| TestCaseError::fail(format!("{value:?} does not fit: {error}")))?;
     }
-    prop_assert!(writer.is_full(), "the values fill the buffer they were sized for");
+    prop_assert_eq!(writer.remaining(), 0, "the values fill the buffer they were sized for");
     Ok(buffer)
 }
 

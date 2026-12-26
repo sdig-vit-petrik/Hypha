@@ -1,6 +1,6 @@
-// ROS 1 encoder tests: the wire bytes, the sized encode path, and the checked writer.
-// Each message is checked against the golden arrays in ros1_codec_golden.h on the checked
-// path (encode), the sized path (detail::encodeUnchecked) and encodeInto.
+// ROS 1 encoder tests: the wire bytes and the sized encode path. Each message is checked
+// against the golden arrays in ros1_codec_golden.h on the checked path (encode) and the sized
+// path (detail::encodeUnchecked).
 
 #include <hypha/backend/ros1_codec.h>
 
@@ -22,7 +22,6 @@ namespace {
 using hypha::codec::decode;
 using hypha::codec::encode;
 using hypha::codec::encodedLength;
-using hypha::codec::encodeInto;
 using hypha::codec::detail::encodeUnchecked;
 using ros::serialization::OStream;
 using ros::serialization::Serializer;
@@ -42,10 +41,6 @@ void expectGolden(const M& message, const uint8_t (&golden)[N], std::size_t size
     std::vector<uint8_t> sized(size, 0xEEU);
     EXPECT_TRUE(encodeUnchecked(message, sized.data(), size));
     EXPECT_EQ(sized, want);
-
-    std::vector<uint8_t> exact(size, 0xEEU);
-    EXPECT_TRUE(encodeInto(message, exact.data(), size));
-    EXPECT_EQ(exact, want);
 }
 
 /// Decodes the golden bytes into M, then checks that M encodes back to them.
@@ -146,22 +141,6 @@ TEST(RosCodecEncode, BoolDurationAndNestedStampedMessagesMatchGoldenBytes)
 TEST(RosCodecEncode, MessageWithNoFieldsIsZeroBytes)
 {
     expectGolden(ros1_fixtures::empty(), ros1_golden::kEmpty, ros1_golden::kEmptySize);
-}
-
-TEST(RosCodecEncode, EncodeIntoRefusesACapacityThatIsNotTheEncodedLength)
-{
-    const auto           message = ros1_fixtures::float64MultiArray();
-    const size_t         size = encodedLength(message);
-    std::vector<uint8_t> buffer(size + 1U, 0xEEU);
-
-    EXPECT_FALSE(encodeInto(message, buffer.data(), size - 1U));
-    EXPECT_FALSE(encodeInto(message, buffer.data(), size + 1U));
-    EXPECT_FALSE(encodeInto(message, nullptr, size));
-    EXPECT_EQ(buffer.back(), 0xEEU) << "a refused encode must not write";
-
-    ASSERT_TRUE(encodeInto(message, buffer.data(), size));
-    buffer.resize(size);
-    EXPECT_EQ(buffer, encode(message));
 }
 
 TEST(RosCodecEncode, UncheckedEncodeRefusesALengthTheMessageDoesNotFill)

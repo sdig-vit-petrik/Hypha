@@ -25,7 +25,7 @@ fn send(publisher: &mut RawPublisher, payload: &[u8]) {
 
 fn take(subscriber: &mut RawSubscriber, size: usize) {
     let sample = subscriber.try_receive().expect("a verified frame").expect("the frame sent");
-    assert_eq!(sample.bytes().map(<[u8]>::len), Some(size));
+    assert_eq!(sample.bytes().len(), size);
 }
 
 fn large_frame(c: &mut Criterion) {

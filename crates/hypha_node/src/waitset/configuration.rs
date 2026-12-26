@@ -6,7 +6,7 @@ use std::cell::RefCell;
 /// A new `WaitSet` on `node`, which co-owns the node.
 fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
     let session: &HyphaNode = &node;
-    let native = session.transport.waitset(&control_service_name(session)).map_err(Error::from)?;
+    let native = session.transport.waitset().map_err(Error::from)?;
     let shared = Arc::new(WaitSetShared::new(native.stop_handle()));
     Ok(Box::new(HyphaWaitSet {
         node,
@@ -146,8 +146,12 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     // A subscriber created before this listener exists fired its graph event
     // with no listener to hear it. One replay now covers those joins.
     let transport = &waitset.node().transport;
-    let graph = transport.graph_listener().map_err(Error::from)?;
-    attach_framework(waitset, vec![graph], Trigger::Event, Target::Housekeeping)?;
+    attach_framework(
+        waitset,
+        vec![transport.graph_listener()],
+        Trigger::Event,
+        Target::Housekeeping,
+    )?;
     // The same each second with no event: a publisher that sends nothing still admits a
     // subscriber whose refused growth is due again, and releases what one that left held.
     // COVERAGE: the attach fails only at the registration limit or for a transport fault, and
@@ -170,7 +174,7 @@ pub(crate) fn attach_framework_input(
     subscriber_mutex: &std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
 ) -> Result<(), Error> {
     let subscriber = crate::locked(subscriber_mutex);
-    let listeners = subscriber.port.open_listeners().map_err(Error::from)?;
+    let listeners = subscriber.port.open_listeners();
     attach_framework(waitset, listeners, Trigger::Event, Target::WakeOnly)
 }
 
@@ -186,13 +190,4 @@ fn attach_framework(
     let id = waitset.native_attach(listeners, trigger)?;
     registrations.push(Registration::new(id, target));
     Ok(())
-}
-
-/// A process-local control service name that no two `WaitSet`s share.
-fn control_service_name(node: &HyphaNode) -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let ordinal = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = node.host_clock().try_wall().map_or(0, hypha_time::Time::nanos);
-    format!("hypha/hk/waitset_ctl/{}_{nanos}_{ordinal}", std::process::id())
 }

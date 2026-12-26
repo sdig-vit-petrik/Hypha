@@ -130,8 +130,8 @@ impl SyncParticipant {
     /// Returns a message when the node name, a subscription, or the report publisher
     /// cannot be created, or when `required` names the recorder itself.
     pub fn open(bus: &BusNode, required: Vec<String>) -> Result<Self, String> {
-        let own = bus.name()?;
-        if required.contains(&own) {
+        let own = bus.name();
+        if required.iter().any(|name| name == own) {
             return Err(format!(
                 "--nodes names the recorder itself ('{own}'), which never reports to itself"
             ));
@@ -159,7 +159,7 @@ impl SyncParticipant {
             clock,
             progress_in,
             progress_out,
-            state: SyncState::new(own, required, Instant::now()),
+            state: SyncState::new(own.to_owned(), required, Instant::now()),
             last_hello: Instant::now(),
         };
         participant.announce()?;
@@ -218,15 +218,10 @@ impl SyncParticipant {
             .try_receive()
             .map_err(|error| format!("cannot read {CLOCK_TOPIC}: {error}"))?
         {
-            let bytes =
-                received.bytes().ok_or_else(|| format!("a malformed sample on {CLOCK_TOPIC}"))?;
-            let nanos = hypha_sdk::RosTime::decode_clock(bytes)
+            let nanos = hypha_sdk::RosTime::decode_clock(received.bytes())
                 .map(hypha_sdk::RosTime::as_nanos)
                 .ok_or_else(|| format!("{CLOCK_TOPIC}: not one ROS time under a second"))?;
-            let sent = received
-                .identity()
-                .ok_or_else(|| format!("a malformed sample on {CLOCK_TOPIC}"))?
-                .transport_sent_nanos;
+            let sent = received.identity().transport_sent_nanos;
             self.state.on_clock(nanos, sent, Instant::now());
         }
         while let Some(received) = self
@@ -234,10 +229,7 @@ impl SyncParticipant {
             .try_receive()
             .map_err(|error| format!("cannot read {PROGRESS_TOPIC}: {error}"))?
         {
-            let bytes = received
-                .bytes()
-                .ok_or_else(|| format!("a malformed sample on {PROGRESS_TOPIC}"))?;
-            let report = replay_sync::decode_progress(bytes)
+            let report = replay_sync::decode_progress(received.bytes())
                 .map_err(|error| format!("{PROGRESS_TOPIC}: {error}"))?;
             self.state.on_report(&report, now);
         }

@@ -189,7 +189,7 @@ fn find_type(bus: &BusNode, args: &PubArgs) -> Result<Resolved, String> {
 }
 
 fn has_subscriber(publisher: &RawPublisher) -> bool {
-    matches!(publisher.min_subscriber_buffer(), Ok(Some(_)))
+    publisher.subscriber_count() > 0
 }
 
 /// Wait up to `limit` for a subscriber of `publisher`; false when none came. A subscriber that

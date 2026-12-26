@@ -89,7 +89,6 @@ pub unsafe extern "C" fn hypha_publisher_destroy(publisher: *mut HyphaPublisher)
 
 /// Write the number of subscribers connected to the publisher's topic to `out`.
 /// `InvalidArgument`: a null `publisher` or `out`, and `out` is left unchanged.
-/// `NotAvailable`: the transport cannot count them.
 ///
 /// # Safety
 /// `publisher` must come from `hypha_publish`, or be null. `out` is null or
@@ -104,9 +103,7 @@ pub unsafe extern "C" fn hypha_publisher_subscriber_count(
         // (`# Safety` of this function).
         let endpoint = unsafe { handle_ref(publisher) }?;
         require_non_null(out)?;
-        // `hypha_shm` always knows its subscriber count; `None` would be a backend that cannot count.
-        let count = publisher_subscriber_count(endpoint).ok_or(HyphaStatus::NotAvailable)?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, count) }
+        unsafe { write_out(out, publisher_subscriber_count(endpoint)) }
     })
 }

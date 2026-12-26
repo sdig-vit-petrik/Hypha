@@ -181,13 +181,10 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     println!("Following {} stream(s) matching {keys:?}", follower.followed());
 
     let mut losses = LossWatch::new();
-    let mut failed =
+    let failed =
         record(&bus, &mut session, &mut follower, sync.as_mut(), &sync_topics, &mut losses);
     // The last read covers a burst that started and ended between two periodic reads.
-    if let Err(error) = losses.finish(&bus, &follower) {
-        eprintln!("hypha record: cannot read lost samples: {error}");
-        failed = true;
-    }
+    losses.finish(&bus, &follower);
 
     drop(sync);
     drop(follower);
@@ -233,27 +230,26 @@ impl LossWatch {
     /// Reads the counts that are due: what was sent before a stream was followed every
     /// [`BEFORE_REPORT_INTERVAL`], so it is told as it is found, and the losses every
     /// [`LOSS_REPORT_INTERVAL`].
-    fn poll(&mut self, bus: &BusNode, follower: &StreamFollower) -> Result<(), String> {
+    fn poll(&mut self, bus: &BusNode, follower: &StreamFollower) {
         if self.last_before_check.elapsed() >= BEFORE_REPORT_INTERVAL {
             self.last_before_check = Instant::now();
             self.check_before(bus, follower);
         }
         if self.last_check.elapsed() >= LOSS_REPORT_INTERVAL {
             self.last_check = Instant::now();
-            self.check(bus, follower)?;
+            self.check(bus, follower);
         }
-        Ok(())
     }
 
     /// The final read, at the end of the recording.
-    fn finish(&mut self, bus: &BusNode, follower: &StreamFollower) -> Result<(), String> {
+    fn finish(&mut self, bus: &BusNode, follower: &StreamFollower) {
         self.check_before(bus, follower);
-        self.check(bus, follower)
+        self.check(bus, follower);
     }
 
     /// Prints one warning per stream whose lost count grew since it was last reported.
-    fn check(&mut self, bus: &BusNode, follower: &StreamFollower) -> Result<(), String> {
-        for (stream, count) in follower.lost()? {
+    fn check(&mut self, bus: &BusNode, follower: &StreamFollower) {
+        for (stream, count) in follower.lost() {
             let previous = self.lost.get(&stream).map_or(0, |(_, reported)| *reported);
             let grew: bool = count > previous;
             if grew {
@@ -265,7 +261,6 @@ impl LossWatch {
                 self.lost.insert(stream, (title, count));
             }
         }
-        Ok(())
     }
 
     /// Prints one line per stream whose sent-before-following count grew.
@@ -365,9 +360,8 @@ fn record(
                 }
             }
         }
-        if is_observer && let Err(error) = losses.poll(bus, follower) {
-            eprintln!("hypha record: cannot read lost samples: {error}");
-            return true;
+        if is_observer {
+            losses.poll(bus, follower);
         }
         // A full pass left samples queued: read on. Otherwise block until a stream sends.
         if drained < DRAIN_BUDGET_PER_PASS
@@ -410,11 +404,9 @@ fn follow_new_streams(
     Ok(())
 }
 
-/// Records one received sample. A frame the library cannot present is skipped.
+/// Records one received sample.
 fn record_one(session: &mut RecorderSession<'_>, sample: &hypha_sdk::ReceivedSample) {
-    if let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) {
-        session.on_sample(&identity, bytes);
-    }
+    session.on_sample(&sample.identity(), sample.bytes());
 }
 
 /// Whether a `--sync` recorder goes on after answering a chunk.
@@ -444,7 +436,7 @@ fn answer_chunk(
     if let Some(cause) = session.failure() {
         return Err(cause.to_owned());
     }
-    let lost = follower.lost()?;
+    let lost = follower.lost();
     let before = follower.sent_before_following();
     if lost.is_empty() && before.is_empty() {
         participant.send(&report)?;
@@ -523,10 +515,8 @@ fn record_ring(keys: Vec<String>, mut ring: FrameRing, trigger: &RingTrigger) ->
             });
             let Some(sample) = next else { break };
             drained = drained.saturating_add(1);
-            let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) else {
-                continue;
-            };
-            if let Some(window) = ring.push(&identity, bytes) {
+            let identity = sample.identity();
+            if let Some(window) = ring.push(&identity, sample.bytes()) {
                 write(window, &mut failed);
             }
             if trigger.topics.iter().any(|topic| topic == identity.topic) {
@@ -536,11 +526,7 @@ fn record_ring(keys: Vec<String>, mut ring: FrameRing, trigger: &RingTrigger) ->
         if fired.swap(false, Ordering::Relaxed) {
             announce(ring.trigger(), "SIGUSR1");
         }
-        if let Err(error) = losses.poll(&bus, &follower) {
-            eprintln!("hypha record: cannot read lost samples: {error}");
-            failed = true;
-            break;
-        }
+        losses.poll(&bus, &follower);
         if drained < DRAIN_BUDGET_PER_PASS
             && let Err(error) = follower.wait(&bus, IDLE_WAIT)
         {
@@ -559,10 +545,7 @@ fn record_ring(keys: Vec<String>, mut ring: FrameRing, trigger: &RingTrigger) ->
             ring.unstamped()
         );
     }
-    if let Err(error) = losses.finish(&bus, &follower) {
-        eprintln!("hypha record: cannot read lost samples: {error}");
-        failed = true;
-    }
+    losses.finish(&bus, &follower);
     losses.print_summary();
     if failed || losses.any_lost() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }

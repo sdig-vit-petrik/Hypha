@@ -1,10 +1,13 @@
 //! The graph event wakes a `WaitSet` on a new subscriber, and the latched sample reaches it.
 #![cfg(test)]
 
+mod support;
+use support::drain_bytes;
+
 use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
-use hypha_shm::{Publisher, Subscriber, Transport};
+use hypha_shm::{Publisher, Transport};
 use hypha_testkit::unique_name as unique;
 use hypha_wire::frame::FrameMetadata;
 
@@ -24,15 +27,6 @@ fn send(publisher: &mut Publisher, sequence: u64, value: u8) {
         0,
     )
     .expect("send");
-}
-
-/// The payload byte of every pending sample.
-fn drain(subscriber: &mut Subscriber) -> Vec<u8> {
-    let mut values = Vec::new();
-    while let Some(sample) = subscriber.try_receive().expect("receive") {
-        values.push(*sample.payload().first().expect("the payload byte"));
-    }
-    values
 }
 
 #[test]
@@ -63,5 +57,5 @@ fn a_late_subscriber_receives_the_latched_sample_once_the_graph_event_fires() {
     assert!(watch.wait(Duration::from_secs(1)).expect("the graph event"));
     transport.housekeep();
 
-    assert_eq!(drain(&mut subscriber), vec![2]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![2]);
 }

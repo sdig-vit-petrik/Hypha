@@ -117,15 +117,13 @@ pub(crate) fn read_states(
     while states.len() < names.len() && !stop.load(Ordering::Relaxed) {
         following.pass(bus).map_err(|error| follow_error_text(bus, &error))?;
         while let Some(sample) = following.next_sample()? {
-            let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) else {
-                continue;
-            };
+            let identity = sample.identity();
             let topic_of = |name: &&String| state_topic(name) == identity.topic;
             let Some(name) = names.iter().find(topic_of) else { continue };
             if Some(identity.schema_hash) != state_hash {
                 continue;
             }
-            let state = NodeState::decode_from(bytes).map_err(|error| error.to_string());
+            let state = NodeState::decode_from(sample.bytes()).map_err(|error| error.to_string());
             states.insert(name.clone(), state);
         }
         let left = deadline.saturating_duration_since(Instant::now());

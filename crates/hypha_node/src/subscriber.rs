@@ -436,11 +436,9 @@ fn validate_integrity<'a>(
 }
 
 /// The number of publishers currently connected to the subscriber's topic.
-///
-/// # Errors
-/// The transport's error when the count cannot be read.
-pub fn subscriber_publisher_count(subscriber: &HyphaSubscriber) -> Result<usize, Error> {
-    subscriber.port.publisher_count().map_err(Error::from)
+#[must_use]
+pub fn subscriber_publisher_count(subscriber: &HyphaSubscriber) -> usize {
+    subscriber.port.publisher_count()
 }
 
 /// The topic `subscriber` resolved at creation, such as `/<node>/x` for `~/x`.

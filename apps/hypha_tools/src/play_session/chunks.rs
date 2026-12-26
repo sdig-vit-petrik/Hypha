@@ -140,12 +140,12 @@ impl Session<'_> {
         let limit = match self.limits.get_mut(item.stream) {
             Some(QueueLimit::Read(limit)) => *limit,
             Some(unread) => {
-                let limit = publisher.min_subscriber_buffer()?;
+                let limit = publisher.min_subscriber_buffer();
                 *unread = QueueLimit::Read(limit);
                 limit
             }
             None => {
-                let limit = publisher.min_subscriber_buffer()?;
+                let limit = publisher.min_subscriber_buffer();
                 self.limits.insert(item.stream.clone(), QueueLimit::Read(limit));
                 limit
             }

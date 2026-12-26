@@ -1,6 +1,8 @@
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
 
+#include "test_types.h"
+
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
 
@@ -14,6 +16,8 @@
 #include <string>
 #include <thread>
 #include <utility>
+
+using hypha_test::occurrences;
 
 namespace {
 
@@ -460,17 +464,6 @@ class UnreachableApp final : public hypha::ApplicationNode
     static inline bool constructed{false};
 };
 
-int countOccurrences(const std::string& output, const std::string& text)
-{
-    int         count = 0;
-    std::size_t position = output.find(text);
-    while (position != std::string::npos) {
-        ++count;
-        position = output.find(text, position + text.size());
-    }
-    return count;
-}
-
 /// Other tests in this binary leave a simulated clock installed. The runner
 /// tests wait on real time, so they restore the monotonic clock first.
 int runWithoutArguments(int (*runner)(int, char**, std::string))
@@ -640,7 +633,7 @@ TEST(RunNodeLifecycle, FailRunFromAnotherThreadReturnsTheRuntimeCode)
     const int         exitCode = runWithoutArguments(&hypha::runNode<ThreadFailApp>);
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitRuntime);
-    EXPECT_EQ(countOccurrences(output, "application failed: control group stopped"), 1);
+    EXPECT_EQ(occurrences(output, "application failed: control group stopped"), 1);
 }
 
 TEST(RunNodeLifecycle, FailRunFromATimerReturnsTheRuntimeCode)
@@ -655,7 +648,7 @@ TEST(RunNodeLifecycle, FailRunWithAConfigErrorFromAWorkerReturnsTheConfiguration
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitConfiguration);
     EXPECT_EQ(
-        countOccurrences(output, "application failed: the first frame exceeds image_max_bytes"), 1
+        occurrences(output, "application failed: the first frame exceeds image_max_bytes"), 1
     );
 }
 
@@ -687,8 +680,8 @@ TEST(RunNodeLifecycle, SecondFailureReasonIsNotLogged)
     const int         exitCode = runWithoutArguments(&hypha::runNode<RepeatedFailureApp>);
     const std::string output = ::testing::internal::GetCapturedStderr();
     EXPECT_EQ(exitCode, hypha::kExitRuntime);
-    EXPECT_EQ(countOccurrences(output, "application failed: first reason"), 1);
-    EXPECT_EQ(countOccurrences(output, "second reason"), 0);
+    EXPECT_EQ(occurrences(output, "application failed: first reason"), 1);
+    EXPECT_EQ(occurrences(output, "second reason"), 0);
 }
 
 TEST(RunNodeLifecycle, SetupFailureLogsTheSetupPhase)

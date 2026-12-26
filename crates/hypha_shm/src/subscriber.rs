@@ -310,15 +310,9 @@ impl Subscriber {
 
     /// Number of live publishers of every stream this subscriber reads. A publisher whose
     /// node is dead is not counted.
-    ///
-    /// # Errors
-    /// Never, in this transport; kept for the backends' common surface.
-    pub fn publisher_count(&self) -> Result<usize, PortError> {
-        Ok(self
-            .readers
-            .iter()
-            .map(|reader| reader.live_publishers())
-            .fold(0, usize::saturating_add))
+    #[must_use]
+    pub fn publisher_count(&self) -> usize {
+        self.readers.iter().map(|reader| reader.live_publishers()).fold(0, usize::saturating_add)
     }
 
     /// The live publishers of the streams this subscriber reads that have not admitted it:
@@ -355,15 +349,12 @@ impl Subscriber {
     }
 
     /// A listener for each stream this subscriber reads, to attach to a `WaitSet`.
-    ///
-    /// # Errors
-    /// Never, in this transport; kept for the backends' common surface.
-    pub fn open_listeners(&self) -> Result<Vec<crate::waitset::Listener>, PortError> {
-        Ok(self
-            .readers
+    #[must_use]
+    pub fn open_listeners(&self) -> Vec<crate::waitset::Listener> {
+        self.readers
             .iter()
             .map(|stream| crate::waitset::Listener::entry(Arc::downgrade(&stream.entry)))
-            .collect())
+            .collect()
     }
 }
 

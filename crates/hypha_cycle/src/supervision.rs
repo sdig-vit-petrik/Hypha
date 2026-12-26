@@ -121,12 +121,6 @@ impl Supervision {
         u64::try_from(self.now_nanos.saturating_sub(changed)).unwrap_or(0)
     }
 
-    /// Whether a fault is present.
-    #[must_use]
-    pub fn faulted(&self) -> bool {
-        self.faults() != 0
-    }
-
     /// Whether the alive value stood unchanged beyond the stagnation limit at `now_nanos`:
     /// for a reader that asks between captures. Never while the input is stale.
     #[must_use]
