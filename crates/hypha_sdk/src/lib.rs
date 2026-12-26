@@ -121,7 +121,7 @@ pub mod schema;
 mod status;
 pub mod waitset;
 
-pub use hypha_node::safe::{pool_size, port_bytes};
+pub use hypha_node::safe::port_bytes;
 
 /// A count, size or time as `f64` for a displayed statistic. Above 2^53 the
 /// value rounds; no display needs it exact.
@@ -160,6 +160,7 @@ pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
 /// What a publisher's pool reserves, and how many loans a publisher holds by default.
 pub use hypha_node::safe::PUBLISHER_LOANED_SAMPLES as DEFAULT_LOANED_SAMPLES;
+pub use hypha_node::safe::PortBytes;
 pub use hypha_node::safe::codec;
 pub use hypha_node::safe::crc32c;
 pub use hypha_node::safe::message;
@@ -176,6 +177,5 @@ pub use hypha_node::safe::{
     DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
     effective_queue,
 };
-pub use hypha_node::safe::{PoolSize, PortBytes};
 pub use hypha_node::safe::{RosDuration, RosTime};
 pub use hypha_node::safe::{is_valid_md5, schema_hash_from_md5};

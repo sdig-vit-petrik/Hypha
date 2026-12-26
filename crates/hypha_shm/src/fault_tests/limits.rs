@@ -1,7 +1,7 @@
 //! The operational limits of one stream, each reached exactly, and a counter that wraps
 //! (#593). A stream never runs out of slots: the pool grows to hold every subscriber's
 //! full queue and borrowed samples, the latch and the publisher's loans
-//! (`hypha_core::port::qos::pool_samples_for`). Past a limit the call that crosses it fails
+//! (`crate::qos::port_bytes`). Past a limit the call that crosses it fails
 //! with that limit's error, at once.
 
 use hypha_core::port::qos::{MAX_BORROWED_SAMPLES, MAX_SUBSCRIBERS};

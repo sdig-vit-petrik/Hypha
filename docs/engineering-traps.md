@@ -106,15 +106,15 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   accessed, changed or modified for 3 days, so a domain left idle that long loses its files. A bounded publisher whose full pool exceeds the free space at creation
   logs `needs <n> bytes of shared memory`: slots × (56 B of frame header + payload,
   aligned to 8), with slots = the sum over its subscribers of (depth + 2 borrowed) + history
-  + loans (`qos::pool_samples_for`), each depth held to 64 MiB of samples. A port adds a chunk
+  + loans (`qos::port_bytes`), each depth held to 64 MiB of samples. A port adds a chunk
   as each subscriber joins.
   Budget for the whole pool. Give a variable-size
   topic of known size a byte limit on its endpoints.
   Every framework-owned variable-size publisher names a bound (`~/state` 64 KiB).
   A bounded publisher whose full pool takes more than half of the whole `/dev/shm` logs a
   warning too, though it fits what is free: the topics of a domain share it. A bounded
-  publisher whose pool is a megabyte or more logs it at start (`publisher pool: <n> samples
-  of <b> bytes, <t> bytes`), and `hypha topic pool` gives the number before a node exists.
+  publisher whose pool is a megabyte or more logs it at start (`publisher port: <n> slots of
+  <b> bytes, <t> bytes of shared memory`), and `hypha topic pool` gives the number before a node exists.
   The rule and worked numbers for an image or a cloud are in `docs/cpp-api.md` §7.1.
 - A sample's slot is not its message. The message is the first `payload_len` bytes after
   the frame header; the slot keeps the size the publisher loaned, so a shrunk loan
@@ -286,7 +286,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   - The output's publisher must hold one loan per message of the step. Its loan
     count is the output's `perStep()`, set at bind. A publisher with fewer loans is refused
     with `ResourceLimit`, because its shortfall would look like a full pool.
-  - The loan count is part of the pool size of each publisher's segment (`qos::pool_samples_for`), so
+  - The loan count is part of the pool size of each publisher's segment (`qos::port_bytes`), so
     raising it changes the segment size. Run `hypha clean` with the domain stopped after changing it.
   - The sequence number is assigned at dispatch, not at reserve. A reserved message
     that is never sent therefore leaves no gap. A message dropped for lack of a loan

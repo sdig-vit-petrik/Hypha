@@ -71,7 +71,7 @@ pub use hypha_log::{Entry as LogEntry, Level as LogLevel, LogFiles, report as lo
 // takes: it depends on `hypha_node` alone.
 pub use crate::backend::qos::{
     DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
-    PoolSize, PortBytes, effective_queue,
+    PortBytes, effective_queue,
 };
 pub use hypha_core::port::{
     PUBLISHER_LOANED_SAMPLES, PayloadCapacity, is_cli_node_name, topic_matches_pattern,
@@ -88,21 +88,21 @@ pub use hypha_wire::crc32c::crc32c;
 pub use hypha_wire::ros_time::{RosDuration, RosTime};
 pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 
-/// The pool of one publisher of a topic whose subscribers keep queues of `depths`, for
-/// messages of at most `payload` serialized bytes, holding `loaned_samples` loans: the rule
-/// of the transport (`qos::pool_size` of the backend), the numbers of the "may need" warning
-/// and of the start-up line of a publisher.
+/// What one publisher's port maps and reserves on this host, for subscribers whose queues
+/// hold `depths`, messages of at most `payload` serialized bytes and `loaned_samples` loans:
+/// the function the transport sizes its chunks with (`qos::port_bytes` of the backend), on
+/// the host's page size. `hypha topic pool` prints it.
 ///
 /// # Errors
 /// A message that names the first count outside what a topic admits: more than
 /// [`MAX_SUBSCRIBERS`] subscribers, a queue of 0 or more than [`MAX_QUEUE`], loans of 0 or
 /// more than [`MAX_LOANED_SAMPLES`], or a payload above what a frame carries
 /// (`hypha_wire::frame::MAX_PAYLOAD_LEN`).
-pub fn pool_size(
+pub fn port_bytes(
     depths: &[usize],
     loaned_samples: usize,
     payload: usize,
-) -> Result<PoolSize, String> {
+) -> Result<PortBytes, String> {
     if depths.len() > MAX_SUBSCRIBERS {
         return Err(format!(
             "{} subscribers exceed the {MAX_SUBSCRIBERS} a topic admits",
@@ -121,55 +121,31 @@ pub fn pool_size(
             "a payload of {payload} bytes is above the {max_payload} bytes a frame carries"
         ));
     }
-    Ok(crate::backend::qos::pool_size(depths.iter().copied(), loaned_samples, payload))
-}
-
-/// What one publisher's port maps and reserves on this host, for subscribers whose queues
-/// hold `depths`, messages of at most `payload` bytes and `loaned_samples` loans: the
-/// function the transport sizes its chunks with (`qos::port_bytes` of the backend), on the
-/// host's page size. `hypha topic pool` prints it.
-///
-/// # Errors
-/// As [`pool_size`].
-pub fn port_bytes(
-    depths: &[usize],
-    loaned_samples: usize,
-    payload: usize,
-) -> Result<PortBytes, String> {
-    pool_size(depths, loaned_samples, payload)?;
     let page = usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096);
     Ok(crate::backend::qos::port_bytes(depths, loaned_samples, payload, page))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{pool_size, port_bytes};
+    use super::port_bytes;
 
     /// The port's figures come from the transport's own function, and a count outside the
-    /// shape is refused as for the pool.
+    /// shape is named.
     #[test]
-    fn port_bytes_are_the_transport_s_and_refuse_what_the_pool_refuses() {
+    fn port_bytes_are_the_transport_s_and_a_count_outside_the_shape_is_named() {
         let page = usize::try_from(hypha_sys::shm::page_size()).expect("a page");
         let port = port_bytes(&[32], 2, 64).expect("a port");
         assert_eq!(port, crate::backend::qos::port_bytes(&[32], 2, 64, page));
-        assert_eq!(port.slots, 3 + 34);
-        assert!(port_bytes(&[0], 2, 64).is_err());
-    }
-
-    #[test]
-    fn a_pool_follows_its_subscribers_and_a_count_outside_the_shape_is_named() {
-        let pool = pool_size(&[2, 2], 2, 5_000_048).expect("a camera's pool");
-        assert_eq!(pool.samples, 11, "two queues of 2 and their borrows, the latch, two loans");
-        assert!(pool.sample_bytes > 5_000_048, "a sample holds the payload and its headers");
-        let total = pool.samples.checked_mul(pool.sample_bytes);
-        assert_eq!(total.and_then(|bytes| u64::try_from(bytes).ok()), Some(pool.bytes));
+        let camera = port_bytes(&[2, 2], 2, 5_000_048).expect("a camera's port");
+        assert_eq!(camera.slots, 11, "two queues of 2 and their borrows, the latch, two loans");
+        assert!(camera.slot_bytes > 5_000_048, "a slot holds the payload and its headers");
         let refused = [
             (vec![2; 65], "65 subscribers exceed the 64 a topic admits"),
             (vec![0], "a queue of 0 is outside 1 to 256"),
             (vec![257], "a queue of 257 is outside 1 to 256"),
         ];
         for (depths, message) in refused {
-            let error = pool_size(&depths, 2, 100).expect_err("refused");
+            let error = port_bytes(&depths, 2, 100).expect_err("refused");
             assert!(error.contains(message), "{error}");
         }
         let limits = [
@@ -179,11 +155,11 @@ mod tests {
             (2, usize::MAX, "bytes is above the 4294967295 bytes a frame carries"),
         ];
         for (loans, payload, message) in limits {
-            let error = pool_size(&[2], loans, payload).expect_err("refused");
+            let error = port_bytes(&[2], loans, payload).expect_err("refused");
             assert!(error.contains(message), "{error}");
         }
         // A queue holds at most 64 MiB of samples: 256 of 1 MiB are held to 63.
-        let held = pool_size(&[256], 2, 1 << 20).expect("a pool");
-        assert_eq!(held.samples, 63 + 2 + 1 + 2, "{held:?}");
+        let held = port_bytes(&[256], 2, 1 << 20).expect("a port");
+        assert_eq!(held.slots, 63 + 2 + 1 + 2, "{held:?}");
     }
 }

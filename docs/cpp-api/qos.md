@@ -61,7 +61,7 @@ bytes = slots x (message + 56, rounded up to a multiple of 8)
 ```
 
 The queue is the one held to 64 MiB (section 7). The 2 are the samples a subscriber holds at once (a
-callback, or a kept sample). The 1 is the latch. The loans are 2 by default, at most 64. `slots` is `qos::pool_samples_for` in Rust. The port also holds one
+callback, or a kept sample). The 1 is the latch. The loans are 2 by default, at most 64. `qos::port_bytes` computes them in Rust. The port also holds one
 region of 8 KiB on 4 KiB pages for each admitted subscriber. A publisher with no subscriber holds
 its latch and loans alone: 3 slots.
 

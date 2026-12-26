@@ -5,23 +5,8 @@ use hypha_core::port::{PayloadCapacity, PortError, TopicSpec};
 
 pub use hypha_core::port::qos::{
     DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
-    PoolSize, effective_queue, pool_samples_for, queue_depth,
+    effective_queue, queue_depth,
 };
-
-/// The pool of one publisher for subscribers whose queues hold `depths` samples, whose
-/// messages are at most `payload` bytes, holding `loaned_samples` loans:
-/// [`pool_samples_for`] slots of the frame header and `payload`, each queue held to
-/// [`MAX_QUEUE_BYTES`] ([`effective_queue`]).
-#[must_use]
-pub fn pool_size(
-    depths: impl IntoIterator<Item = usize>,
-    loaned_samples: usize,
-    payload: usize,
-) -> PoolSize {
-    let sample_bytes = crate::layout::slot_size(payload);
-    let queues = depths.into_iter().map(|depth| effective_queue(depth, sample_bytes));
-    hypha_core::port::qos::pool_size(queues, loaned_samples, sample_bytes)
-}
 
 /// The payload capacity of a publisher of `spec`: the encoded size of a fixed-size type,
 /// else what the spec asks.
