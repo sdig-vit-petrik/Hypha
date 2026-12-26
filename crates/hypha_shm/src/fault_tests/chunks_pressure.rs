@@ -11,6 +11,7 @@ use hypha_core::port::{PayloadCapacity, PortError};
 use hypha_testkit::unique_name;
 
 use super::chunks::sequences;
+use super::kill::{Peer, read_line, say};
 use super::{clocked, send, spec};
 use crate::Transport;
 use crate::chunk::{hook_steps, refuse_above, refuse_makes};
@@ -25,6 +26,32 @@ fn clock() -> Arc<AtomicU64> {
 
 fn advance(clock: &AtomicU64, nanos: u64) {
     clock.fetch_add(nanos, Ordering::AcqRel);
+}
+
+/// The open files of a process that runs out of them: enough for the endpoints of one test.
+const LIMIT: u32 = 48;
+
+/// Run `script` in a child of at most [`LIMIT`] open files. A hog under the limit of this
+/// process could fill the host's table instead, and then any other process that closed a
+/// file gave the hog's process a descriptor back.
+fn run_short_of_descriptors(script: &str) {
+    let mut peer = Peer::start_test_limited("fault_tests::chunks_pressure::child", script, LIMIT);
+    peer.wait_for("passed");
+    assert!(peer.ended().success(), "the child of '{script}' failed");
+}
+
+/// The child process of the two descriptor tests. Run alone, its stdin is empty and it does
+/// nothing.
+#[test]
+#[ignore = "the child of the descriptor tests: it reads its script from stdin"]
+fn child() {
+    let Some(script) = read_line() else { return };
+    match script.trim() {
+        "chunk" => chunk_short_of_descriptors(),
+        "region" => region_short_of_descriptors(),
+        other => assert!(other.is_empty(), "the child knows no script '{other}'"),
+    }
+    say("passed");
 }
 
 /// Hold every file descriptor this process may still open; they return when it drops.
@@ -66,6 +93,10 @@ fn a_class_growth_holds_each_queue_to_its_new_chunk_and_no_loan_finds_the_pool_e
 /// return the queue is read and every slot is free (review 3: 157 of 200 loans failed).
 #[test]
 fn a_chunk_that_cannot_be_opened_for_want_of_descriptors_is_not_popped_and_holds_no_slot() {
+    run_short_of_descriptors("chunk");
+}
+
+fn chunk_short_of_descriptors() {
     install();
     let clock = clock();
     let name = unique_name("pressure_emfile");
@@ -112,6 +143,10 @@ fn a_chunk_that_cannot_be_opened_for_want_of_descriptors_is_not_popped_and_holds
 /// still warned of: a later look that finds no region ends the refusal, and the wait starts.
 #[test]
 fn a_region_that_cannot_be_opened_is_tried_again_each_second() {
+    run_short_of_descriptors("region");
+}
+
+fn region_short_of_descriptors() {
     install();
     let clock = clock();
     let name = unique_name("pressure_region");
