@@ -160,9 +160,8 @@ pub(crate) struct EntrySettings<'a> {
 fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamEntry, PortError> {
     let session = settings.session;
     let topic = settings.stream.topic.clone();
-    let control =
-        Control::open_or_create(registry, &settings.stream, settings.may_create, session.name())?;
-    let depth = settings.depth.clamp(1, control.max_depth());
+    let control = Control::open_or_create(registry, &settings.stream, settings.may_create)?;
+    let depth = settings.depth.clamp(1, crate::qos::MAX_QUEUE);
     let port = match registry.next_id() {
         Ok(port) => port,
         // COVERAGE: `next_id` fails only when the id counter of the registry is exhausted

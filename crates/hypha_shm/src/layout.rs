@@ -8,8 +8,9 @@ use hypha_wire::frame::FrameHeader;
 use crate::masks::hold_words;
 use crate::ring::ring_words;
 
-/// The magic word of a control segment: `HYCTL006`.
-pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL006");
+/// The magic word of a control segment: `HYCTL007`. It also names the limits that size the
+/// segment and its rings ([`hypha_core::port::qos`]).
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL007");
 
 /// The magic word of a slot chunk: `HYSLT001`.
 pub(crate) const SLOT_CHUNK_MAGIC: u64 = u64::from_le_bytes(*b"HYSLT001");
@@ -21,20 +22,14 @@ pub(crate) const WORD: usize = 8;
 pub(crate) mod control {
     /// The magic word.
     pub(crate) const MAGIC: usize = 0;
-    /// Entries of the publisher table: the publishers a stream admits.
-    pub(crate) const MAX_PUBLISHERS: usize = 1;
-    /// Subscriber slots the stream admits.
-    pub(crate) const SUBSCRIBERS: usize = 2;
-    /// The deepest queue a subscriber may ask for: the capacity of every ring.
-    pub(crate) const MAX_DEPTH: usize = 3;
     /// The schema hash of the stream.
-    pub(crate) const SCHEMA_HASH: usize = 4;
+    pub(crate) const SCHEMA_HASH: usize = 1;
     /// Bumped on every change of the publisher table.
-    pub(crate) const PUBLISHER_EPOCH: usize = 5;
+    pub(crate) const PUBLISHER_EPOCH: usize = 2;
     /// Bumped on every change of the subscriber table.
-    pub(crate) const SUBSCRIBER_EPOCH: usize = 6;
-    /// The bytes of text: the stream name and the creator, one a line.
-    pub(crate) const TEXT_LEN: usize = 7;
+    pub(crate) const SUBSCRIBER_EPOCH: usize = 3;
+    /// The bytes of text: the stream name.
+    pub(crate) const TEXT_LEN: usize = 4;
     /// Header words.
     pub(crate) const HEADER_WORDS: usize = 16;
     /// The words of the text area: 1 KiB.
@@ -43,6 +38,15 @@ pub(crate) mod control {
     pub(crate) const PUBLISHER_WORDS: usize = 4;
     /// The words of one subscriber entry.
     pub(crate) const SUBSCRIBER_WORDS: usize = 8;
+    /// The first word of the publisher table.
+    pub(crate) const PUBLISHERS_AT: usize = HEADER_WORDS.saturating_add(TEXT_WORDS);
+    /// The first word of the subscriber table: one publisher entry per publisher a stream
+    /// admits lies before it.
+    pub(crate) const SUBSCRIBERS_AT: usize = PUBLISHERS_AT
+        .saturating_add(hypha_core::port::qos::MAX_PUBLISHERS.saturating_mul(PUBLISHER_WORDS));
+    /// The words of the whole segment: one subscriber entry per subscriber it admits ends it.
+    pub(crate) const WORDS: usize = SUBSCRIBERS_AT
+        .saturating_add(hypha_core::port::qos::MAX_SUBSCRIBERS.saturating_mul(SUBSCRIBER_WORDS));
 }
 
 /// The words of a publisher entry.
@@ -233,33 +237,6 @@ pub(crate) fn slot_bit(slot: usize) -> u64 {
         .unwrap_or_else(|| hypha_sys::fail_stop("a subscriber slot past the 64 of a stream"))
 }
 
-/// The shape of a control segment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ControlShape {
-    pub(crate) max_publishers: usize,
-    pub(crate) subscribers: usize,
-}
-
-impl ControlShape {
-    /// The first word of the publisher table.
-    #[expect(clippy::unused_self, reason = "read like the other offsets")]
-    pub(crate) const fn publishers_at(&self) -> usize {
-        control::HEADER_WORDS.saturating_add(control::TEXT_WORDS)
-    }
-
-    /// The first word of the subscriber table.
-    pub(crate) const fn subscribers_at(&self) -> usize {
-        self.publishers_at()
-            .saturating_add(self.max_publishers.saturating_mul(control::PUBLISHER_WORDS))
-    }
-
-    /// The words of the whole segment.
-    pub(crate) const fn words(&self) -> usize {
-        self.subscribers_at()
-            .saturating_add(self.subscribers.saturating_mul(control::SUBSCRIBER_WORDS))
-    }
-}
-
 /// The header words of a slot chunk, `p<id>.s<serial>`: written before its rename and never
 /// changed. A subscriber reads them once with `read_exact_at`.
 pub(crate) mod chunk {
@@ -340,7 +317,11 @@ pub(crate) fn chunk_bytes(slots: usize, slot_size: usize) -> usize {
 
 #[cfg(all(test, not(loom)))]
 mod tests {
-    use super::{ControlShape, REGION_WORDS, control, decode, entry, region_bytes, slot_size};
+    use hypha_core::port::qos::{MAX_PUBLISHERS, MAX_QUEUE, MAX_SUBSCRIBERS};
+
+    use super::{
+        CONTROL_MAGIC, REGION_WORDS, RING_CAPACITY, control, decode, entry, region_bytes, slot_size,
+    };
 
     #[test]
     fn a_slot_holds_the_frame_header_and_the_payload_aligned_to_a_word() {
@@ -350,12 +331,16 @@ mod tests {
         assert_eq!(slot_size(50_000), 50_056);
     }
 
+    /// An opener checks the magic word and the length of a segment, no limit on its own
+    /// (FM-72): a change of a limit takes a new magic word.
     #[test]
-    fn the_control_segment_has_912_words() {
-        let shape = ControlShape { max_publishers: 64, subscribers: 64 };
-        assert_eq!(shape.publishers_at(), control::HEADER_WORDS + control::TEXT_WORDS);
-        assert_eq!(shape.subscribers_at(), shape.publishers_at() + 64 * 4);
-        assert_eq!(shape.words(), 912);
+    fn the_control_segment_has_912_words_and_its_limits_belong_to_its_magic() {
+        assert_eq!(CONTROL_MAGIC.to_le_bytes(), *b"HYCTL007");
+        assert_eq!((MAX_PUBLISHERS, MAX_SUBSCRIBERS), (64, 64));
+        assert_eq!((MAX_QUEUE, RING_CAPACITY), (256, 256));
+        assert_eq!(control::PUBLISHERS_AT, 144);
+        assert_eq!(control::SUBSCRIBERS_AT, 400);
+        assert_eq!(control::WORDS, 912);
     }
 
     /// A region is 6176 bytes: 8 KiB on 4 KiB pages, one page on 16 and 64 KiB pages.

@@ -276,11 +276,12 @@ effect: the descriptors are close-on-exec, and `exec` drops the mappings.
 |---|---|---|
 | Registry | `HYREG001` | is refused at node creation |
 | Bell table | `HYBEL001` | is refused at node creation |
-| Control segment of a stream | `HYCTL006` | is refused at the open of a port |
+| Control segment of a stream | `HYCTL007` | is refused at the open of a port |
 | Slot chunk | `HYSLT001` | is refused when a subscriber maps it (FM-117) |
 
-- The port tables and the deepest queue are part of the check of a control segment. A build
-  with other limits is therefore refused as well.
+- The sizes of the port tables and the deepest queue are part of the layout that the magic word
+  of a control segment names. A build with other limits carries another magic word and is
+  refused as well. A unit test holds the limits and the magic word together.
 - A listing leaves out a stream of another build and warns once for each process.
 - A frame of another format is refused (FM-11).
 

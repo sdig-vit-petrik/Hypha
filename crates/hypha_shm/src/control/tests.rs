@@ -21,9 +21,9 @@ fn stream(topic: &str) -> Stream {
 }
 
 /// A control segment of `stream` that is valid, in its stream directory.
-fn written(directory: &std::path::Path, stream: &Stream, creator: &str) -> PathBuf {
+fn written(directory: &std::path::Path, stream: &Stream) -> PathBuf {
     let stream_dir = stream_directory(directory, &stream.service_name());
-    write_segment(&stream_dir, &stream.service_name(), stream, creator).expect("write the segment");
+    write_segment(&stream_dir, &stream.service_name(), stream).expect("write the segment");
     stream_dir
 }
 
@@ -36,7 +36,7 @@ fn patch_word(ctl: &std::path::Path, index: usize, value: u64) {
     file.write_all_at(&value.to_le_bytes(), at).expect("patch");
 }
 
-/// Replace the text of the segment (name and creator, one a line) by `text`.
+/// Replace the text of the segment (the stream name) by `text`.
 fn patch_text(ctl: &std::path::Path, text: &[u8]) {
     let file = std::fs::OpenOptions::new().write(true).open(ctl).expect("open");
     let at = u64::try_from(control::HEADER_WORDS * WORD).expect("offset");
@@ -50,13 +50,12 @@ fn patch_text(ctl: &std::path::Path, text: &[u8]) {
 fn a_control_segment_that_is_not_of_this_build_is_refused_and_named() {
     install();
     let text_bytes = control::TEXT_WORDS * WORD;
-    let cases: [Damage<'_>; 12] = [
+    let cases: [Damage<'_>; 8] = [
         ("magic", &|ctl| patch_word(ctl, control::MAGIC, 0), "has no control magic"),
-        // The previous revision's segment (abi.revision 45), as an upgrade without
-        // `hypha clean` leaves it: refused with a line that names `hypha clean`.
+        // The segment of 0.5.0, as an upgrade without `hypha clean` leaves it: refused with a line that names `hypha clean`.
         (
             "previous revision",
-            &|ctl| patch_word(ctl, control::MAGIC, u64::from_le_bytes(*b"HYCTL003")),
+            &|ctl| patch_word(ctl, control::MAGIC, u64::from_le_bytes(*b"HYCTL006")),
             "has no control magic; another hypha build or a stale domain made it (run `hypha clean`",
         ),
         (
@@ -98,22 +97,6 @@ fn a_control_segment_that_is_not_of_this_build_is_refused_and_named() {
             },
             "is shorter than its tables",
         ),
-        ("depth", &|ctl| patch_word(ctl, control::MAX_DEPTH, 0), "is shorter than its tables"),
-        (
-            "shaped depth",
-            &|ctl| patch_word(ctl, control::MAX_DEPTH, 1 << 30),
-            "has a header that is not the stream shape of this build",
-        ),
-        (
-            "shaped subscribers",
-            &|ctl| patch_word(ctl, control::SUBSCRIBERS, 1),
-            "has a header that is not the stream shape of this build",
-        ),
-        (
-            "shaped publishers",
-            &|ctl| patch_word(ctl, control::MAX_PUBLISHERS, 1),
-            "has a header that is not the stream shape of this build",
-        ),
         (
             "text_len",
             &|ctl| {
@@ -121,13 +104,13 @@ fn a_control_segment_that_is_not_of_this_build_is_refused_and_named() {
             },
             "has no readable text",
         ),
-        ("utf8", &|ctl| patch_text(ctl, &[0xff, 0xfe, b'\n']), "has no readable text"),
-        ("name", &|ctl| patch_text(ctl, b"/odom@7"), "has no stream name"),
+        ("utf8", &|ctl| patch_text(ctl, &[0xff, 0xfe]), "has no readable text"),
+        ("name", &|ctl| patch_text(ctl, b""), "has no stream name"),
     ];
     for (label, corrupt, what) in cases {
         let directory = domain(&format!("corrupt_{label}"));
         let stream = stream("/odom");
-        let stream_dir = written(&directory, &stream, "t");
+        let stream_dir = written(&directory, &stream);
         let ctl = stream_dir.join("ctl");
         corrupt(&ctl);
         let opened = Control::open(&stream_dir);
@@ -146,9 +129,9 @@ fn a_segment_of_another_stream_is_refused() {
     let other = stream("/other");
     let wanted = stream("/odom");
     let stream_dir = stream_directory(&directory, &wanted.service_name());
-    write_segment(&stream_dir, &other.service_name(), &other, "t").expect("write");
+    write_segment(&stream_dir, &other.service_name(), &other).expect("write");
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    let refused = Control::open_or_create(&registry, &wanted, false, "t");
+    let refused = Control::open_or_create(&registry, &wanted, false);
     assert_eq!(refused.err(), Some(PortError::Backend(BACKEND_CORRUPTED)));
     let line =
         format!("holds the stream '{}', not '{}'", other.service_name(), wanted.service_name());
@@ -171,15 +154,15 @@ fn a_control_segment_that_cannot_be_opened_is_a_backend_failure() {
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
-/// The text of a segment is bounded by its 1 KiB area: a creator name that does not fit
+/// The text of a segment is bounded by its 1 KiB area: a stream name that does not fit
 /// refuses the stream, and no segment is written.
 #[test]
 fn a_text_that_does_not_fit_its_area_writes_no_segment() {
     let directory = domain("long_text");
     let stream = stream("/odom");
     let stream_dir = stream_directory(&directory, &stream.service_name());
-    let creator = "n".repeat(control::TEXT_WORDS * WORD);
-    let refused = write_segment(&stream_dir, &stream.service_name(), &stream, &creator);
+    let name = "n".repeat(control::TEXT_WORDS * WORD + 1);
+    let refused = write_segment(&stream_dir, &name, &stream);
     assert_eq!(refused, Err(PortError::Backend(0)));
     assert!(!stream_dir.join("ctl").exists());
     std::fs::remove_dir_all(directory).expect("remove");
@@ -190,12 +173,12 @@ fn a_text_that_does_not_fit_its_area_writes_no_segment() {
 fn removing_a_subscriber_past_the_table_changes_nothing() {
     let directory = domain("remove_past");
     let stream = stream("/odom");
-    written(&directory, &stream, "t");
+    written(&directory, &stream);
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    let control = Control::open_or_create(&registry, &stream, false, "t").expect("control");
+    let control = Control::open_or_create(&registry, &stream, false).expect("control");
     let (index, _) = control.add_subscriber(&registry, 1, 2, 1, "/odom").expect("subscriber");
     let epoch = control.subscriber_epoch();
-    control.remove_subscriber(&registry, control.subscriber_slots());
+    control.remove_subscriber(&registry, qos::MAX_SUBSCRIBERS);
     assert_eq!(control.subscriber_epoch(), epoch);
     assert!(control.subscriber(index).is_some());
     control.remove_subscriber(&registry, index);
@@ -215,8 +198,7 @@ fn a_port_file_of_a_dead_node_that_cannot_be_removed_stays_and_is_named() {
     std::fs::write(crate::registry::node_path(&directory, dead), "ghost\n4242\nexe\n")
         .expect("a node file nobody locks");
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    let control =
-        Control::open_or_create(&registry, &stream("/odom"), true, "t").expect("a control");
+    let control = Control::open_or_create(&registry, &stream("/odom"), true).expect("a control");
     let port = registry.next_id().expect("an id");
     control.add_publisher(&registry, dead, port).expect("an entry");
     let stuck = control.directory().join(format!("p{port}.s1"));
@@ -238,9 +220,9 @@ fn a_stale_ctl_new_is_replaced_whole() {
     std::fs::create_dir_all(&sdir).expect("sdir");
     std::fs::write(sdir.join("ctl.new"), vec![0xFF_u8; 65_536]).expect("stale ctl.new");
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    let ctl = Control::open_or_create(&registry, &s, true, "old").expect("create");
+    let ctl = Control::open_or_create(&registry, &s, true).expect("create");
     assert!(std::fs::metadata(sdir.join("ctl")).expect("meta").len() < 65_536);
-    assert_eq!(ctl.subscriber_slots(), qos::MAX_SUBSCRIBERS);
+    assert_eq!(ctl.name(), s.service_name());
     drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");
 }
@@ -252,9 +234,9 @@ fn the_sixty_fifth_endpoint_of_either_kind_is_refused_with_its_limit_named() {
     install();
     let directory = domain("limits");
     let stream = stream("/limits");
-    written(&directory, &stream, "t");
+    written(&directory, &stream);
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    let control = Control::open_or_create(&registry, &stream, false, "t").expect("control");
+    let control = Control::open_or_create(&registry, &stream, false).expect("control");
     for port in 0..qos::MAX_SUBSCRIBERS {
         let port = u64::try_from(port).expect("a port");
         control.place_subscriber(&registry, 1, port, 1, "/limits").expect("a subscriber");

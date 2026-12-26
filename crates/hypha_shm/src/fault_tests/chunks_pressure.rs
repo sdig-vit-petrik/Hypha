@@ -177,8 +177,7 @@ fn region_short_of_descriptors() {
 fn leave_unlisted(publisher: &crate::Publisher, subscriber: &crate::Subscriber) {
     let shared = publisher.shared();
     subscriber.with_entry(|table, _| {
-        let state = crate::layout::control::HEADER_WORDS
-            .saturating_add(crate::layout::control::TEXT_WORDS)
+        let state = crate::layout::control::PUBLISHERS_AT
             .saturating_add(shared.entry.saturating_mul(crate::layout::control::PUBLISHER_WORDS))
             .saturating_add(crate::layout::publisher_entry::STATE);
         table.words()[state].store(0, Ordering::Release);

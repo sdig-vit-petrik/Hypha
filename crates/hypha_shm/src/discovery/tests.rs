@@ -32,7 +32,7 @@ fn stream() -> Stream {
 }
 
 fn open(registry: &Registry, stream: &Stream) -> Control {
-    Control::open_or_create(registry, stream, true, "t").expect("control")
+    Control::open_or_create(registry, stream, true).expect("control")
 }
 
 #[test]

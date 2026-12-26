@@ -16,8 +16,7 @@ use crate::subscriber::Subscriber;
 use crate::waitset::{Listener, WaitSet};
 use crate::wake::{Doorbell, Graph, Waker, open_bell_table};
 
-/// The longest node name accepted by [`Transport::with_name`] (#776): leaves room in a
-/// control segment's 1 KiB text area for a maximum-length stream name.
+/// The longest node name accepted by [`Transport::with_name`] (#776).
 const MAX_NODE_NAME_BYTES: usize = 256;
 
 /// The first buffer size of a growable publisher that names none.
@@ -60,7 +59,6 @@ impl core::fmt::Debug for Steady {
 #[derive(Debug)]
 pub(crate) struct Session {
     directory: PathBuf,
-    name: String,
     node: NodeFile,
     bell_table: Arc<hypha_sys::bell::BellTable>,
     waker: Waker,
@@ -138,10 +136,6 @@ impl Session {
             // (ENOLCK, no descriptor); the probe is then left for the next one.
             Err(_) => {}
         }
-    }
-
-    pub(crate) fn name(&self) -> &str {
-        &self.name
     }
 
     /// The steady time of a stamp, in nanoseconds.
@@ -240,7 +234,6 @@ impl Transport {
         let waker = Waker::new(Arc::clone(&bell_table));
         let session = Session {
             directory: directory.to_path_buf(),
-            name: name.to_owned(),
             node,
             bell_table,
             waker,
@@ -417,7 +410,7 @@ impl Transport {
             // Declared before the lock, so on an early return it drops after it.
             let schema_release = crate::schema::SchemaRelease::new(stream);
             let registry = Registry::lock(self.session.directory(), Access::Write)?;
-            let control = Control::open_or_create(&registry, stream, true, self.session.name())?;
+            let control = Control::open_or_create(&registry, stream, true)?;
             let held = (attempt == UNLOCKED_ATTEMPTS).then_some(registry);
             announce_pool(spec, &control, max_payload, initial_payload);
             let settings = PublisherSettings {
@@ -538,7 +531,7 @@ fn announce_pool(
     initial_payload: usize,
 ) {
     let mut depths: Vec<usize> =
-        control.subscribers().map(|entry| entry.depth.clamp(1, control.max_depth())).collect();
+        control.subscribers().map(|entry| entry.depth.clamp(1, crate::qos::MAX_QUEUE)).collect();
     let subscribers = match depths.len() {
         0 => "one subscriber of the default queue (it has none yet)".to_owned(),
         1 => "1 subscriber".to_owned(),

@@ -573,7 +573,7 @@ mod tests {
         let stream = stream_of(&spec);
         write_schema_file_in(&directory, &spec).expect("write");
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
-        let control = Control::open_or_create(&registry, &stream, true, "t").expect("control");
+        let control = Control::open_or_create(&registry, &stream, true).expect("control");
         let index = control.add_publisher(&registry, 1, 2).expect("publisher");
         drop(registry);
         release_schema_in(&directory, &stream).expect("release");
@@ -597,7 +597,7 @@ mod tests {
         let stream = stream_of(&spec);
         write_schema_file_in(&directory, &spec).expect("write");
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
-        Control::open_or_create(&registry, &stream, true, "t").expect("control");
+        Control::open_or_create(&registry, &stream, true).expect("control");
         drop(registry);
         remove_orphan_record_in(&directory, &stream).expect("orphan");
         assert!(lookup(&directory, &spec).is_some(), "the stream exists");
