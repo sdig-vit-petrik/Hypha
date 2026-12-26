@@ -25,9 +25,6 @@ fn state(subscriber: *const HyphaSubscriber) -> HyphaInputState {
             invalid_frame: u64::MAX,
             corrupt_payload: u64::MAX,
             schema_mismatch: u64::MAX,
-            loan_budget: u64::MAX,
-            loan_held: u64::MAX,
-            loan_refused: u64::MAX,
             waiting_publishers: u64::MAX,
         },
         ..HyphaInputState::default()
@@ -51,7 +48,11 @@ fn the_state_counts_a_provoked_loss_as_missing_sequences_not_as_refusals() {
     // SAFETY: `node` is live.
     let (publisher, subscriber) = unsafe { create_pubsub(node, &topic, 1) };
     let fresh = state(subscriber);
-    assert!(fresh.transport.loan_budget > 0, "a subscriber has a loan budget");
+    // Whether the publisher has admitted the subscriber yet is no refusal.
+    let waiting_publishers = fresh.transport.waiting_publishers;
+    let refused_nothing = HyphaInputTransport { waiting_publishers, ..Default::default() };
+    assert_eq!(fresh.transport, refused_nothing);
+    assert_ne!(waiting_publishers, u64::MAX, "the field is written");
     assert_eq!((fresh.has_capture, fresh.capture), (0, HyphaInputCapture::default()));
     assert_eq!((fresh.loss, fresh.age_rejections), (HyphaInputLoss::default(), 0));
 
@@ -75,7 +76,6 @@ fn the_state_counts_a_provoked_loss_as_missing_sequences_not_as_refusals() {
         after.transport.waiting_publishers, 0,
         "the field is written: its publisher admitted it"
     );
-    assert_eq!(after.transport.loan_held, 0, "the owning receive returned its samples");
 
     // SAFETY: every handle is live and released once.
     unsafe {

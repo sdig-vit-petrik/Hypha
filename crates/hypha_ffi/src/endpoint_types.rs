@@ -80,9 +80,8 @@ pub struct HyphaInputLoss {
     pub sequence: u64,
 }
 
-/// What the transport of one input counted: eight `uint64_t` of plain data, read one by
-/// one and not at one instant. Every counter but `loan_budget`, `loan_held` and
-/// `waiting_publishers` only grows, and wraps.
+/// What the transport of one input counted: five `uint64_t` of plain data, read one by
+/// one and not at one instant. Every counter but `waiting_publishers` only grows, and wraps.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaInputTransport {
@@ -96,12 +95,6 @@ pub struct HyphaInputTransport {
     /// Frames whose header names another schema than the stream they arrived on, a fault
     /// of their sender.
     pub schema_mismatch: u64,
-    /// The owning samples the subscriber may hold at once.
-    pub loan_budget: u64,
-    /// The owning samples it holds now.
-    pub loan_held: u64,
-    /// Owning receives refused because the budget was full.
-    pub loan_refused: u64,
     /// The live publishers of the subscriber's streams that have not admitted it yet: each
     /// waits for the chunk or the region its admission needs. A state, not a counter; the
     /// subscriber's stream from such a publisher starts at its admission.
@@ -177,9 +170,6 @@ impl From<hypha_node::Transport> for HyphaInputTransport {
             invalid_frame: transport.invalid_frame,
             corrupt_payload: transport.corrupt_payload,
             schema_mismatch: transport.schema_mismatch,
-            loan_budget: transport.loan_budget,
-            loan_held: transport.loan_held,
-            loan_refused: transport.loan_refused,
             waiting_publishers: transport.waiting_publishers,
         }
     }

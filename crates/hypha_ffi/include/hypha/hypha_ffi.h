@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 52
+#define HYPHA_ABI_REVISION 53
 
 /* A default build includes replay, testing and graph discovery. A vehicle build
  * defines HYPHA_VEHICLE and links the no-default-features library without them. */
@@ -513,9 +513,8 @@ typedef struct HyphaInputLoss {
   uint64_t sequence;
 } HyphaInputLoss;
 
-// What the transport of one input counted: eight `uint64_t` of plain data, read one by
-// one and not at one instant. Every counter but `loan_budget`, `loan_held` and
-// `waiting_publishers` only grows, and wraps.
+// What the transport of one input counted: five `uint64_t` of plain data, read one by
+// one and not at one instant. Every counter but `waiting_publishers` only grows, and wraps.
 typedef struct HyphaInputTransport {
   // Frames refused because their sequence was not newer than the last accepted one of
   // their publisher. A lost frame is not one: it counts in `HyphaInputLoss.sequence`.
@@ -527,12 +526,6 @@ typedef struct HyphaInputTransport {
   // Frames whose header names another schema than the stream they arrived on, a fault
   // of their sender.
   uint64_t schema_mismatch;
-  // The owning samples the subscriber may hold at once.
-  uint64_t loan_budget;
-  // The owning samples it holds now.
-  uint64_t loan_held;
-  // Owning receives refused because the budget was full.
-  uint64_t loan_refused;
   // The live publishers of the subscriber's streams that have not admitted it yet: each
   // waits for the chunk or the region its admission needs. A state, not a counter; the
   // subscriber's stream from such a publisher starts at its admission.

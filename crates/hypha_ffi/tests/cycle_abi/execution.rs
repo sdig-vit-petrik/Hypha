@@ -103,7 +103,6 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         assert_eq!(view.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
         assert_eq!((view.has_capture, view.capture.sample_count, view.capture.has_held), (1, 1, 1));
         assert_eq!((view.capture.stagnant, view.capture.late), (0, 0), "unsupervised");
-        assert!(view.transport.loan_budget > 0, "the image carries the transport counters");
         assert_eq!(seen.refused_bindings, [HyphaStatus::InvalidArgument; 3]);
         assert_eq!(seen.payload, [10, 20, 30, 40]);
         let invalid = HyphaStatus::InvalidArgument;

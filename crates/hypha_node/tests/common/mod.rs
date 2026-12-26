@@ -332,8 +332,8 @@ fn send_clock(clock: &HyphaPublisher, nanos: u64, sent_nanos: Option<u64>) {
 /// times; `None` when none is queued.
 pub(crate) fn receive(subscriber: &HyphaSubscriber) -> Option<(Vec<u8>, u64, u64)> {
     let sample = safe::subscriber_receive(subscriber).expect("a receive")?;
-    let payload = safe::sample_payload(&sample).expect("the payload").to_vec();
-    let identity = safe::sample_identity(&sample).expect("the identity");
+    let payload = safe::sample_payload(&sample).to_vec();
+    let identity = safe::sample_identity(&sample);
     Some((payload, identity.transport_sent_nanos, identity.framework_sent_nanos))
 }
 
