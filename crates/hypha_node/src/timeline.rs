@@ -257,6 +257,12 @@ pub trait CycleClock: Wake + Send {
         decision
     }
 
+    /// The framework input whose frames wake the cycle, beside its own deadlines; none for a
+    /// clock that waits for time or for `/clock` alone.
+    fn wake_input(&self) -> Option<&FrameworkInput> {
+        None
+    }
+
     /// Whether the cycle replays: the progress reports its steps, and its inputs are
     /// drained after each turn.
     fn replays(&self) -> bool {
