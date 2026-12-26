@@ -208,15 +208,6 @@ pub enum SchemaScope {
     Stream(u64),
 }
 
-/// Which schema record a lookup accepts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SchemaSelector {
-    /// Select the exact ROS message MD5.
-    Md5(String),
-    /// Select a compact frame schema hash: the first eight bytes of the MD5.
-    Hash(u64),
-}
-
 /// Segments of a topic or pattern, ignoring empty ones.
 fn segments(text: &str) -> impl Iterator<Item = &str> {
     text.split('/').filter(|segment| !segment.is_empty())

@@ -188,8 +188,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `hypha topic`.
 - A data frame carries a schema hash, not a type identity. `RawSample`'s
   `data_type` and `md5` are empty on receive paths; the wire header holds only
-  `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash` or
-  `hypha::SchemaIdentityCache`. Never key deduplication,
+  `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash`, or through
+  `SchemaIdentityCache` for every sample of a stream. Never key deduplication,
   routing, or channel identity on `md5` from a received sample.
 - A `.srv` half carries its own MD5, not the service's. The request and response
   types are identified by their own message text, as ROS 1 gives them; the service MD5

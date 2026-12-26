@@ -1,4 +1,4 @@
-//! `SchemaIdentityCache`: retained-schema resolution shared by the tools and the ROS bridge.
+//! `SchemaIdentityCache`: the schema resolution shared by the tools and the ROS bridge.
 #![cfg(test)]
 
 use std::time::{Duration, Instant};
@@ -38,14 +38,9 @@ fn a_frame_hash_resolves_to_the_complete_published_identity() {
     let schema_hash = first_schema_hash(&mut publisher, &mut subscriber);
 
     let cache = SchemaIdentityCache::new();
-    let mut resolved = None;
-    hypha_testkit::wait_until(RETRY_INTERVAL * 50, || {
-        resolved =
-            cache.resolve(&reader_node, &topic, schema_hash, Instant::now()).expect("lookup");
-        resolved.is_some()
-    });
-
-    let identity = resolved.expect("retained identity");
+    let identity = cache
+        .resolve(&reader_node, &topic, schema_hash, Instant::now())
+        .expect("the record is there before the first frame");
     assert_eq!(identity.data_type, data_type);
     assert_eq!(identity.md5, md5);
     assert_eq!(identity.definition, definition);
@@ -65,13 +60,7 @@ fn a_resolved_identity_is_served_from_the_cache() {
     let schema_hash = first_schema_hash(&mut publisher, &mut subscriber);
 
     let cache = SchemaIdentityCache::new();
-    hypha_testkit::wait_until(RETRY_INTERVAL * 50, || {
-        let found =
-            cache.resolve(&reader_node, &topic, schema_hash, Instant::now()).expect("lookup");
-        found.is_some()
-    });
-
-    assert!(cache.cached(&topic, schema_hash).is_some(), "a resolved identity must be retained");
+    assert!(cache.resolve(&reader_node, &topic, schema_hash, Instant::now()).is_some());
     // The publisher is gone, so only the cache can still answer.
     drop(publisher);
     drop(publisher_node);
@@ -96,21 +85,21 @@ fn an_unresolvable_hash_is_not_retried_on_every_sample() {
 
     let cache = SchemaIdentityCache::new();
     let now = Instant::now();
-    let first = cache.resolve(&node, &topic, schema_hash, now).expect("first lookup");
+    let first = cache.resolve(&node, &topic, schema_hash, now);
     assert!(first.is_none(), "the topic has no record of the hash yet");
 
     // The record appears; the same instant is inside the retry interval, so no sample may
-    // ask the bus again, however often it comes.
+    // read the record, however often it comes.
     let _publisher =
         publisher_node.publish_raw(&topic, &data_type, md5, "uint32 value").expect("publisher");
     for _ in 0..20 {
-        let repeat = cache.resolve(&node, &topic, schema_hash, now).expect("repeat");
-        assert!(repeat.is_none(), "a paced retry asked the bus");
+        let repeat = cache.resolve(&node, &topic, schema_hash, now);
+        assert!(repeat.is_none(), "a paced retry read the record");
     }
 
     // Past the interval it asks once more, and the record is there.
     let later = now + RETRY_INTERVAL;
-    let found = cache.resolve(&node, &topic, schema_hash, later).expect("retry");
+    let found = cache.resolve(&node, &topic, schema_hash, later);
     assert_eq!(found.map(|identity| identity.md5.clone()), Some(md5.to_owned()));
 }
 
@@ -119,44 +108,8 @@ fn a_zero_hash_resolves_to_nothing() {
     let node = BusNode::new(&unique_name("zero_node")).expect("node");
     let cache = SchemaIdentityCache::new();
 
-    let resolved = cache.resolve(&node, "/anything", 0, Instant::now()).expect("zero hash");
+    let resolved = cache.resolve(&node, "/anything", 0, Instant::now());
 
     assert!(resolved.is_none());
     assert!(cache.cached("/anything", 0).is_none());
-}
-
-#[test]
-fn a_topic_whose_hash_never_resolves_does_not_stall_the_drain_loop() {
-    // A live publisher serves its topic's schema, so a lookup waits for the resolver timeout
-    // instead of failing fast.
-    let publisher_node = BusNode::new(&unique_name("auto_schema_pub")).expect("publisher node");
-    let topic = format!("/{}", unique_name("auto_schema_topic"));
-    let mut publisher = publisher_node
-        .publish_raw(&topic, "std_msgs/Float64", "fdb28210bfa9d7c91146260178d9a584", "float64 data")
-        .expect("publisher");
-    assert!(publisher.publish(&[1, 2, 3, 4]), "the publisher must reach the bus");
-
-    let reader_node = BusNode::new(&unique_name("auto_schema_reader")).expect("reader node");
-    let resolver = SchemaIdentityCache::new();
-
-    // The first frame of an unresolvable hash may pay one lookup.
-    let first = resolver
-        .resolve(&reader_node, &topic, 0x0bad_0bad_0bad_0bad, Instant::now())
-        .expect("first lookup");
-    assert!(first.is_none(), "a hash no publisher retained has no identity");
-
-    // Every later frame arriving inside the retry window must be cheap.
-    let started = Instant::now();
-    for _ in 0..5 {
-        let repeat = resolver
-            .resolve(&reader_node, &topic, 0x0bad_0bad_0bad_0bad, Instant::now())
-            .expect("repeat lookup");
-        assert!(repeat.is_none());
-    }
-    assert!(
-        started.elapsed() < RETRY_INTERVAL,
-        "5 further frames of one unresolvable topic cost {:?}; a paced resolver \
-         must not stall the drain loop once per frame",
-        started.elapsed()
-    );
 }

@@ -312,27 +312,24 @@ impl Backend<'_> {
         for running in &self.running {
             let mut entry = lock(&running.entry);
             let Some(hash) = entry.relay.pending_schema() else { continue };
-            match self.bus.resolve_schema_hash(&running.spec.input, hash) {
-                Ok(Some(schema)) => {
-                    if entry.relay.resolved(hash, &schema).is_err() {
-                        continue;
-                    }
-                    let options = PublisherOptions::default().growable();
-                    match self.bus.publish_raw_configured(
-                        &running.spec.output,
-                        &schema.data_type,
-                        &schema.md5,
-                        &schema.definition,
-                        options,
-                    ) {
-                        Ok(publisher) => entry.publisher = Some(publisher),
-                        Err(error) => entry
-                            .relay
-                            .fail(format!("cannot publish {}: {error}", running.spec.output)),
-                    }
+            let Some(schema) = self.bus.resolve_schema_hash(&running.spec.input, hash) else {
+                continue;
+            };
+            if entry.relay.resolved(hash, &schema).is_err() {
+                continue;
+            }
+            let options = PublisherOptions::default().growable();
+            match self.bus.publish_raw_configured(
+                &running.spec.output,
+                &schema.data_type,
+                &schema.md5,
+                &schema.definition,
+                options,
+            ) {
+                Ok(publisher) => entry.publisher = Some(publisher),
+                Err(error) => {
+                    entry.relay.fail(format!("cannot publish {}: {error}", running.spec.output));
                 }
-                Ok(None) => {}
-                Err(error) => entry.relay.note_error(format!("schema lookup failed: {error}")),
             }
         }
     }

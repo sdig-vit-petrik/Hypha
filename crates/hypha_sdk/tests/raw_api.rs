@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use hypha_sdk::{BusNode, PublisherOptions, SchemaError, SubscriberOptions, WaitSet};
+use hypha_sdk::{BusNode, PublisherOptions, SubscriberOptions, WaitSet};
 use hypha_testkit::unique_name;
 
 const TYPE_NAME: &str = "std_msgs/Bytes";
@@ -115,28 +115,6 @@ fn invalid_endpoint_inputs_are_refused() {
     assert!(node.publish_raw("", TYPE_NAME, MD5, "").is_err());
     assert!(node.publish_raw("/valid", "", MD5, "").is_err());
     assert!(node.publish_raw("/valid", TYPE_NAME, "", "").is_err());
-}
-
-#[test]
-fn schema_api_reports_unavailable_invalid_and_displayed_errors() {
-    let node = create_node("schema_errors");
-    let absent = node.lookup_definition("/missing", TYPE_NAME, MD5);
-    assert_eq!(absent, Ok(None));
-    assert!(node.lookup_definition("", TYPE_NAME, MD5).is_err());
-
-    let errors = [
-        SchemaError::InvalidArgument,
-        SchemaError::InvalidTopic,
-        SchemaError::InvalidSchema,
-        SchemaError::ResourceLimit,
-        SchemaError::TooLarge,
-        SchemaError::Disconnected,
-        SchemaError::Backend,
-        SchemaError::Unknown(99),
-    ];
-    for error in errors {
-        assert_ne!(error.to_string(), "");
-    }
 }
 
 #[test]

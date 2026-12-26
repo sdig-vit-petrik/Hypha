@@ -1,10 +1,17 @@
-//! Rust API tests for retained schema housekeeping.
+//! What `BusNode::resolve_schema_hash` finds of the schemas that other nodes publish.
+#![cfg(test)]
 
-use hypha_sdk::BusNode;
+use hypha_sdk::{BusNode, schema_hash_from_md5};
 use hypha_testkit::unique_name;
 
+/// The definition of the stream of `md5` on `topic`, as `node` resolves it.
+fn definition(node: &BusNode, topic: &str, md5: &str) -> Option<String> {
+    let schema_hash = schema_hash_from_md5(md5).expect("a valid MD5");
+    node.resolve_schema_hash(topic, schema_hash).map(|schema| schema.definition)
+}
+
 #[test]
-fn lookup_api_keys_definitions_by_topic_type_and_md5() {
+fn a_definition_is_found_by_its_topic_and_its_hash() {
     let publisher_node =
         BusNode::new(&unique_name("schema_key_publisher")).expect("publisher node");
     let resolver_node = BusNode::new(&unique_name("schema_key_resolver")).expect("resolver node");
@@ -20,73 +27,31 @@ fn lookup_api_keys_definitions_by_topic_type_and_md5() {
         .publish_raw(&second_topic, &data_type, second_md5, "uint32 second")
         .expect("second publisher");
 
-    let mut first = None;
-    let mut second = None;
-    hypha_testkit::wait_until(std::time::Duration::from_millis(2500), || {
-        first = resolver_node
-            .lookup_definition(&first_topic, &data_type, first_md5)
-            .expect("first schema lookup");
-        second = resolver_node
-            .lookup_definition(&second_topic, &data_type, second_md5)
-            .expect("second schema lookup");
-        first.is_some() && second.is_some()
-    });
-    assert_eq!(first.as_deref(), Some("uint32 first"));
-    assert_eq!(second.as_deref(), Some("uint32 second"));
+    let of = |topic, md5| definition(&resolver_node, topic, md5);
+    assert_eq!(of(&first_topic, first_md5).as_deref(), Some("uint32 first"));
+    assert_eq!(of(&second_topic, second_md5).as_deref(), Some("uint32 second"));
+    assert_eq!(of(&first_topic, second_md5), None, "the other topic's schema");
+    assert_eq!(of("/missing", first_md5), None);
 }
 
 #[test]
-fn lookup_api_resolves_one_hundred_independent_services() {
+fn one_hundred_topics_resolve_each_to_its_own_definition() {
     let publisher_node =
         BusNode::new(&unique_name("schema_scale_publisher")).expect("publisher node");
     let resolver_node = BusNode::new(&unique_name("schema_scale_resolver")).expect("resolver node");
-    let mut publishers = Vec::new();
-    let mut identities = Vec::new();
-    for index in 0_u16..100 {
-        let topic = format!("/{}/topic_{index}", unique_name("schema_scale"));
-        let data_type = format!("demo/Type{index}");
-        let definition = format!("uint32 value_{index}");
-        let md5 = hypha_sdk::md5::md5_from_definition(&data_type, &definition).expect("md5");
-        let publisher = publisher_node
-            .publish_raw(&topic, &data_type, &md5, &definition)
-            .expect("schema publisher");
-        publishers.push(publisher);
-        identities.push((topic, data_type, md5, definition));
+    let published: Vec<_> = (0_u16..100)
+        .map(|index| {
+            let topic = format!("/{}/topic_{index}", unique_name("schema_scale"));
+            let data_type = format!("demo/Type{index}");
+            let definition = format!("uint32 value_{index}");
+            let md5 = hypha_sdk::md5::md5_from_definition(&data_type, &definition).expect("md5");
+            let publisher = publisher_node
+                .publish_raw(&topic, &data_type, &md5, &definition)
+                .expect("schema publisher");
+            (publisher, topic, md5, definition)
+        })
+        .collect();
+    for (_, topic, md5, expected) in &published {
+        assert_eq!(definition(&resolver_node, topic, md5).as_ref(), Some(expected), "{topic}");
     }
-
-    let mut resolved_count = 0_usize;
-    hypha_testkit::wait_until(std::time::Duration::from_secs(30), || {
-        resolved_count = 0;
-        for (topic, data_type, md5, definition) in &identities {
-            let resolved = resolver_node
-                .lookup_definition(topic, data_type, md5)
-                .expect("scale schema lookup");
-            if resolved.as_ref() == Some(definition) {
-                resolved_count = resolved_count.saturating_add(1);
-            }
-        }
-        resolved_count == identities.len()
-    });
-    assert_eq!(resolved_count, identities.len());
-    assert_eq!(publishers.len(), identities.len());
-}
-
-#[test]
-fn lookup_definition_resolves_a_published_definition() {
-    let publisher_node = BusNode::new(&unique_name("schema_for_pub")).expect("pub node");
-    let resolver_node = BusNode::new(&unique_name("schema_for_res")).expect("res node");
-    let topic = format!("/{}", unique_name("schema_for_top"));
-    let data_type = format!("{}/Direct", unique_name("schema_explicit_type"));
-    let md5 = "74697ed3d931f6eede8bf3a8dfeca160";
-    let definition = "string text";
-
-    let _publisher =
-        publisher_node.publish_raw(&topic, &data_type, md5, definition).expect("publisher");
-
-    let mut resolved = None;
-    hypha_testkit::wait_until(std::time::Duration::from_millis(2500), || {
-        resolved = resolver_node.lookup_definition(&topic, &data_type, md5).expect("schema lookup");
-        resolved.is_some()
-    });
-    assert_eq!(resolved.as_deref(), Some(definition));
 }

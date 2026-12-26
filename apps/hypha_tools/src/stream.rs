@@ -102,7 +102,7 @@ pub fn follower_title(follower: &StreamFollower, bus: &BusNode, stream: &StreamK
     if !shared {
         return stream.topic.clone();
     }
-    let schema = bus.resolve_schema_hash_now(&stream.topic, stream.schema_hash).ok().flatten();
+    let schema = bus.resolve_schema_hash(&stream.topic, stream.schema_hash);
     stream_title(&stream.topic, &stream_label(schema.as_ref(), stream.schema_hash), shared)
 }
 
@@ -115,8 +115,7 @@ pub fn follow_error_text(bus: &BusNode, error: &FollowError) -> String {
         .iter()
         .map(|refusal| {
             let stream = &refusal.stream;
-            let schema =
-                bus.resolve_schema_hash_now(&stream.topic, stream.schema_hash).ok().flatten();
+            let schema = bus.resolve_schema_hash(&stream.topic, stream.schema_hash);
             let label = stream_label(schema.as_ref(), stream.schema_hash);
             format!("{}: {}", stream_title(&stream.topic, &label, true), refusal.cause)
         })

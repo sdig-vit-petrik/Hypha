@@ -199,8 +199,6 @@ fn warn_of_another_build(foreign: usize) {
 /// the stream's control segment without the registry lock and one probe per node of a
 /// publisher port. Nothing stays open. Only active ports count. `Ok(None)` when the stream
 /// does not exist.
-/// The record of a stream that does not exist is removed: its endpoints died and a node
-/// start reclaimed their ports.
 ///
 /// # Errors
 /// [`PortError`] when the registry or the control segment cannot be read.
@@ -215,7 +213,7 @@ fn live_publishers_in(
     schema_hash: u64,
 ) -> Result<Option<usize>, PortError> {
     let stream = Stream { topic: topic.to_owned(), schema_hash };
-    let found = registry::read_unlocked(directory, || {
+    registry::read_unlocked(directory, || {
         Ok(Control::open(&stream_directory(directory, &stream.service_name()))?.map(|control| {
             control
                 .publishers()
@@ -223,14 +221,7 @@ fn live_publishers_in(
                 .filter(|entry| registry::probe(directory, entry.node) == Liveness::Alive)
                 .count()
         }))
-    })?;
-    if found.is_none()
-        && let Err(cause) = crate::schema::remove_orphan_record_in(directory, &stream)
-    {
-        log::warn!(target: "hypha/schema",
-            "hypha: the record of a gone stream of topic '{topic}' stays: {cause}");
-    }
-    Ok(found)
+    })
 }
 
 /// Reclaim the dead runs of the node `own_name` and the dead `_hyphacli_*` tools of the
@@ -284,7 +275,6 @@ fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     let directory = registry.directory();
     reclaim_ports(registry, dead)?;
     crate::wake::remove_dead_bells(directory)?;
-    crate::schema::remove_temporaries_of(directory, dead.id)?;
     remove_unplaced_node_files(directory)?;
     remove_node_file(directory, dead.id)
 }
@@ -301,8 +291,9 @@ fn remove_unplaced_node_files(directory: &Path) -> Result<(), String> {
 }
 
 /// Remove the ports of the dead node `dead` from every stream, and the temporaries of the
-/// streams: `ctl.new`, which exists only inside a call that holds the registry write lock (the
-/// caller holds it now). A port's temporaries `t<port>-<n>.new` go with its other files.
+/// streams: `ctl.new` and `schema.new`, which exist only inside a call that holds the registry
+/// write lock (the caller holds it now). A port's temporaries `t<port>-<n>.new` go with its
+/// other files.
 fn reclaim_ports(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     let directory = registry.directory();
     let streams = stream_directories(directory)
@@ -310,7 +301,7 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     for path in streams {
         for temporary in entries_of(&path).unwrap_or_default() {
             let name = temporary.file_name().to_string_lossy().into_owned();
-            if name == "ctl.new" {
+            if name == "ctl.new" || name == crate::schema::TEMPORARY {
                 remove_file_if_present(&temporary.path())?;
             }
         }
@@ -341,10 +332,7 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
         }
         remove_unlisted_segments(&path, &control)?;
         if !control.has_ports() {
-            // The directory is keyed by the stream's name. A segment that names another
-            // stream was damaged: the record of the stream it names is not its own.
-            let names_itself = stream_directory(directory, control.name()) == path;
-            remove_stream(registry, &control, &path, names_itself)?;
+            remove_stream(&path)?;
         }
     }
     Ok(())
@@ -368,38 +356,19 @@ fn remove_unlisted_segments(path: &Path, control: &Control) -> Result<(), String
     Ok(())
 }
 
-/// Remove the directory of a stream that has no port left, and its schema record when the
-/// segment `names_itself`: a damaged segment that names another stream leaves that
-/// stream's record alone.
-fn remove_stream(
-    registry: &Registry,
-    control: &Control,
-    path: &Path,
-    names_itself: bool,
-) -> Result<(), String> {
+/// Remove the directory of a stream that has no port left, its schema record included.
+fn remove_stream(path: &Path) -> Result<(), String> {
     crate::registry::step();
     match std::fs::remove_dir_all(path) {
-        Ok(()) => {}
         // COVERAGE: the caller holds the registry write lock and has just opened this
         // stream's control segment, so the directory exists, and a user that created it can
         // remove it; only a process that ignores the lock, or a read-only remount, makes
-        // either arm run. The reclaim then fails with the message of the error.
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
-        Err(cause) => return Err(format!("cannot remove {}: {cause}", path.display())),
+        // either error arm run. The reclaim then fails with the message of the error.
+        Err(cause) if cause.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("cannot remove {}: {cause}", path.display()))
+        }
+        _ => Ok(()),
     }
-    if !names_itself {
-        log::warn!(target: "hypha/transport",
-            "hypha_shm: the stream {} named another stream, '{}', whose schema record stays",
-            path.display(), control.name());
-        return Ok(());
-    }
-    if let Some(stream) = Stream::of_service(control.name())
-        && let Err(cause) = crate::schema::remove_record_locked(registry, &stream)
-    {
-        log::warn!(target: "hypha/schema",
-            "hypha: the record of the stream '{}' stays: {cause}", control.name());
-    }
-    Ok(())
 }
 
 /// Remove the file of node `id`; a file already gone counts as removed.

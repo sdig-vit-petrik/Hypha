@@ -51,10 +51,10 @@ reserved before it is sized.
   bells                    shared bell table: domain graph epoch and 512 cache-line bell slots
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
   streams/<key>/ctl        a stream's control segment: name, port tables, flags (HYCTL007)
+  streams/<key>/schema     the stream's schema record: type, MD5 and definition
   streams/<key>/p<id>.s<n> slot chunk n of port id: 64-byte header, then slots (HYSLT001)
   streams/<key>/p<id>.g<j>-<g>  region of subscriber slot j, generation g: its ring and hold bits
   streams/<key>/t<id>-<n>.new   a file of port id being made
-  schemas/<topic md5>_<hash>  schema records
 ```
 
 `<key>` is the hex MD5 of the stream's service name (`odom@<hash>`): a topic name may hold

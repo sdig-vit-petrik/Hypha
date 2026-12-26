@@ -1,13 +1,16 @@
-//! The probe of the streams of a topic: the records of a
-//! topic list its streams, and one open per stream reads its live publishers. Nothing is
-//! kept open, so a version that left leaves no record, no descriptor and no stream.
+//! The probe of the streams of a topic: the listing names its streams, and one open per
+//! stream reads its live publishers. Nothing is kept open, so a version that left leaves no
+//! descriptor and no stream.
 #![cfg(test)]
 #![expect(clippy::print_stdout, reason = "the probe reports its progress to stdout")]
+
+mod support;
+use support::stream_directory;
 
 use std::time::Instant;
 
 use hypha_core::port::{PortError, TopicSpec};
-use hypha_shm::{Transport, topic_records};
+use hypha_shm::Transport;
 use hypha_testkit::unique_name;
 
 const V1_MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
@@ -33,10 +36,11 @@ fn vk(topic: &str, k: u32) -> TopicSpec {
 /// version 1's.
 fn others(transport: &Transport, topic: &str) -> Vec<u64> {
     let own = hypha_wire::schema_hash_from_md5(V1_MD5).expect("hash");
-    topic_records(topic)
-        .expect("records")
+    transport
+        .list_service_ports()
+        .expect("the listing")
         .into_iter()
-        .filter(|stream| stream.schema_hash != own)
+        .filter(|stream| stream.name == topic && stream.schema_hash != own)
         .filter(|stream| {
             let live = transport.live_publishers(topic, stream.schema_hash).expect("probe");
             live.is_some_and(|live| live > 0)
@@ -45,21 +49,9 @@ fn others(transport: &Transport, topic: &str) -> Vec<u64> {
         .collect()
 }
 
-fn record_files(topic: &str) -> usize {
-    let sample = hypha_shm::schema_file_path(topic, 0).expect("path");
-    let dir = sample.parent().expect("schemas directory");
-    let prefix = sample
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| name.split_once('_'))
-        .map(|(head, _)| format!("{head}_"))
-        .expect("topic prefix");
-    std::fs::read_dir(dir).map_or(0, |entries| {
-        entries
-            .flatten()
-            .filter(|entry| entry.file_name().to_str().is_some_and(|n| n.starts_with(&prefix)))
-            .count()
-    })
+/// True while the stream of `md5` on `topic` has files.
+fn has_files(topic: &str, md5: &str) -> bool {
+    stream_directory(topic, hypha_wire::schema_hash_from_md5(md5).expect("hash")).exists()
 }
 
 fn open_fds() -> usize {
@@ -85,21 +77,6 @@ fn a_version_without_a_definition_is_listed_by_its_hash() {
     assert_eq!(others(&transport, &topic), [hash]);
 }
 
-/// An endpoint without a definition records its stream first; a later one with the
-/// definition completes the record, so a lookup resolves it.
-#[test]
-fn a_record_without_a_definition_is_completed_by_one_with_it() {
-    let transport = Transport::with_name(&unique_name("probe_upgrade")).expect("transport");
-    let topic = format!("/{}", unique_name("probe_upgrade"));
-    let bare = TopicSpec::new(&topic).with_type("rv/Kind").with_md5(V1_MD5);
-    let _opener = transport.publish(&bare).expect("an opener without a definition");
-    assert!(topic_records(&topic).expect("records").iter().all(|stream| stream.md5.is_empty()));
-    let _full = transport.publish(&v1(&topic)).expect("a publisher with the definition");
-    let named: Vec<String> =
-        topic_records(&topic).expect("records").into_iter().map(|stream| stream.md5).collect();
-    assert_eq!(named, [V1_MD5]);
-}
-
 #[test]
 fn a_version_that_left_leaves_nothing_on_disk() {
     let transport = Transport::with_name(&unique_name("probe_leak")).expect("transport");
@@ -110,13 +87,13 @@ fn a_version_that_left_leaves_nothing_on_disk() {
     assert_eq!(others(&transport, &topic).len(), 1);
     drop(v2);
     assert_eq!(others(&transport, &topic), Vec::<u64>::new());
-    assert_eq!(record_files(&topic), 1, "only version 1's record is left");
+    assert!(!has_files(&topic, &md5_of(2)) && has_files(&topic, V1_MD5), "version 1 is left");
     drop(reader);
-    assert_eq!(record_files(&topic), 0, "the files of a topic nobody uses go");
+    assert!(!has_files(&topic, V1_MD5), "the files of a topic nobody uses go");
 }
 
 #[test]
-fn versions_that_come_and_go_leave_no_descriptor_and_no_record() {
+fn versions_that_come_and_go_leave_no_descriptor_and_no_file() {
     let transport = Transport::with_name(&unique_name("probe_churn")).expect("transport");
     let other = Transport::with_name(&unique_name("probe_churn_pub")).expect("transport");
     let topic = format!("/{}", unique_name("probe_churn"));
@@ -128,10 +105,9 @@ fn versions_that_come_and_go_leave_no_descriptor_and_no_record() {
         assert_eq!(others(&transport, &topic).len(), 1);
         drop(publisher);
         assert_eq!(others(&transport, &topic), Vec::<u64>::new());
+        assert!(!has_files(&topic, &md5_of(100 + k)), "version {k} left files");
     }
     let fds_after = open_fds();
-    println!("descriptors {fds_before} -> {fds_after}; records {}", record_files(&topic));
-    assert_eq!(record_files(&topic), 1);
     // A few for the publishing session's first ports, none for each of the 100 versions.
     assert!(fds_after < fds_before.saturating_add(10), "{fds_before} -> {fds_after}");
 }
@@ -193,8 +169,7 @@ fn a_killed_publisher_of_another_version_is_not_reported() {
 }
 
 /// What one refresh of a watched topic costs with `n` other streams, each with a live
-/// publisher: one read of the records, and per stream one open and the node states of
-/// that one service.
+/// publisher: one listing, and per stream one open and the node states of that one service.
 #[test]
 fn the_cost_of_a_refresh_with_n_other_streams() {
     for n in [0_u32, 1, 4, 32] {
@@ -207,17 +182,9 @@ fn the_cost_of_a_refresh_with_n_other_streams() {
         let rounds = 20_u32;
         let start = Instant::now();
         for _ in 0..rounds {
-            let _ = topic_records(&topic).expect("records");
-        }
-        let records = start.elapsed() / rounds;
-        let start = Instant::now();
-        for _ in 0..rounds {
             assert_eq!(others(&transport, &topic).len(), n as usize);
         }
-        println!(
-            "refresh with {n} other streams: {:?}, of which records {records:?}",
-            start.elapsed() / rounds,
-        );
+        println!("refresh with {n} other streams: {:?}", start.elapsed() / rounds);
     }
 }
 
@@ -275,8 +242,7 @@ fn the_slots_kept_for_probes_admit_no_extra_subscriber() {
     assert_eq!(refused, Some(PortError::ResourceLimit), "a 65th plain reader");
 }
 
-/// An endpoint is never refused because a probe, or the release check of an endpoint that
-/// dropped, holds a node slot: the tight loop of the review, which refused 54 of 2,571
+/// An endpoint is never refused because a probe holds a node slot: the tight loop of the review, which refused 54 of 2,571
 /// creations while the stream had no spare slot.
 #[test]
 fn a_probe_never_costs_an_endpoint_its_node_slot() {
@@ -314,7 +280,6 @@ fn a_probe_never_costs_an_endpoint_its_node_slot() {
     let deadline =
         Instant::now().checked_add(std::time::Duration::from_secs(30)).expect("deadline");
     while created < 3000 && Instant::now() < deadline {
-        // Each drop runs the release check of the stream's record, a node slot of its own.
         let reader = reader_node
             .subscribe(&tight(&topic, 2))
             .unwrap_or_else(|error| panic!("creation {created} refused: {error:?}"));
@@ -328,7 +293,7 @@ fn a_probe_never_costs_an_endpoint_its_node_slot() {
 }
 
 #[test]
-#[ignore = "the peer of a_killed_publishers_record_goes_with_the_reclaim_of_its_node"]
+#[ignore = "the peer of a_killed_publishers_files_go_once_its_stream_is_reclaimed"]
 fn probe_peer_publishes_under_a_name() {
     let (Ok(topic), Ok(name)) = (std::env::var("PROBE_TOPIC"), std::env::var("PROBE_NAME")) else {
         return;
@@ -359,27 +324,23 @@ fn named_peer(topic: &str, name: &str, publish: bool) -> std::process::Child {
     child
 }
 
-/// A publisher killed with SIGKILL leaves its stream's record. Once the node start of its
-/// name reclaimed its ports, and the service went with them, the next probe of the stream,
-/// as a refresh makes, removes the record.
+/// A publisher killed with SIGKILL leaves its stream, whose files go once the node start of
+/// its name reclaims its ports.
 #[test]
-fn a_killed_publishers_record_goes_once_its_stream_is_reclaimed() {
+fn a_killed_publishers_files_go_once_its_stream_is_reclaimed() {
     let topic = format!("/{}", unique_name("probe_reclaim"));
     let name = unique_name("probe_reclaim_peer");
     let hash = hypha_wire::schema_hash_from_md5(&md5_of(7)).expect("hash");
     let mut child = named_peer(&topic, &name, true);
     child.kill().expect("kill");
     child.wait().expect("wait");
-    let recorded = |topic: &str| -> Vec<u64> {
-        topic_records(topic).expect("records").iter().map(|stream| stream.schema_hash).collect()
-    };
-    assert_eq!(recorded(&topic), [hash], "the killed endpoint could not remove its record");
+    assert!(has_files(&topic, &md5_of(7)), "the killed endpoint could not remove its stream");
     // The node starts again under its name, without the publisher: it reclaims the dead run.
     let mut again = named_peer(&topic, &name, false);
     let watcher = Transport::with_name(&unique_name("probe_reclaim_watch")).expect("node");
-    assert_eq!(watcher.live_publishers(&topic, hash).expect("probe"), None);
-    let after = recorded(&topic);
+    let live = watcher.live_publishers(&topic, hash).expect("probe");
+    let left = has_files(&topic, &md5_of(7));
     again.kill().expect("kill");
     again.wait().expect("wait");
-    assert!(after.is_empty(), "the reclaimed stream's record is gone: {after:x?}");
+    assert_eq!((live, left), (None, false), "the reclaimed stream is gone with its files");
 }

@@ -119,16 +119,16 @@ always writes every element.
 To publish a debug string only while someone reads it, check the publisher's `subscriberCount()` first
 (C++, `docs/cpp-api.md` section 4).
 
-Decoding: `echo` resolves the frame's compact hash against the publisher's retained schema record
-and prints named fields. The record can reach a new reader a moment after the first frame, so `echo`
-waits briefly and retries. Without a schema it says so instead of guessing, and a payload that does not
-match its schema ends with a line that says so. The decoders follow at most 64 levels of nested
+Decoding: `echo` resolves the frame's compact hash against the schema record of its stream and prints
+named fields. A publisher writes the record before its first frame. Without one, because no endpoint of
+the stream gives a definition, `echo` says so instead of guessing, and a payload that does not match its
+schema ends with a line that says so. The decoders follow at most 64 levels of nested
 messages (`MAX_NESTING_DEPTH`, the limit `hypha_msgdef` also applies): a recursive or deeper
 definition ends the same way instead of aborting, and so does one that expands to more than 65 536
 nested messages (`MAX_EXPANDED_MESSAGES`), before any message is decoded.
 
 Every tool that names a message type resolves the schema hash the same way
-(`hypha::SchemaIdentityCache`): `hypha topic`, `hypha top`, `hypha record`, `hypha foxglove` and the ROS
+(`BusNode::resolve_schema_hash`): `hypha topic`, `hypha top`, `hypha record`, `hypha foxglove` and the ROS
 bridge. There is no compiled-in fallback; a frame carries only the hash, so a tool that skips this step
 cannot report a type name, MD5 or definition.
 

@@ -414,7 +414,7 @@ impl HyphaStepCycle {
             // reading; the harness makes neither.
             return Err(match end_step(&env, &mut self.step, None) {
                 CallbackAction::Fail(error) => error,
-                _ => Error::InvalidState,
+                CallbackAction::Continue => Error::InvalidState,
             });
         }
         self.time = Some(hypha_time::StepTimeGuard::hold(start.step_nanos));
@@ -466,7 +466,7 @@ impl HyphaStepCycle {
         };
         match ended {
             CallbackAction::Fail(error) => Err(error),
-            _ => passed,
+            CallbackAction::Continue => passed,
         }
     }
 }

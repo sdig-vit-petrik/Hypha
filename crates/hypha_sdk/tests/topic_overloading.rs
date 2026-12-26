@@ -197,11 +197,7 @@ fn an_untyped_subscriber_reads_both_types_and_each_hash_resolves_to_its_own_iden
     let cache = SchemaIdentityCache::new();
     let mut types = Vec::new();
     for hash in hashes {
-        let deadline = deadline_in(20);
-        let resolved = cache
-            .resolve_until(&reader, &topic, hash, deadline)
-            .expect("lookup")
-            .expect("retained identity");
+        let resolved = cache.resolve(&reader, &topic, hash, Instant::now()).expect("a record");
         types.push((resolved.data_type.clone(), resolved.md5.clone()));
     }
     types.sort();

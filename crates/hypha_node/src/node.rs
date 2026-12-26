@@ -45,7 +45,6 @@ pub struct HyphaNode {
     pub(crate) cycle_list: std::sync::Arc<crate::cycle::CycleList>,
     /// True while a committed cycle of this node drives `/clock`.
     pub(crate) drives_clock: std::sync::atomic::AtomicBool,
-    pub(crate) schema: crate::schema::SchemaState,
     /// The `[log] slow_callback_ms` of the parameter file: the budget of every callback of
     /// this node, 0 for no warning line. `None` leaves each callback its own default
     /// (`hypha_core::dispatch::callback_budget`).
@@ -328,7 +327,6 @@ pub fn node_create(
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
         cycle_list: std::sync::Arc::default(),
         drives_clock: std::sync::atomic::AtomicBool::new(false),
-        schema: crate::schema::SchemaState::default(),
         slow_callback_ms,
         turns: std::sync::atomic::AtomicU64::new(0),
         checks: std::sync::Mutex::default(),

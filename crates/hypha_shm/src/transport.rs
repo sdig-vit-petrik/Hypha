@@ -315,17 +315,12 @@ impl Transport {
         crate::discovery::list_service_ports(Some(self.session.node_id()))
     }
 
-    /// Ask the topic's schema records and wait at most `timeout`.
-    ///
-    /// # Errors
-    /// [`PortError`] when the records cannot be read.
-    pub fn schema_lookup(
-        &self,
-        topic: &str,
-        wanted: hypha_core::port::SchemaSelector,
-        timeout: StdDuration,
-    ) -> Result<Option<Vec<u8>>, PortError> {
-        crate::schema::lookup_schema(topic, wanted, timeout)
+    /// The message type of the stream of `schema_hash` on `topic`, or `None` when the stream
+    /// does not exist or no endpoint of it gave a definition.
+    #[must_use]
+    pub fn schema(&self, topic: &str, schema_hash: u64) -> Option<crate::ResolvedSchema> {
+        let stream = Stream { topic: topic.to_owned(), schema_hash };
+        crate::schema::read_record(self.session.directory(), &stream)
     }
 
     /// The live publishers of one stream, or `None` when it does not exist.
@@ -373,8 +368,8 @@ impl Transport {
         let stream = Stream::of(spec)?;
         // Resolved before the stream exists, so a refused publisher creates none.
         let capacity = crate::qos::resolve_payload(spec)?;
-        // Validate and build the schema record before creating any stream or port (#778).
-        let schema_record = crate::schema::prepare_schema_record(spec)?;
+        // Checked before any stream or port exists (#778).
+        let record = crate::schema::prepare_record(spec)?;
         let (max_payload, initial_payload) = match capacity {
             PayloadCapacity::Bounded(limit) => (Some(limit), limit),
             PayloadCapacity::Growable => (
@@ -386,8 +381,8 @@ impl Transport {
             ),
         };
         let publisher = self.create_publisher(spec, &stream, max_payload, initial_payload)?;
-        if let Some((hash, frame)) = schema_record {
-            crate::schema::write_prepared_schema(self.session.node_id(), &spec.name, hash, &frame)?;
+        if let Some(record) = record {
+            crate::schema::write_record(self.session.directory(), &stream, &record)?;
         }
         watch(&self.session.publishers, publisher.shared());
         self.session.notify_graph();
@@ -407,8 +402,6 @@ impl Transport {
         initial_payload: usize,
     ) -> Result<Publisher, PortError> {
         for attempt in 0..=UNLOCKED_ATTEMPTS {
-            // Declared before the lock, so on an early return it drops after it.
-            let schema_release = crate::schema::SchemaRelease::new(stream);
             let registry = Registry::lock(self.session.directory(), Access::Write)?;
             let control = Control::open_or_create(&registry, stream, true)?;
             let held = (attempt == UNLOCKED_ATTEMPTS).then_some(registry);
@@ -422,7 +415,7 @@ impl Transport {
                 initial_payload,
                 max_loans: spec.loaned_samples,
             };
-            if let Some(publisher) = Publisher::create(settings, schema_release, held)? {
+            if let Some(publisher) = Publisher::create(settings, held)? {
                 return Ok(publisher);
             }
         }
@@ -468,11 +461,12 @@ impl Transport {
         if !spec.definition.is_empty() && !spec.has_valid_schema_identity() {
             return Err(PortError::InvalidTopic);
         }
-        let schema_record = crate::schema::prepare_schema_record(spec)?;
-        let subscriber = Subscriber::single(&self.session, spec, Stream::of(spec)?)?;
+        let record = crate::schema::prepare_record(spec)?;
+        let stream = Stream::of(spec)?;
+        let subscriber = Subscriber::single(&self.session, spec, stream.clone())?;
         // A typed subscriber lets the domain resolve its schema even for a relayed publisher.
-        if let Some((hash, frame)) = schema_record {
-            crate::schema::write_prepared_schema(self.session.node_id(), &spec.name, hash, &frame)?;
+        if let Some(record) = record {
+            crate::schema::write_record(self.session.directory(), &stream, &record)?;
         }
         Ok(subscriber)
     }
