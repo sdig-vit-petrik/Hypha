@@ -199,7 +199,7 @@ alone, as ROS 1 serialized bytes, so a payload has no header in front of it.
 | `publisher_id` | 64 bits | Publisher-instance identifier |
 | `sequence` | 64 bits | Per-publisher send sequence. It wraps to zero after the maximum value |
 | `transport_sent_nanos` | 64 bits | Host monotonic send time |
-| `framework_sent_nanos` | 64 bits | Framework send time: simulated on a sim-time node, wall otherwise, or the value set on the loan |
+| `framework_sent_nanos` | 64 bits | Framework time, simulated on a sim-time node and wall otherwise: the time of the step for the output of a cycle, the time of the send for any other publisher, or the value set on the loan. Measure a latency with `transport_sent_nanos` |
 | `crc` | 32 bits | CRC-32C (Castagnoli) that starts from the topic code and runs over `magic`, `flags`, the five 64-bit fields above in order, `payload_len`, then the payload |
 | `payload_len` | 32 bits | The message's bytes: the first `payload_len` bytes of the sample's slice |
 | payload | variable | ROS 1 serialized message bytes, the first `payload_len` bytes of the sample's user payload |

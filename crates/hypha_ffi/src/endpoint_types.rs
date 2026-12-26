@@ -64,8 +64,10 @@ pub struct HyphaSampleIdentity {
     pub topic_len: usize,
     /// Host monotonic time, in nanoseconds, at which the publisher sent the frame.
     pub transport_sent_nanos: u64,
-    /// Framework time, in nanoseconds, at which the publisher sent the frame: simulated
-    /// time on a sim-time node, and wall time otherwise.
+    /// Framework time of the frame, in nanoseconds: simulated time on a sim-time node, and
+    /// wall time otherwise. It is the time of the step for the output of a cycle, and the
+    /// time of the send for any other publisher. Measure a latency with
+    /// `transport_sent_nanos`.
     pub framework_sent_nanos: u64,
     /// 64-bit schema hash prefix from MD5.
     pub schema_hash: u64,

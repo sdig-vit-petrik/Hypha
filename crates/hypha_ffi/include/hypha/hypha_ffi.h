@@ -808,8 +808,10 @@ typedef struct HyphaSampleIdentity {
   size_t topic_len;
   // Host monotonic time, in nanoseconds, at which the publisher sent the frame.
   uint64_t transport_sent_nanos;
-  // Framework time, in nanoseconds, at which the publisher sent the frame: simulated
-  // time on a sim-time node, and wall time otherwise.
+  // Framework time of the frame, in nanoseconds: simulated time on a sim-time node, and
+  // wall time otherwise. It is the time of the step for the output of a cycle, and the
+  // time of the send for any other publisher. Measure a latency with
+  // `transport_sent_nanos`.
   uint64_t framework_sent_nanos;
   // 64-bit schema hash prefix from MD5.
   uint64_t schema_hash;

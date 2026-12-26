@@ -118,7 +118,8 @@ struct RawSample
 
     Time transportSent;
 
-    /// Framework time at which the publisher sent the frame.
+    /// Framework time of the frame: the time of the step for the output of a cycle, the time
+    /// of the send for any other publisher. Measure a latency with transportSent.
     Time frameworkSent;
 
     /// Time between the send and this delivery, on the host monotonic clock.

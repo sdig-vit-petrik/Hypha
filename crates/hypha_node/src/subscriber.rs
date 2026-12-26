@@ -45,7 +45,8 @@ pub struct FrameIdentity<'a> {
     pub topic: &'a str,
     /// Host monotonic time, in nanoseconds, at which the publisher sent the frame.
     pub transport_sent_nanos: u64,
-    /// Framework time, in nanoseconds, at which the publisher sent the frame.
+    /// Framework time of the frame, in nanoseconds: the step's time for the output of a
+    /// cycle, the send's for any other publisher.
     pub framework_sent_nanos: u64,
     /// 64-bit schema hash prefix from MD5.
     pub schema_hash: u64,
