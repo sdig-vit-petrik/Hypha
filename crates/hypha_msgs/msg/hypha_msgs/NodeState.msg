@@ -14,6 +14,8 @@ string node
 uint8 state
 # Why. With several cycles it names the cycle that sets the state.
 string reason
+# One row per cycle, in creation order.
+hypha_msgs/NodeCycle[] cycles
 # The required inputs, as the last steps judged them: facts beside the state.
 hypha_msgs/RequiredInput[] inputs
 uint64 log_lines_dropped

@@ -40,6 +40,7 @@ TEST_F(NodeHealthFixture, ANodeWithoutACycleWaitsUntilItSetsItsState)
     EXPECT_EQ(state.node, "node_health");
     EXPECT_EQ(state.state, hypha_msgs::NodeState::WAITING);
     EXPECT_EQ(state.reason, "no state set yet");
+    EXPECT_TRUE(state.cycles.empty());
     EXPECT_TRUE(state.inputs.empty());
     EXPECT_TRUE(state.checks.empty());
 
@@ -237,6 +238,9 @@ TEST(CycleState, TheStateOfTheNodeIsTheWorstItsStepsReturned)
     hypha_msgs::NodeState state = stepped();
     EXPECT_EQ(state.state, hypha_msgs::NodeState::DEGRADED);
     EXPECT_EQ(state.reason, "cycle 'slow': only 3 satellites");
+    ASSERT_EQ(state.cycles.size(), 2U);
+    EXPECT_EQ(state.cycles[0].state, hypha_msgs::NodeState::READY);
+    EXPECT_EQ(state.cycles[1].reason, "only 3 satellites");
 
     slow.next = hypha::ready();
     state = stepped();

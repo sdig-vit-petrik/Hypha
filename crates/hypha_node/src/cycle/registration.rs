@@ -243,6 +243,10 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
         check_cycle_config(node)?;
     }
     let silences = trigger_silences(cycle, &registration)?;
+    let due_nanos = match &silences {
+        Some(silences) => hypha_cycle::trigger_schedule::shortest_silence(silences),
+        None => Some(cycle.period_nanos()),
+    };
     let driver = registration.driver.is_some();
     check_clock_owner(node, cycle, driver)?;
     // A downstream can see a replay cycle wait for its first clock, and the cycle cuts
@@ -278,6 +282,7 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     registration.trigger_attachments = trigger_attachments;
     node.committed_cycles.fetch_add(1, Ordering::AcqRel);
     node.drives_clock.fetch_or(driver, Ordering::AcqRel);
+    crate::locked(&cycle.snapshots.last_step).due_nanos = due_nanos;
     cycle.snapshots.committed.store(true, Ordering::Release);
     Ok(())
 }

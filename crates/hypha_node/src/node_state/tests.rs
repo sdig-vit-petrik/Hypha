@@ -50,6 +50,7 @@ fn returned(name: &str, level: StateLevel, reason: &str) -> CycleState {
     CycleState {
         name: name.to_owned(),
         reported: ReportedState { level, reason: reason.to_owned() },
+        steps: 1,
         ..CycleState::default()
     }
 }
@@ -103,6 +104,15 @@ fn a_level_has_the_code_of_the_message_and_no_other_code_is_one() {
         assert_eq!(StateLevel::from_code(level.code()), Some(level));
     }
     assert_eq!(StateLevel::from_code(3), None);
+}
+
+#[test]
+fn a_cycle_row_ages_from_its_last_step_and_has_no_age_before_the_first() {
+    let mut cycle = CycleState { due_nanos: Some(10), ..CycleState::default() };
+    assert_eq!(cycle_row(&cycle, 100).age_nanos, 0, "not stepped yet");
+    cycle.stepped_at_nanos = Some(40);
+    let row = cycle_row(&cycle, 100);
+    assert_eq!((row.age_nanos, row.due_nanos), (60, 10));
 }
 
 #[test]

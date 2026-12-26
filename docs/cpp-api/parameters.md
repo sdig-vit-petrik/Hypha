@@ -176,7 +176,8 @@ hypha::State step(const hypha::CycleTime&) override {
   bytes is cut and ends in `...`.
 - With several cycles the state is the worst they returned last, `DEGRADED`, then `WAITING`, then
   `READY`, and the reason names the cycle. A cycle that has not stepped is `WAITING`, "not stepped yet".
-- A cycle that stops stepping keeps the state it returned last.
+- A cycle that stops stepping keeps the state it returned last. `NodeState.cycles` has the age of each
+  cycle's last step, and `hypha doctor` warns when one is overdue.
 - A node without a cycle calls `hypha::setState(hypha::ready())`, from any thread. The state holds until
   the next call, and is `WAITING`, "no state set yet", until the first. A node with a cycle throws
   `std::logic_error`.
@@ -190,7 +191,7 @@ process only. `hypha topic delay <input> <output>` gives the time from an input 
 ([tools.md](../tools.md)).
 
 A program with its own `main()` publishes the state itself. `hypha top` ([tools.md](../tools.md))
-shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg`,
+shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg`, `NodeCycle.msg`,
 `RequiredInput.msg` and `NodeCheck.msg`. C ABI: `hypha_step_set_state` in a step,
 `hypha_node_set_state` for a node without a cycle; `hypha_node_state` reads the record and returns
 `TooLarge` with the needed length.
