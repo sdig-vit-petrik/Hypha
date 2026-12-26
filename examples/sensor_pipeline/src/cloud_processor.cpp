@@ -343,6 +343,7 @@ class Reporter
     void onTick()
     {
         this->print("report");
+        this->setNodeState();
         if (this->settings_.slowEnabled) {
             std::this_thread::sleep_for(Milliseconds(this->settings_.slowStallMs));
         }
@@ -372,6 +373,20 @@ class Reporter
     }
 
   private:
+    /// The node has no cycle, so no step returns its state: each report sets it.
+    void setNodeState()
+    {
+        const uint64_t received = this->cloudForwarder_.received();
+        if (received == 0) {
+            hypha::setState(hypha::waiting("no cloud yet"));
+        } else if (received == this->reportedClouds_) {
+            hypha::setState(hypha::degraded("no cloud since the last report"));
+        } else {
+            hypha::setState(hypha::ready());
+        }
+        this->reportedClouds_ = received;
+    }
+
     static unsigned long long load(const std::atomic<uint64_t>& counter)
     {
         return static_cast<unsigned long long>(counter.load(std::memory_order_relaxed));
@@ -413,6 +428,7 @@ class Reporter
     const CloudQueue&                                  queue_;
     const WorkerCounters&                              counters_;
     const hypha::Timer*                                timer_{nullptr};
+    uint64_t                                           reportedClouds_{0};
 };
 
 /// The node. The constructor reads the parameters, so a bad file ends the run with exit 78

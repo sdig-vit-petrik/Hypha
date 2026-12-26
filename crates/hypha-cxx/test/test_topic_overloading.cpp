@@ -210,7 +210,7 @@ class JointCycle final : public hypha_test::StepCycle
     std::optional<int>  lastReading;
     std::vector<double> commands;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->latestVerdict = this->latest.verdict();
@@ -221,6 +221,7 @@ class JointCycle final : public hypha_test::StepCycle
         for (const Command& sample : this->arrivals.samples()) {
             this->commands.push_back(sample.target);
         }
+        return hypha::ready();
     }
 };
 
@@ -237,11 +238,12 @@ class JointOutputs final : public hypha_test::StepCycle
     hypha::Output<Command> commands;
     int                    steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->readings.send(reading(this->steps));
         this->commands.send(command(0.5 * this->steps));
+        return hypha::ready();
     }
 };
 
@@ -333,10 +335,9 @@ TEST_F(OverloadingFixture, EachTypeOfTheTopicIsARowOfItsOwnInTheState)
     ASSERT_EQ(cycle.latestVerdict, hypha::InputVerdict::NeverArrived);
 
     // `~/state` has one row for each stream: the Arrivals is usable and the Latest never
-    // arrived, and the node waits for the Latest.
+    // arrived.
     const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
     ASSERT_TRUE(state.has_value());
-    EXPECT_EQ(state->state, hypha_msgs::NodeState::WAITING);
     ASSERT_EQ(state->inputs.size(), 2U);
     for (const hypha_msgs::RequiredInput& input : state->inputs) {
         EXPECT_EQ(input.topic, this->topic);
@@ -394,12 +395,13 @@ class MigratingCycle final : public hypha_test::StepCycle
     hypha::InputVerdict    verdict{hypha::InputVerdict::NeverArrived};
     std::optional<int>     lastValue;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->verdict = this->reading.verdict();
         if (this->reading.usable()) {
             this->lastValue = (*this->reading).value;
         }
+        return hypha::ready();
     }
 };
 

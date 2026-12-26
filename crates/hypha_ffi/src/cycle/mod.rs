@@ -26,7 +26,9 @@ mod types;
 
 #[cfg(feature = "testing")]
 pub(crate) use image::close_steps_of_harness;
-pub(crate) use image::{OpenStep, close_step, close_steps_of, close_steps_of_cycle, open_step};
+pub(crate) use image::{
+    OpenStep, close_step, close_steps_of, close_steps_of_cycle, open_step, with_step,
+};
 
 pub use image::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,

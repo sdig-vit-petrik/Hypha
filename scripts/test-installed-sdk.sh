@@ -283,9 +283,10 @@ class Probe final : public hypha::CycleNode
             hypha::Topic{"~/set_enabled/request"});
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         static_cast<void>(this->sender.publish({.data = true}));
+        return hypha::ready();
     }
 
   private:

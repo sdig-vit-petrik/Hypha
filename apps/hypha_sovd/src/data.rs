@@ -235,7 +235,7 @@ fn health_rows(health: &Health, silent: bool) -> Vec<Row> {
     let state = &health.state;
     let reported = || s(utc_date_time(health.reported_utc_nanos));
     let word = match state.state {
-        NodeState::INPUTS_USABLE => "INPUTS_USABLE".to_owned(),
+        NodeState::READY => "READY".to_owned(),
         NodeState::WAITING => "WAITING".to_owned(),
         NodeState::DEGRADED => "DEGRADED".to_owned(),
         other => format!("STATE {other}"),

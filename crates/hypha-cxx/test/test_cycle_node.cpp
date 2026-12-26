@@ -32,8 +32,9 @@ namespace {
 /// Cycles, cycle nodes and ports are neither copyable nor movable: a port holds its cycle.
 struct ContractNode final : hypha::CycleNode
 {
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -114,7 +115,7 @@ class Held final : public hypha::CycleNode
 
     hypha::Latest<Float64> input{*this, "held"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->observed_->steps;
         this->observed_->verdict = this->input.verdict();
@@ -124,6 +125,7 @@ class Held final : public hypha::CycleNode
             this->observed_->value = this->input.lastKnown().data;
             this->observed_->valueAddresses.push_back(&this->input.lastKnown());
         }
+        return hypha::ready();
     }
 
   private:
@@ -146,7 +148,7 @@ class Wide final : public hypha::CycleNode
         this->setRate(hypha::Hz(100.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         double   total = 0.0;
         uint64_t usable = 0;
@@ -160,6 +162,7 @@ class Wide final : public hypha::CycleNode
         this->out0.send({.data = total});
         this->out1.send({.data = static_cast<double>(usable)});
         this->out2.send({.data = static_cast<double>(this->arrivalsSeen)});
+        return hypha::ready();
     }
 
   private:
@@ -171,8 +174,9 @@ class MissingTopic final : public hypha::CycleNode
   public:
     hypha::Latest<Float64> absent{*this, "topic_absent"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -184,7 +188,7 @@ class OptionalAbsent final : public hypha::CycleNode
     hypha::InputVerdict verdict{hypha::InputVerdict::Usable};
     bool                valueThrew{false};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->verdict = this->absent.verdict();
@@ -193,6 +197,7 @@ class OptionalAbsent final : public hypha::CycleNode
         } catch (const hypha::InputNotUsable&) {
             this->valueThrew = true;
         }
+        return hypha::ready();
     }
 };
 
@@ -207,8 +212,9 @@ class OneInput final : public hypha_test::StepCycle
 
     hypha::Latest<Float64> input;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -224,10 +230,11 @@ class OneOutput final : public hypha_test::StepCycle
     hypha::Output<Float64> output;
     int                    steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->output.send(Float64{1.0});
+        return hypha::ready();
     }
 };
 
@@ -267,9 +274,10 @@ class CountedHeld final : public hypha::CycleNode
     hypha::Latest<CountedValue> input{*this, "held"};
     hypha::InputVerdict         verdict{hypha::InputVerdict::NeverArrived};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->verdict = this->input.verdict();
+        return hypha::ready();
     }
 };
 
@@ -278,10 +286,11 @@ class Sender final : public hypha::CycleNode
   public:
     hypha::Output<Float64> out{*this, "out_0"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->out.send(Float64{1.0});
         this->out.send(Float64{1.0});
+        return hypha::ready();
     }
 };
 
@@ -295,9 +304,10 @@ struct FastStep
 {
     Shared* state;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         ++this->state->fast;
+        return hypha::ready();
     }
 };
 
@@ -305,9 +315,10 @@ struct SlowStep
 {
     Shared* state;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         ++this->state->slow;
+        return hypha::ready();
     }
 };
 
@@ -316,7 +327,7 @@ struct RelayStep
     std::deque<hypha::Latest<Float64>>* inputs;
     hypha::Output<Float64>*             sum;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         double total = 0.0;
         for (const auto& input : *this->inputs) {
@@ -325,6 +336,7 @@ struct RelayStep
             }
         }
         this->sum->send(Float64{total});
+        return hypha::ready();
     }
 };
 
@@ -722,8 +734,9 @@ TEST_F(CycleNodeFixture, TwoLevelTwoCyclesAtDifferentRatesShareOneState)
 
 struct NoStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -780,9 +793,10 @@ TEST(CycleStamp, AnInvalidStampFailsTheIterationBeforeTheStep)
     {
         int* calls;
 
-        void operator()(const hypha::CycleTime&) const
+        hypha::State operator()(const hypha::CycleTime&) const
         {
             ++*this->calls;
+            return hypha::ready();
         }
     };
 
@@ -803,9 +817,10 @@ TEST(CycleStamp, AValidStampReachesTheStepAsRosTime)
     {
         uint32_t* secs;
 
-        void operator()(const hypha::CycleTime& time) const
+        hypha::State operator()(const hypha::CycleTime& time) const
         {
             *this->secs = time.stamp.secs;
+            return hypha::ready();
         }
     };
 
@@ -816,8 +831,10 @@ TEST(CycleStamp, AValidStampReachesTheStepAsRosTime)
     raw.message_stamp_valid = 1;
     raw.message_stamp_nanos = 7'000'000'000LL;
 
-    EXPECT_EQ(runner.invoke(0, raw), HYPHA_STATUS_OK);
+    // The token 0 names no open step, so the runner cannot report what the step returned.
+    EXPECT_EQ(runner.invoke(0, raw), HYPHA_STATUS_INVALID_ARGUMENT);
     EXPECT_EQ(secs, 7U);
+    EXPECT_EQ(runner.state().level(), hypha::State::Level::Ready);
 }
 
 struct ResetSlot

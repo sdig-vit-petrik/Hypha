@@ -1,6 +1,6 @@
 //! Raw pub/sub: a topic identity plus bytes, with no compiled-in message type.
 
-use crate::{CheckId, Freshness, SetLevel};
+use crate::{CheckId, Freshness, SetLevel, StateLevel};
 use std::sync::Arc;
 
 mod discovery;
@@ -63,7 +63,7 @@ pub struct TopicInfo {
 /// The largest `~/state` report, in serialized bytes, as the C++ SDK bounds it.
 const STATE_PAYLOAD_BOUND: usize = 65_536;
 
-/// The publisher of a node's own report on `~/state` (`hypha_msgs/NodeState`): its health
+/// The publisher of a node's own report on `~/state` (`hypha_msgs/NodeState`): its state, its
 /// checks and the log engine's losses. An application publishes it about once a second.
 pub struct StateReport {
     publisher: RawPublisher,
@@ -76,7 +76,7 @@ impl StateReport {
     #[must_use]
     pub fn publish(&mut self, node: &BusNode) -> bool {
         use crate::message::EncodeInto;
-        // The report tick judges the checks no step judges, and logs what changed.
+        // The report tick logs what changed of the state and the checks.
         ffi::node_checks_tick(&node.node);
         let state = ffi::node_state(&node.node);
         self.buffer.resize(state.encoded_len(), 0);
@@ -274,9 +274,19 @@ impl BusNode {
             .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
     }
 
+    /// Set the state of this node, which has no cycle, to `level` for `reason`, at most 256
+    /// bytes. It holds until the next call; until the first the node is `WAITING`.
+    ///
+    /// # Errors
+    /// Returns a message when the node has a cycle, whose step returns the state.
+    pub fn set_state(&self, level: StateLevel, reason: &str) -> Result<(), String> {
+        ffi::node_set_state(&self.node, level, reason)
+            .map_err(|error| named_error("cannot set the state", error))
+    }
+
     /// Declare one check of this node (#819): a named fact its application sets, judged by
     /// `freshness`. `cycle` names the cycle an [`Freshness::EveryStep`] check counts; empty for
-    /// another rule. A check never set holds the node `WAITING`.
+    /// another rule. No check changes the state of the node ([`Self::set_state`]).
     ///
     /// # Errors
     /// Returns a message for a bad name (1 to 128 bytes of `[a-z0-9_/]`), a description over

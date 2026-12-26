@@ -19,7 +19,7 @@ fn app(online: bool, health: Option<(u8, bool)>) -> App {
 
 #[test]
 fn an_app_is_ready_while_it_runs_and_its_last_state_is_usable() {
-    const USABLE: u8 = NodeState::INPUTS_USABLE;
+    const USABLE: u8 = NodeState::READY;
     let cases = [
         (app(false, None), false),
         (app(false, Some((USABLE, false))), false),
@@ -49,7 +49,7 @@ fn the_host_is_ready_when_every_running_app_is_and_there_is_one() {
 fn each_app_is_counted_once() {
     let apps = [
         app(true, None),
-        app(true, Some((NodeState::INPUTS_USABLE, false))),
+        app(true, Some((NodeState::READY, false))),
         app(true, Some((NodeState::WAITING, false))),
         app(true, Some((NodeState::DEGRADED, false))),
         app(true, Some((99, false))),
@@ -179,7 +179,7 @@ fn a_new_process_does_not_show_the_report_of_the_one_before() {
     report.of_process(42);
     assert_eq!(report.health(), None, "a new process under the name");
     assert_eq!(report.silent_nanos(later(1), false), 0, "the node was seen all the same");
-    report.renew(state(NodeState::INPUTS_USABLE), later(2), 9);
+    report.renew(state(NodeState::READY), later(2), 9);
     report.of_process(42);
     assert_eq!(report.health().map(|health| health.reported_utc_nanos), Some(9), "its own");
 }

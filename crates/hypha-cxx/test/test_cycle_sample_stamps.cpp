@@ -38,7 +38,7 @@ class Watcher final : public hypha::CycleNode
     bool               emptyBeforeAValue{true};
     std::vector<Stamp> levels;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         if (!this->level.has()) {
             const bool allEmpty = !this->level.sentAt().has_value()
@@ -56,6 +56,7 @@ class Watcher final : public hypha::CycleNode
                 }
             );
         }
+        return hypha::ready();
     }
 };
 

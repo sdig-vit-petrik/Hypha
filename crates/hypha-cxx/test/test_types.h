@@ -217,7 +217,7 @@ class StepCycle : public hypha::Cycle
   public:
     using hypha::Cycle::Cycle;
 
-    virtual void step(const hypha::CycleTime& time) = 0;
+    virtual hypha::State step(const hypha::CycleTime& time) = 0;
 
     std::expected<void, std::string> start(hypha::Node& node)
     {
@@ -229,9 +229,9 @@ class StepCycle : public hypha::Cycle
     {
         StepCycle* cycle;
 
-        void operator()(const hypha::CycleTime& time) const
+        hypha::State operator()(const hypha::CycleTime& time) const
         {
-            this->cycle->step(time);
+            return this->cycle->step(time);
         }
     };
 };

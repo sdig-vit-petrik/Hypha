@@ -17,8 +17,9 @@ struct ShutdownStep
 {
     std::shared_ptr<int> lifetime;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 

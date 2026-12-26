@@ -83,8 +83,9 @@ class L2SupervisionFixture : public ::testing::Test
 
 struct NoopStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 

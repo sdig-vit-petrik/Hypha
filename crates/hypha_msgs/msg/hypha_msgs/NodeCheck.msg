@@ -1,16 +1,16 @@
 # One check that the application of a node declares about itself (a device answers, a fix
-# is held, a calibration is loaded), in hypha_msgs/NodeState. The levels are those of
-# diagnostic_msgs/DiagnosticStatus, and NOT_SET.
+# is held, a calibration is loaded), in hypha_msgs/NodeState. No level changes the state of the
+# node. The levels are those of diagnostic_msgs/DiagnosticStatus, and NOT_SET.
 
 # Nothing wrong.
 uint8 OK=0
-# Shown by the node's state, no change in whether the node is ready.
+# Needs attention.
 uint8 WARN=1
-# The node cannot do its work: its state is DEGRADED, as for a required input that is not ok.
+# The condition does not hold.
 uint8 ERROR=2
 # Not set within its freshness rule: counted as ERROR. The framework's verdict, never set.
 uint8 STALE=3
-# Declared and never set: the node is WAITING, as for an input that never arrived.
+# Declared and never set.
 uint8 NOT_SET=4
 
 # The freshness rules.

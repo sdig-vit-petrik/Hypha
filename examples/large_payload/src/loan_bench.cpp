@@ -235,14 +235,15 @@ class SourceCycle final : public hypha::CycleNode
     int       steps{0};
     int       limit{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->cpu.mark();
         if (++this->steps > this->limit) {
             hypha::requestStop();
-            return;
+            return hypha::ready();
         }
         this->fill_(this->out);
+        return hypha::ready();
     }
 
   private:
@@ -509,13 +510,14 @@ class SinkCycle final : public hypha::CycleNode
         this->setTrigger(this->input);
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         for (const auto& sample : this->input.samples()) {
             ++*this->received;
             *this->checksum += lastByte(sample);
             this->cpu->mark();
         }
+        return hypha::ready();
     }
 };
 

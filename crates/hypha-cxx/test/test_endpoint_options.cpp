@@ -33,8 +33,9 @@ namespace {
 
 struct NoStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -220,11 +221,12 @@ TEST(LatestQueue, AQueueOfOneKeepsTheNewestValueAndLosesNothing)
         const hypha::Latest<Float64>* port;
         std::vector<double>*          values;
 
-        void operator()(const hypha::CycleTime&) const
+        hypha::State operator()(const hypha::CycleTime&) const
         {
             if (this->port->usable()) {
                 this->values->push_back((*this->port)->data);
             }
+            return hypha::ready();
         }
     };
 
@@ -273,11 +275,12 @@ TEST_F(EndpointOptionsFixture, AnArrivalsPortQueuesItsPerStepSamples)
         hypha::Arrivals<std_msgs::ColorRGBA>* port;
         size_t*                               most;
 
-        void operator()(const hypha::CycleTime&) const
+        hypha::State operator()(const hypha::CycleTime&) const
         {
             if (this->port->samples().size() > *this->most) {
                 *this->most = this->port->samples().size();
             }
+            return hypha::ready();
         }
     };
 

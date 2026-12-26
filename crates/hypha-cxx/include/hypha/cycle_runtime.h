@@ -11,7 +11,6 @@
 #include "hypha/node.h"
 
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -20,10 +19,15 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace hypha {
+
+/// @brief A step of a cycle: a functor called with the CycleTime that returns the State.
+template <typename Step>
+concept StepOfCycle = std::is_invocable_r_v<State, Step&, const CycleTime&>;
 
 /// @brief A periodic cycle built by composition: ports register with it.
 class Cycle
@@ -59,10 +63,10 @@ class Cycle
 #endif
 
     /// @brief Bind every port, commit the cycle and call @p step on each tick.
-    /// @p step is a named functor: void operator()(const CycleTime&). A failure rolls the
-    /// partial setup back.
-    template <typename Step>
-        requires std::invocable<Step&, const CycleTime&>
+    /// @p step is a named functor: State operator()(const CycleTime&), and what it returns is the
+    /// state of the node; with several cycles the worst counts. A failure rolls the partial
+    /// setup back.
+    template <StepOfCycle Step>
     std::expected<void, std::string> start(Node& node, Step step);
 
     /// @brief The cumulative health of the cycle. InvalidState before start() and after release.
@@ -127,8 +131,7 @@ class Cycle
     std::shared_ptr<detail::CycleLink> link_;
 };
 
-template <typename Step>
-    requires std::invocable<Step&, const CycleTime&>
+template <StepOfCycle Step>
 std::expected<void, std::string> Cycle::start(Node& node, Step step)
 {
     if (this->harnessLive_) {
@@ -138,7 +141,7 @@ std::expected<void, std::string> Cycle::start(Node& node, Step step)
         // A shared holder lets a step that cannot be copied through the type-erased call.
         auto held = std::make_shared<Step>(std::move(step));
         return this->startBound(node, backend::defaultWaitSet(), [held](const CycleTime& time) {
-            std::invoke(*held, time);
+            return std::invoke(*held, time);
         });
     } catch (const std::bad_alloc&) {
         return std::unexpected(detail::cycleFailure(this->name_, "", HYPHA_STATUS_RESOURCE_LIMIT));

@@ -76,13 +76,14 @@ step throws `std::logic_error`. A refused loan (`PoolExhausted`, `LoanLimit`, `R
 its own and `sent(output)` holds the message.
 
 ```cpp
-void step(const hypha::CycleTime&) override {
+hypha::State step(const hypha::CycleTime&) override {
     for (const hypha::ViewPtr<PointCloud2>& cloud : this->input.samples()) {
         auto loan = this->output.loan(headOf(*cloud), cloud->data.size());
         if (!loan) { continue; }                       // no slot free: nothing lost
         const size_t used = downsample(*cloud, loan->data());   // writes the points
         this->output.send(std::move(*loan), used);
     }
+    return hypha::ready();
 }
 ```
 
@@ -96,7 +97,7 @@ bytes after the head; write each field with `std::memcpy`, since an array of the
 starts at any byte.
 
 ```cpp
-void step(const hypha::CycleTime&) override {
+hypha::State step(const hypha::CycleTime&) override {
     for (const hypha::ViewPtr<PointCloud2>& cloud : this->input.samples()) {
         this->output.sendInPlace(headOf(*cloud), cloud->data.size(),
             [&](hypha::Loan<PointCloud2>& loan) {
@@ -113,6 +114,7 @@ void step(const hypha::CycleTime&) override {
                 return kept * loan.message().point_step;
             });
     }
+    return hypha::ready();
 }
 ```
 
@@ -283,8 +285,7 @@ time limit) when its table sets `silence_ms = 0` (a ROS timeout of 0.0, the depl
 its code tags it `unsupervised` (an input that never has one: a configuration topic, a port without
 a table). An untimed input is `NeverArrived` before its first sample, `Usable` after, never
 `stale()`; `port.untimed()` says so. `advisory` and `unsupervised` combine: an input that may never
-be published and never expires (an operator's pause switch). A required untimed input keeps the node
-`WAITING` until its first sample.
+be published and never expires (an operator's pause switch).
 
 ```cpp
 // twist_mux: a lock masks the velocities below its priority. One declaration for every

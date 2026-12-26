@@ -155,18 +155,45 @@ Reference: `hypha/config.h` and `hypha/config_list.h`, which it includes.
 
 ### 9.1 Node state
 
-`hypha::nodeState()` returns the `hypha_msgs::NodeState` that `runNode` publishes on `~/state`. Its
-`state` is `WAITING` while a required input never arrived, else `DEGRADED` while one is not ok or an
-application check is at `ERROR` or `STALE` (`hypha::Check`, section 2.7), else `INPUTS_USABLE`. A
-check never set holds the node `WAITING`.
+The step returns the state of its node, and that return is the state:
+
+```cpp
+hypha::State step(const hypha::CycleTime&) override {
+    if (!gps.usable()) return hypha::waiting("no fix yet");
+    if (satellites < 4) return hypha::degraded("only 3 satellites");
+    return hypha::ready();
+}
+```
+
+- `ready()`: the node can do its work now. It takes an optional reason, for a node that is healthy and
+  idle: `ready("idle: no job")`.
+- `waiting(reason)`: not yet. A start passes through it. A condition that must not last gets a check
+  (section 2.7).
+- `degraded(reason)`: the node cannot do its work as it should.
+- No input and no check changes the state. A step that ignores a stale required input returns `READY`,
+  and `hypha doctor` warns about it.
+- The reason is copied, so it may be built at run time, and the return allocates nothing. One over 256
+  bytes is cut and ends in `...`.
+- With several cycles the state is the worst they returned last, `DEGRADED`, then `WAITING`, then
+  `READY`, and the reason names the cycle. A cycle that has not stepped is `WAITING`, "not stepped yet".
+- A cycle that stops stepping keeps the state it returned last.
+- A node without a cycle calls `hypha::setState(hypha::ready())`, from any thread. The state holds until
+  the next call, and is `WAITING`, "no state set yet", until the first. A node with a cycle throws
+  `std::logic_error`.
+- The 1 s report tick logs the state when it changed since the tick before. A state that lasts less
+  than that may show neither in the log nor on `~/state`. A new reason alone logs nothing.
+
+`hypha::nodeState()` returns the `hypha_msgs::NodeState` that `runNode` publishes on `~/state`.
 
 A cycle's step times are `cycle.health()` (steps, last and longest step, overruns), in the
 process only. `hypha topic delay <input> <output>` gives the time from an input to an output
 ([tools.md](../tools.md)).
 
 A program with its own `main()` publishes the state itself. `hypha top` ([tools.md](../tools.md))
-shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg` and
-`RequiredInput.msg`. C ABI: `hypha_node_state` returns `TooLarge` with the needed length.
+shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg`,
+`RequiredInput.msg` and `NodeCheck.msg`. C ABI: `hypha_step_set_state` in a step,
+`hypha_node_set_state` for a node without a cycle; `hypha_node_state` reads the record and returns
+`TooLarge` with the needed length.
 
 `hypha::listTopics()` (`hypha/raw_api.h`) lists every stream of the domain with its publishers and
 subscribers outside this node; it throws before a Node exists. `hypha node info` and `hypha top`

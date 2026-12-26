@@ -30,16 +30,17 @@ class SnapshotCycle final : public hypha::CycleNode
     hypha::Output<Float64> output{*this, "out"};
     bool                   sent{false};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         if (this->sent) {
-            return;
+            return hypha::ready();
         }
         Float64 message{1.0};
         this->output.send(message);
         // The step has registered the bytes: a later change of the message is not sent.
         message.data = 2.0;
         this->sent = true;
+        return hypha::ready();
     }
 };
 
@@ -49,10 +50,11 @@ class RepeatingCycle final : public hypha::CycleNode
     hypha::Output<Float64> output{*this, "out"};
     uint32_t               steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->steps += 1;
         this->output.send(Float64{static_cast<double>(this->steps)});
+        return hypha::ready();
     }
 };
 
@@ -62,12 +64,13 @@ class RepeatingTripleCycle final : public hypha::CycleNode
     Output<Float64> triple{*this, "triple", perStep(3)};
     uint32_t        steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->steps += 1;
         for (uint32_t index = 1; index <= 3; ++index) {
             this->triple.send(Float64{static_cast<double>(this->steps * 10 + index)});
         }
+        return hypha::ready();
     }
 };
 
@@ -78,15 +81,16 @@ class InterleavedCycle final : public hypha::CycleNode
     hypha::Output<Float64> second{*this, "second"};
     bool                   done{false};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         if (this->done) {
-            return;
+            return hypha::ready();
         }
         this->first.send(Float64{1.0});
         this->second.send(Float64{2.0});
         this->first.send(Float64{3.0});
         this->done = true;
+        return hypha::ready();
     }
 };
 
@@ -96,7 +100,7 @@ class OverflowCycle final : public hypha::CycleNode
     Output<Float64> output{*this, "out", perStep(2)};
     uint32_t        accepted{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         for (double value : {1.0, 2.0, 3.0}) {
             try {
@@ -106,6 +110,7 @@ class OverflowCycle final : public hypha::CycleNode
                 // The callback catches the refusal. The emission must still fail atomically.
             }
         }
+        return hypha::ready();
     }
 };
 
@@ -115,7 +120,7 @@ class DisabledOverflowCycle final : public hypha::CycleNode
     Output<Float64> output{*this, "disabled", optionalTopic};
     uint32_t        accepted{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         for (int call = 0; call < 2; ++call) {
             try {
@@ -125,6 +130,7 @@ class DisabledOverflowCycle final : public hypha::CycleNode
                 // The callback catches the refusal. The limit still fails the step.
             }
         }
+        return hypha::ready();
     }
 };
 
@@ -133,8 +139,9 @@ class IdleCycle final : public hypha::CycleNode
   public:
     hypha::Output<Float64> output{*this, "out"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 

@@ -31,8 +31,8 @@ example for a node that computes at one rate over its inputs. For an event-drive
 
 | Input | Kind and tags | Why | Never arrived | Silent longer than `silence_ms` | Recovery | `~/state` |
 |---|---|---|---|---|---|---|
-| `speed` | `Latest`, required | the step needs the newest measurement, not every one | command 0.0 | command 0.0; the old value stays in `lastKnown()` and is not used | the first step with a usable sample commands again; nothing latches | `WAITING`, then `DEGRADED` while not usable |
-| `setpoint` | `Latest`, `optionalTopic`, `advisory` | a deployment may leave it unwired (`topic = ""`), and the node is healthy without it | the fallback setpoint | the fallback setpoint | the first step with a usable sample uses it | never degrades it |
+| `speed` | `Latest`, required | the step needs the newest measurement, not every one | command 0.0 | command 0.0; the old value stays in `lastKnown()` and is not used | the first step with a usable sample commands again; nothing latches | the step returns `WAITING` before the first sample, `DEGRADED` while not usable |
+| `setpoint` | `Latest`, `optionalTopic`, `advisory` | a deployment may leave it unwired (`topic = ""`), and the node is healthy without it | the fallback setpoint | the fallback setpoint | the first step with a usable sample uses it | the step returns `READY` without it |
 
 - `optionalTopic` and `advisory` are two decisions. `optionalTopic` is about wiring:
   the port may have no topic. `advisory` is about health: the input does not count for

@@ -43,8 +43,10 @@ A node whose work is one step over its inputs is a `hypha::CycleNode`: ports are
 class Follower : public hypha::CycleNode {
     hypha::Latest<geometry_msgs::Pose> pose{*this, "pose"};
     hypha::Output<geometry_msgs::Twist> command{*this, "command"};
-    void step(const hypha::CycleTime&) override {
-        if (pose.usable()) command.send(follow(*pose));   // follow() is the application's
+    hypha::State step(const hypha::CycleTime&) override {
+        if (!pose.usable()) return hypha::waiting("no pose");   // the state of the node
+        command.send(follow(*pose));                            // follow() is the application's
+        return hypha::ready();
     }
 };
 

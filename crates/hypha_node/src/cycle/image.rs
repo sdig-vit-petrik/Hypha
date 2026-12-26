@@ -9,6 +9,7 @@ use super::registration::CycleOutput;
 use super::source::CycleInputSource;
 use super::types::{DeadlineRequest, InputState};
 use crate::loan::HyphaLoan;
+use crate::node_state::{ReportedState, StateLevel};
 use crate::status::Error;
 
 /// What one step reads, behind the token of the step.
@@ -108,6 +109,8 @@ pub struct EmissionView<'a, 'b> {
     pub(super) triggered: bool,
     /// What the step asked of its wake-up.
     pub(super) deadline: DeadlineRequest,
+    /// What the step says of its node.
+    pub(super) reported: &'a mut ReportedState,
 }
 
 impl<'a, 'b> EmissionView<'a, 'b> {
@@ -117,6 +120,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
         outputs: &'a [CycleOutput],
         budget: &'a mut EmissionBudget<'b>,
         lent: &'a mut Vec<Option<LentMessage>>,
+        reported: &'a mut ReportedState,
     ) -> Self {
         Self {
             emissions,
@@ -127,6 +131,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
             lent,
             triggered: false,
             deadline: DeadlineRequest::Keep,
+            reported,
         }
     }
 }
@@ -357,6 +362,12 @@ pub fn emission_set_deadline(
     }
     view.deadline = at_nanos.map_or(DeadlineRequest::Clear, DeadlineRequest::Set);
     Ok(())
+}
+
+/// Says what the step makes of its node: the state of the cycle once the step completes. The
+/// last call of a step counts. `reason` is cut as the message of a check is.
+pub fn emission_set_state(view: &mut EmissionView<'_, '_>, level: StateLevel, reason: &str) {
+    view.reported.set(level, reason);
 }
 
 /// Closes the message the last [`emission_reserve`] opened.

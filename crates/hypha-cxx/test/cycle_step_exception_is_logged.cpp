@@ -46,9 +46,10 @@ class CycleStepLogFixture : public ::testing::Test
 
 struct ThrowingStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         throw std::runtime_error(kStepText);
+        return hypha::ready();
     }
 };
 
@@ -60,9 +61,10 @@ class ThrowingNode final : public hypha::CycleNode
         this->setRate(hypha::Hz(10.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         throw std::runtime_error(kStepText);
+        return hypha::ready();
     }
 };
 

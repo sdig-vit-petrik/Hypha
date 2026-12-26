@@ -55,8 +55,9 @@ class RunNodeApp final : public hypha::CycleNode
         hypha_test::advance(hypha::Duration::fromMillis(2));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 
   private:
@@ -123,8 +124,9 @@ class StopInExecutorTurn final : public hypha::CycleNode
         hypha_test::advance(hypha::Duration::fromMillis(2));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 
   private:
@@ -213,8 +215,9 @@ class StopInSetup final : public hypha::CycleNode
         hypha::requestStop();
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -226,8 +229,9 @@ class ThrowsNonStandard final : public hypha::CycleNode
         throw 42;
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 
@@ -239,8 +243,9 @@ class ConstructorThrows final : public hypha::CycleNode
         throw std::runtime_error("constructor refused");
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 };
 

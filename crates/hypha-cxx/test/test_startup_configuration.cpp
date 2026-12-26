@@ -260,8 +260,7 @@ TEST(ApplicationReport, RunNodePublishesTheStateOfTheNode)
     ASSERT_EQ(result, 0) << log;
     ASSERT_TRUE(ReportReaderApp::state.has_value());
     EXPECT_EQ(ReportReaderApp::state->node, "report_reader");
-    // No cycle input is required, so nothing is waited for.
-    EXPECT_EQ(ReportReaderApp::state->state, hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_EQ(ReportReaderApp::state->state, hypha_msgs::NodeState::WAITING) << "it set none";
     EXPECT_TRUE(ReportReaderApp::state->inputs.empty());
     ASSERT_TRUE(ReportReaderApp::listed.has_value());
     const std::vector<hypha::TopicInfo>& topics = *ReportReaderApp::listed;
@@ -321,8 +320,9 @@ class CycleWithPortKey final : public hypha::CycleNode
         portKeyRead.whenAt(ReadAt::Started);
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 
   private:

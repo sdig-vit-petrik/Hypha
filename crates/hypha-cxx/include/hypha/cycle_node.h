@@ -29,7 +29,7 @@ namespace hypha {
 ///         Latest<Imu>     imu{*this, "imu"};  // [ports.inputs.imu] silence_ms = 50
 ///         Arrivals<Fix>   gnss{*this, "gnss", optionalTopic, perStep(16)};
 ///         Output<Pose>    pose{*this, "pose"};
-///         void step(const hypha::CycleTime& time) override;
+///         hypha::State step(const hypha::CycleTime& time) override;
 ///     };
 class CycleNode
     : public ApplicationNode
@@ -65,7 +65,9 @@ class CycleNode
         return hypha::maxPayloadDynamic(bytes);
     }
 
-    virtual void step(const CycleTime& time) = 0;
+    /// @brief One step. What it returns is the state of the node: ready(), or waiting() or
+    ///        degraded() with the reason.
+    virtual State step(const CycleTime& time) = 0;
 
     /// @brief Start the cycle with the rate of `[cycle] rate_hz` or setRate().
     /// @throws ConfigError when `rate_hz` is invalid (a ParameterError) or set with setRate().
@@ -83,9 +85,9 @@ struct NodeStep
 {
     CycleNode* node;
 
-    void operator()(const CycleTime& time) const
+    State operator()(const CycleTime& time) const
     {
-        this->node->step(time);
+        return this->node->step(time);
     }
 };
 

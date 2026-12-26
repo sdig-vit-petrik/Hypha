@@ -20,7 +20,8 @@ wired or has never received a sample is `NeverArrived`; one past its limit is `S
 
 A cycle is a periodic (or triggered) registration on the node's `WaitSet`. State lives in
 the members of the `hypha::CycleNode`; its `Latest`, `Arrivals` and `Output` ports hold the
-typed capture of each call to `void step(const hypha::CycleTime& time)`. A `CycleNode`
+typed capture of each call to `hypha::State step(const hypha::CycleTime& time)`, whose return is
+the state of the node ([cpp-api/parameters.md](../cpp-api/parameters.md) §9.1). A `CycleNode`
 takes its rate from `rate_hz` in `[cycle]` or from `setRate()` in `setup()`, and its
 triggers from `setTrigger(port)`. The cycle has the node's name; a composed `hypha::Cycle`
 has its own and uses `setRate()`.
@@ -133,8 +134,7 @@ table (a ROS timeout of 0.0) or the tag `unsupervised` in code means no limit. W
 either, the start is refused; an input never loses its limit because a key was left out
 (`hypha_cycle::port_limits`). An *untimed* input is `NeverArrived` before its first
 sample and `Usable` after, never stale, and logs no fault (`Input::untimed()`,
-"no time limit" in `hypha top`). A required
-untimed input keeps the node `WAITING` until its first sample.
+"no time limit" in `hypha top`).
 
 The runtime (`hypha_cycle`) detects; the application decides what a fault means. There are
 two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale`) and
@@ -257,7 +257,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
    one step runs with no trigger sample, and again every shortest limit until a trigger
    comes. Untimed triggers count for no fallback. A cycle whose triggers are all untimed
    runs no fallback, and no step before its first trigger: `~/state` shows its required
-   inputs `NEVER_ARRIVED` and the node `WAITING` (`Cycle::health()` counts 0 steps), as a ROS
+   inputs `NEVER_ARRIVED` and the node `WAITING`, "not stepped yet" (`Cycle::health()` counts 0 steps), as a ROS
    callback with no timeout never runs.
    - The limit counts from the last step, or from the cycle's first evaluation if later; a
      trigger stamped before the first evaluation moves it no earlier. In the fallback step

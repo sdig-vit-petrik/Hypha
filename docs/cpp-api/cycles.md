@@ -22,11 +22,12 @@ class Controller final : public hypha::CycleNode {
     void setup(hypha::Node&) override {
         this->setRate(hypha::Hz(100.0));
     }
-    void step(const hypha::CycleTime&) override {
+    hypha::State step(const hypha::CycleTime&) override {
         if (!this->speed.usable()) {
-            return;
+            return hypha::waiting("no speed");
         }
         this->command.send({.data = -this->speed->data});
+        return hypha::ready();
     }
 };
 int main(int argc, char** argv) {
@@ -158,15 +159,16 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   first cloud:
 
   ```cpp
-  void step(const hypha::CycleTime& time) override {
+  hypha::State step(const hypha::CycleTime& time) override {
       if (time.atDeadline) {
           this->sendGroup();                              // incomplete: the timeout
-          return;
+          return hypha::degraded("incomplete group");
       }
       if (this->group.empty()) {
           this->setDeadline(time.now + timeout);          // the first cloud starts the timer
       }
       this->add(this->cloud.samples());                   // sends and clears a complete group
+      return hypha::ready();
   }
   ```
 
@@ -298,6 +300,9 @@ clears it. `allSent(port)` holds what every step sent since the harness was made
 sends nothing, as in a started cycle. A test of many steps, or a replay compared with a recording,
 reads `allSent()` instead of collecting `sent()` after each step (#419).
 
+What the step returned. `state()` holds the state and the reason of the last step, so a test checks
+them with no node and no bus: `EXPECT_EQ(harness.state().reason(), "no speed")`.
+
 Which ports are enabled. The harness predicts what a start would enable, from the parameter file
 a `Node` or `ConfigContext` holds when the harness is built.
 
@@ -422,7 +427,7 @@ struct Relay {
     std::deque<hypha::Latest<std_msgs::Float64>>* inputs;
     hypha::Output<std_msgs::Float64>*             sum;
 
-    void operator()(const hypha::CycleTime&) const {
+    hypha::State operator()(const hypha::CycleTime&) const {
         double total = 0.0;
         for (const auto& input : *this->inputs) {
             if (input.usable()) {
@@ -430,6 +435,7 @@ struct Relay {
             }
         }
         this->sum->send({.data = total});
+        return hypha::ready();
     }
 };
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use hypha_fieldbus::Manifest;
 use hypha_sdk::lifecycle::{self, Exit, Failure, Outcome, Phase};
-use hypha_sdk::{BusNode, CheckId, Freshness, SetLevel, StateReport, WaitSet};
+use hypha_sdk::{BusNode, CheckId, Freshness, SetLevel, StateLevel, StateReport, WaitSet};
 
 use crate::bridge::{Bridge, BridgeFactory, Pending, bind_pending, collect_health};
 use crate::diagnostics::{Diagnostics, LOG_MODULE};
@@ -84,8 +84,24 @@ fn publish_report(
     if !reports.diagnostics.report(endpoints, &checks) {
         report(name, "the diagnostics were not sent");
     }
+    let (level, reason) = state_of(&checks);
+    if let Err(error) = node.set_state(level, &reason) {
+        report(name, &error);
+    }
     set_checks(name, node, &mut reports.declared, checks);
     publish_state(name, node, &mut reports.state);
+}
+
+/// The state of a gateway with `checks`: degraded by the first check that failed, which the
+/// reason names, else ready.
+fn state_of(checks: &[crate::health::Check]) -> (StateLevel, String) {
+    use crate::health::Level;
+    checks
+        .iter()
+        .find(|check| matches!(check.level, Level::Error | Level::Stale))
+        .map_or((StateLevel::Ready, String::new()), |check| {
+            (StateLevel::Degraded, format!("{}: {}", check.name, check.message))
+        })
 }
 
 /// Set the gateway's checks on the node, declaring each name the first time it is reported:

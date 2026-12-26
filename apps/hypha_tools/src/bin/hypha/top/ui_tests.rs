@@ -124,6 +124,7 @@ fn the_node_card_draws_a_failing_check_under_its_health_line() {
     let state = hypha_sdk::msgs::hypha_msgs::NodeState {
         node: "driver".to_owned(),
         state: hypha_sdk::msgs::hypha_msgs::NodeState::DEGRADED,
+        reason: "no receiver".to_owned(),
         checks: vec![hypha_sdk::msgs::hypha_msgs::NodeCheck {
             name: "Device".to_owned(),
             level: hypha_sdk::msgs::hypha_msgs::NodeCheck::ERROR,
@@ -143,6 +144,6 @@ fn the_node_card_draws_a_failing_check_under_its_health_line() {
         .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect())
         .collect();
     let shown = rows.join("\n");
-    assert!(shown.contains("DEGRADED / FAILED CHECK"), "{shown}");
+    assert!(shown.contains("DEGRADED: no receiver"), "{shown}");
     assert!(shown.contains("Check: Device: ERROR serial port absent"), "{shown}");
 }

@@ -18,9 +18,10 @@ use super::image::{
 };
 use super::registration::{Cycle, CycleOutput, CycleStep};
 use super::source::{CycleInputSource, DrainClock};
-use super::state::CycleSnapshots;
+use super::state::{CycleSnapshots, store_step};
 use super::types::{DeadlineRequest, HyphaCycleTime, StepCall};
 use crate::loan::take_sequence;
+use crate::node_state::{ReportedState, StateLevel};
 use crate::status::{CallbackAction, Error};
 use crate::timeline::HostClock;
 
@@ -40,8 +41,6 @@ pub(super) struct StepEnv<'a> {
     pub(super) failure_requested: bool,
     /// What lost samples do to a replay step.
     pub(super) losses: Losses,
-    /// The node whose checks a finished step judges; none for a step harness.
-    pub(super) node: Option<&'a crate::node::HyphaNode>,
 }
 
 impl<'a> StepEnv<'a> {
@@ -54,7 +53,6 @@ impl<'a> StepEnv<'a> {
             snapshots: &cycle.snapshots,
             failure_requested: set.failure_requested(),
             losses: if set.node().open_loop() { Losses::Warn } else { Losses::Fail },
-            node: Some(set.node()),
         }
     }
 }
@@ -66,6 +64,8 @@ pub(super) struct StepFrame<'a> {
     pub(super) supervision: &'a mut [RefCell<SupervisionCopy>],
     /// The loans the step holds, by token (`emission_lend`); empty between steps.
     pub(super) lent: &'a mut Vec<Option<LentMessage>>,
+    /// What the step says of its node (`emission_set_state`).
+    pub(super) reported: &'a mut ReportedState,
     pub(super) is_replay: bool,
     /// Whether the step is a triggered cycle's.
     pub(super) triggered: bool,
@@ -110,7 +110,8 @@ impl StepLatch {
         budget: &mut EmissionBudget<'_>,
         body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
     ) -> R {
-        let mut emission = EmissionView::new(emissions, outputs, budget, &mut *frame.lent);
+        let mut emission =
+            EmissionView::new(emissions, outputs, budget, &mut *frame.lent, &mut *frame.reported);
         emission.triggered = frame.triggered;
         emission.open = self.open;
         emission.error = self.error;
@@ -292,6 +293,7 @@ pub(super) fn begin_step(
     let step_nanos = stamp.unwrap_or_else(|| clock.wall().nanos());
     // A step left open by an unwound tick drops its time guard before this one is held.
     state.open = None;
+    state.reported.set(StateLevel::Waiting, "the step set no state");
     // Every line about this step carries the step's time.
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let timing = CycleTime {
@@ -341,6 +343,7 @@ pub(super) fn step_access<R>(
         outputs,
         emissions,
         lent,
+        reported,
         open,
         ..
     } = state;
@@ -356,6 +359,7 @@ pub(super) fn step_access<R>(
         input_options,
         supervision,
         lent,
+        reported,
         is_replay: open.is_replay,
         triggered: open.triggered,
     };
@@ -377,6 +381,7 @@ pub(super) fn end_step(
         outputs,
         emissions,
         lent,
+        reported,
         open,
         port_names,
         deadline_request,
@@ -438,9 +443,11 @@ pub(super) fn end_step(
         runtime.record_step(duration_nanos, period);
     }
     log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
-    store_health(env.snapshots, inputs, runtime, is_replay);
+    // The state of a step that failed is the failure of its run.
+    let completed = result.is_ok().then_some(reported);
+    store_step(env.snapshots, inputs, runtime, is_replay, completed);
     if step_outcome.is_some() {
-        crate::node_checks::step_completed(&env.snapshots.completed_steps, env.node, cycle_name);
+        env.snapshots.completed_steps.fetch_add(1, Ordering::AcqRel);
     }
     match (result, fidelity) {
         (Err(error), _) => CallbackAction::Fail(error),
@@ -768,28 +775,5 @@ fn abi_time(time: CycleTime) -> HyphaCycleTime {
         at_deadline: time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_deadline),
         message_stamp_nanos: time.message_stamp_nanos.unwrap_or(0),
         message_stamp_valid: time.message_stamp_valid,
-    }
-}
-
-fn store_health(
-    snapshots: &CycleSnapshots,
-    inputs: &[CycleInputSource],
-    runtime: &CycleRuntime,
-    is_replay: bool,
-) {
-    let mut last_step = crate::locked(&snapshots.last_step);
-    let last_step = &mut *last_step;
-    last_step.health = runtime.health();
-    for (index, item) in last_step.inputs.iter_mut().enumerate() {
-        let input = inputs.get(index);
-        if let Some(input) = input {
-            super::state::read_source(item, input);
-        }
-        let Some(capture) = runtime.binding_capture(index) else {
-            // COVERAGE: the state list holds one state per binding, pushed with the binding, so
-            // the runtime has a capture for every index.
-            continue;
-        };
-        super::state::fill_input(item, capture, input, is_replay, capture.supervision());
     }
 }

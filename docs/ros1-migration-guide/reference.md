@@ -43,7 +43,7 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | `tf2_ros::StaticTransformBroadcaster` | An `Output<tf2_msgs::TFMessage>` declared with `latched` and `topic = "/tf_static"` in its ports table |
 | A reset that clears state: robot_localization's `reset` service and `set_pose` (`tfBuffer_.clear()`, `clearMeasurementQueue()`), an EKF reinitialisation, a tracker reset | The node's own reset in the step: it records the reset time and ignores samples and transforms stamped before it. The ports keep no reset of their own (#509). A queue the node keeps itself is the node's to empty |
 | `diagnostic_updater::Updater updater;` with `updater.setHardwareID(id)`, `updater.add("Name", this, &Class::method)` | `hypha::DiagnosticUpdater updater{diagnostics};` over an `Output<diagnostic_msgs::DiagnosticArray> diagnostics{*this, "diagnostics"}` (`[ports.outputs.diagnostics] topic = "/diagnostics"`); the calls stay (`<hypha/diagnostic_updater.h>` of Hypha-playground's `ports/hypha_companions`, cpp-api.md §2.7) |
-| A diagnostic task as the only place that says the device is absent (no one reads `/diagnostics`), or the driver's own health in a log line | The same task: `hypha::DiagnosticUpdater updater;` with no sink and no port. Its rows are in `~/state` (`NodeState.checks`), an `ERROR` one makes the node `DEGRADED` and `hypha top` shows it; a `WARN` one only shows. A node that has an aggregator builds it over the `Output` as above and gets both from the one declaration (cpp-api.md §2.7) |
+| A diagnostic task as the only place that says the device is absent (no one reads `/diagnostics`), or the driver's own health in a log line | The same task: `hypha::DiagnosticUpdater updater;` with no sink and no port. Its rows are in `~/state` (`NodeState.checks`), and `hypha top` and `hypha doctor` show them. A node that has an aggregator builds it over the `Output` as above and gets both from the one declaration (cpp-api.md §2.7) |
 | The updater's own timer, `~diagnostic_period`, `updater.update()` / `force_update()` | `updater.update()` in `step()` (it runs the tasks once per period, default 1 s); the period is a top-level key read with `hypha::config()` and given to `setPeriod`; `forceUpdate()` runs now |
 | `diagnostic_updater::DiagnosticStatusWrapper`: `summary`, `summaryf`, `mergeSummary`, `add`, `addf`, `clear` | `hypha::DiagnosticStatusWrapper`: `summary`, `mergeSummary`, `add`, `clear`; a printf form (`summaryf`, `addf`) becomes the plain call with `std::format(...)`; the levels are `diagnostic_msgs::DiagnosticStatus::OK`, `WARN`, `ERROR`, `STALE` |
 | `FrequencyStatusParam`, `FrequencyStatus`, `TimeStampStatus`, `TopicDiagnostic`, `HeaderlessTopicDiagnostic` | The same names in `hypha::` (`<hypha/diagnostic_functions.h>`); `tick(msg.header.stamp)` takes the `RosTime` stamp |
@@ -58,10 +58,9 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 Diagnostics (`diagnostic_updater`): a status task the application owns (device absent, fix lost,
 rate low) keeps its task and its name. The node publishes it with `hypha::DiagnosticUpdater` as above,
 and the system's `diagnostic_aggregator` reads `/diagnostics` as in ROS. The same task is in `~/state`
-and `hypha top`: `ERROR` or `STALE` makes the node `DEGRADED` (not ready, as a stale required input
-does); `WARN` does not. So a ported node whose device or fix is absent is no longer `INPUTS_USABLE` for
-lack of an input to degrade. Choose the level by that rule: `ERROR` for a fact without which the node
-cannot do its job, `WARN` for one that only needs a look.
+and `hypha top`. No task changes the state of the node: a step whose device or fix is absent returns
+`hypha::degraded(...)` or `hypha::waiting(...)` ([cpp-api/parameters.md](../cpp-api/parameters.md) §9.1).
+Set `ERROR` for a condition that does not hold, `WARN` for one that only needs a look.
 
 - A node with no `diagnostic_aggregator` in its system still declares the tasks, with the updater that
   has no sink.
@@ -188,8 +187,8 @@ only 0 or 1.
 - No `Node::timer` beside the cycle for the step's work. Its callback runs between steps, in an order
   the step cannot see. A second rate over the step's state is a grid the step polls first
   (`hypha::companions::CycleTimer` of Hypha-playground).
-- `INPUTS_USABLE` is not readiness. It only means the inputs are fresh. Publish an application
-  readiness topic if the system needs one.
+- The step returns whether the node can do its work. A step that gives up early returns
+  `hypha::waiting(...)` or `hypha::degraded(...)`, not `hypha::ready()`.
 - One `[log]` table per process. A second node in the process with a different table fails with
   `InvalidState`.
 - Stale shared memory after a crash can look like a code fault. Run `hypha clean` with the domain

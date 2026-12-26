@@ -196,9 +196,8 @@ graph changes.
 - Application checks (`hypha::Check`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
-  reports none shows no line. A node degraded by a check says so in its badge (`DEGRADED / FAILED
-  CHECK`, or `STALE INPUTS, FAILED CHECK` when an input is also not usable), and the node list shows
-  it `DEGR` and `✖`. A `WARN` check changes neither.
+  reports none shows no line. The badge is the state the step returned, with its reason
+  (`DEGRADED: only 3 satellites`), and the node list shows it `DEGR` and `✖`.
 - Streams: a topic of several streams is one row per stream, each with its type and MD5 start
   (`nav_msgs/Odometry (cd5e73d1)`); a stream that joins later is followed through the graph event. An
   input binding shows its type and MD5, is judged by its own stream, and shows in `OTHER SCHEMAS` the
@@ -308,9 +307,11 @@ most `--window` seconds; it ends as soon as each state arrived. Named nodes limi
 their topics. `--wait` checks again, every 250 ms after a round, until the domain is healthy or the time
 is up; only the last round is printed. CLI tool nodes (`_hyphacli_*`) are not checked.
 
-A node's verdict is its own `~/state`: a node that is `WAITING` or `DEGRADED` is an error. Each line is one
+A node's verdict is the state its step returned: a node that is `WAITING` or `DEGRADED` is an error, with
+the reason the step gave. Each line is one
 finding, errors first: `ERROR` or `WARN`, a code, the node, topic or check it is about, and what was seen.
-An input or a check is an error while its node is not `INPUTS_USABLE`, a warning otherwise.
+An input or a check is an error while its node is not `READY`, since it can be the cause. Beside a
+`READY` node it is a warning: the node may be right, or its step forgot the input.
 
 | Code | Severity | Means |
 |---|---|---|
@@ -319,8 +320,8 @@ An input or a check is an error while its node is not `INPUTS_USABLE`, a warning
 | `STATE_SILENT` | error | the node publishes a `~/state` topic, and no state arrived within the window |
 | `STATE_UNDECODABLE` | error | a state arrived that does not decode |
 | `NODE_STATE_UNKNOWN`, `INPUT_VERDICT_UNKNOWN`, `CHECK_LEVEL_UNKNOWN` | error | a code this tool does not know |
-| `NODE_WAITING`, `NODE_DEGRADED` | error | the state holds the node back and names no input or check that explains it |
-| `INPUT_NEVER_ARRIVED`, `INPUT_STALE`, `INPUT_STAGNANT` | error or warning | a required input as the state judges it |
+| `NODE_WAITING`, `NODE_DEGRADED` | error | the state the step returned, with its reason |
+| `INPUT_NEVER_ARRIVED`, `INPUT_STALE`, `INPUT_STAGNANT` | error or warning | a required input as its cycle's last step judged it |
 | `CHECK_ERROR`, `CHECK_STALE`, `CHECK_NOT_SET` | error or warning | a declared application check (`hypha::Check`); `CHECK_NOT_SET` is one never set, with its description |
 | `CHECK_WARN` | warning | an application check at `WARN` |
 | `INPUT_LOSS` | warning | a required input dropped, rejected or could not decode samples since the start |

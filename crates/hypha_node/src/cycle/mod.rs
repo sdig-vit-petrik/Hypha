@@ -13,8 +13,8 @@ pub mod types;
 
 pub use image::{
     EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, image_alive, image_binding, image_held, image_in_place,
-    image_reject_sample, image_sample,
+    emission_send, emission_set_deadline, emission_set_state, image_alive, image_binding,
+    image_held, image_in_place, image_reject_sample, image_sample,
 };
 pub use input_supervision::{HyphaInputSupervisionRequest, cycle_bind_input_supervision};
 pub use registration::{

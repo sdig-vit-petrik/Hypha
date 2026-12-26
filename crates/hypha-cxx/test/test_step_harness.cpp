@@ -40,7 +40,7 @@ class Relay final : public hypha::CycleNode
     bool              sawFresh{false};
     size_t            sawMarks{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->sawFresh = this->speed.fresh();
@@ -51,6 +51,7 @@ class Relay final : public hypha::CycleNode
         if (this->throws) {
             throw std::runtime_error("step refused");
         }
+        return hypha::ready();
     }
 };
 
@@ -148,11 +149,12 @@ class Filter final : public hypha::CycleNode
         this->setTrigger(this->cloud);
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         for (const Float64& sample : this->cloud.samples()) {
             this->filtered.send(sample);
         }
+        return hypha::ready();
     }
 };
 
@@ -257,7 +259,7 @@ class CatchesTheRefusal final : public hypha::CycleNode
   public:
     Output<Float64> command{*this, "command"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->command.send(Float64{1.0});
         try {
@@ -265,6 +267,7 @@ class CatchesTheRefusal final : public hypha::CycleNode
         } catch (const std::exception&) {
             this->caught = true;
         }
+        return hypha::ready();
     }
 
     bool caught{false};
@@ -295,12 +298,13 @@ class Judged final : public hypha::CycleNode
     Latest<Float64> loose{*this, "loose", advisory};
     Latest<Float64> open{*this, "open", unsupervised};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         this->sawFresh = this->limited.fresh();
         this->sawUsable = this->limited.usable();
         this->sawVerdict = this->limited.verdict();
+        return hypha::ready();
     }
 
     int          steps{0};
@@ -545,13 +549,14 @@ class Queued final : public hypha::CycleNode
   public:
     Arrivals<Float64> queue{*this, "queue"};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->seen.clear();
         for (const Float64& sample : this->queue.samples()) {
             this->seen.push_back(sample.data);
         }
         this->sawVerdict = this->queue.verdict();
+        return hypha::ready();
     }
 
     std::vector<double> seen;
@@ -650,9 +655,10 @@ namespace {
 class ReadsTheClock final : public hypha::CycleNode
 {
   public:
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         this->clock = hypha::now().nanos();
+        return hypha::ready();
     }
 
     int64_t clock{0};
@@ -698,7 +704,7 @@ class Optionals final : public hypha::CycleNode
 
     /// Reads an input only behind its enabled(), as a step with an optional input does, and
     /// sends on both outputs, which a disabled output accepts and drops.
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         if (this->mag.enabled()) {
             this->sawMag.assign(this->mag.samples().begin(), this->mag.samples().end());
@@ -709,6 +715,7 @@ class Optionals final : public hypha::CycleNode
         }
         this->debug.send(Float64{1.0});
         this->tf.send(Float64{2.0});
+        return hypha::ready();
     }
 
     std::vector<bool> enabledPorts() const

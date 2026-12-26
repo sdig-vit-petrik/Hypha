@@ -79,7 +79,7 @@ A triggered cycle ([execution-model.md](../execution-model.md) §6.6, [cpp-api.m
   stale.
 - In every step each trigger is judged by its newest sample against its own limit, so `usable()` of a
   trigger that did not fire says whether its last sample is still valid. A trigger that may idle for long,
-  such as a joystick, is `advisory`, so its silence does not degrade `~/state`.
+  such as a joystick, is `advisory`, so its silence is no finding of `hypha doctor`.
 - On simulated time a step runs at its trigger sample's send time T, sees every other input cut at T, and
   its outputs carry T. On host time the step's time, and its outputs' stamp, is the wall time at the step's
   start, later than the sample's own stamp (execution-model.md §6.6 item 2). The other subscriptions
@@ -241,7 +241,7 @@ class SpeedControllerNode final : public hypha::CycleNode
         );
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         for (const Float64& sample : this->speed.samples()) {
             this->controller.addSpeed(sample.data);
@@ -251,9 +251,10 @@ class SpeedControllerNode final : public hypha::CycleNode
         if (speedUnavailable) {
             // The response the user approved for missing speed.
             this->command.send({.data = 0.0});
-            return;
+            return hypha::degraded("no speed: commanding 0");
         }
         this->command.send({.data = this->controller.update()});
+        return hypha::ready();
     }
 
     Controller controller;
@@ -419,15 +420,16 @@ Reading the diff is not verification. Run the binary.
    resolved topics. `hypha topic hz` on an output shows the rate.
 3. `hypha topic list` shows every inventory topic the node has opened, with its type, sent or not (`-v`
    adds publishers and subscribers). A missing inventory topic has not been opened by anyone yet.
-4. With no input publisher, `hypha topic echo /<node>/state` (published by `runNode`) shows `WAITING`,
-   and the outputs follow the approved missing-input response.
+4. With no input publisher, `hypha topic echo /<node>/state` (published by `runNode`) shows the state
+   and reason the step returns without its input, and the outputs follow the approved missing-input
+   response.
 5. Start the input (a peer node, `hypha play`, or `hypha_ros_bridge` from the ROS system). `~/state`
-   shows `INPUTS_USABLE`, and `hypha topic hz` on each output shows `rate_hz`, or the rate the step
+   shows `READY`, and `hypha topic hz` on each output shows `rate_hz`, or the rate the step
    publishes at. `hypha topic delay <input> <output>` is the node's `rostopic delay`: median, p99 and worst
    time from an input to the output it causes, with no payload decoded. `~/state` (`hypha top`) shows the
    step time as median, p99 and maximum, since start and over the last 10 to 20 s.
-6. Stop the input. After its `silence_ms`, `~/state` shows `DEGRADED` and the outputs follow the approved
-   stale-input response.
+6. Stop the input. After its `silence_ms`, `~/state` shows the state the step returns for a stale input,
+   and the outputs follow the approved stale-input response.
 7. Compare the outputs with the ROS node for the same input: record both (`hypha record`), or run the ROS
    node through the bridge beside the hypha node. Replay a recorded input with `hypha play --topics
    <inputs>` and the input topics only: golden outputs must never reach the live output topics. For an

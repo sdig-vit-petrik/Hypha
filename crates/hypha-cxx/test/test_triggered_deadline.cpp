@@ -45,18 +45,19 @@ class Asking final : public hypha::CycleNode
     hypha::Arrivals<Float64> trigger;
     std::vector<Seen>        seen;
 
-    void step(const hypha::CycleTime& time) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         this->seen.push_back(
             Seen{this->trigger.samples().size(), this->trigger.stale(), time.atDeadline}
         );
         if (this->seen.size() != 1) {
-            return;
+            return hypha::ready();
         }
         this->setDeadline(time.now + 30_ms);
         if (this->ask_ == Ask::SetThenClear) {
             this->clearDeadline();
         }
+        return hypha::ready();
     }
 
   private:
@@ -85,13 +86,14 @@ class RateAsking final : public hypha::CycleNode
 
     std::vector<std::string> refusals;
 
-    void step(const hypha::CycleTime& time) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         try {
             this->setDeadline(time.now + 30_ms);
         } catch (const std::logic_error& error) {
             this->refusals.emplace_back(error.what());
         }
+        return hypha::ready();
     }
 };
 

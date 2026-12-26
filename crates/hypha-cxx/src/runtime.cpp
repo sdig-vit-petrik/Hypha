@@ -96,8 +96,8 @@ StopOnExit::~StopOnExit()
 namespace {
 
 /// The largest `~/state` report, in serialized bytes: the 64 checks at their longest take
-/// 25 KB, and the rest holds about 200 inputs with 60-byte topic names. A larger report is
-/// TooLarge, never grown.
+/// 25 KB, and the rest holds a few cycles and about 200 inputs with 60-byte topic names. A
+/// larger report is TooLarge, never grown.
 constexpr uint64_t STATE_PAYLOAD_BOUND = 65536;
 
 }  // namespace
@@ -113,8 +113,8 @@ NodeReport::NodeReport(Node& node)
 
 void NodeReport::publishState()
 {
-    // The report tick judges the checks no step judges and logs what changed, whether or not
-    // anyone reads the state.
+    // The report tick logs what changed of the state and the checks, whether or not anyone
+    // reads them.
     static_cast<void>(::hypha_node_checks_tick(backend::nodeHandle()));
     // Nobody reads the state: build and send nothing, so the report takes no locks and no
     // loan. A count the transport cannot tell publishes.
@@ -223,7 +223,7 @@ StepEmission::~StepEmission()
     }
     {
         const StepEmission emissionScope{*this->link_, step};
-        this->step_(time);
+        this->state_ = this->step_(time);
     }
     // A send the step refused and caught still fails the step.
     for (Port* port : this->link_->ports) {
@@ -231,7 +231,9 @@ StepEmission::~StepEmission()
             return *failure;
         }
     }
-    return HYPHA_STATUS_OK;
+    return backend::setStepState(
+        step, static_cast<uint8_t>(this->state_.level()), this->state_.reason()
+    );
 }
 
 void CycleRunner::logThrow(const char* what) const noexcept
@@ -412,6 +414,19 @@ std::string nodeName()
 void requestStop()
 {
     backend::runStop();
+}
+
+void setState(const State& state)
+{
+    HyphaNode* node = backend::nodeHandle();
+    if (node == nullptr) {
+        throw std::runtime_error("hypha: setState() before a Node exists");
+    }
+    const Status status =
+        backend::setNodeState(node, static_cast<uint8_t>(state.level()), state.reason());
+    if (status != Status::Ok) {
+        throw std::logic_error(detail::currentFailureText("setState()", status));
+    }
 }
 
 Node::~Node()

@@ -50,6 +50,7 @@ T hypha_node_default_waitset
 T hypha_node_destroy
 T hypha_node_name
 T hypha_node_ok
+T hypha_node_set_state
 T hypha_node_shutdown
 T hypha_node_state
 T hypha_param_topic
@@ -60,6 +61,7 @@ T hypha_publisher_destroy
 T hypha_publisher_loan_frame
 T hypha_publisher_reserve_frame
 T hypha_publisher_subscriber_count
+T hypha_step_set_state
 T hypha_subscribe_typed
 T hypha_subscriber_destroy
 T hypha_subscriber_state

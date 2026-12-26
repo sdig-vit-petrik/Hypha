@@ -23,9 +23,10 @@ struct CountingStep
 {
     std::shared_ptr<std::atomic<int>> calls;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         this->calls->fetch_add(1);
+        return hypha::ready();
     }
 };
 
@@ -60,8 +61,9 @@ struct OrphanStep
 {
     std::shared_ptr<int> lifetime;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -106,8 +108,9 @@ struct NodeHoldingStep
     std::shared_ptr<int>         lifetime;
     std::shared_ptr<hypha::Node> held;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -186,8 +189,9 @@ struct PortsBeforeCycle
 
 struct IdleStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -197,11 +201,12 @@ struct RecordingStep
     hypha::Latest<Float64>* input;
     std::vector<double>*    seen;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         if (this->input->has()) {
             this->seen->push_back((**this->input).data);
         }
+        return hypha::ready();
     }
 };
 

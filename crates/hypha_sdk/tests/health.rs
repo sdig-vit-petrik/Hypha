@@ -88,9 +88,10 @@ fn a_waiting_subscriber_is_a_warning_on_its_topic() {
     assert!(listing_findings(&[waiting(0)]).is_empty());
 }
 
-/// An input or check weighs as an error only while the node's own state is not usable.
+/// The state is a finding of its own with the node's reason, whatever the inputs and checks
+/// say. An input or a check beside it is an error only while the node is not ready.
 #[test]
-fn a_finding_is_an_error_only_while_the_node_is_held_back() {
+fn a_node_that_is_not_ready_is_an_error_and_facts_beside_a_ready_one_are_warnings() {
     let late = RequiredInput {
         topic: "/a".into(),
         verdict: RequiredInput::STALE,
@@ -98,19 +99,23 @@ fn a_finding_is_an_error_only_while_the_node_is_held_back() {
     };
     let failed = NodeCheck { name: "C".into(), level: NodeCheck::STALE, ..NodeCheck::default() };
     let cases = [
-        (NodeState::DEGRADED, Severity::Error),
-        (NodeState::WAITING, Severity::Error),
-        (NodeState::INPUTS_USABLE, Severity::Warn),
+        (NodeState::DEGRADED, Some("NODE_DEGRADED"), Severity::Error),
+        (NodeState::WAITING, Some("NODE_WAITING"), Severity::Error),
+        (NodeState::READY, None, Severity::Warn),
     ];
-    for (code, severity) in cases {
+    for (code, own, severity) in cases {
         let state = NodeState {
             state: code,
+            reason: "no fix yet".into(),
             inputs: vec![late.clone()],
             checks: vec![failed.clone()],
             ..NodeState::default()
         };
-        let weights: Vec<Severity> =
-            state_findings("n", &state).iter().map(|finding| finding.severity).collect();
+        let findings = state_findings("n", &state);
+        let (of_state, beside) = findings.split_at(usize::from(own.is_some()));
+        assert_eq!(of_state.first().map(|finding| finding.code), own);
+        assert!(of_state.iter().all(|finding| finding.detail == "no fix yet"), "{of_state:?}");
+        let weights: Vec<Severity> = beside.iter().map(|finding| finding.severity).collect();
         assert_eq!(weights, [severity, severity], "state {code}");
     }
 }

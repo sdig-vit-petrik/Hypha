@@ -105,7 +105,7 @@ pub use node::{
 
 pub use node_checks::{
     hypha_node_check_declare, hypha_node_check_release, hypha_node_check_set,
-    hypha_node_checks_tick,
+    hypha_node_checks_tick, hypha_node_set_state, hypha_step_set_state,
 };
 
 pub use endpoint_types::{
