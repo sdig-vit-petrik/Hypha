@@ -321,6 +321,7 @@ An input or a check is an error while its node is not `READY`, since it can be t
 | `STATE_UNDECODABLE` | error | a state arrived that does not decode |
 | `NODE_STATE_UNKNOWN`, `INPUT_VERDICT_UNKNOWN`, `CHECK_LEVEL_UNKNOWN` | error | a code this tool does not know |
 | `NODE_WAITING`, `NODE_DEGRADED` | error | the state the step returned, with its reason |
+| `CYCLE_OVERDUE` | warning | a cycle that has a period or a timed trigger made no step for more than three times its longest gap, and for more than 1 s. The node keeps the state its last step returned |
 | `INPUT_NEVER_ARRIVED`, `INPUT_STALE`, `INPUT_STAGNANT` | error or warning | a required input as its cycle's last step judged it |
 | `CHECK_ERROR`, `CHECK_STALE`, `CHECK_NOT_SET` | error or warning | a declared application check (`hypha::Check`); `CHECK_NOT_SET` is one never set, with its description |
 | `CHECK_WARN` | warning | an application check at `WARN` |

@@ -44,6 +44,10 @@ struct Cli {
     /// Topic patterns to serve (default: every topic).
     #[arg(long, num_args = 0.., value_name = "pattern")]
     topics: Vec<String>,
+    /// Let viewers publish on the bus (Foxglove's Publish and Teleop panels). Whoever reaches
+    /// the port can then command the system.
+    #[arg(long)]
+    allow_publish: bool,
 }
 
 /// Reads `--max-latency` in milliseconds, which must be above zero.
@@ -92,6 +96,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         address: cli.address,
         port: cli.port,
         max_frame_age: Duration::from_millis(cli.max_latency),
+        publish_on: cli.allow_publish.then(|| Arc::clone(&bus)),
     };
     let address = server_options.address.clone();
     let config = BridgeConfig { topics: cli.topics, max_rate_hz: cli.max_rate, server_options };

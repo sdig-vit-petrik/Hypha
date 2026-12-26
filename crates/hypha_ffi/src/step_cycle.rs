@@ -4,13 +4,13 @@
 
 use crate::HyphaStatus;
 use crate::cycle::{HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload};
-use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
+use crate::endpoint_types::HyphaInputState;
 pub use hypha_node::safe::HyphaStepCycle;
 use hypha_node::safe::{HyphaConfig, StepInputSpec, StepOutputSpec, step_cycle_create};
 
 use crate::boundary::{
-    borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, require_size,
-    take_box, try_guard, write_out,
+    borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, take_box,
+    try_guard, write_out,
 };
 use crate::cycle::close_steps_of_harness;
 use hypha_node::last_error::refuse;
@@ -353,7 +353,7 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
 ///
 /// # Safety
 /// `cycle` is live; `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`;
-/// `out_state` is null or one writable `HyphaInputState` whose `size` is initialised.
+/// `out_state` is null or one writable `HyphaInputState`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_set_input(
     cycle: *mut HyphaStepCycle,
@@ -364,10 +364,6 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
     out_state: *mut HyphaInputState,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_set_input", || {
-        if !out_state.is_null() {
-            // SAFETY: `out_state` is readable for its `size` (`# Safety` of this function).
-            unsafe { require_size(out_state, INPUT_STATE_SIZE) }?;
-        }
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
         // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;

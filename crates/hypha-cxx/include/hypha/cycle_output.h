@@ -184,6 +184,7 @@ class Output final : public Port
         if (status != HYPHA_STATUS_OK) {
             binder.throwConfigError(status, "hypha: output bind failed");
         }
+        *binder.outputCount = this->index_ + 1U;
         this->enabled_ = enabled != 0;
         this->seq_ = 0;
     }
@@ -231,8 +232,9 @@ class Output final : public Port
         if (endpoint == nullptr) {
             return HYPHA_STATUS_INVALID_STATE;
         }
+        // The bind takes the endpoint whatever it returns.
         const ::HyphaStatus bound =
-            backend::cycleBindOutput(cycle, endpoint, this->settings_.perStep, &this->index_);
+            hypha_cycle_bind_output(cycle, endpoint, this->settings_.perStep, &this->index_);
         if (bound != HYPHA_STATUS_OK) {
             return bound;
         }

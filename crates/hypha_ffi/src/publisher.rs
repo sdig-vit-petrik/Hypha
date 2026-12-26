@@ -3,9 +3,9 @@
 use crate::HyphaStatus;
 use crate::boundary::try_guard;
 use crate::boundary::{
-    borrow_str, flag, handle_ref, read_in, require_non_null, require_size, take_box, write_out,
+    borrow_str, flag, handle_ref, read_in, require_non_null, take_box, write_out,
 };
-use crate::endpoint_types::{HyphaPublisherOptions, PUBLISHER_OPTIONS_SIZE};
+use crate::endpoint_types::HyphaPublisherOptions;
 use hypha_node::safe::{
     HyphaNode, HyphaPublisher, PublisherSettings, payload_capacity, publish,
     publisher_subscriber_count,
@@ -16,17 +16,15 @@ use std::os::raw::c_char;
 /// topic admits 64 publishers, and a 65th is `ResourceLimit`.
 ///
 /// `topic`, `data_type`, `md5` and `definition` are UTF-8 of their lengths, borrowed for the
-/// call. `options` is the caller's, read during the call; its `size` must be
-/// `sizeof(HyphaPublisherOptions)`. On `Ok`, `*out` holds a publisher the caller owns and
+/// call. `options` is the caller's, read during the call. On `Ok`, `*out` holds a publisher the caller owns and
 /// releases with `hypha_publisher_destroy`; on any other status `*out` is unwritten.
 /// `InvalidArgument`: a null `node`, `options` or `out`, a null string with a nonzero length,
-/// an `options.size` or `options.latch` the library does not know, or a payload bound that
+/// an `options.latch` the library does not know, or a payload bound that
 /// does not fit `size_t`. `InvalidTopic`: a `definition` that does not match `md5`, or a
 /// `~/` topic on a CLI tool node.
 /// # Safety
 /// `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
-/// `options` is null or points to a readable `uint32_t` `size` and, when that is
-/// `sizeof(HyphaPublisherOptions)`, to an initialized [`HyphaPublisherOptions`]. `node` is
+/// `options` is null or points to an initialized [`HyphaPublisherOptions`]. `node` is
 /// null or a live node handle. `out` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_publish(
@@ -59,11 +57,8 @@ pub unsafe extern "C" fn hypha_publish(
         // SAFETY: `definition` is null or points to `definition_len` readable bytes (`# Safety` of
         // this function).
         let definition = unsafe { borrow_str(definition, definition_len) }?;
-        // SAFETY: `options` is null or points to a readable `size` (`# Safety` of this
+        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
         // function).
-        unsafe { require_size(options, PUBLISHER_OPTIONS_SIZE) }?;
-        // SAFETY: `options` is non-null and, its size checked, an initialised value (`# Safety`
-        // of this function).
         let options = unsafe { read_in(options) }?;
         let initial_payload =
             usize::try_from(options.initial_payload).map_err(|_| HyphaStatus::InvalidArgument)?;

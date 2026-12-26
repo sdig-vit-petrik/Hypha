@@ -69,6 +69,7 @@ fn the_state_is_what_the_last_completed_step_returned() {
     tick(set, cycle.id);
     let after = safe::node_state(&bus.node);
     assert_eq!((after.state, after.reason.as_str()), (NodeState::READY, ""), "a failed step");
+    assert_eq!(after.cycles[0].state, NodeState::READY);
     assert_eq!(after.inputs[0].verdict, RequiredInput::NEVER_ARRIVED, "still reported");
     assert_eq!(after.checks[0].message, "no fix", "still reported");
 }
@@ -85,6 +86,40 @@ fn only_a_node_without_a_cycle_sets_its_state() {
     let refused = safe::node_set_state(&bus.node, StateLevel::Ready, "");
     assert_eq!(refused, Err(Error::InvalidState));
     assert_eq!(stated(&bus), (NodeState::WAITING, "not stepped yet".to_owned()));
+}
+
+/// The age of a cycle runs on the node's clock, and the longest gap a cycle may have is its
+/// period or the shortest silence limit of its triggers; an untimed trigger has none.
+#[test]
+fn a_cycle_row_says_how_old_its_last_step_is_and_when_one_is_due() {
+    let start = 1_000_000_000;
+    let table = "[ports.inputs.speed]\ntopic = \"/speed\"\nsilence_ms = 100\n";
+    let bus = Bus::simulated_with("state_age", start, table);
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let rate = cycle(set, 10 * MS);
+    rate.commit(set);
+    let triggered = |timed: bool| {
+        let (_, _publisher, subscriber) = bus.topic(4);
+        let cycle = cycle(set, 0);
+        let index = cycle.bind(set, Some(subscriber), Queued, 1).expect("a trigger input");
+        if timed {
+            bus.supervise(set, &cycle, 0, "speed", (true, false)).expect("the silence limit");
+        }
+        safe::cycle_set_trigger(set, cycle.id, index).expect("a trigger");
+        cycle.commit(set);
+    };
+    triggered(true);
+    triggered(false);
+    let rows = || -> Vec<(u64, u64)> {
+        let state = safe::node_state(&bus.node);
+        state.cycles.iter().map(|cycle| (cycle.age_nanos, cycle.due_nanos)).collect()
+    };
+    set_clock(start + 10_000_000);
+    run(set, MS);
+    assert_eq!(rows(), [(0, 10_000_000), (0, 100_000_000), (0, 0)], "stepped at the clock");
+    set_clock(start + 17_000_000);
+    assert_eq!(rows()[0].0, 7_000_000, "no step since");
 }
 
 #[test]

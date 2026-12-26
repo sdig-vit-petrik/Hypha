@@ -12,7 +12,7 @@
 //! node lists the snapshots of its cycles.
 
 use hypha_cycle::InputVerdict;
-use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
+use hypha_msgs::hypha_msgs::{NodeCheck, NodeCycle, NodeState, RequiredInput};
 
 use crate::cycle::{CycleState, InputState, cycle_state};
 use crate::node::HyphaNode;
@@ -214,6 +214,20 @@ fn input_rows<'a>(inputs: impl IntoIterator<Item = &'a InputState>) -> Vec<Requi
     rows.into_iter().map(|(_, input)| input).collect()
 }
 
+/// The row of `cycle`, whose node reads `now_nanos` on its event clock, which never runs back
+/// within a run. An age and a longest gap that do not exist are 0, as the message says.
+fn cycle_row(cycle: &CycleState, now_nanos: i64) -> NodeCycle {
+    let age = cycle.stepped_at_nanos.map_or(0, |at| now_nanos.saturating_sub(at).max(0));
+    NodeCycle {
+        name: cycle.name.clone(),
+        state: cycle.reported.level.code(),
+        reason: cycle.reported.reason.clone(),
+        steps: cycle.steps,
+        age_nanos: age.unsigned_abs(),
+        due_nanos: cycle.due_nanos.map_or(0, i64::unsigned_abs),
+    }
+}
+
 /// The record of `node` now: the state of its cycles and inputs, the checks of its
 /// application and the log engine's losses. Reading it has no side effect, and needs neither
 /// the `WaitSet` slot nor a step.
@@ -232,17 +246,19 @@ pub fn node_record(node: &HyphaNode) -> NodeRecord {
     }
 }
 
-/// The `~/state` message of `node` now: its state, the verdicts of the required inputs
-/// of its cycles, the checks of its application and the log engine's losses.
+/// The `~/state` message of `node` now: its state, its cycles, the verdicts of their required
+/// inputs, the checks of its application and the log engine's losses.
 #[must_use]
 pub fn node_state(node: &HyphaNode) -> NodeState {
     let record = node_record(node);
+    let now_nanos = node.event_now().nanos();
     let required =
         record.cycles.iter().flat_map(|cycle| &cycle.inputs).filter(|input| input.required);
     NodeState {
         state: record.state.level.code(),
         reason: record.state.reason,
         inputs: input_rows(required),
+        cycles: record.cycles.iter().map(|cycle| cycle_row(cycle, now_nanos)).collect(),
         checks: record.checks,
         node: record.name,
         log_lines_dropped: record.log_lines_dropped,
@@ -252,8 +268,9 @@ pub fn node_state(node: &HyphaNode) -> NodeState {
 
 /// The `.msg` sources of `hypha_msgs/NodeState` and the types it nests: package,
 /// name, text. The first is the root.
-const STATE_SOURCES: [(&str, &str, &str); 3] = [
+const STATE_SOURCES: [(&str, &str, &str); 4] = [
     ("hypha_msgs", "NodeState", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeState.msg")),
+    ("hypha_msgs", "NodeCycle", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeCycle.msg")),
     ("hypha_msgs", "NodeCheck", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeCheck.msg")),
     (
         "hypha_msgs",

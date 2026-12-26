@@ -46,8 +46,7 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   frame counts only when the publisher came after the subscriber (`communication-integrity.md` §3).
   `sub.missingSequences()` reads it. `transport.notNewer` counts frames that arrived and were refused
   as not newer (a lost frame raises `loss.sequence`, not `notNewer`). `invalidFrame`,
-  `corruptPayload` and `schemaMismatch` count the other refusals. `loanBudget`, `loanHeld` and
-  `loanRefused` describe held samples. It reads from any thread while the node runs and gives zeros
+  `corruptPayload` and `schemaMismatch` count the other refusals. It reads from any thread while the node runs and gives zeros
   for a disabled subscriber. A `RawSubscriber` has the same two calls; a cycle port has neither.
 
 ### 7.1 Sizing the pool of a large message

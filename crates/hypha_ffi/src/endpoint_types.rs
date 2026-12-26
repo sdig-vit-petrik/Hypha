@@ -8,15 +8,11 @@ use hypha_node::safe::FrameIdentity;
 /// Endpoint options of a publisher, passed to `hypha_publish`. The caller owns the struct;
 /// it holds no pointer and needs no destruction. A topic's service is not configured: every
 /// topic admits 64 publishers and 64 subscribers, and a 65th is
-/// `HYPHA_STATUS_RESOURCE_LIMIT`.
-///
-/// `size` is `sizeof(HyphaPublisherOptions)` of the caller's header, and it must equal the
-/// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
+/// `HYPHA_STATUS_RESOURCE_LIMIT`. All zero is a publisher that does not latch, holds the
+/// default loans and grows from the default slot size.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct HyphaPublisherOptions {
-    /// Set by the caller to `sizeof(HyphaPublisherOptions)`; the library checks it exactly.
-    pub size: u32,
     /// 1: a late subscriber still receives the most recent sample; 0: it does not. Any other
     /// value is `HYPHA_STATUS_INVALID_ARGUMENT`.
     pub latch: u8,
@@ -37,23 +33,6 @@ pub struct HyphaPublisherOptions {
     pub initial_payload: u64,
 }
 
-/// `sizeof(HyphaPublisherOptions)`, as the caller must pass it in `size`.
-pub(crate) const PUBLISHER_OPTIONS_SIZE: u32 = struct_size::<HyphaPublisherOptions>();
-
-impl Default for HyphaPublisherOptions {
-    /// A publisher that does not latch, holds the default loans and grows from the default
-    /// slot size, with `size` set to the library's own.
-    fn default() -> Self {
-        Self {
-            size: PUBLISHER_OPTIONS_SIZE,
-            latch: 0,
-            loaned_samples: 0,
-            max_payload: 0,
-            initial_payload: 0,
-        }
-    }
-}
-
 /// Identity joined from the subscription topic and the frame header.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -64,8 +43,10 @@ pub struct HyphaSampleIdentity {
     pub topic_len: usize,
     /// Host monotonic time, in nanoseconds, at which the publisher sent the frame.
     pub transport_sent_nanos: u64,
-    /// Framework time, in nanoseconds, at which the publisher sent the frame: simulated
-    /// time on a sim-time node, and wall time otherwise.
+    /// Framework time of the frame, in nanoseconds: simulated time on a sim-time node, and
+    /// wall time otherwise. It is the time of the step for the output of a cycle, and the
+    /// time of the send for any other publisher. Measure a latency with
+    /// `transport_sent_nanos`.
     pub framework_sent_nanos: u64,
     /// 64-bit schema hash prefix from MD5.
     pub schema_hash: u64,
@@ -74,31 +55,16 @@ pub struct HyphaSampleIdentity {
 /// Endpoint options of a subscriber, passed to `hypha_subscribe_typed`. The caller owns
 /// the struct; it holds no pointer and needs no destruction. Every subscriber of a topic is
 /// equal, and a subscriber may open a topic before its publishers: a topic admits 64
-/// subscribers, and a 65th is `HYPHA_STATUS_RESOURCE_LIMIT`.
-///
-/// `size` is `sizeof(HyphaSubscriberOptions)` of the caller's header, and it must equal the
-/// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
+/// subscribers, and a 65th is `HYPHA_STATUS_RESOURCE_LIMIT`. All zero is a subscriber of
+/// the default queue that never warns.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct HyphaSubscriberOptions {
-    /// Set by the caller to `sizeof(HyphaSubscriberOptions)`; the library checks it exactly.
-    pub size: u32,
     /// Number of pending samples retained for this subscriber: 1 to 256. Zero selects the
     /// default, 32. A depth above 256 is `HYPHA_STATUS_INVALID_ARGUMENT`.
     pub depth: usize,
     /// Warn once after this many nanoseconds without a connected publisher. Zero disables it.
     pub no_publisher_warning_after_nanos: u64,
-}
-
-/// `sizeof(HyphaSubscriberOptions)`, as the caller must pass it in `size`.
-pub(crate) const SUBSCRIBER_OPTIONS_SIZE: u32 = struct_size::<HyphaSubscriberOptions>();
-
-impl Default for HyphaSubscriberOptions {
-    /// A subscriber of the default queue that never warns, with `size` set to the library's
-    /// own.
-    fn default() -> Self {
-        Self { size: SUBSCRIBER_OPTIONS_SIZE, depth: 0, no_publisher_warning_after_nanos: 0 }
-    }
 }
 
 /// Samples one input lost, by cause. Every count wraps. A plain value: nothing to destroy.
@@ -114,9 +80,8 @@ pub struct HyphaInputLoss {
     pub sequence: u64,
 }
 
-/// What the transport of one input counted: eight `uint64_t` of plain data, read one by
-/// one and not at one instant. Every counter but `loan_budget`, `loan_held` and
-/// `waiting_publishers` only grows, and wraps.
+/// What the transport of one input counted: five `uint64_t` of plain data, read one by
+/// one and not at one instant. Every counter but `waiting_publishers` only grows, and wraps.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaInputTransport {
@@ -130,12 +95,6 @@ pub struct HyphaInputTransport {
     /// Frames whose header names another schema than the stream they arrived on, a fault
     /// of their sender.
     pub schema_mismatch: u64,
-    /// The owning samples the subscriber may hold at once.
-    pub loan_budget: u64,
-    /// The owning samples it holds now.
-    pub loan_held: u64,
-    /// Owning receives refused because the budget was full.
-    pub loan_refused: u64,
     /// The live publishers of the subscriber's streams that have not admitted it yet: each
     /// waits for the chunk or the region its admission needs. A state, not a counter; the
     /// subscriber's stream from such a publisher starts at its admission.
@@ -173,16 +132,11 @@ pub struct HyphaInputCapture {
 }
 
 /// The state of one input: what `hypha_subscriber_state` writes for a subscriber. The
-/// library fills every field; the caller sets `size` and nothing else, and owns the struct.
-/// There is nothing to destroy and no pointer in it.
-///
-/// `size` is `sizeof(HyphaInputState)` of the caller's header, and it must equal the
-/// library's: any other value is `HYPHA_STATUS_INVALID_ARGUMENT` and nothing is written.
+/// library fills every field; the caller owns the struct. There is nothing to destroy and no
+/// pointer in it.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaInputState {
-    /// Set by the caller to `sizeof(HyphaInputState)`; the library checks it exactly.
-    pub size: u32,
     /// 1 when `capture` holds a cycle's capture, else 0. Always 0 for a subscriber.
     pub has_capture: u8,
     /// The last step's capture. Zero when `has_capture` is 0.
@@ -216,9 +170,6 @@ impl From<hypha_node::Transport> for HyphaInputTransport {
             invalid_frame: transport.invalid_frame,
             corrupt_payload: transport.corrupt_payload,
             schema_mismatch: transport.schema_mismatch,
-            loan_budget: transport.loan_budget,
-            loan_held: transport.loan_held,
-            loan_refused: transport.loan_refused,
             waiting_publishers: transport.waiting_publishers,
         }
     }
@@ -242,11 +193,10 @@ impl From<hypha_node::InputCapture> for HyphaInputCapture {
 }
 
 impl From<hypha_node::InputState> for HyphaInputState {
-    /// The C view of `state`, with `size` set to the library's own. The identity of the
+    /// The C view of `state`. The identity of the
     /// input (topic, type, MD5) is not in the C view: the caller holds the input.
     fn from(state: hypha_node::InputState) -> Self {
         Self {
-            size: INPUT_STATE_SIZE,
             has_capture: u8::from(state.capture.is_some()),
             capture: state.capture.map(HyphaInputCapture::from).unwrap_or_default(),
             loss: HyphaInputLoss {
@@ -259,18 +209,3 @@ impl From<hypha_node::InputState> for HyphaInputState {
         }
     }
 }
-
-/// `sizeof(HyphaInputState)`, as the caller must pass it in `size`.
-pub(crate) const INPUT_STATE_SIZE: u32 = struct_size::<HyphaInputState>();
-
-/// `sizeof(T)` as the `uint32_t` of a `size` field; the build fails for a larger struct.
-const fn struct_size<T>() -> u32 {
-    // COVERAGE: only the compiler runs this, in the `const` items above; the build fails for a
-    // larger struct, and no test calls it.
-    let size = size_of::<T>();
-    assert!(size <= u32::MAX as usize);
-    #[expect(clippy::cast_possible_truncation, reason = "checked on the line above")]
-    {
-        size as u32
-    }
-} // COVERAGE: see the first line of the function

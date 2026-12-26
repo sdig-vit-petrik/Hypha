@@ -7,8 +7,15 @@
 //! up. A deadline counts against the window when it lies in `[window_start,
 //! window_end)`, whenever the publisher noticed it. A burst adds messages back to back
 //! at its own interval and has no deadlines to miss.
+//!
+//! The same schedule measures the host alone: [`timer_baseline`] says how late a thread
+//! wakes that only sleeps.
 
+use std::time::Duration;
+
+use crate::load::histogram::Histogram;
 use crate::load::protocol::Times;
+use crate::load::report::TimerBaseline;
 
 /// What is due at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,9 +112,76 @@ impl Pacer {
     }
 }
 
+/// The period of the baseline: 1 kHz, the fastest loop the tools and examples run.
+pub const BASELINE_PERIOD: Duration = Duration::from_millis(1);
+
+/// Sleeps from deadline to deadline, `period` apart, for `span`, and counts how late each
+/// wake-up came and the deadlines that passed meanwhile. `now` reads a clock in nanoseconds
+/// and `sleep` waits for that long: the host's own, or those of a test.
+pub fn timer_baseline(
+    period: Duration,
+    span: Duration,
+    mut now: impl FnMut() -> i64,
+    mut sleep: impl FnMut(Duration),
+) -> TimerBaseline {
+    let nanos = |span: Duration| i64::try_from(span.as_nanos()).unwrap_or(i64::MAX);
+    let first = now().saturating_add(nanos(period));
+    let end = first.saturating_add(nanos(span));
+    let times = Times { start: first, window_start: first, window_end: end, publish_end: end };
+    let mut pacer = Pacer::new(Some(nanos(period)), None, times);
+    let (mut deadline, mut missed_periods) = (first, 0_u64);
+    let mut overshoot = Histogram::default();
+    while deadline < end {
+        let left = deadline.saturating_sub(now());
+        if let Some(left) = u64::try_from(left).ok().filter(|left| *left > 0) {
+            sleep(Duration::from_nanos(left));
+            continue;
+        }
+        let woke = now();
+        overshoot.record(u64::try_from(woke.saturating_sub(deadline)).unwrap_or(0));
+        let due = pacer.due(woke);
+        missed_periods = missed_periods.saturating_add(due.missed);
+        deadline = due.wake;
+    }
+    let period_ns = u64::try_from(nanos(period)).unwrap_or(0);
+    TimerBaseline { period_ns, missed_periods, overshoot: overshoot.summary() }
+}
+
+/// [`timer_baseline`] of this host at [`BASELINE_PERIOD`], on the calling thread and with its
+/// scheduling. A sleep is relative, so the time from its clock reading to the kernel's timer
+/// counts as lateness too, as it does for a loop of an application.
+#[must_use]
+pub fn host_timer_baseline(span: Duration) -> TimerBaseline {
+    timer_baseline(BASELINE_PERIOD, span, hypha_sdk::clock::steady_now_nanos, std::thread::sleep)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The clock moves by what a sleep asks for and by the lateness of that wake-up, so the
+    /// numbers are those of the schedule and not of the host.
+    #[test]
+    fn the_baseline_counts_each_wake_up_and_the_deadlines_that_passed() {
+        use std::cell::Cell;
+        let clock = Cell::new(1_000_i64);
+        // On time, 3 late, 25 late: past the deadlines 40 and 50; then on time again.
+        let mut late = [0_i64, 3, 25].into_iter();
+        let baseline = timer_baseline(
+            Duration::from_nanos(10),
+            Duration::from_nanos(70),
+            || clock.get(),
+            |span| {
+                let asked = i64::try_from(span.as_nanos()).expect("a short sleep");
+                clock.set(clock.get() + asked + late.next().unwrap_or(0));
+            },
+        );
+        // Of the deadlines 1010 to 1070, those of 1010, 1020 and 1030 woke at 1010, 1023 and
+        // 1055. That wake-up served 1050 and missed 1030 and 1040; 1060 and 1070 were on time.
+        assert_eq!((baseline.period_ns, baseline.missed_periods), (10, 2));
+        let overshoot = &baseline.overshoot;
+        assert_eq!((overshoot.count, overshoot.min_ns, overshoot.max_ns), (5, Some(0), Some(25)));
+    }
 
     /// A period of 10, the window [100, 200): its deadlines are 100, 110, ..., 190.
     fn pacer() -> Pacer {

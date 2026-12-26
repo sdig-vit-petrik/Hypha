@@ -9,9 +9,11 @@ use hypha_node::timeline::HostOnly;
 use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
+use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use hypha_node::safe::{
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
-    SubscriberSettings, node_create, subscribe_typed, subscriber_counters, subscriber_receive,
+    CallbackAction, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
+    SubscriberSettings, cycle_bind_input, cycle_commit, cycle_create, cycle_tick, image_binding,
+    node_create, node_default_waitset, subscribe_typed, subscriber_counters, subscriber_receive,
 };
 use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::unique_name;
@@ -55,11 +57,22 @@ fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
         expected_md5: Some(VERSION_1_MD5),
         definition: "",
     };
-    let settings = SubscriberSettings {
+    let settings = || SubscriberSettings {
         depth: 16,
         no_publisher_warning_after_nanos: HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
     };
-    let v1_in = subscribe_typed(&node, &topic, &identity, settings).expect("typed subscriber");
+    let v1_in = subscribe_typed(&node, &topic, &identity, settings()).expect("typed subscriber");
+    let cycle_in = subscribe_typed(&node, &topic, &identity, settings()).expect("a cycle's input");
+    let lease = node_default_waitset(&node).expect("the default WaitSet");
+    let set = lease.waitset().expect("the WaitSet");
+    let cycle = cycle_create(set, "reader", 1_000_000).expect("a cycle");
+    let options = HyphaCycleBindingOptions {
+        mode: HyphaCycleInputMode::Latest,
+        max_samples_per_iteration: 1,
+        optional: false,
+    };
+    cycle_bind_input(set, cycle, Some(cycle_in), &options).expect("an input");
+    cycle_commit(set, cycle).expect("a commit");
 
     let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
     let mut loan = wrong.loan(4).expect("loan");
@@ -82,4 +95,16 @@ fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
     });
     assert!(refused, "the wrong frame was not refused");
     assert_eq!(mismatches(&v1_in), 1);
+
+    // The image of a step carries what the subscriber of its input counted.
+    let counted = hypha_testkit::wait_until(Duration::from_secs(20), || {
+        let mut seen = 0;
+        let answer = cycle_tick(set, cycle, 0, |image, _, _| {
+            seen = image_binding(image, 0).expect("the input").transport.schema_mismatch;
+            CallbackAction::Continue
+        });
+        assert_eq!(answer, CallbackAction::Continue);
+        seen == 1
+    });
+    assert!(counted, "the step's image does not carry the refused frame");
 }

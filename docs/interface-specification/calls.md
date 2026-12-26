@@ -16,7 +16,7 @@ Every call that can fail returns `HyphaStatus`:
 | 5 | `Disconnected` | The endpoint is closed. |
 | 6 | `Backend` | The transport failed for a reason of its own: a send that fails inside the transport, or an internal loan failure. Each cause has its own backend code in the table of `crates/hypha_shm/src/lib.rs`. |
 | 7 | `Panic` | A foreign callback threw, or returned this status. What the callback did before it threw stays done. A Rust fault inside the library never returns this status: it aborts the process. |
-| 8 | `BorrowLimit` | The subscriber already holds its effective maximum. No sample was consumed. |
+| 8 | `BorrowLimit` | The subscriber already holds two samples of a publisher that has more. No sample was consumed. |
 | 9 | `InvalidFrame` | The received bytes are not an hypha frame. Accessor outputs are unchanged. |
 | 10 | `InvalidOperation` | A subscriber was used in a second delivery style: owning receive or `WaitSet` dispatch. No sample was consumed. |
 | 11 | `NotAvailable` | The requested value exists in principle but the backend cannot supply it right now (e.g. an unresolved schema). |
@@ -78,10 +78,12 @@ The cycle calls (`hypha_cycle_*`) give these causes:
   /`hypha_subscribe_typed` has exactly one matching `_destroy`. Destroying twice, or
   using a handle afterwards, is a caller fault the library cannot detect. The node's
   `WaitSet` and a cycle are borrowed handles that their owner destroys.
-- Endpoint options. `hypha_publish` takes `HyphaPublisherOptions { size, latch,
+- A call that consumes a handle consumes it whatever it returns: `hypha_loan_send` the loan,
+  `hypha_cycle_bind_output` the publisher. A publisher a cycle already owns is refused and
+  stays that cycle's.
+- Endpoint options. `hypha_publish` takes `HyphaPublisherOptions { latch,
   loaned_samples, max_payload, initial_payload }`. `hypha_subscribe_typed` takes
-  `HyphaSubscriberOptions { size, depth, no_publisher_warning_after_nanos }`. `size` must equal
-  the library's `sizeof` of the struct, or the call is `InvalidArgument`. A topic's service is
+  `HyphaSubscriberOptions { depth, no_publisher_warning_after_nanos }`. A topic's service is
   not configured: every stream admits 64 publishers and 64 subscribers, and a 65th is
   `ResourceLimit`. A `depth` of 0 is the default 32; one above 256 is `InvalidArgument`
   ([runtime.md](runtime.md#service-limits)).
@@ -246,7 +248,7 @@ same image and emission calls take as a live cycle's, until `hypha_step_cycle_en
 | `hypha_step_cycle_bind_output(cycle, spec, out_index, out_enabled)` | Binds an in-memory output port with `perStep` bound; resolves `optionalTopic` from `config` |
 | `hypha_step_cycle_input_silence(cycle, binding, out_silence_nanos)` | Resolves `silence_ms` from `config` in nanoseconds (0 for untimed) |
 | `hypha_step_cycle_deliver_input(cycle, binding, payloads, count, sent_nanos, out_silence_nanos)` | Pushes encoded payloads sent at `sent_nanos`, judged on the next step by `silence_ms` |
-| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_state)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and writes the binding's `HyphaInputState` (when `out_state` is not null; its `size` is checked first) |
+| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_state)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and writes the binding's `HyphaInputState` (when `out_state` is not null) |
 | `hypha_step_cycle_begin(cycle, now_nanos, out_step, out_at_deadline)` | Opens one headless step at `now_nanos` and writes its token and the `at_deadline` flag; one step is open at a time |
 | `hypha_step_cycle_end(cycle, step, status)` | Ends the step. `Ok` keeps what the step sent on the enabled outputs; any other `status` sends nothing. Returns a latched emission error, else a `status` that is not `Ok`, and `InvalidArgument` for a `status` that is no status value (which also sends nothing) |
 | `hypha_step_cycle_sent_count(cycle, output, out)` | Writes how many payloads `output` sent in the last step |

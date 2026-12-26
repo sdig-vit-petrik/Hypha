@@ -1,4 +1,5 @@
-//! What fails in a node's report: the checks of its `~/state` (#819), and the node itself.
+//! What fails in a node's report: the checks of its `~/state` (#819), the state its step
+//! returned (#964), and the node itself.
 
 use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState};
 
@@ -10,11 +11,17 @@ const SILENT_AFTER_NANOS: i64 = 3_000_000_000;
 /// The code of a node that is dead or silent.
 pub(crate) const NODE_DEAD: &str = "NODE_DEAD";
 
+/// The code of a node whose step returned `DEGRADED`. The reason is the message, never part of
+/// the code, so a new text starts no new history.
+const STATE: &str = "STATE";
+
 /// The sources that fail in `state`: each check that is `ERROR` or `STALE` (an error) or
-/// `WARN` (a warning). A check never set holds the node waiting and is no fault.
+/// `WARN` (a warning), and the state `DEGRADED` unless a failed check says what is wrong, so
+/// that one problem is not stored twice. A check never set and a node that waits are no faults:
+/// each start passes through both.
 #[must_use]
 pub fn failing_of(state: &NodeState) -> Vec<Failing> {
-    state
+    let mut failing: Vec<Failing> = state
         .checks
         .iter()
         .filter_map(|check| {
@@ -30,7 +37,17 @@ pub fn failing_of(state: &NodeState) -> Vec<Failing> {
                 message: check.message.clone(),
             })
         })
-        .collect()
+        .collect();
+    let explained = failing.iter().any(|source| source.severity == Severity::Error);
+    if state.state == NodeState::DEGRADED && !explained {
+        failing.push(Failing {
+            code: STATE.to_owned(),
+            name: "The node can do its work".to_owned(),
+            severity: Severity::Error,
+            message: state.reason.clone(),
+        });
+    }
+    failing
 }
 
 /// The fault of a node seen before that is now dead, or silent for `silent_nanos`.
@@ -81,6 +98,26 @@ mod tests {
                 ("CHECK:stale".into(), Severity::Error, "d stale".into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_degraded_state_fails_with_its_reason_unless_a_failed_check_explains_it() {
+        let codes = |state: u8, checks: Vec<NodeCheck>| -> Vec<(String, String)> {
+            let state =
+                NodeState { state, reason: "3 satellites".into(), checks, ..NodeState::default() };
+            failing_of(&state).into_iter().map(|f| (f.code, f.message)).collect()
+        };
+        let own = ("STATE".to_owned(), "3 satellites".to_owned());
+        let of = |name: &str| (format!("CHECK:{name}"), "m".to_owned());
+        assert_eq!(codes(NodeState::DEGRADED, vec![]), std::slice::from_ref(&own));
+        let warned = codes(NodeState::DEGRADED, vec![check("rate", NodeCheck::WARN)]);
+        assert_eq!(warned, [of("rate"), own], "a warning does not explain it");
+        for level in [NodeCheck::ERROR, NodeCheck::STALE] {
+            assert_eq!(codes(NodeState::DEGRADED, vec![check("fix", level)]), [of("fix")]);
+        }
+        for state in [NodeState::READY, NodeState::WAITING] {
+            assert!(codes(state, vec![]).is_empty(), "state {state} is no fault");
+        }
     }
 
     #[test]

@@ -115,15 +115,14 @@ const ROWS: [Row; 16] = [
         }, idle: OK },
     Row { call: "bind the supervision of an input", prepare: |bus, set| {
             let (id, index) = with_supervised_input(bus, set);
-            let node = Arc::clone(&bus.node);
             call(move |set| {
-                let bound = supervise_port(&node, set, id, index, "trigger_100", (true, false));
+                let bound = supervise_port(set, id, index, "trigger_100", (true, false));
                 bound.map(drop).map_err(|(error, _)| error)
             })
         }, idle: OK },
     Row { call: "set a trigger", prepare: |bus, set| {
             let (id, index) = with_supervised_input(bus, set);
-            supervise_port(&bus.node, set, id, index, "trigger_100", (true, false)).expect("a limit");
+            supervise_port(set, id, index, "trigger_100", (true, false)).expect("a limit");
             call(move |set| safe::cycle_set_trigger(set, id, index))
         }, idle: OK },
     Row { call: "set a cycle class-based", prepare: |_, set| {

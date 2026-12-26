@@ -444,7 +444,9 @@ pub(super) fn end_step(
     }
     log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
     // The state of a step that failed is the failure of its run.
-    let completed = result.is_ok().then_some(reported);
+    let completed = returned_at
+        .filter(|_| result.is_ok())
+        .map(|at| (reported, if env.sim_time { step_nanos } else { at }));
     store_step(env.snapshots, inputs, runtime, is_replay, completed);
     if step_outcome.is_some() {
         env.snapshots.completed_steps.fetch_add(1, Ordering::AcqRel);

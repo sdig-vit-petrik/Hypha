@@ -82,7 +82,16 @@ TEST(StepHarness, AStepCollectsTheSentMessagesInOrderAndTheNextStepClearsThem)
     EXPECT_DOUBLE_EQ(sent[1].data, 1.0);
 
     relay.sends = 0;
-    harness.step(relay);
+    // The harness asks for the outputs the step cycle has, so nothing is refused (#810).
+    EXPECT_EQ(
+        hypha_test::printed(
+            "[ERROR]",
+            [&] {
+                harness.step(relay);
+            }
+        ),
+        0U
+    );
     EXPECT_TRUE(harness.sent(relay.command).empty());
 }
 

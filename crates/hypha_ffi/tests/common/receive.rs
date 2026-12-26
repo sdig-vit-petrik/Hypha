@@ -26,6 +26,6 @@ pub(crate) unsafe fn receive(
         Ok(None) => return Ok(None),
         Err(error) => return Err(HyphaStatus::from(error)),
     };
-    let payload = sample_payload(&received).map_err(HyphaStatus::from)?.to_vec();
+    let payload = sample_payload(&received).to_vec();
     Ok(Some(Frame { payload }))
 }

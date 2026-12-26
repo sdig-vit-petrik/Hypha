@@ -2,7 +2,7 @@
 //! `/tf_static`-style latching, the clients' time, and per-topic rate limiting.
 
 use super::protocol::ConnectionGraph;
-use super::server::{FoxgloveServer, ServerOptions, epoch_nanos_now};
+use super::server::{FoxgloveServer, PublishTime, ServerOptions, epoch_nanos_now};
 use crate::{CLOCK_TOPIC, lock};
 use hypha_sdk::SchemaIdentityCache;
 use hypha_sdk::{BusNode, ResolvedSchema, SampleIdentity, TopicInfo};
@@ -249,6 +249,7 @@ impl FoxgloveBridge {
             return;
         };
 
+        self.server.set_publish_time(PublishTime::Clock(clock_ns));
         let frame = self.lock_state().client_time.on_clock(clock_ns, epoch_nanos_now());
         self.send_time(frame);
     }
@@ -473,8 +474,15 @@ impl FoxgloveBridge {
     /// nothing did. The listing also tells whether a process publishes `/clock`.
     pub fn set_listing(&self, bus: &BusNode, listing: &[TopicInfo]) {
         self.open_listed_channels(bus, listing);
-        self.lock_state().client_time.clock_published =
+        let clock_published =
             listing.iter().any(|stream| stream.published && stream.name == CLOCK_TOPIC);
+        let mut state = self.lock_state();
+        state.client_time.clock_published = clock_published;
+        if !state.client_time.simulated {
+            let time = if clock_published { PublishTime::Awaited } else { PublishTime::Host };
+            self.server.set_publish_time(time);
+        }
+        drop(state);
         self.server.set_connection_graph(connection_graph(listing));
     }
 
@@ -618,6 +626,7 @@ mod tests {
             address: "127.0.0.1".to_owned(),
             port: 0,
             max_frame_age: std::time::Duration::from_secs(60),
+            publish_on: None,
         };
         let bridge =
             FoxgloveBridge::start(BridgeConfig { server_options, ..BridgeConfig::default() })

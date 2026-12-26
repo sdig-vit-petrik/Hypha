@@ -85,11 +85,7 @@ fn pubsub(node: *mut HyphaNode, label: &str) -> (*mut HyphaPublisher, *mut Hypha
         )
     };
     assert_eq!(publish_status, HyphaStatus::Ok, "publisher");
-    let options = HyphaSubscriberOptions {
-        depth: DEPTH,
-        no_publisher_warning_after_nanos: 0,
-        ..Default::default()
-    };
+    let options = HyphaSubscriberOptions { depth: DEPTH, no_publisher_warning_after_nanos: 0 };
     let mut subscriber = ptr::null_mut();
     // SAFETY: as above; a null type name with length 0 accepts the publisher's type.
     let subscribe_status = unsafe {

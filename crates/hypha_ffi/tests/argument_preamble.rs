@@ -279,7 +279,6 @@ static ROWS: &[Row] = rows! {
     hypha_node_check_declare => |live| {
         let name = c_text("gnss/fix");
         let one = HyphaCheckDeclaration {
-            size: u32::try_from(size_of::<HyphaCheckDeclaration>()).unwrap_or(0),
             name: name.as_ptr(),
             name_len: 8,
             description: null(),
@@ -300,12 +299,6 @@ static ROWS: &[Row] = rows! {
             unsafe { hypha_node_check_declare(live.node, &raw const one, null_mut()) },
             INVALID,
             "a null id"
-        );
-        let wrong_size = HyphaCheckDeclaration { size: 1, ..one };
-        assert_eq!(
-            unsafe { hypha_node_check_declare(live.node, &raw const wrong_size, &raw mut id) },
-            INVALID,
-            "a size other than the struct's"
         );
         let null_name = HyphaCheckDeclaration { name: null(), ..one };
         assert_eq!(
@@ -558,7 +551,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_subscriber_state => |live| {
         let mut out = HyphaInputState {
-            size: u32::try_from(size_of::<HyphaInputState>()).expect("small"),
             age_rejections: 7,
             ..HyphaInputState::default()
         };

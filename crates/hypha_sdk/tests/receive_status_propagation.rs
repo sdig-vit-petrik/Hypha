@@ -19,11 +19,14 @@ fn a_refused_frame_is_reported_and_not_read_as_an_empty_queue() {
         node.publish_raw(&topic, TYPE_NAME, MD5, "").expect("publisher creation succeeds");
     let mut subscriber = node.subscribe_raw(&topic, 1).expect("subscriber creation succeeds");
 
-    assert!(publisher.publish(b"first"));
-    let first = subscriber.try_receive().expect("first receive succeeds");
-    assert!(first.is_some());
+    // Two held samples of a publisher are the limit, for a queue of one as well.
+    let mut held = Vec::new();
+    for payload in [b"first", b"again"] {
+        assert!(publisher.publish(payload));
+        held.push(subscriber.try_receive().expect("the receive succeeds").expect("a sample"));
+    }
 
-    assert!(publisher.publish(b"second"));
+    assert!(publisher.publish(b"third"));
     assert!(subscriber.try_receive().is_err());
 }
 

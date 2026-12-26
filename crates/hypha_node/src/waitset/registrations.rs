@@ -253,9 +253,19 @@ pub(crate) fn attach_triggered_cycle(
     listeners: Vec<Vec<crate::backend::Listener>>,
 ) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest };
+    attach_with_wakes(set, request, listeners.into_iter().flatten().collect())
+}
+
+/// Attach the cycle of `request`, and each of `listeners` to wake it. Returns the registration
+/// of the cycle and those of the listeners. On failure nothing stays attached.
+fn attach_with_wakes(
+    set: &HyphaWaitSet,
+    request: Request,
+    listeners: Vec<crate::backend::Listener>,
+) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let wake = attach(set, request)?;
     let mut attached = Vec::with_capacity(listeners.len());
-    for listener in listeners.into_iter().flatten() {
+    for listener in listeners {
         match attach(set, Request::TriggerWake { listener: Box::new(listener) }) {
             Ok(id) => attached.push(id),
             // COVERAGE: each listener attach fails only at the registration limit or on a
@@ -273,7 +283,8 @@ pub(crate) fn attach_triggered_cycle(
 }
 
 /// Attach the uncommitted cycle `cycle` of `set` as the driver of `/clock` that `setup`
-/// describes, with the clock the node's timeline source gives it.
+/// describes, with the clock the node's timeline source gives it. Returns as
+/// [`attach_triggered_cycle`] does: the listeners are those of the input that wakes the clock.
 ///
 /// # Errors
 /// The status of the source, which refuses a driver without simulated time, or of the
@@ -282,9 +293,14 @@ pub(crate) fn attach_driver_cycle(
     set: &HyphaWaitSet,
     cycle: &Cycle,
     setup: &crate::cycle::DriverSetup,
-) -> Result<HyphaAttachmentId, Error> {
+) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let (clock, wake) = set.node().source.driver_clock(set, cycle, setup)?;
-    attach(set, Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) })
+    let listeners = match clock.wake_input() {
+        Some(input) => crate::locked(input.subscriber()).port.open_listeners()?,
+        None => Vec::new(),
+    };
+    let request = Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) };
+    attach_with_wakes(set, request, listeners)
 }
 
 /// Attach the framework-time timer of `cycle`, a cycle of `set`. The cycle is its owner.

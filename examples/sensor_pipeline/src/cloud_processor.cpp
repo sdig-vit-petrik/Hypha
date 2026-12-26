@@ -403,8 +403,7 @@ class Reporter
         const hypha::InputTransport& transport = state.transport;
         std::printf(
             "%s t=%.3f %s received=%llu missing=%llu not_newer=%llu invalid_frame=%llu "
-            "corrupt_payload=%llu schema_mismatch=%llu loan_budget=%llu "
-            "loan_held=%llu loan_refused=%llu\n",
+            "corrupt_payload=%llu schema_mismatch=%llu\n",
             kind,
             seconds,
             name,
@@ -413,10 +412,7 @@ class Reporter
             static_cast<unsigned long long>(transport.notNewer),
             static_cast<unsigned long long>(transport.invalidFrame),
             static_cast<unsigned long long>(transport.corruptPayload),
-            static_cast<unsigned long long>(transport.schemaMismatch),
-            static_cast<unsigned long long>(transport.loanBudget),
-            static_cast<unsigned long long>(transport.loanHeld),
-            static_cast<unsigned long long>(transport.loanRefused)
+            static_cast<unsigned long long>(transport.schemaMismatch)
         );
     }
 

@@ -75,6 +75,7 @@ StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
         &hypha_step_cycle_bind_input,
         &hypha_step_cycle_bind_output,
         &detail::throwHeadlessConfigError,
+        &this->outputCount_,
     };
     try {
         for (Port* port : cycle.ports_) {
@@ -123,12 +124,10 @@ void StepHarness::collectOutputs(Time stepTime)
 {
     this->lastSentRaw_.clear();
 
-    for (uint32_t idx = 0;; ++idx) {
+    for (uint32_t idx = 0; idx < this->outputCount_; ++idx) {
         size_t              count = 0;
         const ::HyphaStatus counted = hypha_step_cycle_sent_count(this->stepCycle(), idx, &count);
-        if (counted != HYPHA_STATUS_OK) {
-            break;
-        }
+        hypha::require(Status(counted), "StepHarness sent count");
         if (this->historyRaw_.size() <= idx) {
             this->historyRaw_.resize(static_cast<size_t>(idx) + 1U);
         }

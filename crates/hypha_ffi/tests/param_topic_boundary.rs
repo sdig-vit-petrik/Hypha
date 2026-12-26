@@ -101,7 +101,6 @@ impl Node {
         let bound = unsafe {
             bind_with_capacity(
                 cycle,
-                self.handle,
                 0,
                 name,
                 (check.silence, check.stagnation, check.takes_topic),

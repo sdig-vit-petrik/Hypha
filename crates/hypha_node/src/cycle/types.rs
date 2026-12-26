@@ -162,6 +162,13 @@ pub struct CycleState {
     pub health: CycleHealth,
     /// What the last completed step said of the node.
     pub reported: ReportedState,
+    /// The steps that ran to their end.
+    pub steps: u64,
+    /// The time of the last completed step on the node's event clock; `None` before the first.
+    pub stepped_at_nanos: Option<i64>,
+    /// The longest time between two steps: the period, or the shortest silence limit of the
+    /// triggers. `None` for a cycle that steps only when a sample arrives.
+    pub due_nanos: Option<i64>,
     /// One state per input binding.
     pub inputs: Vec<InputState>,
 }

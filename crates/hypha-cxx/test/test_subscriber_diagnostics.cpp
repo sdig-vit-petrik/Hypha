@@ -76,38 +76,30 @@ TEST(SubscriberDiagnostics, AQueueOverflowRaisesTheMissingSequenceCount)
     EXPECT_EQ(subscriber.state().transport.notNewer, 0U) << "a lost frame is no refused frame";
 }
 
-TEST(SubscriberDiagnostics, AFreshSubscriberHasOnlyALoanBudget)
+TEST(SubscriberDiagnostics, AFreshSubscriberHasCountedNothing)
 {
     hypha::Node node("diag_fresh");
     auto        subscriber = node.subscribe<Reading>(hypha::Topic{testTopic("/readings")});
 
-    const hypha::InputState state = subscriber.state();
-    EXPECT_GT(state.transport.loanBudget, 0U);
-    hypha::InputState expected{};
-    expected.transport.loanBudget = state.transport.loanBudget;
-    EXPECT_EQ(state, expected);
+    EXPECT_EQ(subscriber.state(), hypha::InputState{});
     EXPECT_EQ(subscriber.missingSequences(), 0U);
 }
 
 TEST(SubscriberDiagnostics, TheStateCopiesEveryTransportFieldOfTheLibrary)
 {
     HyphaInputState raw{};
-    raw.size = sizeof(raw);
     raw.transport = {
         .not_newer = 1,
         .invalid_frame = 2,
         .corrupt_payload = 3,
         .schema_mismatch = 4,
-        .loan_budget = 5,
-        .loan_held = 6,
-        .loan_refused = 7,
-        .waiting_publishers = 8,
+        .waiting_publishers = 5,
     };
 
     const hypha::InputState state = hypha::backend::toInputState(raw);
 
-    EXPECT_EQ(state.transport, (hypha::InputTransport{1, 2, 3, 4, 5, 6, 7, 8}));
-    EXPECT_EQ(state.transport.waitingPublishers, 8U) << "publishers that have not admitted it";
+    EXPECT_EQ(state.transport, (hypha::InputTransport{1, 2, 3, 4, 5}));
+    EXPECT_EQ(state.transport.waitingPublishers, 5U) << "publishers that have not admitted it";
 }
 
 TEST(SubscriberDiagnostics, ADisabledSubscriberReadsZeroEverywhere)
@@ -147,5 +139,4 @@ TEST(SubscriberDiagnostics, ARawSubscriberCountsAQueueOverflowToo)
         return delivered >= 3U;
     }));
     EXPECT_EQ(raw->missingSequences(), 4U);
-    EXPECT_GT(raw->state().transport.loanBudget, 0U);
 }

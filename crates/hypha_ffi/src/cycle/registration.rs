@@ -13,7 +13,7 @@ use hypha_node::last_error::refuse;
 use hypha_node::safe::{
     HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_bind_input, cycle_bind_input_supervision,
     cycle_bind_output, cycle_commit, cycle_create, cycle_set_class_based, cycle_set_trigger,
-    cycle_snapshots,
+    cycle_snapshots, publisher_cycle_owned,
 };
 
 use super::types::{
@@ -128,8 +128,8 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 /// receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
 /// committed or its `WaitSet` runs. `InvalidArgument` for a request flag that is not 0 or 1.
 /// # Safety
-/// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
-/// is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
+/// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's
+/// `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
 /// writable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
@@ -148,9 +148,6 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
         // function).
         let request = unsafe { read_in(request) }?;
         let checks = request.try_into()?;
-        // SAFETY: `request.node` is null or a live handle that nothing writes during the call (`#
-        // Safety` of this function).
-        let session = unsafe { handle_ref(request.node) }?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, HyphaInputSupervisionResult::default()) }?;
         // SAFETY: `detail_len` is null or writable storage for one value (`# Safety` of this
@@ -162,8 +159,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
         // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
-        let bound =
-            cycle_bind_input_supervision(&set, cycle, session, &checks, port_name, binding_index);
+        let bound = cycle_bind_input_supervision(&set, cycle, &checks, port_name, binding_index);
         let (status, detail_text, result) = match bound {
             Ok(Some(result)) => (Ok(()), String::new(), Some(Some(result).into())),
             Ok(None) => (Ok(()), String::new(), None),
@@ -183,14 +179,20 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
 
 /// Bind and take exclusive ownership of one publisher, as an output that sends at most
 /// `max_messages_per_step` messages a step; a refused send fails the run.
-/// `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
-/// `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
-/// it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
-/// `InvalidArgument`: a zero count, a publisher of another node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
-/// cycle owns, a committed cycle or a running `WaitSet`.
+/// `out_index` counts outputs from zero, apart from inputs.
+///
+/// The call consumes `publisher` whatever it returns, as `hypha_loan_send` does its loan: the
+/// caller must not destroy it afterwards. On `Ok` the cycle owns it until
+/// `hypha_cycle_destroy`, and the caller may still read it with
+/// `hypha_publisher_subscriber_count`. A refused bind destroys it. The one exception is a
+/// publisher a cycle already owns, which is refused and stays that cycle's.
+/// `InvalidArgument`: a null pointer, a zero count, a publisher of another node.
+/// `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher a cycle owns, a
+/// committed cycle or a running `WaitSet`.
 ///
 /// # Safety
-/// `cycle`, `publisher`, and `out_index` must be live pointers.
+/// `cycle` is null or a live cycle handle. `publisher` is null, or a handle of
+/// `hypha_publish` that the caller has not destroyed. `out_index` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_bind_output(
     cycle: *mut HyphaCycle,
@@ -199,28 +201,28 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
     out_index: *mut u32,
 ) -> HyphaStatus {
     try_guard("hypha_cycle_bind_output", || {
-        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
-        let cycle = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: `publisher` is null or a live handle that nothing writes during the call (`#
         // Safety` of this function).
-        unsafe { handle_ref(publisher) }?;
+        if publisher_cycle_owned(unsafe { handle_ref(publisher) }?) {
+            return Err(refuse(HyphaStatus::InvalidState, "a cycle owns the publisher"));
+        }
+        // Taken first, so that every refusal from here on drops it.
+        // SAFETY: `publisher` is a handle this library made with `Box::into_raw`, no cycle owns
+        // it, and the caller gives it up here (`# Safety` of this function).
+        let owned = unsafe { take_box(publisher) }.ok_or(HyphaStatus::InvalidArgument)?;
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
+        let cycle = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
         // function).
         unsafe { write_out(out_index, 0) }?;
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
         // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
-        // SAFETY: `publisher` is null or a handle this library made with `Box::into_raw`, and the
-        // caller gives it up here (`# Safety` of this function).
-        let owned = unsafe { take_box(publisher) }.ok_or(HyphaStatus::InvalidArgument)?;
         match cycle_bind_output(&set, cycle, owned, max_messages_per_step) {
             // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
             // function).
             Ok(index) => unsafe { write_out(out_index, index) },
-            Err((error, refused)) => {
-                let _caller_keeps = Box::into_raw(refused);
-                Err(HyphaStatus::from(error))
-            }
+            Err((error, _destroyed)) => Err(HyphaStatus::from(error)),
         }
     })
 }

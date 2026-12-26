@@ -190,6 +190,7 @@ class StepHarness final
     void        unbindAll() noexcept;
 
     backend::UniqueStepCycle                       stepCycle_;
+    uint32_t                                       outputCount_{0};
     Cycle&                                         cycle_;
     bool                                           namedCycle_{false};
     std::vector<std::vector<std::vector<uint8_t>>> lastSentRaw_;
