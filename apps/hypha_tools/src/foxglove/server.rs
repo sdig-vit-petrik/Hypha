@@ -14,7 +14,7 @@ use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
@@ -56,8 +56,6 @@ pub struct ServerOptions {
     /// Longest wait of a live sample or time frame for its client. An older
     /// one is dropped.
     pub max_frame_age: Duration,
-    /// The bus that clients may publish on; `None` refuses them.
-    pub publish_on: Option<Arc<BusNode>>,
 }
 
 impl Default for ServerOptions {
@@ -66,7 +64,6 @@ impl Default for ServerOptions {
             address: "0.0.0.0".to_string(),
             port: 8765,
             max_frame_age: Duration::from_millis(500),
-            publish_on: None,
         }
     }
 }
@@ -87,7 +84,7 @@ pub enum PublishTime {
 /// What one client publishes on the bus: a publisher for each channel it advertised. They
 /// close when the client leaves.
 struct ClientPublishers {
-    bus: Option<Arc<BusNode>>,
+    bus: Weak<BusNode>,
     open: HashMap<u32, RawPublisher>,
     /// Why the last message was not sent. A viewer sends on after a refusal, so a cause that
     /// repeats is told once.
@@ -101,15 +98,11 @@ impl ClientPublishers {
     /// The text that tells the client why it cannot publish there.
     fn advertise(&mut self, channel: &ClientChannel) -> Result<(), String> {
         let refused = |cause: &str| format!("cannot publish '{}': {cause}", channel.topic);
-        let Some(bus) = &self.bus else {
-            return Err(refused(
-                "start hypha foxglove with --allow-publish to let viewers publish",
-            ));
-        };
+        let bus = self.bus.upgrade().ok_or_else(|| refused("the bridge stops"))?;
         if channel.encoding != ENCODING {
             return Err(refused(&format!("the encoding is {}, not {ENCODING}", channel.encoding)));
         }
-        let typed = published_type(bus, channel).map_err(|cause| refused(&cause))?;
+        let typed = published_type(&bus, channel).map_err(|cause| refused(&cause))?;
         let (md5, definition) = (&typed.md5, &typed.definition);
         let options = PublisherOptions::default();
         let publisher =
@@ -197,7 +190,9 @@ struct Shared {
     clients: Arc<Mutex<HashMap<usize, ClientHandle>>>,
     latched: Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>>,
     graph: Arc<Mutex<ConnectionGraph>>,
-    publish_on: Option<Arc<BusNode>>,
+    /// The node that clients publish on. Its owner alone keeps it: a peer that never ends its
+    /// handshake would hold it past the stop of the bridge.
+    bus: Weak<BusNode>,
     publish_time: Arc<Mutex<PublishTime>>,
 }
 
@@ -226,11 +221,11 @@ impl Shared {
 
 impl FoxgloveServer {
     /// Binds to `options.address:options.port` and starts listening for
-    /// Foxglove Studio connections.
+    /// Foxglove Studio connections. A client publishes on `bus`.
     ///
     /// # Errors
     /// Returns an error if the address binding fails.
-    pub fn bind(options: ServerOptions) -> std::io::Result<Self> {
+    pub fn bind(options: ServerOptions, bus: &Arc<BusNode>) -> std::io::Result<Self> {
         let listener = TcpListener::bind((options.address.as_str(), options.port))?;
         listener.set_nonblocking(true)?;
         let local_port = listener.local_addr()?.port();
@@ -248,7 +243,7 @@ impl FoxgloveServer {
             clients: Arc::clone(&clients),
             latched: Arc::clone(&latched),
             graph: Arc::clone(&graph),
-            publish_on: options.publish_on.clone(),
+            bus: Arc::downgrade(bus),
             publish_time: Arc::default(),
         };
         let publish_time = Arc::clone(&shared.publish_time);
@@ -310,7 +305,7 @@ impl FoxgloveServer {
         shared: &Shared,
         stop_signal: &Arc<AtomicBool>,
     ) {
-        let ws = match Self::greet(stream, shared.publish_on.is_some()) {
+        let ws = match Self::greet(stream) {
             Ok(ws) => ws,
             Err(cause) => {
                 println!("[Client {client_id}] No connection from {addr}: {cause}");
@@ -345,7 +340,7 @@ impl FoxgloveServer {
 
     /// Makes the WebSocket handshake and sends the server info, each step within
     /// [`HANDSHAKE_TIMEOUT`]. The socket returned does not block.
-    fn greet(stream: TcpStream, publishes: bool) -> Result<WebSocket<TcpStream>, String> {
+    fn greet(stream: TcpStream) -> Result<WebSocket<TcpStream>, String> {
         let failed = |error: std::io::Error| error.to_string();
         // On macOS an accepted socket is non-blocking when its listener is.
         stream.set_nonblocking(false).map_err(failed)?;
@@ -357,11 +352,9 @@ impl FoxgloveServer {
             .map_err(|error| error.to_string())?;
         // A client reconnecting after a bridge restart must not mistake the new process for a
         // continuation of an earlier session.
-        let capabilities = ["time", "connectionGraph", "clientPublish"];
-        let offered = if publishes { &capabilities[..] } else { &capabilities[..2] };
         let server_info = serialize_server_info(
             SERVER_NAME,
-            offered,
+            &["time", "connectionGraph", "clientPublish"],
             &[ENCODING],
             &epoch_nanos_now().to_string(),
             &HashMap::new(),
@@ -392,11 +385,8 @@ impl FoxgloveServer {
         let mut socket_full = false;
         // A frame the idle wait below took, sent first by the next pass.
         let mut held: Option<QueuedFrame> = None;
-        let mut publishers = ClientPublishers {
-            bus: shared.publish_on.clone(),
-            open: HashMap::new(),
-            refused: None,
-        };
+        let mut publishers =
+            ClientPublishers { bus: shared.bus.clone(), open: HashMap::new(), refused: None };
         'serve: while !stop_signal.load(Ordering::Relaxed) {
             let mut sent = false;
             loop {

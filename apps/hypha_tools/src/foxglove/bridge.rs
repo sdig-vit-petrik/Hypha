@@ -167,8 +167,8 @@ impl FoxgloveBridge {
     ///
     /// # Errors
     /// Returns an error if the WebSocket server binding fails.
-    pub fn start(config: BridgeConfig) -> std::io::Result<Self> {
-        let server = FoxgloveServer::bind(config.server_options.clone())?;
+    pub fn start(config: BridgeConfig, bus: &Arc<BusNode>) -> std::io::Result<Self> {
+        let server = FoxgloveServer::bind(config.server_options.clone(), bus)?;
         Ok(Self {
             config,
             server,
@@ -613,11 +613,10 @@ mod tests {
             address: "127.0.0.1".to_owned(),
             port: 0,
             max_frame_age: std::time::Duration::from_secs(60),
-            publish_on: None,
         };
-        let bridge =
-            FoxgloveBridge::start(BridgeConfig { server_options, ..BridgeConfig::default() })
-                .expect("a bridge on a free port");
+        let bus = Arc::new(BusNode::new(&hypha_testkit::unique_name("fox_jump")).expect("a node"));
+        let config = BridgeConfig { server_options, ..BridgeConfig::default() };
+        let bridge = FoxgloveBridge::start(config, &bus).expect("a bridge on a free port");
         let channel = bridge.server.add_channel("/map", "std_msgs/Bool", "bool data\n");
         bridge.server.latch_replace(channel, 1, Arc::from([7_u8].as_slice()));
         let url = format!("ws://127.0.0.1:{}", bridge.local_port());
