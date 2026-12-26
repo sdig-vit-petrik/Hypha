@@ -177,13 +177,20 @@ Every key is optional; an absent key is not checked. A limit whose value was not
   `RssShmem` from `/proc/<pid>/status`, and the domain's written shared memory as the allocated blocks of
   its `/dev/shm` objects. macOS gives only the resident size from `ps`; the report marks shared-memory
   values `null` and says why under `not_measured`.
-- The report holds the host (name, OS, kernel, CPUs, build profile), the parsed workload and its MD5,
+- The report holds the host (name, OS, kernel, CPUs, build profile, timer), the parsed workload and its MD5,
   the domain, each topic's publisher and subscriber results, each process's memory, the recorder's counts,
   a time series and every checked limit. The series keeps at most 512 points; when full, neighbouring
   points merge, keeping the larger values. Neither harness nor report grows with the run's length.
 
 A latency figure is a property of the host that produced it: the report names the host, and the test
 suite asserts no latency or speed (#64).
+
+- The host's own timer: before it starts a worker, each run sleeps from deadline to deadline for 1 s at
+  1 kHz and counts how late each wake-up came. No bus and no shared memory is involved, so this part of a
+  latency or a missed period is the host's (scheduler, power states, timer coalescing) and not hypha's.
+  `host.timer` holds it: the histogram of the lateness and the periods missed.
+- `hypha load --timer-baseline <s>` measures only that, for `<s>` seconds, prints it and exits. Run it first
+  on a new target, with the scheduling policy the nodes will have (for example under `chrt`).
 
 #### The rated load
 
