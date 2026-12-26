@@ -4,8 +4,8 @@ use core::time::Duration;
 
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{
-    AttachmentId, Dispatcher, EventOutcome, RunReport, StopReason, TurnState, TurnWalk,
-    next_wait_slice, time_until,
+    AttachmentId, EventOutcome, RunReport, StopReason, TurnState, TurnWalk, next_wait_slice,
+    time_until,
 };
 use hypha_time::Time;
 
@@ -16,11 +16,27 @@ struct Recorder {
     events: Vec<AttachmentId>,
 }
 
-impl Dispatcher for Recorder {
+impl Recorder {
     fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome {
         self.events.push(attachment);
         if self.busy { EventOutcome::MoreWork } else { EventOutcome::Drained }
     }
+}
+
+/// One bounded turn over `ids`, each event answered by `on_event`. `Some` ends the run.
+fn bounded_turn(
+    state: &mut TurnState,
+    ids: &[AttachmentId],
+    mut on_event: impl FnMut(AttachmentId) -> EventOutcome,
+) -> Option<RunReport> {
+    let mut walk = TurnWalk::default();
+    while let Some(attachment) = state.next_event(&mut walk, ids) {
+        let report = state.event_answered(&mut walk, on_event(attachment));
+        if report.is_some() {
+            return report;
+        }
+    }
+    None
 }
 
 const IDS: [AttachmentId; 2] = [10, 20];
@@ -33,14 +49,14 @@ fn every_registration_starts_ready_except_an_idle_one_and_a_reset_state_starts_a
     assert_eq!(state.ready, [false, true]);
     assert!(state.has_pending_work());
     let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
+    assert_eq!(bounded_turn(&mut state, &IDS, |id| recorder.on_event(id)), None);
     assert_eq!(recorder.events, [20]);
     assert!(!state.has_pending_work());
 
     state.reset(3);
     assert_eq!(state.ready, [true; 3]);
     state.reset(0);
-    assert_eq!(state.dispatch_turn(&[], &mut recorder), None);
+    assert_eq!(bounded_turn(&mut state, &[], |id| recorder.on_event(id)), None);
     assert!(!state.has_pending_work());
 }
 
@@ -49,7 +65,7 @@ fn a_registration_with_more_work_is_called_once_per_turn() {
     let mut state = TurnState::new(2);
     let mut recorder = Recorder { busy: true, ..Recorder::default() };
     for _ in 0..2 {
-        assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
+        assert_eq!(bounded_turn(&mut state, &IDS, |id| recorder.on_event(id)), None);
         assert_eq!(std::mem::take(&mut recorder.events), IDS);
     }
 }
@@ -58,7 +74,7 @@ fn a_registration_with_more_work_is_called_once_per_turn() {
 fn a_drained_registration_is_called_once_more_when_it_is_made_ready() {
     let mut state = TurnState::new(2);
     let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
+    assert_eq!(bounded_turn(&mut state, &IDS, |id| recorder.on_event(id)), None);
     assert_eq!(recorder.events, IDS);
     assert!(!state.has_pending_work());
 
@@ -66,7 +82,7 @@ fn a_drained_registration_is_called_once_more_when_it_is_made_ready() {
     state.make_ready(1);
     state.make_ready(7);
     assert_eq!(state.ready, [false, true]);
-    assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
+    assert_eq!(bounded_turn(&mut state, &IDS, |id| recorder.on_event(id)), None);
     assert_eq!(recorder.events, [10, 20, 20]);
     assert!(!state.has_pending_work());
 }
@@ -75,12 +91,12 @@ fn a_drained_registration_is_called_once_more_when_it_is_made_ready() {
 fn a_realigned_state_keeps_the_survivors_drops_the_detached_and_starts_the_new_ready() {
     let mut state = TurnState::new(3);
     let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&[10, 20, 30], &mut recorder), None);
+    assert_eq!(bounded_turn(&mut state, &[10, 20, 30], |id| recorder.on_event(id)), None);
     state.make_ready(2);
     // 20 left, 40 joined: 10 stays drained, 30 stays ready, 40 is ready.
     state.realign(&[10, 20, 30], &[10, 30, 40], &mut TurnWalk::default());
     assert_eq!(state.ready, [false, true, true]);
-    assert_eq!(state.dispatch_turn(&[10, 30, 40], &mut recorder), None);
+    assert_eq!(bounded_turn(&mut state, &[10, 30, 40], |id| recorder.on_event(id)), None);
     assert_eq!(recorder.events, [10, 20, 30, 30, 40]);
 }
 
@@ -127,14 +143,9 @@ fn an_attach_during_a_turn_calls_no_registration_twice() {
 
 #[test]
 fn a_failing_event_ends_the_turn_with_the_registration_named() {
-    struct Failing;
-    impl Dispatcher for Failing {
-        fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
-            EventOutcome::Fail(PortError::Timeout)
-        }
-    }
     let mut state = TurnState::new(1);
-    let report = state.dispatch_turn(&[5], &mut Failing).expect("the turn ends");
+    let failing = |_| EventOutcome::Fail(PortError::Timeout);
+    let report = bounded_turn(&mut state, &[5], failing).expect("the turn ends");
     assert_eq!(report, RunReport::runtime_failed(PortError::Timeout, Some(5)));
     assert_eq!(report.reason, StopReason::RuntimeFailed);
 }

@@ -2,13 +2,17 @@
 //! which a signal handler records on any thread, ends it by a ring, not by a timeout.
 //!
 //! One test per file: the process stop is recorded for the life of the process.
+#![cfg(test)]
+
+mod support;
+use support::{Dispatcher, drive};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::port::dispatch::{AttachmentId, StopReason};
 use hypha_shm::Transport;
-use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
+use hypha_shm::waitset::{EventOutcome, Progression, Trigger};
 use hypha_testkit::unique_name;
 
 /// Counts its turns and stops once the process has been asked to stop, as a node does.
@@ -37,7 +41,7 @@ fn a_process_stop_from_another_thread_ends_a_wait_that_has_no_limit() {
     let turns = Arc::new(AtomicU64::new(0));
     let mut dispatcher = StopsWithTheProcess { turns: Arc::clone(&turns) };
 
-    let runner = std::thread::spawn(move || waitset.run(&mut dispatcher));
+    let runner = std::thread::spawn(move || drive(&waitset, None, &mut dispatcher));
     // The first turn ran, so the run goes on to its wait; a stop that comes first is as good.
     while turns.load(Ordering::SeqCst) == 0 {
         std::thread::yield_now();

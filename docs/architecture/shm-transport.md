@@ -489,12 +489,12 @@ different words, past 62 subscriber slots). The rest are kept:
   then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (`SHM-W2`).
   A run that starts, or that finds a new registration, takes the flags first: one that is up already
   rings no bell.
-  The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
+  The wait ends at the earliest of the run driver's deadline and the periodic registrations'
   next ticks, or at a ring; with none due it has no limit. A stop signal's handler and a
   node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
   Apple documents no `os_sync_*` call as async-signal-safe, so on macOS the handler only
   counts the ring and a wait ends after 1 s at most (`bell::os::STOP_POLL`).
-- A run reads the time from the session's steady source alone, for its limit, the dispatcher's
+- A run reads the time from the session's steady source alone, for its limit, the driver's
   deadlines and the periodic ticks (#647). `Transport::native_waits` counts the native waits a
   session's `WaitSet`s entered.
 - A subscriber stamps its creation from the session's steady source, which the session is

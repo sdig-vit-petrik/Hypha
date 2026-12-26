@@ -1,8 +1,8 @@
-//! Caller-owned execution: the application attaches work to a `WaitSet` and calls
-//! [`WaitSet::run`] on a thread it owns. This module creates no thread
-//! (`docs/architecture/shm-transport.md` §7).
+//! Caller-owned execution: the application attaches work to a `WaitSet` and drives a run
+//! ([`WaitSet::start_run`], [`RunLoop::next`]) on a thread it owns. This module creates no
+//! thread (`docs/architecture/shm-transport.md` §7).
 //!
-//! A `WaitSet` sleeps on the wait word of its bell (a futex), at most until the dispatcher's
+//! A `WaitSet` sleeps on the wait word of its bell (a futex), at most until its driver's
 //! deadline or the next periodic tick; with neither it waits for a ring: a sample, a stop
 //! request, a process stop or a node's shutdown. After a wake it reads the word
 //! first, then takes each attached entry's pending flag (SHM-W2), then dispatches; the next
@@ -22,9 +22,7 @@ use hypha_core::port::dispatch::{
 };
 use hypha_time::Cadence;
 
-pub use hypha_core::port::dispatch::{
-    Dispatcher, EventOutcome, MAX_REGISTRATIONS, Progression, Trigger,
-};
+pub use hypha_core::port::dispatch::{EventOutcome, MAX_REGISTRATIONS, Progression, Trigger};
 
 use crate::layout::subscriber_entry;
 use crate::subscriber::EntryHandle;
@@ -98,7 +96,7 @@ impl Listener {
     }
 }
 
-/// One registration. The `WaitSet` holds the listeners; the dispatcher the endpoint.
+/// One registration. The `WaitSet` holds the listeners; the driver of the run the endpoint.
 #[derive(Debug)]
 struct Registration {
     id: AttachmentId,
@@ -242,36 +240,6 @@ impl WaitSet {
         Ok(())
     }
 
-    /// Run on the calling thread until a stop or a failure.
-    #[must_use]
-    pub fn run(&mut self, dispatcher: &mut impl Dispatcher) -> RunReport {
-        self.run_bounded(None, dispatcher)
-    }
-
-    /// Run for at most `limit`, then stop as if the application had asked.
-    #[must_use]
-    pub fn run_for(&mut self, limit: Duration, dispatcher: &mut impl Dispatcher) -> RunReport {
-        self.run_bounded(Some(limit), dispatcher)
-    }
-
-    fn run_bounded(&self, limit: Option<Duration>, dispatcher: &mut impl Dispatcher) -> RunReport {
-        let mut run = self.start_run(limit);
-        loop {
-            let call = match run.next(self, |now| dispatcher.next_deadline(now)) {
-                Next::Call(call) => call,
-                Next::End(report) => return self.end_run(report),
-            };
-            let answer = match call {
-                Call::Timers => Answer::Progress(dispatcher.on_timers()),
-                Call::Event(attachment) => Answer::Event(dispatcher.on_event(attachment)),
-                Call::Tick => Answer::Progress(dispatcher.on_tick()),
-            };
-            if let Some(report) = run.answer(answer) {
-                return self.end_run(report);
-            }
-        }
-    }
-
     /// Start a run of this `WaitSet` that `RunLoop::next` drives, one call at a time, for at
     /// most `limit` if it has one. End it with [`Self::end_run`].
     #[must_use]
@@ -334,18 +302,18 @@ impl WaitSet {
     }
 }
 
-/// What a run asks of its dispatcher: each is one call of [`Dispatcher`].
+/// What a run asks of its driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Call {
-    /// [`Dispatcher::on_timers`], before each bounded turn.
+    /// Before each bounded turn, so work it publishes goes out the same turn.
     Timers,
-    /// [`Dispatcher::on_event`].
+    /// An attachment is ready, or its period came: take one bounded turn of work from it.
     Event(AttachmentId),
-    /// [`Dispatcher::on_tick`], after each bounded turn.
+    /// After each bounded turn, whatever else happened.
     Tick,
 }
 
-/// The dispatcher's answer to a [`Call`].
+/// The driver's answer to a [`Call`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     /// The answer to [`Call::Timers`] or [`Call::Tick`].
@@ -357,7 +325,7 @@ pub enum Answer {
 /// What [`RunLoop::next`] hands out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
-    /// A call for the dispatcher; its answer goes to [`RunLoop::answer`].
+    /// A call for the driver; its answer goes to [`RunLoop::answer`].
     Call(Call),
     /// The run is over; [`WaitSet::end_run`] gives its final report.
     End(RunReport),
@@ -426,7 +394,9 @@ impl RunLoop {
     }
 
     /// Wait as the run needs and hand out the next call, or the end of the run.
-    /// `next_deadline` answers as [`Dispatcher::next_deadline`] does, for the wait.
+    /// `next_deadline` gives the earliest [`Trigger::Timed`] deadline on the host's monotonic
+    /// clock, or `None`; it gets the loop's reading of that clock before this wait, and a
+    /// deadline that has passed is due now.
     pub fn next(
         &mut self,
         set: &WaitSet,
@@ -452,7 +422,7 @@ impl RunLoop {
         Next::Call(Call::Timers)
     }
 
-    /// Take the dispatcher's answer to the call [`Self::next`] handed out last. `Some`
+    /// Take the driver's answer to the call [`Self::next`] handed out last. `Some`
     /// ends the run with that report.
     pub fn answer(&mut self, answer: Answer) -> Option<RunReport> {
         match (self.at, answer) {

@@ -7,11 +7,14 @@
 #![cfg(test)]
 #![expect(clippy::arithmetic_side_effects, reason = "Time and Duration operators saturate")]
 
+mod support;
+use support::{Dispatcher, drive};
+
 use core::time::Duration;
 
 use hypha_core::port::dispatch::AttachmentId;
 use hypha_shm::Transport;
-use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
+use hypha_shm::waitset::{EventOutcome, Progression, Trigger};
 use hypha_testkit::unique_name;
 use hypha_time::{Time, steady_now};
 
@@ -48,7 +51,7 @@ impl DeadlineDispatcher {
         let period = Trigger::Periodic(Duration::from_millis(30));
         let mover = has_mover.then(|| waitset.attach(Vec::new(), period).expect("attach"));
         let mut dispatcher = Self::new(wakes, mover);
-        let _report = waitset.run_for(Duration::from_secs(10), &mut dispatcher);
+        let _report = drive(&waitset, Some(Duration::from_secs(10)), &mut dispatcher);
 
         assert_eq!(dispatcher.fired.len(), wakes, "the run ended before its last deadline");
         for deadline in &dispatcher.fired {

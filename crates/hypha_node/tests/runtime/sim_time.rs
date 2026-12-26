@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use hypha_node::safe::{self, Error, HyphaNode};
+use hypha_node::timeline::{FrameworkInput, FrameworkTopic};
 
 use crate::common::step::stopper;
 use crate::common::{
-    Bus, HANG_LIMIT, MS, clock_publisher, cycle_answering, publish_clock, run, run_pulled,
-    set_clock,
+    Bus, CLOCK_MD5, HANG_LIMIT, MS, clock_publisher, cycle_answering, publish_clock, run,
+    run_pulled, set_clock,
 };
 
 const VARIABLE: &str = "HYPHA_USE_SIM_TIME";
@@ -112,4 +113,19 @@ fn the_clock_outlives_a_node_and_a_new_node_keeps_its_reading() {
     safe::node_destroy(&second);
     assert!(safe::clock_is_sim_time(), "the surviving node is still on simulated time");
     drop(first);
+}
+
+/// The wait outside any run that a node which rejoins a replay makes: true for a frame sent
+/// after the watch opened, false when its limit passes with none.
+#[test]
+fn a_frame_watch_says_whether_a_frame_arrived() {
+    let bus = Bus::new("frame_watch");
+    let clock =
+        FrameworkTopic { topic: "/clock", data_type: "rosgraph_msgs/Clock", md5: CLOCK_MD5 };
+    let input = FrameworkInput::open(&bus.node, clock, 1).expect("an input");
+    let publisher = clock_publisher(&bus);
+    let mut watch = input.watch(&bus.node).expect("a watch");
+    assert_eq!(watch.wait(std::time::Duration::ZERO), Ok(false), "nothing was sent");
+    publish_clock(&publisher, 1_000_000_000);
+    assert_eq!(watch.wait(HANG_LIMIT), Ok(true));
 }
