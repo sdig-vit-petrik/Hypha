@@ -266,17 +266,15 @@ impl Transport {
 
     /// The id of this session's node.
     #[must_use]
-    pub fn node_id(&self) -> Option<u128> {
-        Some(u128::from(self.session.node_id()))
+    pub fn node_id(&self) -> u64 {
+        self.session.node_id()
     }
 
     /// A listener of the domain graph event, for a caller-owned `WaitSet` that calls
     /// [`Self::housekeep`] when an endpoint comes or goes.
-    ///
-    /// # Errors
-    /// Never, in this transport; kept for the backends' common surface.
-    pub fn graph_listener(&self) -> Result<Listener, PortError> {
-        Ok(Listener::graph(Arc::clone(&self.session)))
+    #[must_use]
+    pub fn graph_listener(&self) -> Listener {
+        Listener::graph(Arc::clone(&self.session))
     }
 
     /// Watch the graph event without a `WaitSet`.
@@ -335,12 +333,11 @@ impl Transport {
         crate::discovery::live_publishers(topic, schema_hash)
     }
 
-    /// Create a caller-owned `WaitSet`. This call starts no thread. The control service name
-    /// of the other backend is not needed: a `WaitSet` has a bell of its own.
+    /// Create a caller-owned `WaitSet`. This call starts no thread.
     ///
     /// # Errors
     /// [`PortError::Backend`] when its bell cannot be created.
-    pub fn waitset(&self, _control_service: &str) -> Result<WaitSet, PortError> {
+    pub fn waitset(&self) -> Result<WaitSet, PortError> {
         WaitSet::new(Arc::clone(&self.session))
     }
 
@@ -564,12 +561,9 @@ pub struct GraphWatch {
 
 impl GraphWatch {
     /// Whether an endpoint came or went since the last call. One non-blocking read.
-    ///
-    /// # Errors
-    /// Never, in this transport; kept for the backends' common surface.
-    pub fn changed(&self) -> Result<bool, PortError> {
+    pub fn changed(&self) -> bool {
         let epoch = self.session.graph_epoch();
-        Ok(self.seen.swap(epoch, std::sync::atomic::Ordering::AcqRel) != epoch)
+        self.seen.swap(epoch, std::sync::atomic::Ordering::AcqRel) != epoch
     }
 
     /// Waits up to `timeout` for an endpoint to come or go. True when one came.
@@ -579,7 +573,7 @@ impl GraphWatch {
     pub fn wait(&self, timeout: StdDuration) -> Result<bool, PortError> {
         // The word first, then the epoch, so a change after the check ends the wait at once.
         let seen = self.doorbell.current();
-        if self.changed()? {
+        if self.changed() {
             return Ok(true);
         }
         let deadline = Instant::now().checked_add(timeout);
@@ -589,7 +583,7 @@ impl GraphWatch {
                 return Ok(false);
             }
             self.doorbell.wait(seen, remaining)?;
-            if self.changed()? {
+            if self.changed() {
                 return Ok(true);
             }
             // A ring that was not a graph event (process stop, node shutdown) ends the wait.

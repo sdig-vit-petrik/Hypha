@@ -32,6 +32,7 @@ using geometry_msgs::Twist;
 using hypha::Time;
 using std_msgs::Bool;
 using namespace hypha::literals;
+using hypha_test::stepAt;
 
 namespace {
 
@@ -180,13 +181,6 @@ Twist twist(double x)
 
 constexpr int64_t kNow = 10'000'000'000;
 
-hypha::CycleTime at(int64_t nanos)
-{
-    hypha::CycleTime time;
-    time.now = Time::fromNanos(nanos);
-    return time;
-}
-
 Time before(int64_t millis)
 {
     return Time::fromNanos(kNow - millis * 1'000'000);
@@ -238,7 +232,7 @@ TEST_F(TwistMuxHarness, HigherPriorityUsableSuppressesLower)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(100));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty());
 }
 
@@ -249,7 +243,7 @@ TEST_F(TwistMuxHarness, ExpiredHigherForwardsLower)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{2.0});
 }
 
@@ -265,7 +259,7 @@ TEST_F(TwistMuxHarness, ATieAtOneInstantForwardsOnlyTheHigher)
         const auto fire = [&](const std::string& firing, const std::string& other, double x) {
             harness.deliver(mux.velocity(firing), {twist(x)}, before(0));
             harness.deliver(mux.velocity(other), {}, before(0));
-            harness.step(mux, at(kNow));
+            harness.step(mux, stepAt(kNow));
             const std::vector<double> sent = sentX(harness, mux);
             forwarded.insert(forwarded.end(), sent.begin(), sent.end());
         };
@@ -287,15 +281,15 @@ TEST_F(TwistMuxHarness, ExpiredAndNeverArrivedLocksCountAsLocked)
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.setStale(mux.lock("e_stop"));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty()) << "a stale lock";
     harness.setNeverArrived(mux.lock("e_stop"));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty()) << "a lock that never arrived";
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{2.0}) << "an open lock";
 }
 
@@ -309,11 +303,11 @@ TEST_F(TwistMuxHarness, ALockMasksOnlyLowerPriorities)
     harness.set(mux.lock("e_stop"), engaged);
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty()) << "navigation is below the lock";
     harness.deliver(mux.velocity("joystick"), {twist(1.0)}, before(0));
     harness.deliver(mux.velocity("navigation"), {}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{1.0}) << "the joystick is above it";
 }
 
@@ -324,7 +318,7 @@ TEST_F(TwistMuxHarness, AFallbackForwardsNothing)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {}, before(100));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty());
 }
 
@@ -338,14 +332,14 @@ TEST_F(TwistMuxHarness, AnUntimedLockIsFreeUntilItsFirstMessageAndNeverExpires)
     harness.setNeverArrived(mux.lock("pause"));
     harness.deliver(mux.velocity("joystick"), {twist(1.0)}, before(0));
     harness.deliver(mux.velocity("navigation"), {}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{1.0}) << "never set: free";
     Bool paused;
     paused.data = true;
     // Sent ten hours before the step: an untimed lock holds its value until it is replaced.
     harness.deliver(mux.lock("pause"), paused, before(36'000'000));
     harness.deliver(mux.velocity("joystick"), {twist(1.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(mux.lock("pause").usable());
     EXPECT_TRUE(sentX(harness, mux).empty()) << "set long ago: still locked";
 }
@@ -358,7 +352,7 @@ TEST_F(TwistMuxHarness, AVelocityWithRosTimeoutZeroIsUsableForEver)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(36'000'000));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(mux.velocity("navigation").untimed());
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{2.0}) << "a ten-hour-old sample";
 }

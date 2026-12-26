@@ -18,7 +18,7 @@ fn first_schema_hash(
         received.is_some()
     });
     let sample = received.expect("no sample received");
-    let schema_hash = sample.identity().map_or(0, |identity| identity.schema_hash);
+    let schema_hash = sample.identity().schema_hash;
     assert_ne!(schema_hash, 0, "a frame must carry a schema hash");
     schema_hash
 }

@@ -25,12 +25,6 @@ impl Duration {
         Self { nanoseconds: nanos }
     }
 
-    /// The span from a microsecond count.
-    #[must_use]
-    pub const fn from_micros(micros: i64) -> Self {
-        Self { nanoseconds: micros.saturating_mul(1_000) }
-    }
-
     /// The span from a millisecond count.
     #[must_use]
     pub const fn from_millis(millis: i64) -> Self {

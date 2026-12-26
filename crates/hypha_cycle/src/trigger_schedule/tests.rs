@@ -68,7 +68,7 @@ fn new_refuses_a_negative_silence_and_takes_zero_as_no_limit() {
 #[test]
 fn a_schedule_of_untimed_triggers_has_no_fallback() {
     let mut s = one(0);
-    assert_eq!(s.shortest(), None);
+    assert_eq!(s.shortest, None);
     let year = 365 * 24 * 3_600 * 1_000_000_000_i64;
     assert_eq!(run(&mut s, &[], host(0)), vec![]);
     assert_eq!(run(&mut s, &[], host(year)), vec![], "no step without a trigger");
@@ -86,7 +86,7 @@ fn an_untimed_trigger_is_never_late() {
 #[test]
 fn the_fallback_counts_only_the_timed_triggers_and_never_marks_an_untimed_one_due() {
     let mut s = TriggerSchedule::new(&[0, S]).unwrap();
-    assert_eq!(s.shortest(), Some(S));
+    assert_eq!(s.shortest, Some(S));
     assert_eq!(run_ports(&mut s, &[vec![], vec![]], host(0)), vec![]);
     assert_eq!(run_ports(&mut s, &[vec![], vec![]], host(S)), vec![fallback(S, &[1])]);
     let mut sim_schedule = TriggerSchedule::new(&[0, S]).unwrap();

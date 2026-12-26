@@ -93,12 +93,6 @@ pub fn check_blocks(check: &NodeCheck) -> bool {
     !matches!(check.level, NodeCheck::OK | NodeCheck::WARN)
 }
 
-/// Whether an input is not usable: a verdict other than usable, or stagnant data.
-#[must_use]
-pub fn input_unusable(input: &RequiredInput) -> bool {
-    input.verdict != RequiredInput::USABLE || input.stagnant
-}
-
 /// The findings of one node's `~/state`.
 #[must_use]
 pub fn state_findings(node: &str, state: &NodeState) -> Vec<Finding> {

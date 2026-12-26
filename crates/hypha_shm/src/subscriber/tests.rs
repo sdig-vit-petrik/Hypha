@@ -33,8 +33,8 @@ fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
         words[subscriber_entry::WAKER].load(Ordering::Acquire)
     };
 
-    let mut waitset = transport.waitset("takeover").expect("waitset");
-    let attached = waitset.attach(subscriber.open_listeners().expect("listeners"), Trigger::Event);
+    let mut waitset = transport.waitset().expect("waitset");
+    let attached = waitset.attach(subscriber.open_listeners(), Trigger::Event);
     assert!(attached.is_ok());
     assert_ne!(waker(entry), 0, "the entry holds its WaitSet's address");
 
@@ -48,8 +48,8 @@ fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
     assert_eq!(index, entry.index);
     assert_ne!(generation, entry.generation);
 
-    let mut second = transport.waitset("takeover").expect("waitset");
-    second.attach(subscriber.open_listeners().expect("listeners"), Trigger::Event).expect("attach");
+    let mut second = transport.waitset().expect("waitset");
+    second.attach(subscriber.open_listeners(), Trigger::Event).expect("attach");
     assert_eq!(waker(entry), 0, "the new holder's entry was not written");
     drop((waitset, second));
     assert_eq!(waker(entry), 0, "nor cleared by a WaitSet that never owned it");
@@ -74,7 +74,7 @@ fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
     let refused = std::thread::scope(|scope| {
         let dropped_subscriber = scope.spawn(|| drop(subscriber));
         let dropped_publisher = scope.spawn(|| drop(publisher));
-        let refused = transport.waitset("lock_held").err();
+        let refused = transport.waitset().err();
         dropped_subscriber.join().expect("the subscriber drops");
         dropped_publisher.join().expect("the publisher drops");
         refused

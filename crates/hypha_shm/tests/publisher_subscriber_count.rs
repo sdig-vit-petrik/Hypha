@@ -10,13 +10,13 @@ fn publisher_counts_the_subscribers_that_connect_and_leave() {
     let topic = format!("/{}", unique_name("sub_count_topic"));
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2);
     let publisher = transport.publish(&spec).expect("publisher");
-    assert_eq!(publisher.subscriber_count(), Some(0));
+    assert_eq!(publisher.subscriber_count(), 0);
 
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-    assert_eq!(publisher.subscriber_count(), Some(1));
+    assert_eq!(publisher.subscriber_count(), 1);
 
     drop(subscriber);
-    assert_eq!(publisher.subscriber_count(), Some(0));
+    assert_eq!(publisher.subscriber_count(), 0);
 }
 
 #[test]
@@ -29,10 +29,10 @@ fn publisher_counts_subscribers_held_by_another_transport() {
 
     let first = listening.subscribe(&spec).expect("first subscriber");
     let second = listening.subscribe(&spec).expect("second subscriber");
-    assert_eq!(publisher.subscriber_count(), Some(2));
+    assert_eq!(publisher.subscriber_count(), 2);
 
     drop(first);
-    assert_eq!(publisher.subscriber_count(), Some(1));
+    assert_eq!(publisher.subscriber_count(), 1);
     drop(second);
-    assert_eq!(publisher.subscriber_count(), Some(0));
+    assert_eq!(publisher.subscriber_count(), 0);
 }

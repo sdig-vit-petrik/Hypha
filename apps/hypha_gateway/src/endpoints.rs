@@ -159,13 +159,11 @@ impl Endpoint {
             };
             match subscriber.try_receive() {
                 Ok(Some(sample)) => {
-                    if let Some(bytes) = sample.bytes() {
-                        // The vector keeps its capacity: a steady stream allocates nothing
-                        // after its largest message.
-                        inbox.clear();
-                        inbox.extend_from_slice(bytes);
-                        *fresh = true;
-                    }
+                    // The vector keeps its capacity: a steady stream allocates nothing after
+                    // its largest message.
+                    inbox.clear();
+                    inbox.extend_from_slice(sample.bytes());
+                    *fresh = true;
                 }
                 Ok(None) => return,
                 Err(_) => {

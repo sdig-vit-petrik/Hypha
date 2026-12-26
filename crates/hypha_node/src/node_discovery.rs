@@ -25,15 +25,11 @@ pub struct GraphWatch(crate::backend::GraphWatch);
 impl GraphWatch {
     /// Whether an endpoint of the domain came or went since the last call: one
     /// non-blocking read that takes every pending notification.
-    ///
-    /// # Errors
-    /// [`Error::Disconnected`] when the notification service cannot be read.
-    pub fn changed(&self) -> Result<bool, Error> {
-        self.0.changed().map_err(Error::from)
+    #[must_use]
+    pub fn changed(&self) -> bool {
+        self.0.changed()
     }
-}
 
-impl GraphWatch {
     /// Waits up to `timeout` for an endpoint of the domain to come or go, and takes the
     /// notifications; true when one came. The calling thread sleeps meanwhile.
     ///

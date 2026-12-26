@@ -284,8 +284,8 @@ fn next_sample(reader: &mut hypha_sdk::RawSubscriber) -> (Vec<u8>, u64) {
     let began = Instant::now();
     while began.elapsed() < Duration::from_secs(60) {
         if let Some(sample) = reader.try_receive().expect("a receive") {
-            let identity = sample.identity().expect("an identity");
-            let payload = sample.bytes().expect("the payload").to_vec();
+            let identity = sample.identity();
+            let payload = sample.bytes().to_vec();
             return (payload, identity.framework_sent_nanos);
         }
         thread::yield_now();

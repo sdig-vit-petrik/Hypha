@@ -15,7 +15,7 @@
 //!
 //! loop {
 //!     while let Some(sample) = readings.try_receive()? {
-//!         println!("{} bytes", sample.bytes().map_or(0, <[u8]>::len));
+//!         println!("{} bytes", sample.bytes().len());
 //!     }
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -36,9 +36,7 @@
 //! )?;
 //! let sample: Option<ReceivedSample> = input.try_receive()?;
 //! if let Some(sample) = sample {
-//!     if let Some(payload) = sample.bytes() {
-//!         println!("{} bytes", payload.len());
-//!     }
+//!     println!("{} bytes", sample.bytes().len());
 //! }
 //! # Ok(())
 //! # }
@@ -70,7 +68,7 @@
 //! // framework creates no thread; nothing drains it behind this loop.
 //! while bus.ok() {
 //!     if let Some(sample) = input.try_receive()? {
-//!         assert_eq!(sample.bytes(), Some(b"scan".as_slice()));
+//!         assert_eq!(sample.bytes(), b"scan");
 //!         break;
 //!     }
 //! }

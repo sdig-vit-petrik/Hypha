@@ -15,8 +15,8 @@ fn loan_round_trip_reports_payload_and_identity() {
     assert!(publisher.publish(b"rust loan"));
 
     let sample = subscriber.try_receive().expect("receive").expect("sample");
-    assert_eq!(sample.bytes(), Some(b"rust loan".as_slice()));
-    let identity = sample.identity().expect("identity");
+    assert_eq!(sample.bytes(), b"rust loan");
+    let identity = sample.identity();
     assert_eq!(identity.topic, "/rust/loan");
     assert!(identity.transport_sent_nanos > 0);
 }

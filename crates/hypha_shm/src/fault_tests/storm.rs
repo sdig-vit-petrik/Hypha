@@ -133,8 +133,8 @@ fn churn_step(
         }
         _ => {
             let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
-            let mut waitset = transport.waitset("storm").expect("a WaitSet");
-            let listeners = subscriber.open_listeners().expect("listeners");
+            let mut waitset = transport.waitset().expect("a WaitSet");
+            let listeners = subscriber.open_listeners();
             waitset.attach(listeners, Trigger::Event).expect("an attached subscriber");
             let held = Order::default().receive(&subscriber, 2);
             drop(held);

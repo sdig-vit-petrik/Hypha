@@ -39,9 +39,9 @@ fn life(node: &str, topic: &str, publisher_id: u64) {
         send_sized(&publisher, publisher_id, sequence, 8).expect("a send");
     }
     let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
-    let mut waitset = transport.waitset("crash").expect("a WaitSet");
-    let mut listeners = subscriber.open_listeners().expect("listeners");
-    listeners.push(transport.graph_listener().expect("a graph listener"));
+    let mut waitset = transport.waitset().expect("a WaitSet");
+    let mut listeners = subscriber.open_listeners();
+    listeners.push(transport.graph_listener());
     waitset.attach(listeners, Trigger::Event).expect("an attached subscriber");
     send_sized(&publisher, publisher_id, 4, 8).expect("a send");
     let held = Order::default().receive(&subscriber, 2);

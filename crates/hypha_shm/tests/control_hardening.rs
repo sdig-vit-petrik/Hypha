@@ -185,14 +185,14 @@ fn periodic_trigger_validation_and_isolation_from_events() {
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String");
     let publisher = transport.publish(&spec).expect("pub");
     let subscriber = transport.subscribe(&spec).expect("sub");
-    let mut waitset = transport.waitset("ctl").expect("ws");
+    let mut waitset = transport.waitset().expect("ws");
 
     assert_eq!(
         waitset.attach(Vec::new(), Trigger::Periodic(Duration::ZERO)).err(),
         Some(PortError::InvalidArgument)
     );
 
-    let listeners = subscriber.open_listeners().expect("listeners");
+    let listeners = subscriber.open_listeners();
     waitset.attach(listeners, Trigger::Periodic(Duration::from_secs(60))).expect("attach");
 
     // Drain the initial start-of-run turn, then send a sample: the 60s periodic attachment
@@ -244,7 +244,7 @@ fn oversized_schema_fails_before_touching_bus_or_graph() {
         .with_definition(&huge_def);
 
     assert!(matches!(transport.publish(&spec), Err(PortError::TooLarge { .. })));
-    assert!(!watch.changed().expect("changed"), "failed publish must not notify graph");
+    assert!(!watch.changed(), "failed publish must not notify graph");
     assert!(matches!(transport.subscribe(&spec), Err(PortError::TooLarge { .. })));
-    assert!(!watch.changed().expect("changed"), "failed subscribe must not notify graph");
+    assert!(!watch.changed(), "failed subscribe must not notify graph");
 }

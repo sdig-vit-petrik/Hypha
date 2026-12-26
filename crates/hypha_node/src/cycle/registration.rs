@@ -313,7 +313,7 @@ fn trigger_listeners(
         .map(|&index| {
             let source = registration.inputs.get(index);
             let subscriber = source.and_then(|source| source.subscriber.as_deref());
-            subscriber.ok_or(Error::InvalidState)?.port.open_listeners().map_err(Error::from)
+            Ok(subscriber.ok_or(Error::InvalidState)?.port.open_listeners())
         })
         .collect()
 }

@@ -34,7 +34,7 @@ fn a_topic_created_after_the_follower_is_picked_up() {
     });
 
     let sample = received.expect("the follower must reach a topic created after it started");
-    assert_eq!(sample.identity().map(|identity| identity.topic), Some(topic.as_str()));
+    assert_eq!(sample.identity().topic, topic);
     assert_eq!(follower.followed(), 1);
 }
 
@@ -55,7 +55,7 @@ fn a_wait_ends_on_a_sample_of_a_followed_stream_and_leaves_it_queued() {
     assert!(publisher.publish(b"hello"));
     follower.follower.wait(&bus, Duration::from_secs(60)).expect("wait");
     let sample = follower.next_sample().expect("receive").expect("the wait left the sample");
-    assert_eq!(sample.identity().map(|identity| identity.topic), Some(topic.as_str()));
+    assert_eq!(sample.identity().topic, topic);
     follower.follower.release_wakes(&bus).expect("release");
 }
 
@@ -109,13 +109,13 @@ fn a_followed_topic_that_overflows_is_listed_by_lost() {
     follower.refresh(&bus).expect("refresh");
     assert!(publisher.publish(&[0]));
     assert!(follower.next_sample().expect("receive").is_some());
-    assert!(follower.lost().expect("lost").is_empty(), "the baseline loses nothing");
+    assert!(follower.lost().is_empty(), "the baseline loses nothing");
 
     for value in 1_u8..=5 {
         assert!(publisher.publish(&[value]));
     }
     assert!(follower.next_sample().expect("receive").is_some(), "the newest frame survives");
-    let lost = follower.lost().expect("lost");
+    let lost = follower.lost();
     assert_eq!(lost.len(), 1, "one topic overflowed: {lost:?}");
     let (stream, missing) = lost.first().expect("the overflowing topic is listed");
     assert_eq!(stream.topic, topic);

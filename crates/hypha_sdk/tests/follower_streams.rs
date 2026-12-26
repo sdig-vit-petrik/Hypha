@@ -35,8 +35,8 @@ fn read_for(
     hypha_testkit::wait_until(Duration::from_secs(seconds), || {
         follower.settle(bus).expect("refresh");
         while let Some(sample) = follower.next_sample().expect("receive") {
-            let identity = sample.identity().expect("identity");
-            seen.push((identity.schema_hash, sample.bytes().expect("bytes").to_vec()));
+            let identity = sample.identity();
+            seen.push((identity.schema_hash, sample.bytes().to_vec()));
         }
         seen.len() >= want
     });
@@ -217,7 +217,7 @@ fn a_publisher_that_joins_a_followed_stream_and_overruns_the_queue_lost_its_firs
     }
     assert!(received > 0 && received < 20, "the queue overran: {received} read");
     let key = StreamKey { topic, schema_hash: hash(V1) };
-    assert_eq!(follower.lost().expect("lost"), vec![(key, 20 - received)]);
+    assert_eq!(follower.lost(), vec![(key, 20 - received)]);
     assert_eq!(follower.sent_before_following(), vec![]);
 }
 

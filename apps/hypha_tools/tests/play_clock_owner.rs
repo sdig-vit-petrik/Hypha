@@ -3,6 +3,7 @@
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
+use common::stderr_text;
 
 use hypha_sdk::BusNode;
 use hypha_sdk::clock_barrier::CLOCK_DEFINITION;
@@ -10,7 +11,6 @@ use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -74,12 +74,6 @@ fn spawn_player(path: &Path, extra: &[&str]) -> Child {
         .expect("hypha_play")
 }
 
-fn read_stderr(child: &mut Child) -> String {
-    let mut text = String::new();
-    child.stderr.take().expect("stderr").read_to_string(&mut text).expect("stderr text");
-    text
-}
-
 #[test]
 fn a_second_player_is_refused_while_another_publishes_clock() {
     let path = recording_path("refused");
@@ -93,7 +87,7 @@ fn a_second_player_is_refused_while_another_publishes_clock() {
 
     let mut child = spawn_player(&path, &[]);
     let status = common::wait_for_exit(&mut child, EXIT_LIMIT);
-    let stderr = read_stderr(&mut child);
+    let stderr = stderr_text(&mut child);
     std::fs::remove_file(&path).expect("remove the recording");
 
     assert!(!status.success(), "a second player must not run: {stderr}");
@@ -107,7 +101,7 @@ fn a_player_runs_when_no_other_process_publishes_clock() {
 
     let mut child = spawn_player(&path, &[]);
     let status = common::wait_for_exit(&mut child, EXIT_LIMIT);
-    let stderr = read_stderr(&mut child);
+    let stderr = stderr_text(&mut child);
     std::fs::remove_file(&path).expect("remove the recording");
 
     assert!(status.success(), "a lone player runs: {stderr}");
@@ -130,7 +124,7 @@ fn a_lockstep_player_with_no_participant_is_refused() {
         .spawn()
         .expect("hypha_play");
     let status = common::wait_for_exit(&mut child, EXIT_LIMIT);
-    let stderr = read_stderr(&mut child);
+    let stderr = stderr_text(&mut child);
     std::fs::remove_file(&path).expect("remove the recording");
 
     assert!(!status.success(), "a lockstep replay needs a participant: {stderr}");

@@ -1846,7 +1846,6 @@ void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 
 // Write the number of subscribers connected to the publisher's topic to `out`.
 // `InvalidArgument`: a null `publisher` or `out`, and `out` is left unchanged.
-// `NotAvailable`: the transport cannot count them.
 //
 // # Safety
 // `publisher` must come from `hypha_publish`, or be null. `out` is null or

@@ -53,7 +53,7 @@ What follows from this:
 
 - Housekeeping needs a running `WaitSet`. A late subscriber of a latched topic gets
   the last sample when the publisher's `WaitSet` hears the graph event that a subscriber
-  creation fires (`hypha/hk/graph/v1`), or when the publisher sends again. Schema records
+  creation fires, or when the publisher sends again. Schema records
   need no run: an endpoint writes its record when it opens.
 - Attachments may change during a run, on the run's thread, between two work items or
   inside one: a callback may create or detach a subscription, a timer or a cycle. The

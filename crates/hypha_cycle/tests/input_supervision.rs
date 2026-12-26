@@ -2,30 +2,12 @@
 #![cfg(test)]
 
 mod common;
-use common::{RunIteration, TestError};
+use common::{RunIteration, TestError, latest, queued};
 use hypha_cycle::{
-    BindingOptions, CaptureMode, CycleError, CycleHistory, CycleRuntime, CycleTime, FAULT_STAGNANT,
-    FAULT_STALE, InputVerdict, JudgementEvent, QueueOverflowPolicy, Supervision, SupervisionLimits,
+    BindingOptions, CycleError, CycleHistory, CycleRuntime, CycleTime, FAULT_STAGNANT, FAULT_STALE,
+    InputVerdict, JudgementEvent, Supervision, SupervisionLimits,
 };
 use std::sync::{Arc, Mutex};
-
-fn latest(silence_nanos: u64) -> BindingOptions {
-    BindingOptions {
-        mode: CaptureMode::Latest,
-        silence_nanos,
-        max_samples_per_iteration: 1,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    }
-}
-
-fn queued(max_samples_per_iteration: usize, silence_nanos: u64) -> BindingOptions {
-    BindingOptions {
-        mode: CaptureMode::Queued,
-        silence_nanos,
-        max_samples_per_iteration,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    }
-}
 
 fn silence(silence_nanos: u64) -> SupervisionLimits {
     SupervisionLimits { silence_nanos, stagnation_nanos: 0 }
@@ -460,26 +442,26 @@ fn a_call_for_an_unknown_or_unwired_binding_changes_nothing() {
 fn a_supervised_input_reports_its_faults_and_how_long_its_alive_value_has_held() {
     let mut supervision =
         Supervision::new(SupervisionLimits { silence_nanos: 1_000, stagnation_nanos: 50 });
-    assert!(!supervision.faulted());
+    assert_eq!(supervision.faults(), 0);
     assert_eq!(supervision.alive_unchanged_nanos(), 0, "no alive value yet");
 
     supervision.on_capture(10, 1, false);
     supervision.on_alive(5);
     supervision.on_capture(40, 2, false);
     assert_eq!(supervision.alive_unchanged_nanos(), 30);
-    assert!(!supervision.faulted());
+    assert_eq!(supervision.faults(), 0);
 
     supervision.on_capture(60, 3, false);
-    assert!(!supervision.faulted(), "the stagnation limit itself still holds");
+    assert_eq!(supervision.faults(), 0, "the stagnation limit itself still holds");
     supervision.on_capture(61, 3, false);
-    assert_eq!((supervision.faults(), supervision.faulted()), (FAULT_STAGNANT, true));
+    assert_eq!(supervision.faults(), FAULT_STAGNANT);
 
     supervision.on_capture(70, 4, true);
-    assert_eq!((supervision.faults(), supervision.faulted()), (FAULT_STALE, true));
+    assert_eq!(supervision.faults(), FAULT_STALE);
 
     supervision.set_forced_stagnant(false);
     supervision.on_capture(80, 5, false);
-    assert!(supervision.faulted(), "the counter stood still for 70 ns");
+    assert_ne!(supervision.faults(), 0, "the counter stood still for 70 ns");
     supervision.on_alive(6);
-    assert!(!supervision.faulted());
+    assert_eq!(supervision.faults(), 0);
 }

@@ -419,7 +419,7 @@ where
     let mut received = None;
     hypha_testkit::wait_until(limit, || {
         received = subscriber.try_receive().ok().flatten().map(|sample| {
-            let bytes = sample.bytes().expect("payload");
+            let bytes = sample.bytes();
             M::decode_from(bytes).expect("a frame of the subscribed schema decodes")
         });
         received.is_some()

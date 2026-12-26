@@ -192,9 +192,7 @@ process, not to one node:
 - Topic names: a public topic name begins with `/`. `/hypha` and every name under
   `/hypha/` belong to the framework and are refused with `InvalidTopic`
   (`hypha_topic_validate_public_name` too), except `/hypha/intercept/`, where `hypha
-  intercept` publishes its state. The transport keeps its own services under that
-  prefix (`hypha/hk/` for housekeeping), and a topic's bus name only drops the leading
-  `/`: a topic `/hypha/hk/x` would otherwise collide with them.
+  intercept` publishes its state.
 - Restart when time goes back. A timer or cycle of a `WaitSet` that sees simulated
   time go back, and a `WaitSet` of a node on simulated time (lockstep or follow, not a CLI
   tool) that reads a `/clock` lower than the node's last one, end the run with `ClockRewound`. The process then builds its node again; C++ `runNode`

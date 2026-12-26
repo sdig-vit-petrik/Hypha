@@ -23,6 +23,7 @@ use core::time::Duration;
 
 use hypha_core::port::dispatch::{AttachmentId, RunReport};
 use hypha_shm::waitset::{Answer, Call, EventOutcome, Next, Progression, WaitSet};
+use hypha_shm::{Publisher, Subscriber};
 use hypha_time::Time;
 
 /// What a test answers in a run that [`drive`] makes.
@@ -66,4 +67,34 @@ pub(crate) fn drive(
             return waitset.end_run(report);
         }
     }
+}
+
+/// Send `payload` as one frame.
+#[allow(dead_code, reason = "each test binary uses only some of the shared helpers")]
+pub(crate) fn send_bytes(publisher: &Publisher, payload: &[u8]) {
+    let mut loan = publisher.loan(payload.len()).expect("loan");
+    loan.as_mut_bytes().copy_from_slice(payload);
+    loan.send_frame(sealed_send::metadata(), 0).expect("send");
+}
+
+/// The first payload byte of every pending sample.
+#[allow(dead_code, reason = "each test binary uses only some of the shared helpers")]
+pub(crate) fn drain_bytes(subscriber: &mut Subscriber) -> Vec<u8> {
+    let next = |subscriber: &mut Subscriber| subscriber.try_receive().expect("receive");
+    std::iter::from_fn(|| next(subscriber))
+        .map(|sample| *sample.payload().first().expect("the payload byte"))
+        .collect()
+}
+
+/// The threads of this process, as the operating system counts them.
+///
+/// Process-global: needs one process per test, as nextest gives.
+#[allow(dead_code, reason = "each test binary uses only some of the shared helpers")]
+pub(crate) fn thread_count() -> usize {
+    if cfg!(target_os = "linux") {
+        return std::fs::read_dir("/proc/self/task").expect("the thread list").count();
+    }
+    let pid = std::process::id().to_string();
+    let listed = std::process::Command::new("ps").args(["-M", &pid]).output().expect("ps -M");
+    String::from_utf8_lossy(&listed.stdout).lines().count().saturating_sub(1)
 }

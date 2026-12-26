@@ -152,10 +152,8 @@ impl BindingSlot {
     }
 }
 
-/// Owns the production capture and output-policy state for one cycle.
-///
-/// The FFI adapter and the deterministic Rust driver share
-/// [`CycleRuntime::run_iteration_with_emissions`].
+/// Owns the production capture and output-policy state for one cycle. A step runs between
+/// [`CycleRuntime::begin_iteration`] and [`CycleRuntime::end_iteration`].
 pub struct CycleRuntime {
     bindings: Vec<BindingSlot>,
     outputs: Vec<OutputBinding>,
@@ -261,44 +259,6 @@ impl CycleRuntime {
         let index = u32::try_from(self.outputs.len()).map_err(|_| CycleError::ResourceLimit)?;
         self.outputs.push(OutputBinding { max_payload_bytes, max_messages_per_iteration });
         Ok(index)
-    }
-
-    /// Capture inputs, read the clock through `callback_start` (at most once,
-    /// after capture), set the message stamp, invoke `step`, and send.
-    /// `emissions` is caller-owned staging. A failed step or validation drops every staged
-    /// value unsent, so a loan in `T` is released; otherwise `send` receives them in order.
-    ///
-    /// This is [`CycleRuntime::begin_iteration`], `step`, and [`CycleRuntime::end_iteration`]
-    /// in one call, for a driver that runs the step inside it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the status that failed the iteration: capture, step, emission validation, or
-    /// the first output send that fails. The messages after it are not sent.
-    pub fn run_iteration_with_emissions<ReadClock, S, D, T, E>(
-        &mut self,
-        time: CycleTime,
-        callback_start: ReadClock,
-        message_stamp: Option<i64>,
-        emissions: &mut Vec<StagedMessage<T>>,
-        step: S,
-        send: D,
-    ) -> Result<(), E>
-    where
-        ReadClock: FnOnce() -> i64,
-        S: FnOnce(
-            &[BindingSlot],
-            CycleTime,
-            &mut Vec<StagedMessage<T>>,
-            &mut EmissionBudget<'_>,
-        ) -> Result<(), E>,
-        D: FnMut(u32, T) -> Result<(), E>,
-        E: From<CycleError>,
-    {
-        let open = self.begin_iteration(time, callback_start, message_stamp, emissions)?;
-        let (captures, mut budget) = self.open_parts(&open);
-        let result = step(captures, open.time, emissions, &mut budget);
-        self.end_iteration(open, result, emissions, send)
     }
 
     /// The first half of an iteration: capture inputs, read the clock through

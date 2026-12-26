@@ -439,8 +439,8 @@ impl<'bus> Session<'bus> {
     }
 
     /// The publishers connected to the progress topic; none while there is no such topic.
-    fn progress_publisher_count(&self) -> Result<usize, String> {
-        self.progress_publishers.as_ref().map_or(Ok(0), RawSubscriber::publisher_count)
+    fn progress_publisher_count(&self) -> usize {
+        self.progress_publishers.as_ref().map_or(0, RawSubscriber::publisher_count)
     }
 
     /// True when the replay publishes `/clock` and waits for its participants at each

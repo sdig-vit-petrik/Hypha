@@ -101,7 +101,7 @@ fn write_burst(path: &std::path::Path, topic: &str, start: u64) {
 
 fn drain_values(data: &mut RawSubscriber, values: &mut Vec<u8>) {
     while let Some(sample) = data.try_receive().expect("a data receive") {
-        values.push(*sample.bytes().expect("a payload").first().expect("one byte"));
+        values.push(*sample.bytes().first().expect("one byte"));
     }
 }
 
@@ -161,7 +161,7 @@ fn a_chunk_is_split_so_a_small_subscriber_queue_keeps_every_sample() {
     assert!(status.success(), "the replay succeeds");
 
     assert_eq!(values, (0..BURST).collect::<Vec<u8>>(), "every message arrives, in order");
-    assert_eq!(data.missing_sequences().expect("the sequence count"), 0);
+    assert_eq!(data.missing_sequences(), 0);
     // The fifth and the ninth message would overflow the queue of 4: each shortened chunk
     // closes one nanosecond before it, so it holds every message stamped at or before its
     // clock. The grid boundary at 100 ms ends the pass.

@@ -243,18 +243,8 @@ impl Publisher {
     /// The number of live subscriber ports on this topic on this machine. A subscriber whose
     /// node is dead is not counted (#775).
     #[must_use]
-    pub fn subscriber_count(&self) -> Option<usize> {
-        Some(self.live_subscribers().count())
-    }
-
-    /// The live subscribers of this topic this publisher does not serve: each waits for the
-    /// unit its admission makes (shm-transport §6.5), or was expelled (`SHM-P5`).
-    #[must_use]
-    pub fn waiting_subscribers(&self) -> usize {
-        let admitted = self.shared.control.admitted(self.shared.entry);
-        self.live_subscribers()
-            .filter(|entry| admitted & crate::layout::slot_bit(entry.index) == 0)
-            .count()
+    pub fn subscriber_count(&self) -> usize {
+        self.live_subscribers().count()
     }
 
     /// The smallest queue among the live subscribers of this topic, or `None` when it has

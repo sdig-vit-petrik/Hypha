@@ -22,7 +22,7 @@ impl Session<'_> {
             if self.stopping() {
                 return Ok(Flow::Halt);
             }
-            let publishers = self.progress_publisher_count()?;
+            let publishers = self.progress_publisher_count();
             let staying = names
                 .len()
                 .saturating_sub(unacknowledged(&self.participants, &names, floor, start).len());

@@ -1,70 +1,18 @@
 //! The smallest subscriber queue reported by a raw publisher.
 
-use std::time::Duration;
-
 use hypha_sdk::BusNode;
 use hypha_testkit::unique_name;
 
-const TYPE_NAME: &str = "std_msgs/Bytes";
-const MD5: &str = "f43a8e1b362b75baa741461b46adc7e0";
-
-/// Polls `min_subscriber_buffer` until it equals `expected` or one second passes.
-fn wait_for_min(
-    publisher: &hypha_sdk::RawPublisher,
-    expected: Option<usize>,
-) -> Result<Option<usize>, String> {
-    let mut last = publisher.min_subscriber_buffer();
-    hypha_testkit::wait_until(Duration::from_secs(1), || {
-        last = publisher.min_subscriber_buffer();
-        last.as_ref().map_or(true, |current| *current == expected)
-    });
-    last
-}
-
 #[test]
-fn no_subscriber_reports_none() {
-    let node = BusNode::new(&unique_name("min_none"));
-    assert!(node.is_ok());
-    let Ok(node) = node else { return };
-    let topic = format!("/test/raw/{}", unique_name("min_none_topic"));
-    let publisher = node.publish_raw(&topic, TYPE_NAME, MD5, "uint8[] data");
-    assert!(publisher.is_ok());
-    let Ok(publisher) = publisher else { return };
-
-    assert_eq!(publisher.min_subscriber_buffer(), Ok(None));
-}
-
-#[test]
-fn one_subscriber_reports_its_depth() {
-    let node = BusNode::new(&unique_name("min_one"));
-    assert!(node.is_ok());
-    let Ok(node) = node else { return };
-    let topic = format!("/test/raw/{}", unique_name("min_one_topic"));
-    let publisher = node.publish_raw(&topic, TYPE_NAME, MD5, "uint8[] data");
-    assert!(publisher.is_ok());
-    let Ok(publisher) = publisher else { return };
-    let subscriber = node.subscribe_raw(&topic, 4);
-    assert!(subscriber.is_ok());
-    let Ok(_subscriber) = subscriber else { return };
-
-    assert_eq!(wait_for_min(&publisher, Some(4)), Ok(Some(4)));
-}
-
-#[test]
-fn smallest_of_two_subscribers_is_reported() {
-    let node = BusNode::new(&unique_name("min_two"));
-    assert!(node.is_ok());
-    let Ok(node) = node else { return };
-    let topic = format!("/test/raw/{}", unique_name("min_two_topic"));
-    let publisher = node.publish_raw(&topic, TYPE_NAME, MD5, "uint8[] data");
-    assert!(publisher.is_ok());
-    let Ok(publisher) = publisher else { return };
-    let deep = node.subscribe_raw(&topic, 4);
-    assert!(deep.is_ok());
-    let Ok(_deep) = deep else { return };
-    let shallow = node.subscribe_raw(&topic, 2);
-    assert!(shallow.is_ok());
-    let Ok(_shallow) = shallow else { return };
-
-    assert_eq!(wait_for_min(&publisher, Some(2)), Ok(Some(2)));
+fn the_smallest_queue_of_the_connected_subscribers_is_reported() {
+    let node = BusNode::new(&unique_name("min_buffer")).expect("node");
+    let topic = format!("/{}", unique_name("min_buffer_topic"));
+    let publisher = node
+        .publish_raw(&topic, "std_msgs/Bytes", "f43a8e1b362b75baa741461b46adc7e0", "uint8[] data")
+        .expect("publisher");
+    assert_eq!(publisher.min_subscriber_buffer(), None);
+    let _deep = node.subscribe_raw(&topic, 4).expect("a subscriber");
+    assert_eq!(publisher.min_subscriber_buffer(), Some(4));
+    let _shallow = node.subscribe_raw(&topic, 2).expect("a second subscriber");
+    assert_eq!(publisher.min_subscriber_buffer(), Some(2));
 }

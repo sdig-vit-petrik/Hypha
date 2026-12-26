@@ -209,14 +209,12 @@ fn run_tui_loop(
             state.notice = Some(error);
             None
         }) {
-            let (Some(identity), Some(bytes)) = (received.identity(), received.bytes()) else {
-                continue;
-            };
+            let identity = received.identity();
             state.on_sample(
                 identity.topic,
                 identity.schema_hash,
                 identity.transport_sent_nanos,
-                bytes,
+                received.bytes(),
             );
         }
 

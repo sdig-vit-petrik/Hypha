@@ -163,7 +163,7 @@ fn the_node_name_parameter_overrides_the_code_name() {
 fn the_code_name_stays_without_the_parameter() {
     let name = unique_name("plain");
     let node = BusNode::new(&name).expect("node");
-    assert_eq!(node.name(), Ok(name));
+    assert_eq!(node.name(), name);
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn a_tilde_without_a_slash_is_refused() {
 fn a_cli_tool_node_has_no_node_scoped_topics() {
     let name = format!("_hyphacli_{}", unique_name("scoped"));
     let node = BusNode::new(&name).expect("CLI tool node");
-    assert_eq!(node.name(), Ok(name));
+    assert_eq!(node.name(), name);
     assert!(
         node.publish_raw("~/speed", "std_msgs/Bytes", "d9d213e8c146065ec958333c617eb1a6", "")
             .is_err()

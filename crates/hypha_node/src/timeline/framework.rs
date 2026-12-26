@@ -118,8 +118,8 @@ impl FrameworkInput {
     /// # Errors
     /// The transport's error.
     pub fn watch(&self, node: &HyphaNode) -> Result<FrameWatch, Error> {
-        let listeners = crate::locked(&self.subscriber).port.open_listeners()?;
-        let mut set = node.transport.waitset("")?;
+        let listeners = crate::locked(&self.subscriber).port.open_listeners();
+        let mut set = node.transport.waitset()?;
         set.attach(listeners, Trigger::Wake)?;
         Ok(FrameWatch { set })
     }

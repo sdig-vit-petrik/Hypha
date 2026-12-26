@@ -1,10 +1,13 @@
 //! A latched publisher hands its last sample to a late subscriber, once; an unlatched one nothing.
 #![cfg(test)]
 
+mod support;
+use support::drain_bytes;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypha_core::port::TopicSpec;
-use hypha_shm::{Publisher, Steady, Subscriber, Transport};
+use hypha_shm::{Publisher, Steady, Transport};
 use hypha_wire::frame::FrameMetadata;
 
 fn unique_topic(label: &str) -> String {
@@ -33,15 +36,6 @@ fn send_at(publisher: &mut Publisher, sequence: u64, value: u8, sent: u64) {
         0,
     )
     .expect("send");
-}
-
-/// The payload byte of every pending sample.
-fn drain(subscriber: &mut Subscriber) -> Vec<u8> {
-    let mut values = Vec::new();
-    while let Some(sample) = subscriber.try_receive().expect("receive") {
-        values.push(*sample.payload().first().expect("the payload byte"));
-    }
-    values
 }
 
 fn transport(label: &str) -> Transport {
@@ -88,11 +82,11 @@ fn a_late_subscriber_of_a_latched_topic_receives_the_last_sample_once() {
 
     let mut subscriber = transport.subscribe(&spec).expect("subscribe");
     transport.housekeep();
-    assert_eq!(drain(&mut subscriber), vec![2]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![2]);
     for _ in 0..3 {
         transport.housekeep();
     }
-    assert!(drain(&mut subscriber).is_empty(), "a later check repeated the latched sample");
+    assert!(drain_bytes(&mut subscriber).is_empty(), "a later check repeated the latched sample");
 }
 
 #[test]
@@ -106,7 +100,7 @@ fn a_subscriber_that_exists_first_receives_each_latched_sample_once() {
     let mut publisher = transport.publish(&spec).expect("publish");
     send(&mut publisher, 1, 1);
     transport.housekeep();
-    assert_eq!(drain(&mut subscriber), vec![1]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![1]);
 }
 
 #[test]
@@ -119,12 +113,12 @@ fn a_subscriber_that_replaces_a_leaving_one_between_checks_receives_the_latched_
 
     let mut first = transport.subscribe(&spec).expect("first subscriber");
     transport.housekeep();
-    assert_eq!(drain(&mut first), vec![1]);
+    assert_eq!(drain_bytes(&mut first), vec![1]);
     drop(first);
 
     let mut second = transport.subscribe(&spec).expect("second subscriber");
     transport.housekeep();
-    assert_eq!(drain(&mut second), vec![1]);
+    assert_eq!(drain_bytes(&mut second), vec![1]);
 }
 
 #[test]
@@ -136,11 +130,11 @@ fn a_late_subscriber_of_an_unlatched_topic_receives_nothing_old() {
 
     let mut subscriber = transport.subscribe(&spec).expect("subscribe");
     transport.housekeep();
-    assert!(drain(&mut subscriber).is_empty(), "an old sample reached a late subscriber");
+    assert!(drain_bytes(&mut subscriber).is_empty(), "an old sample reached a late subscriber");
 
     // The next send brings the old sample along as history; only the new one is kept.
     send(&mut publisher, 2, 2);
-    assert_eq!(drain(&mut subscriber), vec![2]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![2]);
 }
 
 #[test]
@@ -156,7 +150,7 @@ fn an_unlatched_publisher_beside_a_latched_one_stays_unlatched() {
 
     let mut subscriber = transport.subscribe(&plain).expect("subscribe");
     transport.housekeep();
-    assert_eq!(drain(&mut subscriber), vec![1], "only the latched sample is old news");
+    assert_eq!(drain_bytes(&mut subscriber), vec![1], "only the latched sample is old news");
 }
 
 #[test]
@@ -189,15 +183,15 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     // If retiring port 1 leaked its latch bit, port 1 would never drain and the 2nd growth
     // would fail with ResourceLimit.
     send_sized(1, 64, 1);
-    assert_eq!(drain(&mut subscriber), vec![1]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![1]);
     send_sized(2, 5_000, 2);
-    assert_eq!(drain(&mut subscriber), vec![2]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![2]);
     send_sized(3, 12_000, 3);
-    assert_eq!(drain(&mut subscriber), vec![3]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![3]);
 
     let mut late = transport.subscribe(&spec).expect("late");
     transport.housekeep();
-    assert_eq!(drain(&mut late), vec![3], "late subscriber gets the latest latched frame");
+    assert_eq!(drain_bytes(&mut late), vec![3], "late subscriber gets the latest latched frame");
 }
 
 /// Growing a latched publisher without sending a replacement frame carries the latched
@@ -227,14 +221,17 @@ fn a_growable_latched_publisher_preserves_latched_sample_across_growth() {
         0,
     )
     .expect("send");
-    assert_eq!(drain(&mut existing), vec![42], "existing subscriber gets initial sample");
+    assert_eq!(drain_bytes(&mut existing), vec![42], "existing subscriber gets initial sample");
 
     // Grow twice without sending on the new ports (loan then drop).
     drop(publisher.loan(512).expect("grow 1"));
     drop(publisher.loan(4_096).expect("grow 2"));
 
     transport.housekeep();
-    assert!(drain(&mut existing).is_empty(), "existing subscriber gets no duplicate on growth");
+    assert!(
+        drain_bytes(&mut existing).is_empty(),
+        "existing subscriber gets no duplicate on growth"
+    );
 
     let late = transport.subscribe(&spec).expect("late");
     transport.housekeep();
@@ -270,11 +267,15 @@ fn a_loan_sent_after_its_class_grew_does_not_keep_the_old_class() {
     let early = tagged(64, 1);
     tagged(5_000, 2).send_frame(metadata(1), 0).expect("send on the grown port");
     early.send_frame(metadata(2), 0).expect("send in the old class");
-    assert_eq!(drain(&mut subscriber), vec![2, 1], "the frames arrive in the order they were sent");
+    assert_eq!(
+        drain_bytes(&mut subscriber),
+        vec![2, 1],
+        "the frames arrive in the order they were sent"
+    );
 
     // An old class that kept a latched slot would hold its chunks for good.
     tagged(12_000, 3).send_frame(metadata(3), 0).expect("a second growth");
-    assert_eq!(drain(&mut subscriber), vec![3]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![3]);
 }
 
 /// A frame the framework stamped before the subscriber existed is history of an unlatched
@@ -300,7 +301,7 @@ fn a_frame_stamped_before_the_subscriber_existed_is_skipped() {
     let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
     stamped(1, 1);
     stamped(now, 2);
-    assert_eq!(drain(&mut subscriber), vec![2]);
+    assert_eq!(drain_bytes(&mut subscriber), vec![2]);
 }
 
 /// A subscriber stamps its creation with the session's steady source, so a virtual clock
@@ -318,5 +319,5 @@ fn a_subscriber_takes_its_creation_stamp_from_the_steady_source_of_its_session()
 
     send_at(&mut publisher, 1, 1, 999);
     send_at(&mut publisher, 2, 2, 1_001);
-    assert_eq!(drain(&mut subscriber), vec![2], "the real clock would have kept neither");
+    assert_eq!(drain_bytes(&mut subscriber), vec![2], "the real clock would have kept neither");
 }

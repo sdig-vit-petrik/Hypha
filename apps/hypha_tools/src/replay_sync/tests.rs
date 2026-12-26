@@ -114,7 +114,7 @@ fn a_chunk_plan_closes_every_boundary_before_the_next_message() {
     // A gap closes each of its boundaries, empty or not. A message stamped at 1_400 is
     // held by the chunk that 1_400 closes, so that boundary stays open.
     assert_eq!(closed_before(&mut plan, 1_400), vec![1_200, 1_300]);
-    assert_eq!(plan.boundary(), 1_400);
+    assert_eq!(plan.boundary, 1_400);
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn a_gap_is_taken_one_boundary_at_a_time() {
         count += 1;
     }
     assert_eq!(count, 999_999);
-    assert_eq!(plan.boundary(), 1_000_000);
+    assert_eq!(plan.boundary, 1_000_000);
 }
 
 #[test]

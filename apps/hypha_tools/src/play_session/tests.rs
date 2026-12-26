@@ -187,7 +187,7 @@ impl<'bus> ClockedSession<'bus> {
     fn clocks(&mut self) -> Vec<u64> {
         let mut values = Vec::new();
         while let Some(sample) = self.clocks.try_receive().expect("a clock receive") {
-            let payload = sample.bytes().expect("a clock payload");
+            let payload = sample.bytes();
             let nanos = hypha_sdk::RosTime::decode_clock(payload)
                 .map(hypha_sdk::RosTime::as_nanos)
                 .expect("a clock value");

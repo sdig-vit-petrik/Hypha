@@ -47,13 +47,6 @@ inline hypha_msgs::RosTime rosTimeFromSeconds(double seconds)
     return toRosTime(Time::fromSeconds(seconds));
 }
 
-/// @brief toRosTime() of a time in nanoseconds since the epoch.
-/// @throws std::out_of_range as toRosTime() does.
-inline hypha_msgs::RosTime rosTimeFromNanos(int64_t nanos)
-{
-    return toRosTime(Time::fromNanos(nanos));
-}
-
 /// @brief Convert a RosTime wire stamp, such as a received header.stamp, to framework time.
 /// @return No value when the nanosecond remainder is one second or more.
 constexpr std::optional<Time> fromRosTime(const hypha_msgs::RosTime& stamp) noexcept

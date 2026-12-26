@@ -200,7 +200,7 @@ Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no bl
 ```cpp
 status.header.stamp = time.stamp;                      // in a step
 status.header.stamp = hypha::toRosTime(hypha::now());  // in a callback
-status.header.stamp = hypha::rosTimeFromSeconds(packetSeconds);  // or ...FromNanos(n)
+status.header.stamp = hypha::rosTimeFromSeconds(packetSeconds);
 ```
 
 On simulated time `hypha::now()` is a placeholder zero until the clock has a value: the first

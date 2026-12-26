@@ -44,7 +44,7 @@ impl DeadlineDispatcher {
     /// Run until `wakes` deadlines fired, then check each was offered to a wait first.
     fn run(wakes: usize, has_mover: bool) {
         let transport = Transport::with_name(&unique_name("timed_wake")).expect("transport");
-        let mut waitset = transport.waitset(&unique_name("timed_wake_ctl")).expect("waitset");
+        let mut waitset = transport.waitset().expect("waitset");
         waitset.attach(Vec::new(), Trigger::Timed).expect("attach the timer");
         // Each tick ends a wait armed for a deadline far ahead and moves the deadline to
         // 1.3 ms after it: the next wait must be armed for the new one.

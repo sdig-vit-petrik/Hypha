@@ -119,20 +119,16 @@ TEST(Bind, ASubscriberCallsTheMemberWithItsInputIndex)
     );
 }
 
-TEST(RosTimeFrom, SecondsAndNanosecondsGiveTheWireStamp)
+TEST(RosTimeFrom, SecondsGiveTheWireStamp)
 {
     const hypha_msgs::RosTime fromSeconds = hypha::rosTimeFromSeconds(12.5);
     EXPECT_EQ(fromSeconds.secs, 12U);
     EXPECT_EQ(fromSeconds.nsecs, 500'000'000U);
-    const hypha_msgs::RosTime fromNanos = hypha::rosTimeFromNanos(3'000'000'007);
-    EXPECT_EQ(fromNanos.secs, 3U);
-    EXPECT_EQ(fromNanos.nsecs, 7U);
 }
 
 TEST(RosTimeFrom, AValueTheWireCannotCarryThrowsAsToRosTimeDoes)
 {
     EXPECT_THROW(hypha::rosTimeFromSeconds(-1.0), std::out_of_range);
-    EXPECT_THROW(hypha::rosTimeFromNanos(-1), std::out_of_range);
     EXPECT_THROW(hypha::rosTimeFromSeconds(5.0e9), std::out_of_range);
     EXPECT_THROW(
         hypha::rosTimeFromSeconds(std::numeric_limits<double>::quiet_NaN()), std::invalid_argument

@@ -163,9 +163,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
             });
             let Some(sample) = next else { break };
             drained = drained.saturating_add(1);
-            if let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) {
-                bridge.on_bus_sample(&bus, &identity, bytes);
-            }
+            bridge.on_bus_sample(&bus, &sample.identity(), sample.bytes());
         }
 
         if last_health_log.elapsed() >= Duration::from_secs(10) {

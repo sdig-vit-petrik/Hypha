@@ -2,29 +2,10 @@
 #![cfg(test)]
 
 mod common;
-use common::{RunIteration, captures};
+use common::{RunIteration, captures, latest, queued};
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureMode, CycleError, CycleHistory, CycleRuntime, CycleTime,
-    InputVerdict, QueueOverflowPolicy,
+    BindingCapture, CaptureMode, CycleError, CycleHistory, CycleRuntime, CycleTime, InputVerdict,
 };
-
-fn latest(silence_nanos: u64) -> BindingOptions {
-    BindingOptions {
-        mode: CaptureMode::Latest,
-        silence_nanos,
-        max_samples_per_iteration: 1,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    }
-}
-
-fn queued(max_samples_per_iteration: usize, silence_nanos: u64) -> BindingOptions {
-    BindingOptions {
-        mode: CaptureMode::Queued,
-        silence_nanos,
-        max_samples_per_iteration,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    }
-}
 
 fn schedule(instant: i64) -> CycleTime {
     CycleTime { scheduled_nanos: instant, capture_steady_nanos: instant, ..CycleTime::default() }

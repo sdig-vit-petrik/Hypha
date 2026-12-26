@@ -52,30 +52,29 @@ pub struct ReceivedSample {
 }
 
 impl ReceivedSample {
-    /// The message payload. Always there: the receive validated the frame.
+    /// The message payload.
     #[must_use]
-    pub fn bytes(&self) -> Option<&[u8]> {
-        Some(ffi::sample_payload(&self.sample))
+    pub fn bytes(&self) -> &[u8] {
+        ffi::sample_payload(&self.sample)
     }
 
-    /// Identity from the frame and subscription. Always there, as [`Self::bytes`].
+    /// Identity from the frame and subscription.
     #[must_use]
-    pub fn identity(&self) -> Option<SampleIdentity<'_>> {
-        Some(ffi::sample_identity(&self.sample))
+    pub fn identity(&self) -> SampleIdentity<'_> {
+        ffi::sample_identity(&self.sample)
     }
 
     /// Copies this sample into an owned raw value.
     #[must_use]
-    pub fn to_raw_sample(&self) -> Option<RawSample> {
-        let identity = self.identity()?;
-        let bytes = self.bytes()?.to_vec();
-        Some(RawSample {
+    pub fn to_raw_sample(&self) -> RawSample {
+        let identity = self.identity();
+        RawSample {
             topic: identity.topic.to_owned(),
             transport_sent_nanos: identity.transport_sent_nanos,
             framework_sent_nanos: identity.framework_sent_nanos,
             schema_hash: identity.schema_hash,
-            bytes,
-        })
+            bytes: self.bytes().to_vec(),
+        }
     }
 }
 
@@ -100,11 +99,9 @@ impl RawSubscriber {
 
     /// Counts the frames this subscriber lost before it read them: the sequence
     /// values skipped between accepted frames of one publisher. The count only grows.
-    ///
-    /// # Errors
-    /// Never fails: the count is the subscriber's own.
-    pub fn missing_sequences(&self) -> Result<u64, String> {
-        Ok(self.subscriber.missing_sequences())
+    #[must_use]
+    pub fn missing_sequences(&self) -> u64 {
+        self.subscriber.missing_sequences()
     }
 
     /// Frames that the publishers this subscriber has met sent before the first one it
@@ -128,12 +125,9 @@ impl RawSubscriber {
     }
 
     /// Counts the publishers currently connected to this subscriber's topic.
-    ///
-    /// # Errors
-    /// Returns an error when the transport cannot read the count.
-    pub fn publisher_count(&self) -> Result<usize, String> {
+    #[must_use]
+    pub fn publisher_count(&self) -> usize {
         ffi::subscriber_publisher_count(&self.subscriber)
-            .map_err(|error| named_error("cannot read the publisher count", error))
     }
 }
 

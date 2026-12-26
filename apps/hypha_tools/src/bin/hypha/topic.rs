@@ -174,7 +174,7 @@ fn run_echo(bus: &Arc<BusNode>, echo: &EchoArgs) -> ExitCode {
     while bus.ok() && (max_count == 0 || count < max_count) {
         followed.refresh();
         if let Some(received) = followed.next() {
-            let Some(sample) = received.to_raw_sample() else { continue };
+            let sample = received.to_raw_sample();
             count = count.saturating_add(1);
             let stream = StreamKey { topic: sample.topic.clone(), schema_hash: sample.schema_hash };
             let resolved =
@@ -302,12 +302,12 @@ fn run_hz(bus: &Arc<BusNode>, topic: &str, window: usize, streams: &StreamFlags)
     while bus.ok() {
         followed.refresh();
         while let Some(received) = followed.next() {
-            let Some(sample) = received.to_raw_sample() else { continue };
-            let stream = StreamKey { topic: sample.topic, schema_hash: sample.schema_hash };
+            let sent = received.identity();
+            let stream = StreamKey { topic: sent.topic.to_owned(), schema_hash: sent.schema_hash };
             rates
                 .entry(stream)
                 .or_insert_with(|| hz_window(window))
-                .record(sample.transport_sent_nanos, sample.bytes.len());
+                .record(sent.transport_sent_nanos, received.bytes().len());
         }
 
         if last_report.elapsed() >= REPORT_PERIOD {
@@ -362,12 +362,10 @@ fn run_delay(bus: &Arc<BusNode>, input: &str, output: &str, window: usize) -> Ex
         // before an output that was taken is already on the bus when the inputs are taken.
         let mut sent_outputs = Vec::new();
         while let Some(received) = outputs.next() {
-            sent_outputs.extend(received.identity().map(|id| id.transport_sent_nanos));
+            sent_outputs.push(received.identity().transport_sent_nanos);
         }
         while let Some(received) = inputs.next() {
-            if let Some(identity) = received.identity() {
-                delays.on_input(identity.transport_sent_nanos);
-            }
+            delays.on_input(received.identity().transport_sent_nanos);
         }
         for sent in sent_outputs {
             delays.on_output(sent);
@@ -423,12 +421,12 @@ fn run_bw(bus: &Arc<BusNode>, topic: &str, streams: &StreamFlags) -> ExitCode {
     while bus.ok() {
         followed.refresh();
         while let Some(received) = followed.next() {
-            let Some(sample) = received.to_raw_sample() else { continue };
-            let stream = StreamKey { topic: sample.topic, schema_hash: sample.schema_hash };
+            let sent = received.identity();
+            let stream = StreamKey { topic: sent.topic.to_owned(), schema_hash: sent.schema_hash };
             windows
                 .entry(stream)
                 .or_insert_with(bw_window)
-                .record(sample.transport_sent_nanos, sample.bytes.len());
+                .record(sent.transport_sent_nanos, received.bytes().len());
         }
 
         if last_report.elapsed() >= REPORT_PERIOD {

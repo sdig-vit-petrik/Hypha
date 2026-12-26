@@ -519,8 +519,8 @@ mod tests {
         let topic = "/wake_calls/topic";
         let publisher = transport.publish(&spec(topic, 8)).expect("a publisher");
         let subscriber = transport.subscribe(&spec(topic, 8)).expect("a subscriber");
-        let mut waitset = transport.waitset("wake_calls_ctl").expect("a WaitSet");
-        let listeners = subscriber.open_listeners().expect("listeners");
+        let mut waitset = transport.waitset().expect("a WaitSet");
+        let listeners = subscriber.open_listeners();
         waitset.attach(listeners, Trigger::Event).expect("attach");
         one_turn(&waitset, &subscriber);
 
@@ -544,8 +544,8 @@ mod tests {
         let publisher = transport.publish(&spec(topic, 8).latched()).expect("a publisher");
         send(&publisher, 1, 1).expect("the latched sample");
         let subscriber = transport.subscribe(&spec(topic, 8)).expect("a subscriber");
-        let mut waitset = transport.waitset("wake_admit_ctl").expect("a WaitSet");
-        let listeners = subscriber.open_listeners().expect("listeners");
+        let mut waitset = transport.waitset().expect("a WaitSet");
+        let listeners = subscriber.open_listeners();
         waitset.attach(listeners, Trigger::Event).expect("attach");
         one_turn(&waitset, &subscriber);
         let before = transport.wake_calls();
@@ -727,13 +727,13 @@ mod tests {
             table.slot_flags(slot).expect("flags").store(super::FLAG_OPEN, Ordering::Release);
         }
 
-        assert_eq!(transport.waitset("full").err(), Some(PortError::Backend(32)));
+        assert_eq!(transport.waitset().err(), Some(PortError::Backend(32)));
         assert_eq!(transport.graph_watch().err(), Some(PortError::Backend(32)));
         assert!(logged(log::Level::Error, "bell table is full"));
         assert_eq!(open_slots(), table.slots(), "a refusal opens and frees no slot");
 
         table.slot_flags(7).expect("flags").store(0, Ordering::Release);
-        let waitset = transport.waitset("room").expect("a WaitSet once a slot is free");
+        let waitset = transport.waitset().expect("a WaitSet once a slot is free");
         assert_eq!(open_slots(), table.slots(), "the free slot is the WaitSet's");
         drop(waitset);
         assert_eq!(open_slots(), table.slots().saturating_sub(1), "its slot is free again");

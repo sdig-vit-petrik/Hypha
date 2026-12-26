@@ -231,13 +231,6 @@ impl TriggerSchedule {
         self.deadline = at;
     }
 
-    /// The shortest silence limit of the ports, in nanoseconds: the fallback interval.
-    /// `None` when no port has a limit.
-    #[must_use]
-    pub fn shortest(&self) -> Option<i64> {
-        self.shortest
-    }
-
     /// Write to `out` the events that run now, in order: the pending samples of every
     /// port in merge order, `pending` holding one list per port, with the fallbacks due
     /// before each, which a pending trigger at the fallback time preempts.

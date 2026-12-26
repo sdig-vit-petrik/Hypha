@@ -123,7 +123,6 @@ fn t3_a_refused_growth_stops_a_join_never_a_send() {
     assert_eq!((seen.received, seen.loss), (2001, 0), "the admitted one");
     assert_eq!(late.waiting_publishers(), 1, "the new one waits");
     assert_eq!(late.try_receive().expect("a receive").map(|_| ()), None);
-    assert_eq!(publisher.waiting_subscribers(), 1);
     let warning = format!("topic '{topic}': the publisher cannot admit subscriber slot 1");
     assert_eq!(logged_count(log::Level::Warn, &warning), 4, "one a minute");
 

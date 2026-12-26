@@ -14,23 +14,13 @@
 #include <string>
 
 using namespace hypha::literals;
+using hypha_test::occurrences;
 
 namespace {
 
 const char* const kStepText = "step failure text under test";
 const char* const kComposedName = "cycle_step_logged_l2";
 const char* const kNodeName = "cycle_step_exception_is_logged";
-
-size_t occurrences(const std::string& text, const std::string& pattern)
-{
-    size_t count = 0;
-    size_t position = text.find(pattern);
-    while (position != std::string::npos) {
-        count += 1;
-        position = text.find(pattern, position + pattern.size());
-    }
-    return count;
-}
 
 class CycleStepLogFixture : public ::testing::Test
 {

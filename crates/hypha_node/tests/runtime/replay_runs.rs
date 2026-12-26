@@ -275,7 +275,7 @@ fn plain_callbacks_take_no_part_in_the_lockstep() {
         run(set, MS);
     }
     assert_eq!(log(&missed), [0]);
-    assert_eq!(safe::subscriber_publisher_count(&reader), Ok(0), "no progress publisher");
+    assert_eq!(safe::subscriber_publisher_count(&reader), 0, "no progress publisher");
 }
 
 #[test]

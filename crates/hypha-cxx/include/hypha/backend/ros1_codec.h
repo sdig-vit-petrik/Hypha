@@ -35,13 +35,6 @@ const char* definition()
     return ros::message_traits::Definition<M>::value();
 }
 
-/// @brief Identity a receiver checks before decoding: "<type>/<md5>".
-template <typename M>
-std::string typeTag()
-{
-    return std::string(dataType<M>()) + "/" + md5Sum<M>();
-}
-
 /// @brief Serialise into @p out, resizing it to the exact length.
 template <typename M>
 void encode(const M& message, std::vector<uint8_t>& out)
@@ -163,18 +156,6 @@ bool encodeWithSeq(const M& message, uint8_t* out, size_t length, uint32_t seq)
 }
 
 }  // namespace detail
-
-/// @brief Serialize into caller-owned storage, checking @p capacity against the length.
-/// @return False when @p capacity is not exactly the encoded length.
-template <typename M>
-bool encodeInto(const M& message, uint8_t* out, size_t capacity)
-{
-    const uint32_t length = ros::serialization::serializationLength(message);
-    if (capacity != length) {
-        return false;
-    }
-    return detail::encodeUnchecked(message, out, length);
-}
 
 template <typename M>
 std::vector<uint8_t> encode(const M& message)

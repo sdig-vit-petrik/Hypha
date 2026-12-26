@@ -70,7 +70,7 @@ fn assert_wakes_follow_the_timer(dispatcher: &TimerDispatcher, what: &str) {
 #[test]
 fn a_waitset_with_only_a_timer_wakes_at_the_timer_rate() {
     let transport = Transport::with_name(&unique_name("cadence_timer")).expect("transport");
-    let mut waitset = transport.waitset(&unique_name("cadence_timer_ctl")).expect("waitset");
+    let mut waitset = transport.waitset().expect("waitset");
     waitset.attach(Vec::new(), Trigger::Timed).expect("attach the timer");
 
     let mut dispatcher = TimerDispatcher::new();
@@ -87,8 +87,8 @@ fn an_idle_subscription_adds_no_wake() {
     let spec = TopicSpec::new(&format!("/{}", unique_name("cadence_event_topic")))
         .with_type("hypha_test/Data");
     let subscriber = transport.subscribe(&spec).expect("subscribe");
-    let mut waitset = transport.waitset(&unique_name("cadence_event_ctl")).expect("waitset");
-    let listener = subscriber.open_listeners().expect("open a listener");
+    let mut waitset = transport.waitset().expect("waitset");
+    let listener = subscriber.open_listeners();
     waitset.attach(listener, Trigger::Event).expect("attach the subscription");
     waitset.attach(Vec::new(), Trigger::Timed).expect("attach the timer");
 

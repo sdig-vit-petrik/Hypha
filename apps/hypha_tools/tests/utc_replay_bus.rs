@@ -147,8 +147,8 @@ fn open_latched(bus: &BusNode, md5: &str) -> (hypha_sdk::RawPublisher, hypha_sdk
 /// Moves what `input` holds into `values`: each one's first byte and its send time.
 fn drain_values(input: &mut hypha_sdk::RawSubscriber, values: &mut Vec<(u8, u64)>) {
     while let Some(sample) = input.try_receive().expect("a receive") {
-        let value = *sample.bytes().expect("payload").first().expect("value");
-        values.push((value, sample.identity().expect("identity").transport_sent_nanos));
+        let value = *sample.bytes().first().expect("value");
+        values.push((value, sample.identity().transport_sent_nanos));
     }
 }
 

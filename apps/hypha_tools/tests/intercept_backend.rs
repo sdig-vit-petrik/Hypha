@@ -144,7 +144,7 @@ impl Bench {
             assert!(publisher.publish(frame));
             std::thread::sleep(Duration::from_millis(20));
             while let Some(sample) = consumer.try_receive().expect("receive") {
-                let bytes = sample.bytes().expect("payload").to_vec();
+                let bytes = sample.bytes().to_vec();
                 if accept(&bytes) {
                     return bytes;
                 }
@@ -177,9 +177,8 @@ impl Drop for Bench {
 fn read_state(subscriber: &mut RawSubscriber) -> Option<BackendState> {
     let mut newest = None;
     while let Some(sample) = subscriber.try_receive().expect("state receive") {
-        let message =
-            hypha_sdk::msgs::std_msgs::String::decode_from(sample.bytes().expect("payload"))
-                .expect("std_msgs/String");
+        let message = hypha_sdk::msgs::std_msgs::String::decode_from(sample.bytes())
+            .expect("std_msgs/String");
         newest = Some(toml::from_str::<BackendState>(&message.data).expect("state TOML"));
     }
     newest
@@ -347,13 +346,13 @@ fn state_topic_is_latched() {
         first.is_some()
     });
     let first = first.expect("the late subscriber received no state");
-    let sent = first.identity().expect("identity").transport_sent_nanos;
+    let sent = first.identity().transport_sent_nanos;
     assert!(
         i64::try_from(sent).expect("a stamp") < before,
         "the first state sample was sent after the late subscriber existed: not latched"
     );
-    let message = hypha_sdk::msgs::std_msgs::String::decode_from(first.bytes().expect("payload"))
-        .expect("std_msgs/String");
+    let message =
+        hypha_sdk::msgs::std_msgs::String::decode_from(first.bytes()).expect("std_msgs/String");
     let state = toml::from_str::<BackendState>(&message.data).expect("state TOML");
     assert_eq!(state.backend, bench.name);
     assert_eq!(Path::new(&state.config_path), config.as_path());

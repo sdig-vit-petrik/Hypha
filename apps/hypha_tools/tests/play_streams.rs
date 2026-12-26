@@ -64,7 +64,7 @@ fn record_two_versions(path: &std::path::Path, topic: &str, start: u64) {
 
 fn drain(subscriber: &mut RawSubscriber, values: &mut Vec<Vec<u8>>) {
     while let Some(sample) = subscriber.try_receive().expect("a receive") {
-        values.push(sample.bytes().expect("a payload").to_vec());
+        values.push(sample.bytes().to_vec());
     }
 }
 
@@ -123,10 +123,7 @@ fn a_recording_of_two_versions_on_one_name_is_replayed_on_two_streams() {
 
     assert_eq!(one, (0..BURST).map(|v| vec![v]).collect::<Vec<_>>(), "version 1, in order");
     assert_eq!(two, (0..BURST).map(|v| vec![100 + v, 0]).collect::<Vec<_>>(), "version 2");
-    assert_eq!(
-        first.missing_sequences().expect("count") + second.missing_sequences().expect("count"),
-        0
-    );
+    assert_eq!(first.missing_sequences() + second.missing_sequences(), 0);
     println!("{stdout}");
     assert!(
         stdout.contains(&format!(
@@ -196,8 +193,8 @@ fn a_lockstep_replay_counts_the_queue_of_each_stream_on_its_own() {
 
     assert_eq!(one, (0..BURST).map(|v| vec![v]).collect::<Vec<_>>(), "version 1, in order");
     assert_eq!(two, (0..BURST).map(|v| vec![100 + v, 0]).collect::<Vec<_>>(), "version 2");
-    assert_eq!(first.missing_sequences().expect("count"), 0);
-    assert_eq!(second.missing_sequences().expect("count"), 0);
+    assert_eq!(first.missing_sequences(), 0);
+    assert_eq!(second.missing_sequences(), 0);
     // Each stream fills its queue of 4 on its own: the fifth message of version 1 (at 5 ms)
     // and its ninth (at 9 ms) close a chunk, the other version's messages in between
     // counting for their own stream. Counted by name, the chunk would close every 4 messages.

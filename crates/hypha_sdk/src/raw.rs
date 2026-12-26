@@ -106,11 +106,10 @@ pub struct DiagnosticsReport {
 }
 
 impl DiagnosticsReport {
-    /// Whether a subscriber would receive an array now. True when the transport cannot
-    /// tell.
+    /// Whether a subscriber would receive an array now.
     #[must_use]
     pub fn wanted(&self) -> bool {
-        self.publisher.subscriber_count() != Some(0)
+        self.publisher.subscriber_count() > 0
     }
 
     /// Publish `status` as one array, stamped with the framework clock. False when the
@@ -157,11 +156,9 @@ impl BusNode {
     }
 
     /// The node name: the name given to [`BusNode::new`].
-    ///
-    /// # Errors
-    /// Returns a message when the library refuses the read.
-    pub fn name(&self) -> Result<String, String> {
-        Ok(ffi::node_name(&self.node).to_owned())
+    #[must_use]
+    pub fn name(&self) -> &str {
+        ffi::node_name(&self.node)
     }
 
     /// Subscribes to `topic`.

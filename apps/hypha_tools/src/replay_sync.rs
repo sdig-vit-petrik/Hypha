@@ -169,13 +169,6 @@ impl ChunkPlan {
         Ok(Self { chunk_nanos, opened: start, boundary })
     }
 
-    /// The next boundary on the grid: the first at or after every message given to
-    /// [`Self::next_closed_before`] so far.
-    #[must_use]
-    pub fn boundary(&self) -> u64 {
-        self.boundary
-    }
-
     /// Closes the next boundary when it is before `log_time`, the next message to
     /// publish, and returns it. Call again until it returns `None`: a gap closes each of its
     /// boundaries, empty chunks included, one at a time.
