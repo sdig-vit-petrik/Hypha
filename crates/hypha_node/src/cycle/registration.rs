@@ -97,8 +97,6 @@ pub fn cycle_bind_input(
         Some(history) => registration.runtime.add_binding(Arc::clone(history), options),
         None => registration.runtime.add_disabled_binding(options),
     };
-    // COVERAGE: `capture_options` admits only options the runtime takes, so it refuses a
-    // binding only past `u32::MAX` inputs.
     let index = binding.map_err(Error::from)?;
     crate::locked(&cycle.snapshots.last_step).inputs.push(super::InputState {
         topic: input.topic.clone(),
@@ -126,8 +124,7 @@ pub fn publisher_cycle_owned(publisher: &HyphaPublisher) -> bool {
 /// # Errors
 /// `InvalidArgument` for a cycle `set` does not hold, a zero message count or a publisher
 /// of another node; `ResourceLimit` for a publisher with fewer loans than the count;
-/// `InvalidState` for a publisher another cycle owns or a committed cycle; a refusal of the
-/// cycle runtime.
+/// `InvalidState` for a committed cycle; a refusal of the cycle runtime.
 pub fn cycle_bind_output(
     set: &HyphaWaitSet,
     cycle: CycleId,
@@ -172,17 +169,11 @@ fn reserve_output<'cycle>(
     if !holds_enough_loans {
         return Err(Error::ResourceLimit);
     }
-    if endpoint.cycle_owned.swap(true, Ordering::AcqRel) {
-        return Err(Error::InvalidState);
-    }
-    let added = registration.runtime.add_output(endpoint.max_payload_bytes, max_messages_per_step);
-    // COVERAGE: `add_output` refuses only a count of zero, which `max_messages_per_step`
-    // above excluded, or a 2^32nd output, which memory cannot hold; the closure frees the
-    // publisher for another cycle and returns the status.
-    let index = added.map_err(|status| {
-        endpoint.cycle_owned.store(false, Ordering::Release);
-        Error::from(status)
-    })?;
+    let index =
+        registration.runtime.add_output(endpoint.max_payload_bytes, max_messages_per_step)?;
+    // No other cycle owns it, for the caller gave it by value; the C ABI asks this flag before
+    // it takes a handle.
+    endpoint.cycle_owned.store(true, Ordering::Release);
     Ok(OutputSlot { registration, index })
 }
 

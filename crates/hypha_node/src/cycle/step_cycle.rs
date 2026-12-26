@@ -403,10 +403,7 @@ impl HyphaStepCycle {
             StepCall::Host { scheduled_nanos: now_nanos, missed_periods: 0 }
         };
         let env = step_env(&self.clock, &self.snapshots, drain);
-        let start = begin_step(&env, &mut self.step, call).map_err(|action| match action {
-            CallbackAction::Fail(error) => error,
-            CallbackAction::Continue => Error::InvalidState,
-        })?;
+        let start = begin_step(&env, &mut self.step, call)?;
         if start.time.is_none() {
             // The capture failed: no step runs. Close it and report why.
             // COVERAGE: a harness step is `Host` or `Triggered` with its own trigger step, and

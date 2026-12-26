@@ -260,6 +260,7 @@ pub trait CycleClock: Wake + Send {
     /// The framework input whose frames wake the cycle, beside its own deadlines; none for a
     /// clock that waits for time or for `/clock` alone.
     fn wake_input(&self) -> Option<&FrameworkInput> {
+        // COVERAGE: only the clock of a driver is asked, and that one names its own input.
         None
     }
 

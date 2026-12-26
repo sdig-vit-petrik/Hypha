@@ -523,7 +523,7 @@ impl CallbackDispatcher<'_> {
             Ok(start) => (None, Some(start)),
             // COVERAGE: `step_begin` fails only for a drain fault or a borrowed step state, as the
             // marks of `begin_step` and `step_begin` say.
-            Err(action) => (Some(action), None),
+            Err(error) => (Some(CallbackAction::Fail(error)), None),
         };
         WorkItem::Step(StepWork { attachment, cycle: cycle.id, from, refused, start, timing })
     }

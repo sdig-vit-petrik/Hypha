@@ -300,12 +300,7 @@ pub unsafe fn cycle_tick_open(
     let target = unsafe { CycleTarget::of(cycle.cast_const()) }?;
     // SAFETY: the handle stays live for the call, as above.
     let (set, id) = unsafe { target.waitset() }?;
-    let start = cycle_step_open(&set, id, missed_periods).map_err(|action| match action {
-        // COVERAGE: `cycle_step_open` refuses a step with `Fail` for a cycle the set does not
-        // hold; a live handle's cycle is held, and the destroy of its node ends the handle first.
-        CallbackAction::Fail(error) => HyphaStatus::from(error),
-        CallbackAction::Continue => HyphaStatus::InvalidState,
-    })?; // COVERAGE: the error return of the call above
+    let start = cycle_step_open(&set, id, missed_periods)?;
     let token = mint_token();
     if start.time.is_some() {
         let held = OpenStep::WaitSet {

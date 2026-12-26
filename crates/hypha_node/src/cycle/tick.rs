@@ -177,17 +177,17 @@ pub struct StepStart {
 /// The first phase of a step of `cycle`, which is open from here until [`step_end`].
 ///
 /// # Errors
-/// The action that fails the run, when the step does not begin: nothing is open then.
+/// Why the step does not begin, which fails the run: nothing is open then.
 pub(crate) fn step_begin(
     set: &crate::waitset::HyphaWaitSet,
     cycle: &Cycle,
     call: StepCall,
-) -> Result<StepStart, CallbackAction> {
+) -> Result<StepStart, Error> {
     // A tick inside a tick, or inside a configuration call, is an invalid state.
     let Ok(mut state) = cycle.step_mut() else {
         // COVERAGE: the step state is borrowed only for the length of one call, and a second
         // begin of the same cycle can come only from inside such a call.
-        return Err(CallbackAction::Fail(Error::InvalidState));
+        return Err(Error::InvalidState);
     };
     begin_step(&StepEnv::of(set, cycle), &mut state, call)
 }
@@ -211,15 +211,15 @@ pub(crate) fn step_end(
 /// with [`cycle_step_close`].
 ///
 /// # Errors
-/// `InvalidState` for a cycle `set` does not hold; the action of a step that does not begin.
+/// `InvalidState` for a cycle `set` does not hold; why the step does not begin.
 #[doc(hidden)]
 pub fn cycle_step_open(
     set: &crate::waitset::HyphaWaitSet,
     cycle: super::CycleId,
     missed_periods: u64,
-) -> Result<StepStart, CallbackAction> {
+) -> Result<StepStart, Error> {
     // A cycle the set does not hold is an invalid state of the tick.
-    let held = set.cycle(cycle).map_err(|_| CallbackAction::Fail(Error::InvalidState))?;
+    let held = set.cycle(cycle).map_err(|_| Error::InvalidState)?;
     // Outside a run there is no deadline: the step sees 0, as before its first run-loop step.
     step_begin(set, &held, StepCall::Host { scheduled_nanos: 0, missed_periods })
 }
@@ -258,12 +258,12 @@ pub fn cycle_step_close(
 /// The first half of a step: drain the inputs, capture, and open the step in `state`.
 ///
 /// # Errors
-/// The action that fails the run, when the step does not begin: nothing is open then.
+/// Why the step does not begin, which fails the run: nothing is open then.
 pub(super) fn begin_step(
     env: &StepEnv<'_>,
     state: &mut CycleStep,
     call: StepCall,
-) -> Result<StepStart, CallbackAction> {
+) -> Result<StepStart, Error> {
     let clock = env.clock;
     let replay_cut = call.replay_cut();
     // A replay or triggered step finds its inputs drained by the dispatcher.
@@ -274,14 +274,14 @@ pub(super) fn begin_step(
     {
         // COVERAGE: a host drain fails only on a transport receive fault (`CycleInputSource`
         // drain), which no test can cause; the step does not run and the run fails.
-        return Err(CallbackAction::Fail(status));
+        return Err(status);
     }
     let is_replay = replay_cut.is_some();
     let Ok(replay_cut_nanos) = replay_cut.map(u64::try_from).transpose() else {
         // COVERAGE: a replay cut is a simulated-time reading, and simulated time is never
         // negative (`clock_set_sim_time` refuses it and a `/clock` frame carries unsigned
         // seconds), so the conversion cannot fail.
-        return Err(CallbackAction::Fail(Error::InvalidState));
+        return Err(Error::InvalidState);
     };
     // One reading of the clock for the whole step. A replay step reads its deadline,
     // because the clock has not moved while the catch-up steps run.
@@ -496,7 +496,7 @@ pub fn cycle_tick(
 ) -> CallbackAction {
     let start = match cycle_step_open(set, cycle, missed_periods) {
         Ok(start) => start,
-        Err(action) => return action,
+        Err(error) => return CallbackAction::Fail(error),
     };
     let _step_time = hypha_time::StepTimeGuard::hold(start.step_nanos);
     let answer = start.time.and_then(|time| {
