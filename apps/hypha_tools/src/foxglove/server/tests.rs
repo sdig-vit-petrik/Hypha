@@ -62,6 +62,7 @@ fn a_channel_added_after_a_client_connected_is_advertised_as_a_text_frame() {
         address: "127.0.0.1".to_owned(),
         port: 0,
         max_frame_age: Duration::from_secs(5),
+        publish_on: None,
     };
     let server = FoxgloveServer::bind(options).expect("a server on a free port");
     let url = format!("ws://127.0.0.1:{}", server.local_port());
@@ -147,6 +148,7 @@ fn a_graph_subscriber_gets_the_graph_then_changes_until_it_unsubscribes() {
         address: "127.0.0.1".to_owned(),
         port: 0,
         max_frame_age: Duration::from_secs(5),
+        publish_on: None,
     };
     let graph =
         |listing: &[hypha_sdk::TopicInfo]| crate::foxglove::bridge::connection_graph(listing);
@@ -206,6 +208,7 @@ fn local_server() -> FoxgloveServer {
         address: "127.0.0.1".to_owned(),
         port: 0,
         max_frame_age: Duration::from_secs(60),
+        publish_on: None,
     })
     .expect("a server on a free port")
 }
@@ -261,4 +264,109 @@ fn a_late_request_is_answered_and_holds_up_no_other_client() {
     let (mut client, _) =
         tungstenite::client(format!("ws://{address}"), late).expect("the late handshake");
     assert!(client.read().expect("a frame").is_text(), "the server info of the late client");
+}
+
+/// A client of a server that lets it publish on `bus`, or refuses it; past the server info,
+/// which says which one it is.
+fn publishing_client(
+    bus: Option<Arc<BusNode>>,
+) -> (FoxgloveServer, WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>) {
+    let offered = bus.is_some();
+    let options = ServerOptions {
+        address: "127.0.0.1".to_owned(),
+        port: 0,
+        max_frame_age: Duration::from_secs(60),
+        publish_on: bus,
+    };
+    let server = FoxgloveServer::bind(options).expect("a server on a free port");
+    let url = format!("ws://127.0.0.1:{}", server.local_port());
+    let (mut client, _) = tungstenite::connect(url).expect("a client");
+    assert_eq!(read_text(&mut client).contains("clientPublish"), offered);
+    (server, client)
+}
+
+/// The advertisement of channel 7 for `std_msgs/Bool` on `topic`, with `extra` fields.
+fn advertise_bool(topic: &str, extra: &str) -> Message {
+    let channel = format!(
+        r#"{{"id":7,"topic":"{topic}","encoding":"ros1","schemaName":"std_msgs/Bool"{extra}}}"#
+    );
+    Message::Text(format!(r#"{{"op":"advertise","channels":[{channel}]}}"#))
+}
+
+/// The next sample of `reader`: its payload and its framework time.
+fn next_sample(reader: &mut hypha_sdk::RawSubscriber) -> (Vec<u8>, u64) {
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(60) {
+        if let Some(sample) = reader.try_receive().expect("a receive") {
+            let identity = sample.identity().expect("an identity");
+            let payload = sample.bytes().expect("the payload").to_vec();
+            return (payload, identity.framework_sent_nanos);
+        }
+        thread::yield_now();
+    }
+    panic!("no sample came");
+}
+
+/// #1030: a message of a viewer reaches the bus with the type its channel names, by its own
+/// definition or by the one the topic has. On simulated time it carries the `/clock` the bridge
+/// read last, so no cycle input refuses it as ahead of its clock.
+#[test]
+fn a_client_publishes_on_the_bus_at_the_time_of_the_clock() {
+    let bus = Arc::new(BusNode::new(&hypha_testkit::unique_name("fox_pub")).expect("a node"));
+    let topic = format!("/{}", hypha_testkit::unique_name("throw"));
+    let md5 = "8b94c1b53db61fb6aed406028ad6332a";
+    // An endpoint of the topic names its type to a client that gives no definition.
+    let _known = bus.publish_raw(&topic, "std_msgs/Bool", md5, "bool data\n").expect("a publisher");
+    let options = hypha_sdk::SubscriberOptions::default();
+    let mut reader =
+        bus.subscribe_raw_with_schema(&topic, "std_msgs/Bool", md5, options).expect("a subscriber");
+    let (server, mut client) = publishing_client(Some(Arc::clone(&bus)));
+    let frame = |value: u8| Message::Binary(vec![1, 7, 0, 0, 0, value]);
+
+    for definition in ["", r#","schema":"bool data\n","schemaEncoding":"ros1msg""#] {
+        client.send(advertise_bool(&topic, definition)).expect("an advertise");
+        server.set_publish_time(PublishTime::Clock(5_000_000_000));
+        client.send(frame(1)).expect("a message");
+        assert_eq!(next_sample(&mut reader), (vec![1], 5_000_000_000), "{definition}");
+        client
+            .send(Message::Text(r#"{"op":"unadvertise","channelIds":[7]}"#.into()))
+            .expect("sent");
+        client.send(frame(0)).expect("a message");
+        assert!(read_text(&mut client).contains("channel 7 is not advertised"));
+    }
+
+    client.send(advertise_bool(&topic, "")).expect("an advertise");
+    server.set_publish_time(PublishTime::Awaited);
+    client.send(frame(1)).expect("a message");
+    assert!(read_text(&mut client).contains("/clock has no value yet"));
+    server.set_publish_time(PublishTime::Host);
+    client.send(frame(0)).expect("a message");
+    let (payload, stamp) = next_sample(&mut reader);
+    assert_eq!(payload, [0], "the refused message was not sent later");
+    assert!(stamp > 1_600_000_000_000_000_000, "host time: {stamp}");
+}
+
+/// A viewer that may not publish, or cannot be understood, is told why.
+#[test]
+fn a_refused_advertise_names_its_cause() {
+    let (_server, mut client) = publishing_client(None);
+    client.send(advertise_bool("/throw", "")).expect("an advertise");
+    assert!(read_text(&mut client).contains("--allow-publish"));
+
+    let bus = Arc::new(BusNode::new(&hypha_testkit::unique_name("fox_ref")).expect("a node"));
+    let (_server, mut client) = publishing_client(Some(bus));
+    let cases = [
+        (r#""encoding":"json","schemaName":"std_msgs/Bool""#, "the encoding is json, not ros1"),
+        (r#""encoding":"ros1","schemaName":"nobody/Knows""#, "nobody/Knows"),
+        (r#""encoding":"ros1","schemaName":"a/B","schema":"no type""#, "does not parse"),
+    ];
+    for (fields, cause) in cases {
+        let text = format!(
+            r#"{{"op":"advertise","channels":[{{"id":1,"topic":"/refused","{}}}]}}"#,
+            &fields[1..]
+        );
+        client.send(Message::Text(text)).expect("an advertise");
+        let status = read_text(&mut client);
+        assert!(status.contains(r#""level":2"#) && status.contains(cause), "{status}");
+    }
 }

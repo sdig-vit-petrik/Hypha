@@ -210,7 +210,7 @@ impl HostClock for FixedClock {
 /// reports, and the monotonic stamp its frames carry, are the source's.
 #[test]
 fn a_node_reads_the_host_clock_of_its_source() {
-    let bus = Bus::on_source("fixed_clock", &ReplayOn(&FixedClock));
+    let bus = Bus::on_source("fixed_clock", &ReplayOn(&FixedClock, None));
     assert_eq!(u64::try_from(bus.node.host_clock().steady().nanos()).expect("a u64"), FIXED_NANOS);
     let (_, publisher, subscriber) = bus.topic(4);
     send(&publisher, b"x");

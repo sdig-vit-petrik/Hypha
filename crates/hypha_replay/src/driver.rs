@@ -22,7 +22,8 @@ use hypha_node::timeline::{
 };
 use hypha_node::waitset::HyphaWaitSet;
 
-/// How often the driver looks for acknowledgements, as `hypha play` does.
+/// How often the driver looks at its timeouts and its pace. An acknowledgement wakes it at
+/// once ([`CycleClock::wake_input`]), so in the lockstep no step waits for this interval.
 pub(crate) const ACK_POLL_INTERVAL: Duration = Duration::from_millis(1);
 
 /// The identity of the `/clock` frames the driver sends.
@@ -114,6 +115,11 @@ impl Wake for DriverClock {
 }
 
 impl CycleClock for DriverClock {
+    /// The acknowledgements of the participants; an open-loop driver reads none.
+    fn wake_input(&self) -> Option<&FrameworkInput> {
+        self.lockstep.then_some(&self.progress)
+    }
+
     /// A driver decides its own steps: it is due on every turn.
     fn observe(
         &mut self,

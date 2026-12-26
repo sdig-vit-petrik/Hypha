@@ -112,9 +112,9 @@ impl Drop for Listed {
 #[derive(Default)]
 pub(crate) struct CycleStep {
     pub(crate) attachment: HyphaAttachmentId,
-    /// The listener registrations that wake a triggered cycle, one per trigger stream.
-    /// Empty for a rate cycle.
-    pub(crate) trigger_attachments: Vec<HyphaAttachmentId>,
+    /// The listener registrations that wake the cycle: one per trigger stream of a triggered
+    /// cycle, those of the acknowledgements for a clock driver. Empty for a rate cycle.
+    pub(crate) wake_attachments: Vec<HyphaAttachmentId>,
     pub(crate) runtime: hypha_cycle::CycleRuntime,
     pub(crate) inputs: Vec<CycleInputSource>,
     pub(crate) input_options: Vec<HyphaCycleBindingOptions>,

@@ -7,20 +7,23 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use hypha_core::message::DecodeOwned as _;
+use hypha_core::message::{DecodeOwned as _, EncodeInto as _};
 use hypha_msgs::hypha_msgs::ReplayProgress;
+use hypha_msgs::rosgraph_msgs::Clock;
 use hypha_node::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaPublisher};
 use hypha_node::timeline::{HostClock, SystemClock};
 
-use crate::common::step::push;
+use crate::common::step::{push, run_pulled};
 use crate::common::{
     Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, ReplayOn, clock_publisher, cycle, log, receive,
-    run_status, stepping, trigger_tables,
+    run_status, send, stepping, trigger_tables,
 };
+use hypha_testkit::unique_name;
+
 use crate::lockstep_chain::{Input, Kind, PERIOD, Record, SILENCE, Stage, on};
 
 const START: i64 = 1_000_000_000;
@@ -385,7 +388,7 @@ impl HostClock for CoarseClock {
 /// The sample still has the later send time, or the round would hold the output back.
 #[test]
 fn a_clock_sample_is_stamped_after_the_output_sent_before_it() {
-    let bus = Bus::on_source("driver", &ReplayOn(&CoarseClock));
+    let bus = Bus::on_source("driver", &ReplayOn(&CoarseClock, None));
     let to_stage = format!("/{}", hypha_testkit::unique_name("drv_out"));
     let to_driver = format!("/{}", hypha_testkit::unique_name("drv_back"));
     let stage = Stage::new("stage", Kind::Echo, &[on(&to_stage, SILENCE)], &[&to_driver], 0);
@@ -399,6 +402,49 @@ fn a_clock_sample_is_stamped_after_the_output_sent_before_it() {
     assert_eq!(outputs.len(), 5, "one output a step");
     let ties: Vec<&u64> = outputs.iter().filter(|at| clocks.contains(at)).collect();
     assert_eq!(ties.len(), 0, "a sample tied with an output: {clocks:?} {outputs:?}");
+}
+
+/// #994: an acknowledgement wakes the driver. It looked for one every millisecond, so no step was
+/// shorter; a driver that looks once an hour would make none here.
+#[test]
+fn an_acknowledgement_wakes_the_driver() {
+    const HOUR: Duration = Duration::from_secs(3600);
+    let bus = Bus::on_source("driver", &ReplayOn(&SystemClock, Some(HOUR)));
+    let peer = Bus::peer("answers");
+    let clock = peer.reader("/clock", CLOCK_MD5, 64);
+    let identity = (ReplayProgress::TYPE_NAME, ReplayProgress::SCHEMA_HASH, "");
+    let progress = peer.framework_publisher("/clock_progress", identity);
+    let topics = ["drv_back", "drv_out"].map(|label| format!("/{}", unique_name(label)));
+    let driver = Driver::new(bus, (&topics[0], &topics[1]), &[&peer.name], true);
+    let steps = Arc::clone(&driver.steps);
+    let lease = driver.bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let shared = Arc::clone(&set.shared);
+    std::thread::scope(|scope| {
+        // The participant answers each `/clock` sample until the driver made 5 steps.
+        scope.spawn(|| {
+            turns_until(|| {
+                while let Some((payload, sent, _)) = receive(&clock) {
+                    let read = Clock::decode_from(&payload).expect("a /clock value").clock;
+                    let report = ReplayProgress {
+                        node: peer.name.clone(),
+                        clock_nanos: u64::from(read.secs) * 1_000_000_000 + u64::from(read.nsecs),
+                        clock_sent_nanos: sent,
+                        next_nanos: u64::MAX,
+                        sent: 0,
+                    };
+                    let mut bytes = vec![0; report.encoded_len()];
+                    report.encode_into(&mut bytes).expect("a report");
+                    send(&progress, &bytes);
+                }
+                log(&steps).len() >= 5
+            });
+            shared.request_stop().expect("a stop");
+        });
+        let report = run_pulled(set, None);
+        assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+    });
+    assert!(log(&steps).len() >= 5, "an acknowledgement did not wake the driver");
 }
 
 #[test]

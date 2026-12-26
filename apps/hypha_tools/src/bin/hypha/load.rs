@@ -4,9 +4,12 @@
 
 use clap::Parser;
 use clap::error::ErrorKind;
+use hypha_tools::load::pacing::host_timer_baseline;
 use hypha_tools::load::{EXIT_RUN_FAILED, coordinator, worker};
+use hypha_tools::replay_sync::parse_seconds;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use crate::cli::stop_on_signals;
 
@@ -21,18 +24,33 @@ use crate::cli::stop_on_signals;
 )]
 struct Cli {
     /// The workload file (TOML).
-    #[arg(value_name = "workload.toml", required_unless_present = "worker")]
+    #[arg(value_name = "workload.toml", required_unless_present_any = ["worker", "timer_baseline"])]
     workload: Option<PathBuf>,
     /// The report to write (JSON).
-    #[arg(long = "report", value_name = "file", required_unless_present = "worker")]
+    #[arg(long = "report", value_name = "file", required_unless_present_any = ["worker", "timer_baseline"])]
     report: Option<PathBuf>,
     /// The recording, when the workload turns the recorder on (default: the report's path
     /// with the extension .mcap).
     #[arg(long = "recording", value_name = "file")]
     recording: Option<PathBuf>,
+    /// Runs no workload: measures for this many seconds how late the host wakes a thread that
+    /// only sleeps, every millisecond, and prints it. It starts no node.
+    #[arg(long = "timer-baseline", value_name = "s", conflicts_with_all = ["workload", "report", "recording", "worker"], value_parser = parse_span)]
+    timer_baseline: Option<Duration>,
     /// Runs as the worker process of this name; the coordinator starts it.
     #[arg(long = "worker", value_name = "process", hide = true, conflicts_with_all = ["workload", "report", "recording"])]
     worker: Option<String>,
+}
+
+/// Reads the span of `--timer-baseline`: more than 0 and at most a day.
+fn parse_span(text: &str) -> Result<Duration, String> {
+    const DAY: Duration = Duration::from_secs(86_400);
+    parse_seconds("--timer-baseline", text).and_then(|span| {
+        if span.is_zero() || span > DAY {
+            return Err("--timer-baseline takes more than 0 and at most 86400 seconds".to_owned());
+        }
+        Ok(span)
+    })
 }
 
 /// Runs the tool; `args` is the whole command line, `args[0]` the name it shows.
@@ -50,6 +68,10 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
             return ExitCode::from(EXIT_RUN_FAILED);
         }
     };
+    if let Some(span) = cli.timer_baseline {
+        println!("hypha load: {}", host_timer_baseline(span));
+        return ExitCode::SUCCESS;
+    }
     if let Some(process) = cli.worker {
         return ExitCode::from(worker::run(&process));
     }

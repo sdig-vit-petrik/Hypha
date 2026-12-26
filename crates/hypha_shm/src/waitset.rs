@@ -242,31 +242,20 @@ impl WaitSet {
         Ok(())
     }
 
-    /// Run on the calling thread until a stop or a failure. `budget` bounds the turns
-    /// before readiness is checked again.
+    /// Run on the calling thread until a stop or a failure.
     #[must_use]
-    pub fn run(&mut self, budget: u32, dispatcher: &mut impl Dispatcher) -> RunReport {
-        self.run_bounded(budget, None, dispatcher)
+    pub fn run(&mut self, dispatcher: &mut impl Dispatcher) -> RunReport {
+        self.run_bounded(None, dispatcher)
     }
 
     /// Run for at most `limit`, then stop as if the application had asked.
     #[must_use]
-    pub fn run_for(
-        &mut self,
-        budget: u32,
-        limit: Duration,
-        dispatcher: &mut impl Dispatcher,
-    ) -> RunReport {
-        self.run_bounded(budget, Some(limit), dispatcher)
+    pub fn run_for(&mut self, limit: Duration, dispatcher: &mut impl Dispatcher) -> RunReport {
+        self.run_bounded(Some(limit), dispatcher)
     }
 
-    fn run_bounded(
-        &self,
-        budget: u32,
-        limit: Option<Duration>,
-        dispatcher: &mut impl Dispatcher,
-    ) -> RunReport {
-        let mut run = self.start_run(budget, limit);
+    fn run_bounded(&self, limit: Option<Duration>, dispatcher: &mut impl Dispatcher) -> RunReport {
+        let mut run = self.start_run(limit);
         loop {
             let call = match run.next(self, |now| dispatcher.next_deadline(now)) {
                 Next::Call(call) => call,
@@ -284,12 +273,10 @@ impl WaitSet {
     }
 
     /// Start a run of this `WaitSet` that `RunLoop::next` drives, one call at a time, for at
-    /// most `limit` if it has one. `budget` bounds the calls of one turn. End it with
-    /// [`Self::end_run`].
+    /// most `limit` if it has one. End it with [`Self::end_run`].
     #[must_use]
-    pub fn start_run(&self, budget: u32, limit: Option<Duration>) -> RunLoop {
+    pub fn start_run(&self, limit: Option<Duration>) -> RunLoop {
         let mut run = RunLoop {
-            budget,
             deadline: None,
             ids: Vec::new(),
             ticks: Vec::new(),
@@ -300,13 +287,13 @@ impl WaitSet {
             at: At::Wait,
             walk: TurnWalk::default(),
         };
-        self.restart_run(&mut run, budget, limit);
+        self.restart_run(&mut run, limit);
         run
     }
 
     /// [`Self::start_run`] into `run`, whose buffers the new run keeps: a run started
     /// this way allocates nothing.
-    pub fn restart_run(&self, run: &mut RunLoop, budget: u32, limit: Option<Duration>) {
+    pub fn restart_run(&self, run: &mut RunLoop, limit: Option<Duration>) {
         let started = self.session.steady();
         let registrations = &self.registrations;
         run.ids.clear();
@@ -322,7 +309,6 @@ impl WaitSet {
         for (index, registration) in registrations.iter().enumerate() {
             registration.start(&mut run.state, index);
         }
-        run.budget = budget;
         run.deadline = limit.map(|limit| {
             let limit = hypha_time::Duration::from_std(limit).nanos();
             hypha_time::Time::from_nanos(started.nanos().saturating_add(limit))
@@ -394,7 +380,6 @@ enum At {
 /// caller may run each call's work, and come back, as it likes.
 #[derive(Debug)]
 pub struct RunLoop {
-    budget: u32,
     deadline: Option<hypha_time::Time>,
     ids: Vec<AttachmentId>,
     /// The ticks of each periodic registration, in the order of `ids`.
@@ -451,7 +436,7 @@ impl RunLoop {
             self.sync(set);
         }
         if self.at == At::Turn {
-            let event = self.state.next_event(&mut self.walk, &self.ids, self.budget);
+            let event = self.state.next_event(&mut self.walk, &self.ids);
             return Next::Call(event.map_or_else(
                 || {
                     self.at = At::Tick;

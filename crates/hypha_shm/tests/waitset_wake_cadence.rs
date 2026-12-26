@@ -9,8 +9,6 @@ use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
 use hypha_testkit::unique_name;
 use hypha_time::{Time, steady_now};
 
-const BUDGET: u32 = 64;
-
 /// The period of the timer these tests hold: a 5 Hz cycle.
 const TIMER_PERIOD: hypha_time::Duration = hypha_time::Duration::from_nanos(200_000_000);
 
@@ -72,7 +70,7 @@ fn a_waitset_with_only_a_timer_wakes_at_the_timer_rate() {
     waitset.attach(Vec::new(), Trigger::Timed).expect("attach the timer");
 
     let mut dispatcher = TimerDispatcher::new();
-    let _report = waitset.run_for(BUDGET, RUN_LENGTH, &mut dispatcher);
+    let _report = waitset.run_for(RUN_LENGTH, &mut dispatcher);
 
     // The wakes per timer run are the claim, not how many runs a loaded host managed: a
     // 50 ms poll would add about 15 turns to the 5 runs of an idle host.
@@ -91,7 +89,7 @@ fn an_idle_subscription_adds_no_wake() {
     waitset.attach(Vec::new(), Trigger::Timed).expect("attach the timer");
 
     let mut dispatcher = TimerDispatcher::new();
-    let _report = waitset.run_for(BUDGET, RUN_LENGTH, &mut dispatcher);
+    let _report = waitset.run_for(RUN_LENGTH, &mut dispatcher);
 
     // Nothing is published, so the run wakes for the timer alone, as without the listener.
     assert_wakes_follow_the_timer(&dispatcher, "an idle subscription woke the run");

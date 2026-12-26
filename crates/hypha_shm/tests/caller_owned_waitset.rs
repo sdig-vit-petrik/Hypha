@@ -18,8 +18,6 @@ use hypha_shm::waitset::{
 use hypha_shm::{Subscriber, Transport};
 use hypha_testkit::unique_name;
 
-const BUDGET: u32 = 64;
-
 /// Counts what one run delivered, then stops the run after enough work.
 struct CountingDispatcher {
     endpoints: Vec<(AttachmentId, Subscriber)>,
@@ -93,7 +91,7 @@ fn an_event_driven_subscription_delivers_queued_data_on_the_calling_thread() {
 
     let mut dispatcher = CountingDispatcher::new(1, 0);
     dispatcher.own(attachment, subscriber);
-    let report = waitset.run(BUDGET, &mut dispatcher);
+    let report = waitset.run(&mut dispatcher);
 
     assert_eq!(report.reason, StopReason::Requested);
     assert_eq!(dispatcher.data, vec![b"scan".to_vec()]);
@@ -116,7 +114,7 @@ fn a_periodic_subscription_ticks_without_any_publisher() {
     // The call at the start of the run, then three periods.
     let mut dispatcher = CountingDispatcher::new(0, 4);
     dispatcher.own(attachment, subscriber);
-    let report = waitset.run(BUDGET, &mut dispatcher);
+    let report = waitset.run(&mut dispatcher);
 
     assert_eq!(report.reason, StopReason::Requested);
     assert_eq!(dispatcher.empty, 4, "the period must tick without a publisher");
@@ -146,7 +144,7 @@ fn a_stop_handle_ends_a_run_from_another_thread() {
 
     let mut dispatcher = CountingDispatcher::new(0, 0);
     dispatcher.own(attachment, subscriber);
-    let report = waitset.run(BUDGET, &mut dispatcher);
+    let report = waitset.run(&mut dispatcher);
     stopper.join().expect("join");
 
     assert_eq!(report.reason, StopReason::Requested);
@@ -181,13 +179,13 @@ fn two_waitsets_run_on_two_application_threads() {
     let worker = std::thread::spawn(move || {
         let mut dispatcher = CountingDispatcher::new(0, 3);
         dispatcher.own(attachment_b, subscriber_b);
-        let report = waitset_b.run(BUDGET, &mut dispatcher);
+        let report = waitset_b.run(&mut dispatcher);
         (report.reason, dispatcher.empty)
     });
 
     let mut dispatcher = CountingDispatcher::new(0, 3);
     dispatcher.own(attachment_a, subscriber_a);
-    let report_a = waitset_a.run(BUDGET, &mut dispatcher);
+    let report_a = waitset_a.run(&mut dispatcher);
     let (reason_b, empty_b) = worker.join().expect("join");
 
     assert_eq!(report_a.reason, StopReason::Requested);
@@ -245,7 +243,7 @@ fn a_bounded_run_takes_one_turn_even_when_its_limit_passed_during_setup() {
     let mut dispatcher = CountingDispatcher::new(0, 0);
     dispatcher.own(attachment, subscriber);
     // One nanosecond has passed before the run first looks at its deadline.
-    let report = waitset.run_for(BUDGET, Duration::from_nanos(1), &mut dispatcher);
+    let report = waitset.run_for(Duration::from_nanos(1), &mut dispatcher);
 
     assert_eq!(report.reason, StopReason::Deadline);
     assert_eq!(dispatcher.data, vec![b"scan".to_vec()], "the queued sample was not served");
@@ -285,7 +283,7 @@ fn a_tick_that_ends_the_run_is_reported_after_its_turn() {
         let mut waitset = receiver.waitset(&unique_name("waitset_tick_ctl")).expect("waitset");
         let listener = subscriber.open_listeners().expect("open a listener");
         waitset.attach(listener, Trigger::Event).expect("attach");
-        let report = waitset.run(BUDGET, &mut EndingTick { ending });
+        let report = waitset.run(&mut EndingTick { ending });
         assert_eq!((report.reason, report.error), (reason, error), "{ending:?}");
     }
 }
@@ -386,7 +384,7 @@ fn graph_event_wakes(waitset: &mut WaitSet, run: &str) {
     });
 
     let mut disp = GraphWakeDisp { woke: Arc::clone(&woke), started: Some(barrier) };
-    let report = waitset.run_for(BUDGET, Duration::from_secs(5), &mut disp);
+    let report = waitset.run_for(Duration::from_secs(5), &mut disp);
     notifier.join().expect("join");
     assert_eq!(report.reason, StopReason::Requested);
     assert_eq!(woke.load(Ordering::SeqCst), 1, "remaining graph listener woke the WaitSet");
@@ -426,7 +424,7 @@ fn a_waitset_counts_the_native_wait_it_enters() {
             }
             stop.request_stop().expect("stop");
         });
-        waitset.run(BUDGET, &mut dispatcher)
+        waitset.run(&mut dispatcher)
     });
     assert_eq!(report.reason, StopReason::Requested);
     assert!(transport.native_waits() >= 1);
@@ -445,7 +443,7 @@ fn a_wake_registration_attached_to_an_open_run_starts_idle() {
         transport.subscribe(&spec).expect("another subscriber"),
     );
     let mut waitset = transport.waitset("open_run_ctl").expect("waitset");
-    let mut run = waitset.start_run(BUDGET, None);
+    let mut run = waitset.start_run(None);
     let woken = waitset.attach(idle.open_listeners().expect("listeners"), Trigger::Wake);
     let evented = waitset.attach(eager.open_listeners().expect("listeners"), Trigger::Event);
     let (woken, evented) = (woken.expect("attach"), evented.expect("attach"));
@@ -489,10 +487,10 @@ fn a_wake_registration_whose_flag_is_up_is_called_before_the_run_sleeps() {
         let limit = Some(Duration::from_secs(1));
         let (mut run, attached) = if open_run {
             waitset.detach(first).expect("detach with the flag up");
-            let run = waitset.start_run(BUDGET, limit);
+            let run = waitset.start_run(limit);
             (run, attach(&mut waitset).expect("attach again"))
         } else {
-            (waitset.start_run(BUDGET, limit), first)
+            (waitset.start_run(limit), first)
         };
         let called = loop {
             match run.next(&waitset, |_| None) {
