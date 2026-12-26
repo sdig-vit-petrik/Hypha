@@ -196,7 +196,7 @@ fn periodic_trigger_validation_and_isolation_from_events() {
     // Drain the initial start-of-run turn, then send a sample: the 60s periodic attachment
     // must NOT be woken or dispatched by the publisher's send (#777).
     let mut spy = Spy(0);
-    let _ = waitset.run_for(4, Duration::ZERO, &mut spy);
+    let _ = waitset.run_for(Duration::ZERO, &mut spy);
 
     let mut loan = publisher.loan(8).expect("loan");
     loan.as_mut_bytes().fill(1);
@@ -214,11 +214,11 @@ fn periodic_trigger_validation_and_isolation_from_events() {
     .expect("send");
 
     let mut spy2 = Spy(0);
-    let _ = waitset.run_for(4, Duration::from_millis(20), &mut spy2);
+    let _ = waitset.run_for(Duration::from_millis(20), &mut spy2);
     assert_eq!(spy2.0, 1, "periodic attachment runs only turn-0 drain, never extra event wakes");
 
     let mut send_once = SendOnce { pub_: &publisher, events: 0 };
-    let _ = waitset.run_for(4, Duration::from_millis(20), &mut send_once);
+    let _ = waitset.run_for(Duration::from_millis(20), &mut send_once);
     assert_eq!(
         send_once.events, 1,
         "a sample published during a run must not re-fire a Trigger::Periodic attachment"

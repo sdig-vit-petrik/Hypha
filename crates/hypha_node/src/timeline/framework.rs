@@ -146,7 +146,7 @@ impl FrameWatch {
     /// The transport's error when the wait fails.
     pub fn wait(&mut self, limit: std::time::Duration) -> Result<bool, Error> {
         let mut arrival = Arrival(false);
-        let report = self.set.run_for(1, limit, &mut arrival);
+        let report = self.set.run_for(limit, &mut arrival);
         match (report.reason, report.error) {
             (StopReason::Requested | StopReason::Deadline, _) => Ok(arrival.0),
             // COVERAGE: a watch run ends in another way only on a failed native wait, and no

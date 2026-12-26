@@ -150,13 +150,15 @@ pub struct TurnState {
     pub ready: Vec<bool>,
     /// The registration the next turn looks at first.
     cursor: usize,
+    /// The registration had its event in the turn in progress.
+    called: Vec<bool>,
 }
 
 impl TurnState {
     /// Every attachment starts ready, so data queued at run entry is delivered.
     #[must_use]
     pub fn new(count: usize) -> Self {
-        Self { ready: vec![true; count], cursor: 0 }
+        Self { ready: vec![true; count], cursor: 0, called: Vec::with_capacity(count) }
     }
 
     /// Start again as [`Self::new`] would, for `count` registrations, keeping the buffers.
@@ -200,22 +202,26 @@ impl TurnState {
         let after = old.get(self.cursor..).unwrap_or_default();
         self.cursor =
             after.iter().find_map(|id| new.iter().position(|held| held == id)).unwrap_or(0);
+        self.called = new
+            .iter()
+            .map(|id| place(id).and_then(|at| self.called.get(at)) == Some(&true))
+            .collect();
         self.ready = ready;
         walk.answering = walk
             .answering
             .and_then(|(_, id)| new.iter().position(|held| *held == id).map(|at| (at, id)));
     }
 
-    /// Deliver one bounded turn of work to the registrations `ids`, rotating over the
-    /// ready ones so a busy one cannot starve the others. `Some` ends the run.
+    /// Deliver one bounded turn of work to the registrations `ids`: one event for each
+    /// ready one, so a busy one cannot starve the others, a timer or a stop. `Some` ends
+    /// the run.
     pub fn dispatch_turn(
         &mut self,
         ids: &[AttachmentId],
-        budget: u32,
         dispatcher: &mut impl Dispatcher,
     ) -> Option<RunReport> {
         let mut walk = TurnWalk::default();
-        while let Some(attachment) = self.next_event(&mut walk, ids, budget) {
+        while let Some(attachment) = self.next_event(&mut walk, ids) {
             let report = self.event_answered(&mut walk, dispatcher.on_event(attachment));
             if report.is_some() {
                 return report;
@@ -225,18 +231,20 @@ impl TurnState {
     }
 
     /// The registration whose event the bounded turn that `walk` follows calls next, or `None`
-    /// when the turn is over. A turn has `budget` calls, and at least one for each
-    /// registration: a run may end after one turn, and the next one starts at the first
-    /// registration again. The answer goes to [`Self::event_answered`].
+    /// when the turn is over. A turn calls each ready registration once, from where the last
+    /// turn stopped: one that has more work waits for the next turn. The answer goes to [`Self::event_answered`].
     pub fn next_event(
         &mut self,
         walk: &mut TurnWalk,
         ids: &[AttachmentId],
-        budget: u32,
     ) -> Option<AttachmentId> {
         let count = ids.len();
-        let budget = u32::try_from(count).map_or(budget, |count| budget.max(count));
-        while walk.spent < budget && walk.examined < count {
+        if !walk.started {
+            walk.started = true;
+            self.called.clear();
+            self.called.resize(count, false);
+        }
+        while walk.examined < count {
             let index = self.cursor.checked_rem(count)?;
             self.cursor = index.wrapping_add(1).checked_rem(count)?;
             walk.examined = walk.examined.saturating_add(1);
@@ -248,8 +256,12 @@ impl TurnState {
             if !self.ready.get(index).copied().unwrap_or(false) {
                 continue;
             }
+            if let Some(called) = self.called.get_mut(index)
+                && core::mem::replace(called, true)
+            {
+                continue;
+            }
             walk.examined = 0;
-            walk.spent = walk.spent.saturating_add(1);
             walk.answering = Some((index, attachment));
             return Some(attachment);
         }
@@ -280,7 +292,9 @@ impl TurnState {
 /// Where one bounded turn stands between its calls.
 #[derive(Debug, Default)]
 pub struct TurnWalk {
-    spent: u32,
+    /// The turn has begun: its registrations are marked as not called yet.
+    started: bool,
+    /// The positions looked at since the last call.
     examined: usize,
     /// The registration whose event answer comes next.
     answering: Option<(usize, AttachmentId)>,

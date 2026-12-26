@@ -33,24 +33,24 @@ fn every_registration_starts_ready_except_an_idle_one_and_a_reset_state_starts_a
     assert_eq!(state.ready, [false, true]);
     assert!(state.has_pending_work());
     let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&IDS, 8, &mut recorder), None);
+    assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
     assert_eq!(recorder.events, [20]);
     assert!(!state.has_pending_work());
 
     state.reset(3);
     assert_eq!(state.ready, [true; 3]);
     state.reset(0);
-    assert_eq!(state.dispatch_turn(&[], 4, &mut recorder), None);
+    assert_eq!(state.dispatch_turn(&[], &mut recorder), None);
     assert!(!state.has_pending_work());
 }
 
 #[test]
-fn a_turn_ends_at_its_budget_and_the_next_one_goes_on_with_the_next_registration() {
+fn a_registration_with_more_work_is_called_once_per_turn() {
     let mut state = TurnState::new(2);
     let mut recorder = Recorder { busy: true, ..Recorder::default() };
-    for events in [[10, 20, 10], [20, 10, 20]] {
-        assert_eq!(state.dispatch_turn(&IDS, 3, &mut recorder), None);
-        assert_eq!(std::mem::take(&mut recorder.events), events);
+    for _ in 0..2 {
+        assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
+        assert_eq!(std::mem::take(&mut recorder.events), IDS);
     }
 }
 
@@ -58,7 +58,7 @@ fn a_turn_ends_at_its_budget_and_the_next_one_goes_on_with_the_next_registration
 fn a_drained_registration_is_called_once_more_when_it_is_made_ready() {
     let mut state = TurnState::new(2);
     let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&IDS, 8, &mut recorder), None);
+    assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
     assert_eq!(recorder.events, IDS);
     assert!(!state.has_pending_work());
 
@@ -66,7 +66,7 @@ fn a_drained_registration_is_called_once_more_when_it_is_made_ready() {
     state.make_ready(1);
     state.make_ready(7);
     assert_eq!(state.ready, [false, true]);
-    assert_eq!(state.dispatch_turn(&IDS, 8, &mut recorder), None);
+    assert_eq!(state.dispatch_turn(&IDS, &mut recorder), None);
     assert_eq!(recorder.events, [10, 20, 20]);
     assert!(!state.has_pending_work());
 }
@@ -75,12 +75,12 @@ fn a_drained_registration_is_called_once_more_when_it_is_made_ready() {
 fn a_realigned_state_keeps_the_survivors_drops_the_detached_and_starts_the_new_ready() {
     let mut state = TurnState::new(3);
     let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&[10, 20, 30], 8, &mut recorder), None);
+    assert_eq!(state.dispatch_turn(&[10, 20, 30], &mut recorder), None);
     state.make_ready(2);
     // 20 left, 40 joined: 10 stays drained, 30 stays ready, 40 is ready.
     state.realign(&[10, 20, 30], &[10, 30, 40], &mut TurnWalk::default());
     assert_eq!(state.ready, [false, true, true]);
-    assert_eq!(state.dispatch_turn(&[10, 30, 40], 8, &mut recorder), None);
+    assert_eq!(state.dispatch_turn(&[10, 30, 40], &mut recorder), None);
     assert_eq!(recorder.events, [10, 20, 30, 30, 40]);
 }
 
@@ -91,15 +91,38 @@ fn a_realigned_turn_goes_on_where_it_was_and_loses_the_walk_of_a_detached_regist
     let ids = [10, 20, 30];
     // The turn handed out 10's event and was answered; 20's event is out next.
     for _ in 0..2 {
-        let event = state.next_event(&mut walk, &ids, 8).expect("an event");
+        let event = state.next_event(&mut walk, &ids).expect("an event");
         assert_eq!(state.event_answered(&mut walk, EventOutcome::MoreWork), None, "{event}");
     }
     // 10 is detached between the items: the turn goes on with 30, after 20.
     state.realign(&ids, &[20, 30], &mut walk);
-    assert_eq!(state.next_event(&mut walk, &[20, 30], 8), Some(30));
+    assert_eq!(state.next_event(&mut walk, &[20, 30]), Some(30));
     // A walk that named a detached registration answers nothing.
     state.realign(&[20, 30], &[20], &mut walk);
     assert_eq!(state.event_answered(&mut walk, EventOutcome::Stop), None);
+}
+
+/// An attach moves the positions of a turn that began in the middle of the list: the walk
+/// comes to a registration again, and it gets no second event.
+#[test]
+fn an_attach_during_a_turn_calls_no_registration_twice() {
+    fn turn(state: &mut TurnState, walk: &mut TurnWalk, ids: &[u64]) -> Option<u64> {
+        let event = state.next_event(walk, ids)?;
+        assert_eq!(state.event_answered(walk, EventOutcome::MoreWork), None);
+        Some(event)
+    }
+    let mut state = TurnState::new(3);
+    state.start_idle(1);
+    state.start_idle(2);
+    assert_eq!(turn(&mut state, &mut TurnWalk::default(), &[10, 20, 30]), Some(10));
+    state.make_ready(1);
+    state.make_ready(2);
+
+    let mut walk = TurnWalk::default();
+    assert_eq!(turn(&mut state, &mut walk, &[10, 20, 30]), Some(20));
+    state.realign(&[10, 20, 30], &[10, 20, 30, 40], &mut walk);
+    let rest = std::iter::from_fn(|| turn(&mut state, &mut walk, &[10, 20, 30, 40]));
+    assert_eq!(rest.collect::<Vec<_>>(), [30, 40, 10]);
 }
 
 #[test]
@@ -111,7 +134,7 @@ fn a_failing_event_ends_the_turn_with_the_registration_named() {
         }
     }
     let mut state = TurnState::new(1);
-    let report = state.dispatch_turn(&[5], 8, &mut Failing).expect("the turn ends");
+    let report = state.dispatch_turn(&[5], &mut Failing).expect("the turn ends");
     assert_eq!(report, RunReport::runtime_failed(PortError::Timeout, Some(5)));
     assert_eq!(report.reason, StopReason::RuntimeFailed);
 }
@@ -151,15 +174,4 @@ fn a_wait_has_no_limit_unless_work_or_a_deadline_bounds_it() {
     for ((deadline, work, first), wait, what) in cases {
         assert_eq!(next_wait_slice(deadline, now, work, first), wait, "{what}");
     }
-}
-
-/// FSR-13: a run may end after one turn, so a turn calls every ready registration once, also
-/// when there are more of them than its budget.
-#[test]
-fn a_turn_reaches_every_ready_registration_whatever_its_budget() {
-    let ids = [10, 20, 30];
-    let mut state = TurnState::new(ids.len());
-    let mut recorder = Recorder::default();
-    assert_eq!(state.dispatch_turn(&ids, 2, &mut recorder), None);
-    assert_eq!(recorder.events, ids);
 }

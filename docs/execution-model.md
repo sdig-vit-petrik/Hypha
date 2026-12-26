@@ -129,13 +129,13 @@ Every turn is bounded, so one busy topic cannot starve a timer or a stop.
 |---|---|---|
 | Registrations per `WaitSet` | 128 | Attach returns `ResourceLimit`. |
 | Samples per attachment per turn | 8 | The attachment stays ready; the rotation moves on. |
-| Ready attachments served before a readiness recheck | 64, or every registration when there are more | The loop rechecks the native `WaitSet`. |
+| Calls to one ready attachment before a readiness recheck | 1 batch | The loop rechecks the native `WaitSet`. |
 | Slow-callback budget | a timer's or cycle's period; 10 ms for a subscription | A counter, and a warning at most once per second per callback. |
 
-These are engineering defaults, not safety limits; measure on the target. A bad limit is
-refused, never clamped: zero, or a batch above the dispatch budget, is `InvalidArgument`.
-The dispatcher rotates over ready attachments with a cursor, and rejected frames count
-against the batch, so corrupt traffic is bounded like valid traffic.
+These are engineering defaults, not safety limits; measure on the target. A turn serves each
+ready attachment once, then runs the due timers and looks for new arrivals and a stop before
+the next turn. Rejected frames count against the batch, so corrupt traffic is bounded like
+valid traffic.
 
 The slow-callback budget is the one limit a node sets in its file: `slow_callback_ms` in
 `[log]` (0 to 3600000). It replaces the default of every callback of the node; 0 writes no

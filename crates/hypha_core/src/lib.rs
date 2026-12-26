@@ -5,7 +5,7 @@
 //! - `frame_validation`: frame header/CRC/sequence/timestamp validation rules
 //! - `message`: message trait and schema identity abstractions
 //! - `parameters` / `parameters_load` / `parameter_constraints`: TOML config loader, `${ENV}`, `include`, range checks
-//! - `dispatch`: `WaitSet` dispatch limits and fairness budgets
+//! - `dispatch`: `WaitSet` dispatch limits and callback budgets
 
 extern crate alloc;
 

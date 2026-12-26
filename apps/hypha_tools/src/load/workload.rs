@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::load::probe::PROBE_HEADER_BYTES;
 use crate::recorder::McapCompression;
-use hypha_sdk::DEFAULT_QUEUE;
 
 /// Subscribers a topic admits, `hypha load` workers and `hypha record` included; a further
 /// one is refused by the transport.
@@ -31,6 +30,11 @@ pub const MIN_HEARTBEAT_NANOS: u64 = 10_000_000_000;
 
 /// The highest topic rate: one message per nanosecond period.
 const MAX_RATE_HZ: f64 = 1e9;
+
+/// The samples a turn of a `WaitSet` takes from one subscription at most
+/// (`docs/execution-model.md` §5). A queue that is filled meanwhile gives them all, also a
+/// shallower one.
+const SAMPLES_PER_TURN: u64 = 8;
 
 /// A parsed and checked workload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -264,11 +268,11 @@ pub enum WorkloadError {
     /// The name the recorder's process takes in the report.
     ReservedProcessName,
     /// A process whose subscribers can hold its main loop longer than the heartbeat
-    /// bound: a full queue of each, times its work per sample.
+    /// bound: one batch of each, times its work per sample.
     StarvedHeartbeat {
         /// The process.
         process: String,
-        /// Its queued work, in microseconds.
+        /// The work of one turn, in microseconds.
         work_us: u64,
         /// The heartbeat bound, in microseconds.
         bound_us: u64,
@@ -318,9 +322,9 @@ impl fmt::Display for WorkloadError {
             }
             Self::StarvedHeartbeat { process, work_us, bound_us } => write!(
                 out,
-                "process '{process}': full queues times work_us are {work_us} us of work in \
-                 one turn, which reaches the heartbeat bound of {bound_us} us (the larger of \
-                 10 s and three sample intervals); lower work_us or depth, or give the slow \
+                "process '{process}': 8 samples of each subscriber times work_us are {work_us} \
+                 us of work in one turn, which reaches the heartbeat bound of {bound_us} us (the \
+                 larger of 10 s and three sample intervals); lower work_us, or give the slow \
                  reader a process of its own"
             ),
         }
@@ -447,8 +451,8 @@ impl Workload {
         interval.max(MIN_HEARTBEAT_NANOS)
     }
 
-    /// Refuses a process whose subscribers' full queues, times their work per sample,
-    /// reach the heartbeat bound: one turn of its `WaitSet` would hold its heartbeat.
+    /// Refuses a process whose subscribers' batches, times their work per sample, reach
+    /// the heartbeat bound: one turn of its `WaitSet` would hold its heartbeat.
     fn check_heartbeat(&self) -> Result<(), WorkloadError> {
         let bound_us = self.heartbeat_nanos().checked_div(1_000).unwrap_or(0);
         for process in &self.processes {
@@ -457,11 +461,7 @@ impl Workload {
                 .iter()
                 .flat_map(|topic| &topic.subscribers)
                 .filter(|subscriber| subscriber.process == process.name)
-                .map(|subscriber| {
-                    let depth =
-                        if subscriber.depth == 0 { DEFAULT_QUEUE } else { subscriber.depth };
-                    u64::try_from(depth).unwrap_or(u64::MAX).saturating_mul(subscriber.work_us)
-                })
+                .map(|subscriber| SAMPLES_PER_TURN.saturating_mul(subscriber.work_us))
                 .fold(0_u64, u64::saturating_add);
             if work_us >= bound_us {
                 return Err(WorkloadError::StarvedHeartbeat {
