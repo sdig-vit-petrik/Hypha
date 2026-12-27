@@ -13,7 +13,8 @@ use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use hypha_node::safe::{
     CallbackAction, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
     SubscriberSettings, cycle_bind_input, cycle_commit, cycle_create, cycle_tick, image_binding,
-    node_create, node_default_waitset, subscribe_typed, subscriber_counters, subscriber_receive,
+    node_create, node_default_waitset, node_destroy, subscribe_typed, subscriber_counters,
+    subscriber_receive,
 };
 use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::unique_name;
@@ -107,4 +108,7 @@ fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
         seen == 1
     });
     assert!(counted, "the step's image does not carry the refused frame");
+    // The default WaitSet holds a share of its node until the node is destroyed.
+    drop(lease);
+    node_destroy(&node);
 }

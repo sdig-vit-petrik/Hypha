@@ -7,5 +7,6 @@ dir = "target-miri/nextest"
 [profile.default]
 fail-fast = false
 failure-output = "immediate-final"
-# A test still running after ten minutes under Miri is ended and fails.
-slow-timeout = { period = "120s", terminate-after = 5 }
+# A test still running after twenty minutes under Miri is ended and fails: it hangs. The longest
+# take nine on a development host that runs one test per core.
+slow-timeout = { period = "120s", terminate-after = 10 }
