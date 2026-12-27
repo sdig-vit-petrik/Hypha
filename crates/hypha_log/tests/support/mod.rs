@@ -51,13 +51,9 @@ impl Outcome for TestResult {
 const CHILD_VARIABLE: &str = "HYPHA_LOG_TEST_CHILD";
 
 /// Run `body` in a child process of this test binary, unless this process is that
-/// child: the logging configuration is one value per process. Under Miri the body runs
-/// in the test's own process.
+/// child: the logging configuration is one value per process.
 pub(crate) fn in_own_process<T: Outcome>(test: &str, body: fn() -> T) -> TestResult {
-    let is_child = std::env::var(CHILD_VARIABLE).as_deref() == Ok(test);
-    let has_own_process =
-        cfg!(miri) && std::env::var("NEXTEST_EXECUTION_MODE").as_deref() == Ok("process-per-test");
-    if is_child || has_own_process {
+    if std::env::var(CHILD_VARIABLE).as_deref() == Ok(test) {
         return body().into_test_result();
     }
     let status = std::process::Command::new(std::env::current_exe()?)

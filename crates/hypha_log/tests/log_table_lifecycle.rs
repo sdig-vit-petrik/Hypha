@@ -66,7 +66,6 @@ fn an_equal_table_is_accepted_without_opening_files_body() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn a_different_table_is_invalid_state() -> TestResult {
     in_own_process("a_different_table_is_invalid_state", a_different_table_is_invalid_state_body)
 }
@@ -129,7 +128,6 @@ fn a_dropped_prepared_config_changes_nothing_and_unlocks_its_files_body() -> Tes
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn of_two_tables_prepared_before_a_commit_the_first_commit_wins() -> TestResult {
     in_own_process(
         "of_two_tables_prepared_before_a_commit_the_first_commit_wins",

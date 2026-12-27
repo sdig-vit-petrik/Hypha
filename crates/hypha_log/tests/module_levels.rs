@@ -178,7 +178,6 @@ impl Display for Probe {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn report_formats_only_when_the_level_is_enabled() -> TestResult {
     in_own_process(
         "report_formats_only_when_the_level_is_enabled",

@@ -426,29 +426,21 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   benchmarks need the shared-memory directory (`/dev/shm` on Linux, `/tmp` on macOS). Compare medians run on the same idle
   machine; a difference within the reported spread is noise. They are not a CI gate:
   shared runners are too noisy.
-- Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
-  runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
-  `hypha_core`, `hypha_log`, `hypha_msgs`, the node-free tests of
-  `hypha_node`, the ring, mask and layout tests of `hypha_shm`, and the tests of
-  `hypha_sys` and `hypha_testing_mcap` that call no foreign function (those that map
-  a file, signal, spawn a process or compress with lz4 or zstd are ignored under Miri)
-  under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
-  `target-miri/`, with isolation off (the crates read the wall clock and write temp
-  files). It finds undefined behaviour, data races and leaks in Rust only: no
-  node, so no shared memory of a domain, no C or C++, no
-  spawned process, no `O_NONBLOCK` reopen of fd 2. Property tests run four cases
-  under `cfg!(miri)`; a test Miri cannot run names the reason in
-  `cfg_attr(miri, ignore = "...")`, and a test that spawns itself through
-  `hypha_log`'s `in_own_process` runs in place under nextest. It takes seven to
-  eleven minutes on 22 cores, bounded by the slowest tests (about seven minutes for
-  `the_depth_and_expansion_limits_refuse_exactly_what_passes_them`); a new
-  wall-clock bound or scale test needs the same `ignore`. A second pass runs the
-  `under_concurrency` tests of the `hypha_shm` ring and masks under many seeds
-  (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and weak-load
-  values. `HYPHA_MIRI_PACKAGES` narrows the crates.
-- `.github/workflows/memory-models.yml` runs weekly, never on a pull request: Miri on
-  `hypha_wire`, `hypha_shm` and `hypha_sys`, `scripts/loom.sh`, `scripts/sanitize.sh`
-  with each sanitizer, `scripts/fuzz.sh 60` and `scripts/coverage.sh`. The full
+- Miri runs the tests of the crates with `unsafe` or lock-free code. `scripts/miri.sh` runs
+  `hypha_wire`, `hypha_sys`, `hypha_testing_mcap` and the ring, mask and layout tests of
+  `hypha_shm` under `cargo miri nextest`, on the nightly of `docker/rust-nightly`, into
+  `target-miri/`, with isolation off (the crates read the wall clock and write temp files).
+  It finds undefined behaviour, data races and leaks in Rust only. It runs no node, so no
+  shared memory of a domain, no C or C++, and no spawned process: a test Miri cannot run
+  names the reason in `cfg_attr(miri, ignore = "...")`. The crates where the lints forbid
+  `unsafe` are left out: their tests took three quarters of the time (#1058).
+  Property tests run four cases under `cfg!(miri)`. The time depends on the load of the host,
+  and `.config/nextest-miri.toml` ends a test after twenty minutes: a new scale test needs an
+  `ignore`. A second pass runs the `under_concurrency` tests of the `hypha_shm` ring and masks
+  under many seeds (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and
+  weak-load values.
+- `.github/workflows/memory-models.yml` runs weekly, never on a pull request:
+  `scripts/miri.sh`, `scripts/loom.sh`, `scripts/sanitize.sh` with each sanitizer, `scripts/fuzz.sh 60` and `scripts/coverage.sh`. The full
   `qualification` job stays on manual dispatch. `scripts/repo-health.sh` prints the
   last result.
 - Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`

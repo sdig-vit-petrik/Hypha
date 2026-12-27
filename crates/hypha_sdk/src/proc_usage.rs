@@ -233,7 +233,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Miri cannot start ps, nor call clock_getcpuclockid")]
     fn this_process_memory_can_be_read() {
         let pid = i32::try_from(std::process::id()).unwrap();
         let memory = memory(pid).expect("own memory");
@@ -269,7 +268,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Miri cannot start ps, nor call clock_getcpuclockid")]
     fn this_process_can_be_read() {
         let mut sampler = ProcSampler::default();
         let pid = i32::try_from(std::process::id()).unwrap();

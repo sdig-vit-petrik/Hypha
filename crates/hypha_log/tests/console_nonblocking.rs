@@ -96,7 +96,6 @@ fn wait_with_deadline(child: &mut Child, deadline: Duration) -> TestResult {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "spawns a child process on a pipe, which Miri cannot")]
 fn a_full_stderr_pipe_never_blocks_and_the_dropped_count_is_written_once() -> TestResult {
     if std::env::var_os(CHILD_VARIABLE).is_some() {
         return child();
@@ -154,7 +153,6 @@ const SOCKET_TEST: &str = "a_console_on_a_socket_sends_each_line";
 /// Standard error on a socket, as under a service manager's journal: each line is sent
 /// with `MSG_DONTWAIT` and arrives whole (#193).
 #[test]
-#[cfg_attr(miri, ignore = "spawns a second process, which Miri cannot")]
 fn a_console_on_a_socket_sends_each_line() -> TestResult {
     if std::env::var_os(SOCKET_CHILD_VARIABLE).is_some() {
         let dir = temp_dir("console_socket_child")?;
@@ -211,7 +209,6 @@ fn unavailable_child() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "spawns a child process on a named pipe, which Miri cannot")]
 fn a_console_that_cannot_be_reopened_drops_its_lines_and_tells_the_files_once() -> TestResult {
     if std::env::var_os(UNAVAILABLE_CHILD_VARIABLE).is_some() {
         return unavailable_child();

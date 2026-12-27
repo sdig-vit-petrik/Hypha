@@ -90,7 +90,6 @@ fn a_type_first_reached_on_a_short_path_has_its_long_path_checked() {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "a scale test: the chain takes Miri more than ten minutes")]
 fn a_chain_of_any_length_is_refused_without_recursion() {
     let refused = check_expansion(&chain_with_shortcuts(200_000), &name("p/Root"));
     assert!(matches!(refused, Err(ResolveError::NestingTooDeep { .. })), "{refused:?}");

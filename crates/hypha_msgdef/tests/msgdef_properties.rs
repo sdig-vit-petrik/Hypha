@@ -24,12 +24,9 @@ const REGRESSIONS: &str = "proptest-regressions/msgdef_properties.txt";
 
 const PACKAGE: &str = "p";
 
-/// Miri interprets every step: a handful of cases still walks each code path.
-const MIRI_CASES: u32 = 4;
-
 fn config(cases: u32) -> ProptestConfig {
     ProptestConfig {
-        cases: if cfg!(miri) { MIRI_CASES } else { cases },
+        cases,
         failure_persistence: Some(Box::new(FileFailurePersistence::Direct(REGRESSIONS))),
         ..ProptestConfig::default()
     }
@@ -521,7 +518,6 @@ proptest! {
     #![proptest_config(config(128))]
 
     #[test]
-    #[cfg_attr(miri, ignore = "a scale test: one input at the limit takes Miri more than a minute")]
     fn the_depth_and_expansion_limits_refuse_exactly_what_passes_them(
         // The limits are hit at their boundaries: a depth of the limit and one past
         // it, and `1 + fan * length` instances on either side of the expansion limit.

@@ -8,7 +8,6 @@ const CHILD_MODE: &str = "HYPHA_CLOCK_CHILD_READING";
 const CHILD_MARKER: &str = "HYPHA_CLOCK_READING=";
 
 #[test]
-#[cfg_attr(miri, ignore = "spawns a second process, which Miri cannot")]
 fn monotonic_readings_share_a_cross_process_origin() {
     if std::env::var_os(CHILD_MODE).is_some() {
         println!("{CHILD_MARKER}{}", steady_now().nanos());

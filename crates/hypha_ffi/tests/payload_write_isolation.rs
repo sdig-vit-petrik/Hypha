@@ -60,7 +60,6 @@ fn writer(topic: &str) {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "spawns a second process, which Miri cannot")]
 fn a_write_into_a_received_message_ends_that_subscriber_and_no_other() {
     if let Ok(topic) = std::env::var(TOPIC_VARIABLE) {
         writer(&topic);

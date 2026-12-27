@@ -62,8 +62,9 @@ The evidence for stock `rustc`:
   ([traceability.md](traceability.md)). They do not run on the vehicle build, which is the item
   ([verification-plan.md](verification-plan.md) §2.1), and the Rust tests do not use the
   release profile.
-- Miri, AddressSanitizer with UndefinedBehaviorSanitizer, and ThreadSanitizer run over the same
-  source (`scripts/qualify.sh`), compiled by the nightly toolchain of §1.
+- AddressSanitizer with UndefinedBehaviorSanitizer and ThreadSanitizer run over the same
+  source (`scripts/qualify.sh`), and Miri over a part of it, compiled by the nightly toolchain
+  of §1.
 - The workspace forbids `unsafe` outside the modules that [rust-style.md](rust-style.md)
   lists, and the panic and arithmetic lints hold on shipped paths.
 - One exact compiler version builds every artifact.
@@ -75,7 +76,7 @@ The evidence for stock `rustc`:
 | `cargo-nextest` | 0.9.152 | Runs the Rust tests; its JUnit file feeds the report | `scripts/traceability.py` counts every reference and fails a requirement whose tests did not run |
 | GoogleTest, `ctest` | `libgtest-dev` and `cmake` of Ubuntu 26.04 | Runs the C++ tests; its XML feeds the report | As above |
 | `cargo-llvm-cov` with `llvm-tools-preview` | 0.9.1; the LLVM of Rust 1.89.0, and of `nightly-2026-11-14` for branches | Line and branch coverage of the Rust and C++ tests, the 80 % gate of NFR-10, and the lines no test runs (`scripts/coverage.sh`) | Coverage only adds evidence; a defect could overstate it, or name a line no test runs that a test does run |
-| Miri | `nightly-2026-11-14` | Undefined behaviour in the crates without transport, and the `hypha_shm` ring and masks (`scripts/miri.sh`) | A finding fails the run |
+| Miri | `nightly-2026-11-14` | Undefined behaviour in the crates with `unsafe` code that need no node, and in the `hypha_shm` ring, masks and layout (`scripts/miri.sh`) | A finding fails the run |
 | `loom` | 0.7.3 (`Cargo.lock`) | The orderings of the `hypha_shm` ring, masks, subscriber entries and wake-up flag (`scripts/loom.sh`), a run of `scripts/qualify.sh` | Weakened orderings and planted bugs fail the models ([architecture/shm-transport.md](architecture/shm-transport.md) §6.6). A load never reads a store that comes later (load buffering), so an ordering that only forbids that rests on argument; a model that misses an ordering is a gap of the model |
 | Kani, CBMC | 0.68.0 (`docker/Dockerfile`), with the CBMC and nightly its setup fetches | The proofs of `hypha_wire` and `hypha_time` (`scripts/kani.sh`, NFR-08), a run of `scripts/qualify.sh` | A planted bug fails a proof (a reader that keeps its cursor after a refused string). A proof covers its input sizes only, and a defect could report a property as proved |
 | `proptest` | 1.12.0 (`Cargo.lock`) | Property tests of the parsers and decoders (NFR-08), and the delivery model of `hypha_shm` (`hypha_shm/delivery_model`) | A failing case is kept and replayed |
