@@ -1,6 +1,6 @@
-# Weekly memory-safety, concurrency and coverage evidence (#695, #894): Miri on hypha_wire,
-# hypha_shm (the ring, the slot masks and the layout) and hypha_sys, the loom models of
-# hypha_shm, the Rust and C++ tests under AddressSanitizer and ThreadSanitizer, one minute
+# Weekly memory-safety, concurrency and coverage evidence (#695, #894): Miri on the crates
+# with unsafe or lock-free code (scripts/miri.sh), the loom models of hypha_shm, the Rust and
+# C++ tests under AddressSanitizer and ThreadSanitizer, one minute
 # of each fuzz target, and the coverage gates. Nothing of it runs on a pull request: CI
 # minutes are limited. The full qualification job of ci.yml stays on manual dispatch.
 # scripts/repo-health.sh prints the result of the last run.
@@ -42,7 +42,7 @@ jobs:
       matrix:
         include:
           - name: Miri
-            run: env HYPHA_MIRI_PACKAGES="hypha_wire hypha_shm hypha_sys" scripts/miri.sh
+            run: scripts/miri.sh
           - name: loom
             run: scripts/loom.sh
           - name: AddressSanitizer

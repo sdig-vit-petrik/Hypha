@@ -339,7 +339,7 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 id = "NFR-02"
 tests = ["run:miri", "run:loom", "run:asan", "run:tsan"]
 evidence = "`unsafe` is forbidden by lint outside the modules that `docs/rust-style.md` lists. `scripts/miri.sh`, `scripts/loom.sh` and `scripts/sanitize.sh`; [verification-plan.md](verification-plan.md) §2.1 gives what each one covers"
-gap = "Miri cannot run a node, `hypha_ffi`, or a test that maps a file or spawns a process; those parts have the sanitizer runs only. Miri, loom and the sanitizers run weekly in `.github/workflows/memory-models.yml`, not on a pull request."
+gap = "Miri cannot run a node, `hypha_ffi`, or a test that maps a file or spawns a process, and it leaves out the crates where `unsafe` is forbidden; those parts have the sanitizer runs only. Miri, loom and the sanitizers run weekly in `.github/workflows/memory-models.yml`, not on a pull request."
 
 [[requirement]]
 id = "NFR-03"

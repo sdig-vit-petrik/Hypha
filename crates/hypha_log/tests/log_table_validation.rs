@@ -60,7 +60,6 @@ const REFUSED: &[(&str, &str, &str)] = &[
 ];
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn every_invalid_table_is_refused_with_file_table_and_key() -> TestResult {
     in_own_process(
         "every_invalid_table_is_refused_with_file_table_and_key",
@@ -124,7 +123,6 @@ fn every_level_name_is_accepted_and_a_disabled_sink_may_share_a_path_body() -> T
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn a_refused_table_changes_nothing() -> TestResult {
     in_own_process("a_refused_table_changes_nothing", a_refused_table_changes_nothing_body)
 }
@@ -147,7 +145,6 @@ fn a_refused_table_changes_nothing_body() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn an_unwritable_parent_directory_is_refused() -> TestResult {
     in_own_process(
         "an_unwritable_parent_directory_is_refused",
@@ -166,7 +163,6 @@ fn an_unwritable_parent_directory_is_refused_body() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn a_relative_sink_path_is_refused_when_the_working_directory_is_gone() -> TestResult {
     in_own_process(
         "a_relative_sink_path_is_refused_when_the_working_directory_is_gone",

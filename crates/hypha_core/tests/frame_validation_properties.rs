@@ -51,8 +51,7 @@ fn arrival() -> impl Strategy<Value = Arrival> {
 
 proptest! {
     #![proptest_config(ProptestConfig {
-        // Miri interprets every step: a handful of cases.
-        cases: if cfg!(miri) { 4 } else { 512 },
+        cases: 512,
         failure_persistence: Some(Box::new(FileFailurePersistence::Direct(REGRESSIONS))),
         ..ProptestConfig::default()
     })]
