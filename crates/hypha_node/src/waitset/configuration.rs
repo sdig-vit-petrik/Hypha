@@ -146,6 +146,8 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     // A subscriber created before this listener exists fired its graph event
     // with no listener to hear it. One replay now covers those joins.
     let transport = &waitset.node().transport;
+    // COVERAGE: the two attaches fail only at the registration limit or for a transport fault,
+    // and a node's own WaitSet holds no registration before them.
     attach_framework(
         waitset,
         vec![transport.graph_listener()],
@@ -154,8 +156,6 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     )?;
     // The same each second with no event: a publisher that sends nothing still admits a
     // subscriber whose refused growth is due again, and releases what one that left held.
-    // COVERAGE: the attach fails only at the registration limit or for a transport fault, and
-    // a node's own WaitSet holds only the graph registration before it.
     attach_framework(
         waitset,
         Vec::new(),

@@ -93,6 +93,7 @@ fn a_failed_step_sends_nothing_and_the_next_step_sends_again() {
     assert!(cycle.sent_outputs(0).expect("output").is_empty());
     stage(&mut cycle, 2 * MS, true).expect("the next step");
     assert_eq!(cycle.sent_outputs(0).expect("output"), [vec![7_u8]]);
+    assert_eq!(cycle.sent_outputs(1), Err(Error::InvalidArgument), "the cycle has one output");
 }
 
 #[test]

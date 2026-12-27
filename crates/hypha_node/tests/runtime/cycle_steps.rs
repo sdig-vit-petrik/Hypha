@@ -174,6 +174,19 @@ fn the_message_stamp_is_framework_time_on_simulated_time_and_wall_time_otherwise
         |(stamp, valid): &(i64, bool)| *valid && stamp % 10_000_000 == 0 && *stamp <= 1_500_000_000;
     assert!(simulated.iter().all(on_grid), "{simulated:?}");
     assert_eq!(simulated.last().map(|stamp| stamp.0), Some(1_500_000_000));
+
+    // A step opened outside a run has no deadline: it stamps the reading of the clock.
+    let set = lease.waitset().expect("the WaitSet");
+    let seen: Log<i64> = Log::default();
+    let kept = Arc::clone(&seen);
+    let cycle = stepping(set, 10 * MS, move |step| {
+        push(&kept, step.time.message_stamp_nanos);
+        CallbackAction::Continue
+    });
+    cycle.commit(set);
+    set_clock(1_504_000_000);
+    assert_eq!(tick(set, cycle.id), CallbackAction::Continue);
+    assert_eq!(log(&seen), [1_504_000_000]);
 }
 
 #[test]

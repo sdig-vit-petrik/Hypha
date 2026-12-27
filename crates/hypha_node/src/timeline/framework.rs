@@ -146,6 +146,11 @@ impl FrameWatch {
         let mut run = self.set.start_run(Some(limit));
         let mut arrived = false;
         let report = loop {
+            // Asked before each sleep, after the run read the word it sleeps on: a stop recorded
+            // earlier is seen here, and a later one rings that word.
+            if crate::process_stop::stop_requested() {
+                return Ok(false);
+            }
             let call = match run.next(&self.set, |_| None) {
                 Next::Call(call) => call,
                 Next::End(report) => break report,
@@ -155,10 +160,6 @@ impl FrameWatch {
                 Call::Event(_) => {
                     arrived = true;
                     Answer::Event(EventOutcome::Stop)
-                }
-                // A stop of the process rings every wake-up, and this turn follows it.
-                Call::Timers if crate::process_stop::stop_requested() => {
-                    Answer::Progress(Progression::Stop)
                 }
                 Call::Timers | Call::Tick => Answer::Progress(Progression::Continue),
             };
