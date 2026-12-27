@@ -1,11 +1,11 @@
 //! A node created with the `HostOnly` source runs on host time alone (#579). It has no
 //! simulated time: `HYPHA_USE_SIM_TIME` refuses the node with `NotAvailable`, and says
 //! why. A node of a process that is put on simulated time through the C ABI refuses a cycle,
-//! which needs the grid or the driver of a replay.
+//! which needs the grid or the driver of a replay. The vehicle build has this source alone.
 #![cfg(test)]
 
 use hypha_node::HyphaClockDriverOptions;
-use hypha_node::safe::{self, CycleId, Error, HyphaWaitSet};
+use hypha_node::safe::{self, CycleId, Error, HyphaWaitSet, Next};
 use hypha_node::timeline::HostOnly;
 
 #[test]
@@ -42,6 +42,34 @@ fn an_invalid_memory_lock_switch_refuses_the_node_and_an_off_one_does_not() {
 
 fn idle_cycle(set: &HyphaWaitSet, name: &str) -> CycleId {
     safe::cycle_create(set, name, 10_000_000).expect("a cycle")
+}
+
+#[test]
+fn a_process_without_the_replay_runs_a_cycle_on_host_time() {
+    let node =
+        safe::node_create(&HostOnly, &hypha_testkit::unique_name("host_only_run"), None, None)
+            .expect("a node on host time");
+    let lease = safe::node_default_waitset(&node).expect("the default WaitSet");
+    let set = lease.waitset().expect("the WaitSet");
+    let rate = idle_cycle(set, "rate");
+    safe::cycle_commit(set, rate).expect("a cycle on host time");
+    let limit = Some(std::time::Duration::from_secs(60));
+    let mut steps = 0;
+    let report = loop {
+        match safe::waitset_next(set, limit).expect("a run") {
+            Next::Work(work) => {
+                steps += 1;
+                if steps == 2 {
+                    set.shared.request_stop().expect("a stop request");
+                }
+                safe::waitset_done(set, work, Ok(())).expect("done");
+            }
+            Next::End(report) => break report,
+        }
+    };
+    assert_eq!((steps, report.reason), (2, safe::HYPHA_RUN_REASON_STOPPED));
+    drop(lease);
+    safe::node_destroy(&node);
 }
 
 #[test]

@@ -25,12 +25,13 @@ class LoopPeer final : public hypha::CycleNode
         this->setTrigger(this->in);
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         std_msgs::UInt32 message;
         message.data = this->steps_;
         this->steps_ += 1U;
         this->out.send(message);
+        return hypha::ready();
     }
 
   private:

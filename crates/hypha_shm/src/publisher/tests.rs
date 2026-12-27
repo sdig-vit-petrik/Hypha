@@ -204,11 +204,7 @@ fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
             initial_payload: 8,
             max_loans: 2,
         };
-        let release = crate::schema::SchemaRelease::new(&hypha_core::port::stream::Stream {
-            topic: topic.clone(),
-            schema_hash: 0,
-        });
-        Publisher::create(settings, release, held).expect("create")
+        Publisher::create(settings, held).expect("create")
     };
     assert!(create(&stale, None).is_none(), "no port is placed in the old table");
     assert_eq!(stale.publishers().count(), 0, "the old table gained no entry");

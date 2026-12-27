@@ -32,6 +32,7 @@ using geometry_msgs::Twist;
 using hypha::Time;
 using std_msgs::Bool;
 using namespace hypha::literals;
+using hypha_test::stepAt;
 
 namespace {
 
@@ -60,7 +61,7 @@ class TwistMux final : public hypha::CycleNode
         }
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         const int64_t locked = this->lockedPriority();
         // Highest priority first: the first usable velocity that no lock masks wins, and
@@ -72,8 +73,9 @@ class TwistMux final : public hypha::CycleNode
             if (!velocity.port->samples().empty()) {
                 this->out.send(velocity.port->samples().front());
             }
-            return;
+            return hypha::ready();
         }
+        return hypha::ready();
     }
 
     /// The velocity port named @p name.
@@ -179,13 +181,6 @@ Twist twist(double x)
 
 constexpr int64_t kNow = 10'000'000'000;
 
-hypha::CycleTime at(int64_t nanos)
-{
-    hypha::CycleTime time;
-    time.now = Time::fromNanos(nanos);
-    return time;
-}
-
 Time before(int64_t millis)
 {
     return Time::fromNanos(kNow - millis * 1'000'000);
@@ -237,7 +232,7 @@ TEST_F(TwistMuxHarness, HigherPriorityUsableSuppressesLower)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(100));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty());
 }
 
@@ -248,7 +243,7 @@ TEST_F(TwistMuxHarness, ExpiredHigherForwardsLower)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{2.0});
 }
 
@@ -264,7 +259,7 @@ TEST_F(TwistMuxHarness, ATieAtOneInstantForwardsOnlyTheHigher)
         const auto fire = [&](const std::string& firing, const std::string& other, double x) {
             harness.deliver(mux.velocity(firing), {twist(x)}, before(0));
             harness.deliver(mux.velocity(other), {}, before(0));
-            harness.step(mux, at(kNow));
+            harness.step(mux, stepAt(kNow));
             const std::vector<double> sent = sentX(harness, mux);
             forwarded.insert(forwarded.end(), sent.begin(), sent.end());
         };
@@ -286,15 +281,15 @@ TEST_F(TwistMuxHarness, ExpiredAndNeverArrivedLocksCountAsLocked)
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.setStale(mux.lock("e_stop"));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty()) << "a stale lock";
     harness.setNeverArrived(mux.lock("e_stop"));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty()) << "a lock that never arrived";
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{2.0}) << "an open lock";
 }
 
@@ -308,11 +303,11 @@ TEST_F(TwistMuxHarness, ALockMasksOnlyLowerPriorities)
     harness.set(mux.lock("e_stop"), engaged);
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty()) << "navigation is below the lock";
     harness.deliver(mux.velocity("joystick"), {twist(1.0)}, before(0));
     harness.deliver(mux.velocity("navigation"), {}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{1.0}) << "the joystick is above it";
 }
 
@@ -323,7 +318,7 @@ TEST_F(TwistMuxHarness, AFallbackForwardsNothing)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {}, before(100));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(sentX(harness, mux).empty());
 }
 
@@ -337,14 +332,14 @@ TEST_F(TwistMuxHarness, AnUntimedLockIsFreeUntilItsFirstMessageAndNeverExpires)
     harness.setNeverArrived(mux.lock("pause"));
     harness.deliver(mux.velocity("joystick"), {twist(1.0)}, before(0));
     harness.deliver(mux.velocity("navigation"), {}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{1.0}) << "never set: free";
     Bool paused;
     paused.data = true;
     // Sent ten hours before the step: an untimed lock holds its value until it is replaced.
     harness.deliver(mux.lock("pause"), paused, before(36'000'000));
     harness.deliver(mux.velocity("joystick"), {twist(1.0)}, before(0));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(mux.lock("pause").usable());
     EXPECT_TRUE(sentX(harness, mux).empty()) << "set long ago: still locked";
 }
@@ -357,7 +352,7 @@ TEST_F(TwistMuxHarness, AVelocityWithRosTimeoutZeroIsUsableForEver)
     harness.set(mux.lock("e_stop"), Bool{});
     harness.deliver(mux.velocity("joystick"), {}, before(600));
     harness.deliver(mux.velocity("navigation"), {twist(2.0)}, before(36'000'000));
-    harness.step(mux, at(kNow));
+    harness.step(mux, stepAt(kNow));
     EXPECT_TRUE(mux.velocity("navigation").untimed());
     EXPECT_EQ(sentX(harness, mux), std::vector<double>{2.0}) << "a ten-hour-old sample";
 }
@@ -401,14 +396,6 @@ class TwistMuxBus : public ::testing::Test
     std::filesystem::path      path;
 };
 
-/// The node's state, as `~/state` reports it now.
-uint8_t nodeStateNow()
-{
-    const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
-    EXPECT_TRUE(state.has_value());
-    return state.has_value() ? state->state : hypha_msgs::NodeState::DEGRADED;
-}
-
 struct Collect
 {
     std::vector<double>* xs;
@@ -446,7 +433,7 @@ TEST_F(TwistMuxBus, ATieAtOneInstantOnTheBusForwardsOnlyTheHigher)
     EXPECT_EQ(forwarded, std::vector<double>{1.0});
 }
 
-TEST_F(TwistMuxBus, IdleVelocityInputsDoNotDegradeState)
+TEST_F(TwistMuxBus, IdleVelocityInputsAreNoRequiredInputs)
 {
     this->start(false);
     TwistMux mux(kVelocities, kStop);
@@ -455,10 +442,10 @@ TEST_F(TwistMuxBus, IdleVelocityInputsDoNotDegradeState)
     ASSERT_TRUE(lock.publish(Bool{}));
     // A fallback after the 500 ms of the velocities captures the lock and the idle inputs.
     ASSERT_TRUE(this->node->runFor(700_ms).ok());
-    EXPECT_EQ(nodeStateNow(), hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_TRUE(hypha_test::stateNow().inputs.empty()) << "every input is advisory";
 }
 
-TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedLeaveTheNodeHealthy)
+TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedAreNoRequiredInputs)
 {
     this->start(false, 0);
     TwistMux mux(kVelocities, kStop);
@@ -467,19 +454,19 @@ TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedLeaveTheNodeHealthy)
     ASSERT_TRUE(lock.publish(Bool{}));
     // The joystick's 500 ms are the only fallback: the navigation has no limit.
     ASSERT_TRUE(this->node->runFor(700_ms).ok());
-    EXPECT_EQ(nodeStateNow(), hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_TRUE(hypha_test::stateNow().inputs.empty()) << "every input is advisory";
     EXPECT_TRUE(mux.lock("pause").untimed());
     EXPECT_TRUE(mux.velocity("navigation").untimed());
     EXPECT_EQ(mux.lock("pause").verdict(), hypha::InputVerdict::NeverArrived);
 }
 
-TEST_F(TwistMuxBus, ANeverArrivedTimedLockMasksWithoutDegradingState)
+TEST_F(TwistMuxBus, ANeverArrivedTimedLockMasksAndIsNoRequiredInput)
 {
     this->start(false);
     TwistMux mux(kVelocities, kStop);
     ASSERT_TRUE(mux.start(*this->node));
     ASSERT_TRUE(this->node->runFor(700_ms).ok());
-    EXPECT_EQ(nodeStateNow(), hypha_msgs::NodeState::INPUTS_USABLE) << "every input is advisory";
+    EXPECT_TRUE(hypha_test::stateNow().inputs.empty()) << "every input is advisory";
     EXPECT_EQ(mux.lock("e_stop").verdict(), hypha::InputVerdict::NeverArrived);
     EXPECT_FALSE(mux.lock("e_stop").untimed()) << "so it masks";
 }

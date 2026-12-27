@@ -25,11 +25,7 @@ fn subscribe(
     md5: &str,
     definition: &str,
 ) -> (HyphaStatus, *mut HyphaSubscriber) {
-    let options = HyphaSubscriberOptions {
-        depth: 1,
-        no_publisher_warning_after_nanos: 0,
-        ..Default::default()
-    };
+    let options = HyphaSubscriberOptions { depth: 1, no_publisher_warning_after_nanos: 0 };
     let mut subscriber = ptr::null_mut();
     let status = unsafe {
         hypha_subscribe_typed(
@@ -58,13 +54,13 @@ fn a_typed_subscriber_alone_makes_its_schema_resolvable() {
     assert_eq!(status, HyphaStatus::Ok);
 
     // SAFETY: the reader node is live until the end of the test.
-    let definition = hypha_node::safe::schema_lookup(
+    let found = hypha_node::safe::schema_resolve_hash(
         unsafe { reader_node.as_ref() }.expect("the reader node was created"),
         &topic,
-        DATA_TYPE,
-        MD5,
-    );
-    assert_eq!(definition.as_deref(), Ok(DEFINITION));
+        hypha_node::safe::schema_hash_from_md5(MD5).expect("a valid MD5"),
+    )
+    .expect("the subscriber wrote its record");
+    assert_eq!((found.data_type.as_str(), found.definition.as_str()), (DATA_TYPE, DEFINITION));
     unsafe { hypha_subscriber_destroy(subscriber) };
     unsafe { hypha_node_destroy(reader_node) };
     unsafe { hypha_node_destroy(subscriber_node) };

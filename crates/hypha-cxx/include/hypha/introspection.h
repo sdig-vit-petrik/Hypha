@@ -1,10 +1,10 @@
 #pragma once
 
 /// @file
-/// The node state judged from its inputs, and the checks the application declares.
+/// What the application says of its node: the state a step returns, and the checks it declares.
 ///
-///     const auto state = hypha::nodeState();
-///     for (const hypha_msgs::RequiredInput& input : state->inputs) { ... }
+///     if (satellites < 4) return hypha::degraded("only 3 satellites");
+///     return hypha::ready();
 
 #include "hypha/backend/introspection.h"
 #include "hypha/backend/ros1_codec.h"
@@ -14,6 +14,9 @@
 #include "hypha_base/time.h"
 #include <hypha_msgs/NodeState.h>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <stdexcept>
@@ -48,11 +51,86 @@ std::expected<M, Status> readNodeRecord(Reader read, const char* call)
 
 }  // namespace detail
 
-/// @brief The state of this node, judged now from the inputs' ok bits and the checks of the
-///        application (Check): `WAITING` while a required input never arrived or a check was
-///        never set, else `DEGRADED` while one is not ok (stale, stagnant) or a check is at
-///        ERROR or STALE, else `INPUTS_USABLE`. `checks` lists the checks as judged now. Call it on
-///        the thread that runs the node.
+/// @brief What a step returns: whether its node can do its work, and why not. The return is the
+///        state of the node on `~/state`; no input and no check changes it.
+///
+///     hypha::State step(const hypha::CycleTime& time) override
+///     {
+///         if (!gps.latest()) return hypha::waiting("no fix yet");
+///         if (satellites < 4) return hypha::degraded("only 3 satellites");
+///         return hypha::ready();
+///     }
+///
+/// The reason is copied into the State, so it may be built at run time and nothing is allocated.
+/// The library cuts it at 256 bytes.
+class State
+{
+  public:
+    /// The states, with the codes of `hypha_msgs/NodeState`.
+    enum class Level : uint8_t {
+        Ready = hypha_msgs::NodeState::READY,
+        Waiting = hypha_msgs::NodeState::WAITING,
+        Degraded = hypha_msgs::NodeState::DEGRADED,
+    };
+
+    State(Level level, std::string_view reason) noexcept : level_(level), length_(reason.size())
+    {
+        if (this->length_ > CAPACITY) {
+            // Cut before a character, never inside one: a continuation byte is 0b10xxxxxx.
+            this->length_ = CAPACITY;
+            while (this->length_ > 0
+                   && (static_cast<uint8_t>(reason[this->length_]) & 0xC0U) == 0x80U) {
+                --this->length_;
+            }
+        }
+        std::copy_n(reason.begin(), this->length_, this->reason_.begin());
+    }
+
+    [[nodiscard]] Level level() const noexcept
+    {
+        return this->level_;
+    }
+
+    [[nodiscard]] std::string_view reason() const noexcept
+    {
+        return {this->reason_.data(), this->length_};
+    }
+
+  private:
+    /// One UTF-8 character more than the 256 bytes the library keeps, so the library sees that a
+    /// reason is too long and marks the cut.
+    static constexpr std::size_t CAPACITY = 260;
+
+    Level                      level_;
+    std::size_t                length_;
+    std::array<char, CAPACITY> reason_{};
+};
+
+/// The node can do its work now. A @p reason tells why it is idle: `ready("idle: no job")`.
+[[nodiscard]] inline State ready(std::string_view reason = {}) noexcept
+{
+    return State{State::Level::Ready, reason};
+}
+
+/// The node cannot do its work yet.
+[[nodiscard]] inline State waiting(std::string_view reason) noexcept
+{
+    return State{State::Level::Waiting, reason};
+}
+
+/// The node cannot do its work as it should.
+[[nodiscard]] inline State degraded(std::string_view reason) noexcept
+{
+    return State{State::Level::Degraded, reason};
+}
+
+/// @brief Set the state of a node that has no cycle, and so no step to return it. It holds until
+///        the next call; until the first the node is `WAITING`. Any thread may call it.
+/// @throws std::runtime_error before a Node exists; std::logic_error when the node has a cycle.
+void setState(const State& state);
+
+/// @brief The `~/state` of this node now: its state and reason, its cycles, required inputs and
+///        checks. Call it on the thread that runs the node.
 /// @throws std::runtime_error before a Node exists.
 inline std::expected<hypha_msgs::NodeState, Status> nodeState()
 {
@@ -104,8 +182,8 @@ inline constexpr Holds holds{};
 
 /// @brief One declared check of this process's node (#819): a fact the application knows and
 ///        its inputs cannot say, such as "the receiver holds a fix". `~/state` carries it with
-///        its description and rule; a check never set holds the node `WAITING`, one at ERROR or
-///        STALE makes it `DEGRADED`.
+///        its description and rule. It names one condition; no check changes the state of the
+///        node, which the step returns (State).
 ///
 ///     hypha::Check fix{"gnss/fix", "receiver holds a fix", hypha::everyStep("control")};
 ///     fix.errorIf(satellites < 4, "only 3 satellites in view: check the antenna cable");
@@ -164,13 +242,13 @@ class Check
         this->set(CheckLevel::Ok, message);
     }
 
-    /// Needs attention; the node stays ready.
+    /// Needs attention.
     void warn(std::string_view message) noexcept
     {
         this->set(CheckLevel::Warn, message);
     }
 
-    /// The node cannot do its work.
+    /// The condition does not hold.
     void error(std::string_view message) noexcept
     {
         this->set(CheckLevel::Error, message);
@@ -181,14 +259,6 @@ class Check
     {
         this->set(
             failed ? CheckLevel::Error : CheckLevel::Ok, failed ? message : std::string_view{}
-        );
-    }
-
-    /// WARN with @p message while @p doubtful holds, else OK.
-    void warnIf(bool doubtful, std::string_view message) noexcept
-    {
-        this->set(
-            doubtful ? CheckLevel::Warn : CheckLevel::Ok, doubtful ? message : std::string_view{}
         );
     }
 

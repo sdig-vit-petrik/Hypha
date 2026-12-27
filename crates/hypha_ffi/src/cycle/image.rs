@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use crate::HyphaStatus;
 #[cfg(feature = "testing")]
 use crate::boundary::handle_mut;
-use crate::boundary::{flag, require_non_null, require_size, try_guard, write_out};
+use crate::boundary::{flag, require_non_null, try_guard, write_out};
 #[cfg(feature = "testing")]
 use crate::step_cycle::HyphaStepCycle;
 use crate::waitset::waitset_here;
@@ -25,7 +25,7 @@ use hypha_node::safe::{
 use hypha_node::safe::{Error, mint_token};
 
 use super::types::HyphaCycleSampleView;
-use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
+use crate::endpoint_types::HyphaInputState;
 
 /// Where the views of an open step come from.
 #[derive(Clone, Copy)]
@@ -120,7 +120,7 @@ pub(crate) fn close_steps_of_cycle(id: WaitSetId, cycle: CycleId) {
 /// Call `body` on the image and emission of the step `token`, which this thread works on.
 /// `InvalidState` for a token that was handed out and is not open on this thread (done, ended
 /// with its run, or held by another thread); `InvalidArgument` for a token that never was.
-fn with_step<R>(
+pub(crate) fn with_step<R>(
     token: HyphaStep,
     body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
 ) -> Result<R, HyphaStatus> {
@@ -362,14 +362,13 @@ pub unsafe extern "C" fn hypha_cycle_image_alive(
 /// Fill `*out` with the state of binding `binding_index` at this step: its capture (verdict,
 /// flags, age, held sample, sample count), its loss and age rejections, and the counters of
 /// its subscriber as of this call. `has_capture` is always 1. The caller owns `*out`, which
-/// holds no pointer and needs no destroy; it sets `out->size` to `sizeof(HyphaInputState)`
-/// and nothing else.
+/// holds no pointer and needs no destroy.
 ///
-/// `InvalidArgument`, with `*out` unchanged: a null `out`, a `size` that is not the library's
-/// exactly, an index past the last binding, a token that names no step.
+/// `InvalidArgument`, with `*out` unchanged: a null `out`, an index past the last binding, a
+/// token that names no step.
 ///
 /// # Safety
-/// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
+/// `out` is null or one writable `HyphaInputState`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_binding(
     step: HyphaStep,
@@ -377,8 +376,7 @@ pub unsafe extern "C" fn hypha_cycle_image_binding(
     out: *mut HyphaInputState,
 ) -> HyphaStatus {
     try_guard("hypha_cycle_image_binding", || {
-        // SAFETY: `out` is null or readable for its `size` (`# Safety` of this function).
-        unsafe { require_size(out, INPUT_STATE_SIZE) }?;
+        require_non_null(out)?;
         let binding = with_step(step, |image, _| image_binding(image, binding_index))??;
         // SAFETY: `out` is non-null and writable (`# Safety` of this function).
         unsafe { write_out(out, binding.into()) }
@@ -389,12 +387,11 @@ pub unsafe extern "C" fn hypha_cycle_image_binding(
 ///
 /// For a sample this capture selected. No binding selects it again; the binding is judged
 /// again without it and `*out` receives its state, as `hypha_cycle_image_binding` writes it.
-/// The caller sets `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`:
-/// null `out`, a wrong `size`, an index past the last binding, a token that names no step.
+/// `InvalidArgument`: null `out`, an index past the last binding, a token that names no step.
 /// `NotAvailable`: a sequence the capture did not select. Calling it twice is harmless.
 ///
 /// # Safety
-/// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
+/// `out` is null or one writable `HyphaInputState`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
     step: HyphaStep,
@@ -403,8 +400,7 @@ pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
     out: *mut HyphaInputState,
 ) -> HyphaStatus {
     try_guard("hypha_cycle_image_reject_sample", || {
-        // SAFETY: `out` is null or readable for its `size` (`# Safety` of this function).
-        unsafe { require_size(out, INPUT_STATE_SIZE) }?;
+        require_non_null(out)?;
         let binding =
             with_step(step, |image, _| image_reject_sample(image, binding_index, sequence))??;
         // SAFETY: `out` is non-null and writable (`# Safety` of this function).

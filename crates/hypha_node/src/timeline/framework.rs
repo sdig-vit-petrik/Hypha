@@ -4,11 +4,9 @@
 use std::sync::Mutex;
 
 use hypha_core::port::PayloadCapacity;
-use hypha_core::port::dispatch::{
-    AttachmentId, Dispatcher, EventOutcome, Progression, StopReason, Trigger,
-};
+use hypha_core::port::dispatch::{EventOutcome, Progression, StopReason, Trigger};
 
-use crate::backend::waitset::WaitSet;
+use crate::backend::waitset::{Answer, Call, Next, WaitSet};
 
 use crate::node::HyphaNode;
 use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_frame_with};
@@ -120,8 +118,8 @@ impl FrameworkInput {
     /// # Errors
     /// The transport's error.
     pub fn watch(&self, node: &HyphaNode) -> Result<FrameWatch, Error> {
-        let listeners = crate::locked(&self.subscriber).port.open_listeners()?;
-        let mut set = node.transport.waitset("")?;
+        let listeners = crate::locked(&self.subscriber).port.open_listeners();
+        let mut set = node.transport.waitset()?;
         set.attach(listeners, Trigger::Wake)?;
         Ok(FrameWatch { set })
     }
@@ -143,41 +141,38 @@ impl FrameWatch {
     /// clock of its own.
     ///
     /// # Errors
-    /// `InvalidState` on a node whose host clock does not sleep (a manual clock), and the
-    /// transport's error when the wait fails.
+    /// The transport's error when the wait fails.
     pub fn wait(&mut self, limit: std::time::Duration) -> Result<bool, Error> {
-        let mut arrival = Arrival(false);
-        let report = self.set.run_for(1, limit, &mut arrival);
+        let mut run = self.set.start_run(Some(limit));
+        let mut arrived = false;
+        let report = loop {
+            // Asked before each sleep, after the run read the word it sleeps on: a stop recorded
+            // earlier is seen here, and a later one rings that word.
+            if crate::process_stop::stop_requested() {
+                return Ok(false);
+            }
+            let call = match run.next(&self.set, |_| None) {
+                Next::Call(call) => call,
+                Next::End(report) => break report,
+            };
+            let answer = match call {
+                // The first frame ends the run.
+                Call::Event(_) => {
+                    arrived = true;
+                    Answer::Event(EventOutcome::Stop)
+                }
+                Call::Timers | Call::Tick => Answer::Progress(Progression::Continue),
+            };
+            if let Some(report) = run.answer(answer) {
+                break report;
+            }
+        };
+        let report = self.set.end_run(report);
         match (report.reason, report.error) {
-            (StopReason::Requested | StopReason::Deadline, _) => Ok(arrival.0),
-            // COVERAGE: a watch run ends in another way only on a manual clock or a failed
-            // native wait, and no test waits on a `FrameWatch`.
+            (StopReason::Requested | StopReason::Deadline, _) => Ok(arrived),
+            // COVERAGE: a watch run ends in another way only on a failed native wait, which no
+            // test can cause.
             (_, cause) => Err(cause.map_or(Error::InvalidState, Error::from)),
-        }
-    }
-}
-
-/// The dispatcher of a [`FrameWatch`]: the first frame, or a stop of the process, ends the
-/// run. It records whether a frame came.
-struct Arrival(bool);
-
-impl Dispatcher for Arrival {
-    fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
-        self.0 = true;
-        EventOutcome::Stop
-    }
-
-    // COVERAGE: a `FrameWatch` attaches one event registration and no periodic one.
-    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
-        Progression::Continue
-    }
-
-    /// A stop of the process rings every wake-up, and this turn follows it.
-    fn on_timers(&mut self) -> Progression {
-        if crate::process_stop::stop_requested() {
-            Progression::Stop
-        } else {
-            Progression::Continue
         }
     }
 }

@@ -3,7 +3,8 @@
 /// @file
 /// ScanCycle: a software PLC cycle. The runtime freezes the inputs once per period and
 /// judges their age; step() runs the control law on that image and sends one command.
-/// - speed: Latest, required, `silence_ms` required. Not usable means command 0.0.
+/// - speed: Latest, required, `silence_ms` required. Not usable means command 0.0, and the
+///   step returns waiting() or degraded(): its return is the state of the node.
 /// - setpoint: Latest, optionalTopic and advisory. Not usable means the fallback setpoint.
 
 #include <hypha/hypha.h>
@@ -41,7 +42,7 @@ class ScanCycle final : public hypha::CycleNode
     {
     }
 
-    void step(const hypha::CycleTime& time) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         // usable() is the age verdict of this step. It does not check the value.
         const bool speedUsable = this->speed.usable();
@@ -74,6 +75,16 @@ class ScanCycle final : public hypha::CycleNode
         message.header.frame_id = this->commandFrame_;
         message.twist.linear.x = lawFinite ? lawOutput : 0.0;
         this->command.send(message);
+        if (this->speed.verdict() == hypha::InputVerdict::NeverArrived) {
+            return hypha::waiting("no speed yet: commanding no motion");
+        }
+        if (!speedFinite) {
+            return hypha::degraded("speed unavailable: commanding no motion");
+        }
+        if (!lawFinite) {
+            return hypha::degraded("command is not finite: commanding no motion");
+        }
+        return hypha::ready();
     }
 
     /// @brief The steps that commanded no motion for want of a usable, finite speed.

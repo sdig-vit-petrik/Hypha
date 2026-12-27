@@ -14,23 +14,13 @@
 #include <string>
 
 using namespace hypha::literals;
+using hypha_test::occurrences;
 
 namespace {
 
 const char* const kStepText = "step failure text under test";
 const char* const kComposedName = "cycle_step_logged_l2";
 const char* const kNodeName = "cycle_step_exception_is_logged";
-
-size_t occurrences(const std::string& text, const std::string& pattern)
-{
-    size_t count = 0;
-    size_t position = text.find(pattern);
-    while (position != std::string::npos) {
-        count += 1;
-        position = text.find(pattern, position + pattern.size());
-    }
-    return count;
-}
 
 class CycleStepLogFixture : public ::testing::Test
 {
@@ -46,9 +36,10 @@ class CycleStepLogFixture : public ::testing::Test
 
 struct ThrowingStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         throw std::runtime_error(kStepText);
+        return hypha::ready();
     }
 };
 
@@ -60,9 +51,10 @@ class ThrowingNode final : public hypha::CycleNode
         this->setRate(hypha::Hz(10.0));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         throw std::runtime_error(kStepText);
+        return hypha::ready();
     }
 };
 

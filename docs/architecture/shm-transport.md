@@ -50,11 +50,11 @@ reserved before it is sized.
                            counter, magic, listing epoch, release wake word
   bells                    shared bell table: domain graph epoch and 512 cache-line bell slots
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
-  streams/<key>/ctl        a stream's control segment: name, port tables, flags (HYCTL006)
+  streams/<key>/ctl        a stream's control segment: name, port tables, flags (HYCTL007)
+  streams/<key>/schema     the stream's schema record: type, MD5 and definition
   streams/<key>/p<id>.s<n> slot chunk n of port id: 64-byte header, then slots (HYSLT001)
   streams/<key>/p<id>.g<j>-<g>  region of subscriber slot j, generation g: its ring and hold bits
   streams/<key>/t<id>-<n>.new   a file of port id being made
-  schemas/<topic md5>_<hash>  schema records
 ```
 
 `<key>` is the hex MD5 of the stream's service name (`odom@<hash>`): a topic name may hold
@@ -96,8 +96,7 @@ holds it too, so the node counts as alive until the last copy ends or calls `exe
 
 A stream's control segment holds:
 
-- the header: table sizes, the deepest queue (256), schema hash, and a text of the full service
-  name and the creator node (control magic `HYCTL006`);
+- the header: control magic `HYCTL007`, schema hash, and the full service name as text;
 - a publisher table of 64 entries of 4 words: state, node id, port id and `ADMITTED` (bit `j` set
   while subscriber slot `j` is admitted at the generation the publisher saw). A publisher has one
   port for life;
@@ -109,12 +108,13 @@ The segment is 912 words: 2 pages on 4 KiB pages. Publishers write `ADMITTED` an
 without the registry lock, as `PENDING`; they never change which entries exist.
 
 Every stream has the one shape of `hypha_core::port::qos`, so any endpoint opens what another
-created, a publisher or a subscriber alike. An opener refuses a header whose magic, tables or
-deepest queue differ from its own build's (`Backend`, status 6, with a line that names the
-segment), and a subscriber refuses a slot chunk of another magic, port or serial, or of a shape
-past the port's index space, with the same line. A process of abi.revision 44 (`HYCTL002`) and
-one of this build (`HYCTL006`) cannot share a domain: run `./clean-shm.sh` or `hypha clean` after
-an upgrade. Table entries are added and removed under the registry lock only, so creation order is
+created, a publisher or a subscriber alike. The table sizes and the deepest queue are part of
+the layout that the magic word names: a change of one takes a new magic word. An opener refuses
+a segment of another magic word, or one shorter than its tables (`Backend`, status 6, with a line
+that names the segment), and a subscriber refuses a slot chunk of another magic, port or serial,
+or of a shape past the port's index space, with the same line. A process of 0.5.0 (`HYCTL006`)
+and one of this build (`HYCTL007`) cannot share a domain: run `./clean-shm.sh` or `hypha clean`
+after an upgrade. Table entries are added and removed under the registry lock only, so creation order is
 total: a publisher registered after a subscriber reads the subscriber in its first scan, and a
 subscriber lists the publishers registered before it exactly (`SHM-C2`).
 
@@ -489,22 +489,17 @@ different words, past 62 subscriber slots). The rest are kept:
   then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (`SHM-W2`).
   A run that starts, or that finds a new registration, takes the flags first: one that is up already
   rings no bell.
-  The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
+  The wait ends at the earliest of the run driver's deadline and the periodic registrations'
   next ticks, or at a ring; with none due it has no limit. A stop signal's handler and a
   node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
   Apple documents no `os_sync_*` call as async-signal-safe, so on macOS the handler only
   counts the ring and a wait ends after 1 s at most (`bell::os::STOP_POLL`).
-- A session has a pace (`Pace`), set when it opens: `Host` reads the host clocks and sleeps
-  as above; `Manual` reads no clock and never enters the native wait. Under `Manual` every
-  periodic registration ticks once per turn, a run's deadline ends it after its first turn,
-  and `WaitSet::run_for` fails with `InvalidState`. The caller that drives the turns decides
-  what time it is (#647). `Transport::native_waits` counts the native waits a session's
-  `WaitSet`s entered. The one read of the host clocks in a run's wait is `Pace` in
-  `hypha_core::port::dispatch`.
+- A run reads the time from the session's steady source alone, for its limit, the driver's
+  deadlines and the periodic ticks (#647). `Transport::native_waits` counts the native waits a
+  session's `WaitSet`s entered.
 - A subscriber stamps its creation from the session's steady source, which the session is
-  opened with (`Transport::with_clock`; `with_name` uses the host's monotonic clock). A
-  pattern subscriber stamps each later stream it joins from the same source, so a virtual
-  clock decides which samples count as history (section 6.4).
+  opened with (`Transport::with_clock`; `with_name` uses the host's monotonic clock), so a
+  virtual clock decides which samples count as history (section 6.4).
 - `StopHandle` sets the stop flag and rings the bell slot. A graph change bumps the graph
   epoch in `bells` and rings each live slot with the graph-watching flag set; `WaitSet` tracks
   its graph-watching registrations with a reference count (#770), and `GraphWatch` holds a

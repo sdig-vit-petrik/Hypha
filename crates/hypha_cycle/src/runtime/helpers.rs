@@ -1,11 +1,4 @@
-use std::sync::Arc;
-
-use super::{BindingSlot, CaptureClock, CycleHistory, NANOS_PER_SECOND};
-
-/// Whether two bindings read the same history.
-pub(super) fn shares_history(a: &BindingSlot, b: &BindingSlot) -> bool {
-    a.history.as_ref().zip(b.history.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
-}
+use super::{CaptureClock, CycleHistory, NANOS_PER_SECOND};
 
 /// A `RosTime` holds whole seconds in a `u32`. A negative stamp has negative
 /// whole seconds, so it fails the same test.

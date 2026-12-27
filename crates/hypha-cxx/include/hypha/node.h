@@ -145,8 +145,7 @@ class Node
         );
     }
 
-    /// @brief A subscriber on a topic, or a wildcard pattern, that code fixes. Option:
-    ///        queueSize().
+    /// @brief A subscriber on a topic that code fixes. Option: queueSize().
     /// @throws StatusError when the library refuses it.
     template <typename M, SubscriberOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)

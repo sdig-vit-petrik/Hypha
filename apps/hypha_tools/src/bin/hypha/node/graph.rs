@@ -37,7 +37,7 @@ impl Health {
             return Self::Silent;
         };
         match state.state {
-            NodeState::INPUTS_USABLE => Self::Ok,
+            NodeState::READY => Self::Ok,
             NodeState::WAITING => Self::Waiting,
             _ => Self::Degraded,
         }

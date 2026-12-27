@@ -38,11 +38,12 @@ class Mux final : public hypha::CycleNode
     hypha::Arrivals<Float64> cmd;
     std::vector<double>      values;
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         for (const Float64& sample : this->cmd.samples()) {
             this->values.push_back(sample.data);
         }
+        return hypha::ready();
     }
 };
 

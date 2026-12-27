@@ -9,13 +9,14 @@ use super::registration::CycleOutput;
 use super::source::CycleInputSource;
 use super::types::{DeadlineRequest, InputState};
 use crate::loan::HyphaLoan;
+use crate::node_state::{ReportedState, StateLevel};
 use crate::status::Error;
 
 /// What one step reads, behind the token of the step.
 pub struct ImageView<'a> {
     pub(super) bindings: &'a [hypha_cycle::BindingSlot],
     /// The cycle's inputs, in binding order, for the binding health.
-    pub(super) inputs: &'a [Arc<CycleInputSource>],
+    pub(super) inputs: &'a [CycleInputSource],
     /// The options of each binding, in binding order: whether it counts for health.
     pub(super) input_options: &'a [super::HyphaCycleBindingOptions],
     /// One supervision copy per binding, in binding order.
@@ -35,7 +36,7 @@ pub(super) struct SupervisionCopy {
     rejudged: Option<hypha_cycle::BindingCapture>,
     /// The sequences the step rejected, in order.
     rejected: Vec<u64>,
-    /// How many of them no other port of the source had rejected before.
+    /// How many of them the history had not marked as rejected before.
     pub(super) newly_rejected: u64,
 }
 
@@ -46,7 +47,7 @@ pub(super) struct SupervisionUpdate {
 }
 
 impl SupervisionCopy {
-    /// The sequences the step rejected and how many were new to the source, taken, with
+    /// The sequences the step rejected and how many were new to the history, taken, with
     /// the step's re-judged capture.
     pub(super) fn take_rejected(&mut self) -> (Vec<u64>, u64) {
         self.rejudged = None;
@@ -60,7 +61,7 @@ impl<'a> ImageView<'a> {
     /// prepared.
     pub(super) fn new(
         bindings: &'a [hypha_cycle::BindingSlot],
-        inputs: &'a [Arc<CycleInputSource>],
+        inputs: &'a [CycleInputSource],
         input_options: &'a [super::HyphaCycleBindingOptions],
         supervision: &'a [RefCell<SupervisionCopy>],
         is_replay: bool,
@@ -108,6 +109,8 @@ pub struct EmissionView<'a, 'b> {
     pub(super) triggered: bool,
     /// What the step asked of its wake-up.
     pub(super) deadline: DeadlineRequest,
+    /// What the step says of its node.
+    pub(super) reported: &'a mut ReportedState,
 }
 
 impl<'a, 'b> EmissionView<'a, 'b> {
@@ -117,6 +120,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
         outputs: &'a [CycleOutput],
         budget: &'a mut EmissionBudget<'b>,
         lent: &'a mut Vec<Option<LentMessage>>,
+        reported: &'a mut ReportedState,
     ) -> Self {
         Self {
             emissions,
@@ -127,6 +131,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
             lent,
             triggered: false,
             deadline: DeadlineRequest::Keep,
+            reported,
         }
     }
 }
@@ -359,6 +364,12 @@ pub fn emission_set_deadline(
     Ok(())
 }
 
+/// Says what the step makes of its node: the state of the cycle once the step completes. The
+/// last call of a step counts. `reason` is cut as the message of a check is.
+pub fn emission_set_state(view: &mut EmissionView<'_, '_>, level: StateLevel, reason: &str) {
+    view.reported.set(level, reason);
+}
+
 /// Closes the message the last [`emission_reserve`] opened.
 ///
 /// # Errors
@@ -417,12 +428,24 @@ pub fn image_binding(view: &ImageView<'_>, binding_index: u32) -> Result<InputSt
 /// The view of binding `index` in this step.
 fn image_binding_view(view: &ImageView<'_>, index: usize) -> Result<InputState, Error> {
     let capture = view.bindings.get(index).ok_or(Error::InvalidArgument)?.capture();
-    let input = view.inputs.get(index).map(Arc::as_ref);
+    let input = view.inputs.get(index);
     let copy = borrow_copy(view, index)?;
     let supervision = copy.as_ref().and_then(|copy| copy.state.as_ref());
     let judged = copy.as_ref().and_then(|copy| copy.rejudged.as_ref()).unwrap_or(capture);
     let options = view.input_options.get(index);
     Ok(super::state::binding_state(judged, input, options, view.is_replay, supervision))
+}
+
+/// The samples of input `binding_index` whose bytes its history reads in place now, and those a
+/// drain copied out to free a slot. Not part of the C ABI: for the tests of the drain.
+///
+/// # Errors
+/// `InvalidArgument` for an unknown binding.
+#[doc(hidden)]
+pub fn image_in_place(view: &ImageView<'_>, binding_index: u32) -> Result<(usize, u64), Error> {
+    let input = view.inputs.get(hypha_cycle::widen(binding_index)).ok_or(Error::InvalidArgument)?;
+    let in_place = crate::locked(&input.pins).in_place();
+    Ok((in_place, input.pins_copied.load(std::sync::atomic::Ordering::Acquire)))
 }
 
 /// Rejects the sample `sequence` of input `binding_index` for this and every later
@@ -462,7 +485,7 @@ pub fn image_reject_sample(
 }
 
 /// Mark `sequence` in `history` and re-judge the step's copy of `capture` without it.
-/// Returns whether the source had not rejected the sample before.
+/// Returns whether the history had not marked the sample before.
 fn history_reject(
     mut history: std::sync::MutexGuard<'_, hypha_cycle::CycleHistory>,
     sequence: u64,

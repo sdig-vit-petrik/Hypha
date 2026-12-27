@@ -148,9 +148,9 @@ impl StreamListings {
     /// on, such as a recorder that answers a replay's chunk.
     ///
     /// # Errors
-    /// Returns a message when the graph event cannot be read or the streams cannot be listed.
+    /// Returns a message when the streams cannot be listed.
     pub fn list_if_changed(&mut self, bus: &BusNode) -> Result<Option<Vec<TopicInfo>>, String> {
-        self.pending |= self.graph.changed()?;
+        self.pending |= self.graph.changed();
         if self.pending || Instant::now() >= self.next_backstop {
             return self.list(bus).map(Some);
         }
@@ -195,7 +195,7 @@ impl StreamListings {
         list: impl FnOnce() -> Result<Vec<TopicInfo>, String>,
     ) -> Result<Vec<TopicInfo>, String> {
         // The events up to now are covered by the listing that follows.
-        let taken = self.graph.changed();
+        let _: bool = self.graph.changed();
         self.pending = false;
         let started = Instant::now();
         let listed = list();
@@ -203,7 +203,6 @@ impl StreamListings {
         let spacing = SPACING.max(done.duration_since(started).saturating_mul(IDLE_SHARE));
         self.next_listing = done.checked_add(spacing).unwrap_or(done);
         self.next_backstop = done.checked_add(BACKSTOP).unwrap_or(done);
-        taken?;
         listed
     }
 }
@@ -449,7 +448,7 @@ impl StreamFollower {
                 continue;
             }
             let schema = (!self.selector.is_open())
-                .then(|| bus.resolve_schema_hash_now(&key.topic, key.schema_hash).ok().flatten())
+                .then(|| bus.resolve_schema_hash(&key.topic, key.schema_hash))
                 .flatten();
             if !self.selector.selects(schema.as_ref()) {
                 self.skipped.insert(key, schema);
@@ -588,19 +587,15 @@ impl StreamFollower {
 
     /// Followed streams that lost frames before this follower read them, in follow order,
     /// with the cumulative count for each. Empty when none did.
-    ///
-    /// # Errors
-    /// Returns an error when a followed subscription cannot report its count.
-    pub fn lost(&self) -> Result<Vec<(StreamKey, u64)>, String> {
-        let mut lost = Vec::new();
-        for key in &self.order {
-            let Some(followed) = self.followed.get(key) else { continue };
-            let missing = followed.subscriber.missing_sequences()?;
-            if missing > 0 {
-                lost.push((key.clone(), missing));
-            }
-        }
-        Ok(lost)
+    #[must_use]
+    pub fn lost(&self) -> Vec<(StreamKey, u64)> {
+        self.order
+            .iter()
+            .filter_map(|key| {
+                let missing = self.followed.get(key)?.subscriber.missing_sequences();
+                (missing > 0).then(|| (key.clone(), missing))
+            })
+            .collect()
     }
 
     /// Followed streams of which frames were sent before the follower followed them, in follow
@@ -697,7 +692,6 @@ mod tests {
     /// A listing that fails is not retried on every pass, nor reported on each (M3 of the fourth
     /// review of #268): its next time and the backstop are set before its result is read.
     #[test]
-    #[cfg_attr(miri, ignore = "a bus node needs the transport, which Miri cannot run")]
     fn a_failed_listing_is_not_due_again_at_once() {
         let bus = crate::BusNode::new(&format!("follow_failed_{}", std::process::id()))
             .expect("a bus node");

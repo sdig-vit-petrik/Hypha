@@ -1,6 +1,7 @@
-// A node reports its input verdict in its ~/state record (hypha::nodeState()); a cycle reports
-// its step times in its own health (hypha::Cycle::health()).
+// A node reports the state its step returned, and its checks, in its ~/state record
+// (hypha::nodeState()); a cycle reports its step times in its own health (hypha::Cycle::health()).
 
+#include <hypha/testing.h>
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -33,13 +34,49 @@ class NodeHealthFixture : public ::testing::Test
     std::optional<hypha::Node> node;
 };
 
-TEST_F(NodeHealthFixture, ANodeWithoutInputsOrChecksIsUsable)
+TEST_F(NodeHealthFixture, ANodeWithoutACycleWaitsUntilItSetsItsState)
 {
-    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    hypha_msgs::NodeState state = hypha_test::stateNow();
     EXPECT_EQ(state.node, "node_health");
-    EXPECT_EQ(state.state, hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_EQ(state.state, hypha_msgs::NodeState::WAITING);
+    EXPECT_EQ(state.reason, "no state set yet");
+    EXPECT_TRUE(state.cycles.empty());
     EXPECT_TRUE(state.inputs.empty());
     EXPECT_TRUE(state.checks.empty());
+
+    hypha::setState(hypha::degraded("no link"));
+    state = hypha_test::stateNow();
+    EXPECT_EQ(state.state, hypha_msgs::NodeState::DEGRADED);
+    EXPECT_EQ(state.reason, "no link");
+
+    // A device text with a stray byte must not cost the node its state.
+    hypha::setState(hypha::ready("\xff"));
+    state = hypha_test::stateNow();
+    EXPECT_EQ(state.state, hypha_msgs::NodeState::READY);
+    EXPECT_EQ(state.reason, "the reason is not UTF-8");
+}
+
+TEST(SetState, NeedsANode)
+{
+    EXPECT_THROW(hypha::setState(hypha::ready()), std::runtime_error);
+}
+
+TEST(StateValue, HoldsACopyOfItsReasonAndCutsNoCharacter)
+{
+    std::string        built = "only " + std::to_string(3) + " satellites";
+    const hypha::State state = hypha::degraded(built);
+    built.assign(built.size(), 'x');
+    EXPECT_EQ(state.level(), hypha::State::Level::Degraded);
+    EXPECT_EQ(state.reason(), "only 3 satellites");
+    EXPECT_EQ(hypha::ready().reason(), "");
+    // 1 + 2 n bytes: the limit falls inside a character, which goes whole.
+    std::string longText = "a";
+    for (int count = 0; count < 200; ++count) {
+        longText += "\xc3\xa9";
+    }
+    const hypha::State cut = hypha::waiting(longText);
+    EXPECT_GT(cut.reason().size(), 256U) << "the library sees that the reason is too long";
+    EXPECT_EQ(cut.reason().size() % 2, 1U) << "no half character";
 }
 
 /// The check named @p name in @p state; a test failure when there is none.
@@ -57,19 +94,16 @@ TEST_F(NodeHealthFixture, ADeclaredCheckIsNotSetThenJudgedByItsSilence)
 {
     hypha::Check          port{"gnss/serial_port", "receiver answers", hypha::silence(2_s)};
     hypha_msgs::NodeState state = hypha_test::stateNow();
-    EXPECT_EQ(state.state, hypha_msgs::NodeState::WAITING) << "a check never set holds the node";
     EXPECT_EQ(checkNamed(state, "gnss/serial_port").level, hypha_msgs::NodeCheck::NOT_SET);
     EXPECT_EQ(checkNamed(state, "gnss/serial_port").description, "receiver answers");
 
     port.ok("answers");
     state = hypha_test::stateNow();
-    EXPECT_EQ(state.state, hypha_msgs::NodeState::INPUTS_USABLE);
     EXPECT_EQ(checkNamed(state, "gnss/serial_port").level, hypha_msgs::NodeCheck::OK);
 
     ASSERT_TRUE(hypha::setSimTime(hypha::Time::fromNanos(TEST_CLOCK_START_NANOS + 2000000001)));
     state = hypha_test::stateNow();
     EXPECT_EQ(checkNamed(state, "gnss/serial_port").level, hypha_msgs::NodeCheck::STALE);
-    EXPECT_EQ(state.state, hypha_msgs::NodeState::DEGRADED) << "a stale check degrades the node";
 }
 
 TEST_F(NodeHealthFixture, ADuplicateNameIsRefusedAndADestroyedOwnerLeavesItsCheckStale)
@@ -101,12 +135,13 @@ class TimedCycle final : public hypha_test::StepCycle
 
     int steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         if (this->steps == 1) {
             std::this_thread::sleep_for(this->sleepFirst_);
         }
+        return hypha::ready();
     }
 
   private:
@@ -138,7 +173,7 @@ TEST(CycleHealthSteps, ACycleCountsStepsAndMeasuresASlowStep)
     EXPECT_GE(row->max_step_nanos, 15'000'000U) << "the first step slept 15 ms";
     EXPECT_GE(row->max_step_nanos, row->last_step_nanos);
     EXPECT_GE(row->overruns, 1U) << "the 15 ms step is longer than the 10 ms period";
-    EXPECT_EQ(hypha_test::stateNow().state, hypha_msgs::NodeState::INPUTS_USABLE)
+    EXPECT_EQ(hypha_test::stateNow().state, hypha_msgs::NodeState::READY)
         << "a missed period or an overrun does not change the state";
 }
 
@@ -163,6 +198,88 @@ TEST(CycleHealthSteps, ASlowStepUnderSimulatedTimeCountsNoOverrun)
 
 namespace {
 
+/// A rate cycle whose steps return @p next.
+class ReturningCycle final : public hypha_test::StepCycle
+{
+  public:
+    ReturningCycle(std::string name, hypha::State first)
+        : hypha_test::StepCycle(std::move(name)), next(first)
+    {
+    }
+
+    hypha::State next;
+
+    hypha::State step(const hypha::CycleTime&) override
+    {
+        return this->next;
+    }
+};
+
+}  // namespace
+
+TEST(CycleState, TheStateOfTheNodeIsTheWorstItsStepsReturned)
+{
+    ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(TEST_CLOCK_START_NANOS)));
+    hypha::Node    node("node_state_returned");
+    ReturningCycle fast("fast", hypha::ready());
+    ReturningCycle slow("slow", hypha::degraded("only 3 satellites"));
+    fast.setRate(hypha::Hz(100.0));
+    slow.setRate(hypha::Hz(100.0));
+    ASSERT_TRUE(fast.start(node).has_value());
+    ASSERT_TRUE(slow.start(node).has_value());
+    EXPECT_THROW(hypha::setState(hypha::ready()), std::logic_error) << "the step returns it";
+    const auto stepped = [&] {
+        for (int slice = 0; slice < 3; ++slice) {
+            hypha_test::advance(10_ms);
+            EXPECT_TRUE(node.runFor(1_ms).ok());
+        }
+        return hypha_test::stateNow();
+    };
+    hypha_msgs::NodeState state = stepped();
+    EXPECT_EQ(state.state, hypha_msgs::NodeState::DEGRADED);
+    EXPECT_EQ(state.reason, "cycle 'slow': only 3 satellites");
+    ASSERT_EQ(state.cycles.size(), 2U);
+    EXPECT_EQ(state.cycles[0].state, hypha_msgs::NodeState::READY);
+    EXPECT_EQ(state.cycles[1].reason, "only 3 satellites");
+
+    slow.next = hypha::ready();
+    state = stepped();
+    EXPECT_EQ(state.state, hypha_msgs::NodeState::READY);
+    EXPECT_EQ(state.reason, "");
+}
+
+namespace {
+
+/// Returns DEGRADED in its first step and throws in the next.
+struct ReturnThenThrow
+{
+    int* steps;
+
+    hypha::State operator()(const hypha::CycleTime&) const
+    {
+        if (++*this->steps > 1) {
+            throw std::runtime_error("step refused");
+        }
+        return hypha::degraded("only 3 satellites");
+    }
+};
+
+}  // namespace
+
+TEST(CycleState, AHarnessGivesWhatTheLastCompletedStepReturned)
+{
+    hypha::Cycle                cycle("harnessed");
+    hypha::testing::StepHarness harness{cycle};
+    EXPECT_EQ(harness.state().reason(), "not stepped yet");
+    int steps = 0;
+    harness.step(ReturnThenThrow{&steps});
+    EXPECT_EQ(harness.state().reason(), "only 3 satellites");
+    EXPECT_THROW(harness.step(ReturnThenThrow{&steps}), std::runtime_error);
+    EXPECT_EQ(harness.state().reason(), "only 3 satellites") << "a step that threw leaves it";
+}
+
+namespace {
+
 /// A rate cycle that sets its every-step check while @p setting holds.
 class CheckingCycle final : public hypha_test::StepCycle
 {
@@ -175,12 +292,13 @@ class CheckingCycle final : public hypha_test::StepCycle
     bool                        setting{true};
     int                         steps{0};
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         ++this->steps;
         if (this->setting && this->check) {
             this->check->ok("stepped");
         }
+        return hypha::ready();
     }
 };
 

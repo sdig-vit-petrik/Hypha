@@ -1,21 +1,150 @@
-//! What a node reports about itself: its state.
+//! What a node reports about itself: its state, its inputs and its checks.
 //!
-//! A required input that is wired to a topic counts. The node is `WAITING` while a
-//! counted binding that never arrived is not ok, else `DEGRADED` while any counted
-//! binding is not ok, else `INPUTS_USABLE`. Bindings of one stream (one topic, type and
-//! MD5) give one input with the worst verdict; two schemas of one topic are two inputs.
-//! A check the application declared (`node_checks`), judged at `ERROR` or `STALE`, counts as
-//! a counted binding that is not ok: the node is `DEGRADED`, or `WAITING` when an input never
-//! arrived. A `NOT_SET` check counts as an input that never arrived: the node is `WAITING`. A
-//! `WARN` check shows in the state and changes nothing else. Reading the state
-//! has no side effect, and needs neither the `WaitSet` slot (it may be lent to a Rust owner)
-//! nor a step: the node lists the snapshots of its cycles.
+//! The step returns the state of the node, and that return is the state (#964). With several
+//! cycles the worst of the states they returned last counts: `DEGRADED`, then `WAITING`, then
+//! `READY`. A cycle that has not stepped is `WAITING`. A node without a cycle sets its state
+//! itself ([`node_set_state`]).
+//!
+//! The required inputs and the declared checks (`node_checks`) stand beside the state as facts
+//! and never change it. Bindings of one stream (one topic, type and MD5) give one input row
+//! with the worst verdict; two schemas of one topic are two rows. Reading the state has no side
+//! effect, and needs neither the `WaitSet` slot (it may be lent to a Rust owner) nor a step: the
+//! node lists the snapshots of its cycles.
 
 use hypha_cycle::InputVerdict;
-use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
+use hypha_msgs::hypha_msgs::{NodeCheck, NodeCycle, NodeState, RequiredInput};
 
 use crate::cycle::{CycleState, InputState, cycle_state};
 use crate::node::HyphaNode;
+use crate::node_checks::{MAX_MESSAGE_BYTES, keep_message};
+use crate::status::Error;
+
+/// What a step, or a node without a cycle, says of the node. The worst is the greatest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum StateLevel {
+    /// The node can do its work now.
+    Ready = NodeState::READY,
+    /// The node cannot do its work yet.
+    #[default]
+    Waiting = NodeState::WAITING,
+    /// The node cannot do its work as it should.
+    Degraded = NodeState::DEGRADED,
+}
+
+impl StateLevel {
+    /// The code of the level in `hypha_msgs/NodeState`.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// The level of `code`; `None` for a code that names none.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            NodeState::READY => Some(Self::Ready),
+            NodeState::WAITING => Some(Self::Waiting),
+            NodeState::DEGRADED => Some(Self::Degraded),
+            _ => None,
+        }
+    }
+}
+
+/// A state and why. The default is that of a cycle before its first step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportedState {
+    /// The state.
+    pub level: StateLevel,
+    /// Why, at most [`MAX_MESSAGE_BYTES`] bytes; empty for none.
+    pub reason: String,
+}
+
+impl Default for ReportedState {
+    fn default() -> Self {
+        Self::new("not stepped yet")
+    }
+}
+
+impl ReportedState {
+    /// `WAITING` for `reason`. The buffer holds the longest reason, so a later
+    /// [`Self::set`] allocates nothing.
+    fn new(reason: &str) -> Self {
+        let mut state =
+            Self { level: StateLevel::Waiting, reason: String::with_capacity(MAX_MESSAGE_BYTES) };
+        state.set(StateLevel::Waiting, reason);
+        state
+    }
+
+    /// The state is `level` for `reason`, which is cut as the message of a check is.
+    pub(crate) fn set(&mut self, level: StateLevel, reason: &str) {
+        self.level = level;
+        keep_message(&mut self.reason, reason);
+    }
+}
+
+/// What the node keeps of its state between two report ticks.
+#[derive(Debug)]
+pub(crate) struct OwnState {
+    /// What the application of a node without a cycle set.
+    set: ReportedState,
+    /// The state logged last. A start is `WAITING`, which logs no line.
+    logged: StateLevel,
+}
+
+impl Default for OwnState {
+    fn default() -> Self {
+        Self { set: ReportedState::new("no state set yet"), logged: StateLevel::Waiting }
+    }
+}
+
+/// Set the state of `node`, which has no cycle, to `level` for `reason`, which is cut as the
+/// message of a check is. It holds until the next call. Any thread may call it.
+///
+/// # Errors
+/// `InvalidState` for a node with a cycle: its step returns the state.
+pub fn node_set_state(node: &HyphaNode, level: StateLevel, reason: &str) -> Result<(), Error> {
+    if !node.cycle_list.is_empty() {
+        let refusal = "the node has a cycle, and the step returns the state";
+        return Err(crate::last_error::refuse(Error::InvalidState, refusal));
+    }
+    crate::locked(&node.own_state).set.set(level, reason);
+    Ok(())
+}
+
+/// The worst of the states `cycles` returned last, of the first cycle that returned it; `None`
+/// without a cycle. Among several cycles the reason names that cycle, except that a node that is
+/// `READY` for no reason has none.
+fn worst_of(cycles: &[CycleState]) -> Option<ReportedState> {
+    // `max_by_key` takes the last of equals, so the list is read from its end.
+    let worst = cycles.iter().rev().max_by_key(|cycle| cycle.reported.level)?;
+    let ReportedState { level, reason } = &worst.reported;
+    let reason = match (cycles.len(), reason.as_str()) {
+        (1, reason) => reason.to_owned(),
+        (_, "") if *level == StateLevel::Ready => String::new(),
+        (_, "") => format!("cycle '{}'", worst.name),
+        (_, reason) => format!("cycle '{}': {reason}", worst.name),
+    };
+    Some(ReportedState { level: *level, reason })
+}
+
+/// On the report tick of `node`: log its state when it changed since the tick before. A new
+/// reason of the same state logs nothing.
+pub(crate) fn log_state_change(node: &HyphaNode) {
+    let record = node_record(node);
+    let ReportedState { level, reason } = record.state;
+    let previous = std::mem::replace(&mut crate::locked(&node.own_state).logged, level);
+    if previous == level {
+        return;
+    }
+    let (severity, word) = match level {
+        StateLevel::Ready => (log::Level::Info, "READY"),
+        StateLevel::Waiting => (log::Level::Info, "WAITING"),
+        StateLevel::Degraded => (log::Level::Warn, "DEGRADED"),
+    };
+    let separator = if reason.is_empty() { "" } else { ": " };
+    log::log!(target: "hypha", severity, "hypha: the node is {word}{separator}{reason}");
+}
 
 // The `RequiredInput` verdict codes are the codes of `InputVerdict`.
 const _: () = {
@@ -29,6 +158,8 @@ const _: () = {
 pub struct NodeRecord {
     /// The node's name.
     pub name: String,
+    /// The state of the node: the worst its cycles returned, or what a node without one set.
+    pub state: ReportedState,
     /// The state of each cycle, in creation order.
     pub cycles: Vec<CycleState>,
     /// The checks the application declared, judged when the record was read.
@@ -39,31 +170,14 @@ pub struct NodeRecord {
     pub log_write_failures: u64,
 }
 
-/// Whether a check says the node cannot do its work: `ERROR`, `STALE` (a check that cannot
-/// say is not one that passed) and `NOT_SET`. A level this code does not know is a fault too.
-fn blocks_readiness(check: &NodeCheck) -> bool {
-    !matches!(check.level, NodeCheck::OK | NodeCheck::WARN)
-}
-
-/// The state that the counted inputs and the application's checks imply for `node`. A
-/// stream's row takes the verdict and age of its worst input.
-fn state_of<'a>(
-    node: &str,
-    inputs: impl IntoIterator<Item = &'a InputState>,
-    checks: Vec<NodeCheck>,
-) -> NodeState {
-    // One row per stream, with the worst verdict that its row's code stands for.
+/// One row per stream of `inputs`, with the verdict and age of its worst input.
+fn input_rows<'a>(inputs: impl IntoIterator<Item = &'a InputState>) -> Vec<RequiredInput> {
+    // The verdict that each row's code stands for, beside the row.
     let mut rows: Vec<(InputVerdict, RequiredInput)> = Vec::new();
-    let mut waiting = checks.iter().any(|check| check.level == NodeCheck::NOT_SET);
-    let mut degraded = checks.iter().any(blocks_readiness);
     for input in inputs {
         let capture = input.capture.unwrap_or_default();
         let (verdict, dropped, rejected) =
             (capture.verdict, input.loss.total(), input.transport.rejected());
-        if !capture.ok {
-            degraded = true;
-            waiting |= verdict == InputVerdict::NeverArrived;
-        }
         let row_of_stream = |(_, row): &&mut (InputVerdict, RequiredInput)| {
             row.topic == input.topic && row.data_type == input.data_type && row.md5 == input.md5
         };
@@ -97,15 +211,21 @@ fn state_of<'a>(
             }
         }
     }
-    let inputs = rows.into_iter().map(|(_, input)| input).collect();
-    let state = if waiting {
-        NodeState::WAITING
-    } else if degraded {
-        NodeState::DEGRADED
-    } else {
-        NodeState::INPUTS_USABLE
-    };
-    NodeState { node: node.to_owned(), state, inputs, checks, ..NodeState::default() }
+    rows.into_iter().map(|(_, input)| input).collect()
+}
+
+/// The row of `cycle`, whose node reads `now_nanos` on its event clock, which never runs back
+/// within a run. An age and a longest gap that do not exist are 0, as the message says.
+fn cycle_row(cycle: &CycleState, now_nanos: i64) -> NodeCycle {
+    let age = cycle.stepped_at_nanos.map_or(0, |at| now_nanos.saturating_sub(at).max(0));
+    NodeCycle {
+        name: cycle.name.clone(),
+        state: cycle.reported.level.code(),
+        reason: cycle.reported.reason.clone(),
+        steps: cycle.steps,
+        age_nanos: age.unsigned_abs(),
+        due_nanos: cycle.due_nanos.map_or(0, i64::unsigned_abs),
+    }
 }
 
 /// The record of `node` now: the state of its cycles and inputs, the checks of its
@@ -114,32 +234,43 @@ fn state_of<'a>(
 #[must_use]
 pub fn node_record(node: &HyphaNode) -> NodeRecord {
     let log = hypha_log::health();
+    let cycles: Vec<CycleState> =
+        node.cycle_list.all().iter().map(|cycle| cycle_state(cycle)).collect();
     NodeRecord {
         name: node.name.clone(),
-        cycles: node.cycle_list.all().iter().map(|cycle| cycle_state(cycle)).collect(),
+        state: worst_of(&cycles).unwrap_or_else(|| crate::locked(&node.own_state).set.clone()),
+        cycles,
         checks: crate::node_checks::judged_checks(node),
         log_lines_dropped: log.console_lines_dropped,
         log_write_failures: log.write_failures,
     }
 }
 
-/// The `~/state` message of `node` now: the verdicts of the required inputs of its cycles,
-/// the checks of its application and the log engine's losses.
+/// The `~/state` message of `node` now: its state, its cycles, the verdicts of their required
+/// inputs, the checks of its application and the log engine's losses.
 #[must_use]
 pub fn node_state(node: &HyphaNode) -> NodeState {
     let record = node_record(node);
+    let now_nanos = node.event_now().nanos();
     let required =
         record.cycles.iter().flat_map(|cycle| &cycle.inputs).filter(|input| input.required);
-    let mut state = state_of(&record.name, required, record.checks.clone());
-    state.log_lines_dropped = record.log_lines_dropped;
-    state.log_write_failures = record.log_write_failures;
-    state
+    NodeState {
+        state: record.state.level.code(),
+        reason: record.state.reason,
+        inputs: input_rows(required),
+        cycles: record.cycles.iter().map(|cycle| cycle_row(cycle, now_nanos)).collect(),
+        checks: record.checks,
+        node: record.name,
+        log_lines_dropped: record.log_lines_dropped,
+        log_write_failures: record.log_write_failures,
+    }
 }
 
-/// The `.msg` sources of `hypha_msgs/NodeState` and the two types it nests: package,
+/// The `.msg` sources of `hypha_msgs/NodeState` and the types it nests: package,
 /// name, text. The first is the root.
-const STATE_SOURCES: [(&str, &str, &str); 3] = [
+const STATE_SOURCES: [(&str, &str, &str); 4] = [
     ("hypha_msgs", "NodeState", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeState.msg")),
+    ("hypha_msgs", "NodeCycle", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeCycle.msg")),
     ("hypha_msgs", "NodeCheck", include_str!("../../hypha_msgs/msg/hypha_msgs/NodeCheck.msg")),
     (
         "hypha_msgs",
@@ -170,9 +301,9 @@ const DIAGNOSTICS_SOURCES: [(&str, &str, &str); 4] = [
 
 /// The definition text of the first of `sources`, with the types it nests, as a schema
 /// record carries it.
-fn definition_of(sources: &[(&str, &str, &str)]) -> Result<String, crate::status::Error> {
+fn definition_of(sources: &[(&str, &str, &str)]) -> Result<String, Error> {
     use hypha_msgdef::spec::TypeName;
-    let invalid = crate::status::Error::InvalidSchema;
+    let invalid = Error::InvalidSchema;
     let (root_package, root_name, _) = sources.first().ok_or(invalid)?;
     let separator = "=".repeat(80);
     let mut text = String::new();
@@ -203,7 +334,7 @@ fn definition_of(sources: &[(&str, &str, &str)]) -> Result<String, crate::status
 /// # Errors
 /// `InvalidSchema` when the sources do not parse; they are compiled in, so this never
 /// happens in a build whose tests pass.
-pub fn node_state_definition() -> Result<String, crate::status::Error> {
+pub fn node_state_definition() -> Result<String, Error> {
     definition_of(&STATE_SOURCES)
 }
 
@@ -212,217 +343,10 @@ pub fn node_state_definition() -> Result<String, crate::status::Error> {
 ///
 /// # Errors
 /// As [`node_state_definition`].
-pub fn diagnostics_definition() -> Result<String, crate::status::Error> {
+pub fn diagnostics_definition() -> Result<String, Error> {
     definition_of(&DIAGNOSTICS_SOURCES)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_source_with_no_final_newline_reads_as_one_with_it() {
-        let bare = definition_of(&[("hypha_msgs", "Probe", "int32 value")]);
-        let ended = definition_of(&[("hypha_msgs", "Probe", "int32 value\n")]);
-        assert!(bare.is_ok(), "{bare:?}");
-        assert_eq!(bare, ended);
-    }
-
-    #[test]
-    fn a_compiled_in_definition_hashes_to_its_generated_type() {
-        use hypha_core::message::MessageIdentity;
-        use hypha_msgdef::spec::TypeName;
-        use hypha_msgs::diagnostic_msgs::DiagnosticArray;
-        let cases = [
-            (node_state_definition(), "hypha_msgs", "NodeState", NodeState::SCHEMA_HASH),
-            (
-                diagnostics_definition(),
-                "diagnostic_msgs",
-                "DiagnosticArray",
-                <DiagnosticArray as MessageIdentity>::SCHEMA_HASH,
-            ),
-        ];
-        for (text, package, name, hash) in cases {
-            let text = text.expect("the compiled-in sources parse");
-            let root = TypeName::new(package, name);
-            let specs = hypha_msgdef::definition::parse_definition(&root, &text).expect("parses");
-            let md5 = hypha_msgdef::resolve::message_identity(&specs, &root).expect("resolves");
-            assert_eq!(md5, hash, "{package}/{name}");
-        }
-    }
-    use crate::cycle::{InputCapture, Loss, Transport};
-
-    /// The state of a node with no application checks.
-    fn inputs_state(node: &str, inputs: &[InputState]) -> NodeState {
-        state_of(node, inputs, Vec::new())
-    }
-
-    /// A required input at the capture `verdict` and `ok` describe.
-    fn input(topic: &str, verdict: InputVerdict, ok: bool) -> InputState {
-        let capture = InputCapture { verdict, ok, ..InputCapture::default() };
-        InputState {
-            topic: topic.to_owned(),
-            required: true,
-            capture: Some(capture),
-            ..InputState::default()
-        }
-    }
-
-    fn check(name: &str, level: u8) -> NodeCheck {
-        let message = format!("{name} says {level}");
-        NodeCheck { name: name.to_owned(), level, message, ..NodeCheck::default() }
-    }
-
-    fn judged(rows: &[(&str, InputVerdict, bool)]) -> Vec<InputState> {
-        rows.iter().map(|(topic, verdict, ok)| input(topic, *verdict, *ok)).collect()
-    }
-
-    #[test]
-    fn a_node_without_required_inputs_is_usable() {
-        let state = inputs_state("n", &[]);
-        assert_eq!(state.state, NodeState::INPUTS_USABLE);
-        assert!(state.inputs.is_empty(), "{:?}", state.inputs);
-    }
-
-    #[test]
-    fn the_worst_binding_of_a_topic_is_its_verdict_and_never_arrived_wins() {
-        let state = inputs_state(
-            "n",
-            &judged(&[
-                ("/a", InputVerdict::Usable, true),
-                ("/b", InputVerdict::Stale, false),
-                ("/a", InputVerdict::NeverArrived, false),
-            ]),
-        );
-        assert_eq!(state.state, NodeState::WAITING);
-        let verdicts: Vec<(&str, u8)> =
-            state.inputs.iter().map(|input| (input.topic.as_str(), input.verdict)).collect();
-        assert_eq!(verdicts, [("/a", RequiredInput::NEVER_ARRIVED), ("/b", RequiredInput::STALE)]);
-    }
-
-    #[test]
-    fn two_schemas_of_one_topic_are_two_rows() {
-        let version = |md5: &str, verdict, ok| InputState {
-            data_type: "pkg/T".to_owned(),
-            md5: md5.to_owned(),
-            ..input("/a", verdict, ok)
-        };
-        let state = inputs_state(
-            "n",
-            &[
-                version("d9d213e8c146065ec958333c617eb1a6", InputVerdict::Usable, true),
-                version("581e4b1bda6a172aa19e1038a38e01eb", InputVerdict::NeverArrived, false),
-            ],
-        );
-        let rows: Vec<(&str, u8)> =
-            state.inputs.iter().map(|input| (input.md5.as_str(), input.verdict)).collect();
-        assert_eq!(
-            rows,
-            [
-                ("d9d213e8c146065ec958333c617eb1a6", RequiredInput::USABLE),
-                ("581e4b1bda6a172aa19e1038a38e01eb", RequiredInput::NEVER_ARRIVED),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_stale_input_degrades_the_node() {
-        let state = inputs_state(
-            "n",
-            &judged(&[("/a", InputVerdict::Usable, true), ("/b", InputVerdict::Stale, false)]),
-        );
-        assert_eq!(state.state, NodeState::DEGRADED);
-    }
-
-    #[test]
-    fn the_state_follows_the_ok_bits_not_the_verdicts() {
-        let stagnant = inputs_state("n", &judged(&[("/a", InputVerdict::Usable, false)]));
-        assert_eq!(stagnant.state, NodeState::DEGRADED, "a usable stagnant input is not ok");
-    }
-
-    #[test]
-    fn a_verdict_code_that_names_none_is_no_verdict() {
-        for code in [3, 99, u32::MAX] {
-            assert_eq!(InputVerdict::from_code(code), None, "{code}");
-        }
-    }
-
-    #[test]
-    fn a_topic_row_takes_its_worst_binding_and_sums_what_was_dropped() {
-        let usable = InputState {
-            data_type: "pkg/T".to_owned(),
-            md5: "d9d213e8c146065ec958333c617eb1a6".to_owned(),
-            capture: Some(InputCapture {
-                verdict: InputVerdict::Usable,
-                ok: true,
-                age_nanos: 5,
-                stagnant: true,
-                ..InputCapture::default()
-            }),
-            loss: Loss { overflow: 1, work_limit: 1, sequence: 0 },
-            transport: Transport { invalid_frame: 3, corrupt_payload: 4, ..Transport::default() },
-            undecodable: 1,
-            ..input("/a", InputVerdict::Usable, true)
-        };
-        let stale = InputState {
-            capture: Some(InputCapture {
-                verdict: InputVerdict::Stale,
-                ok: false,
-                age_nanos: 900,
-                ..InputCapture::default()
-            }),
-            loss: Loss { overflow: 3, ..Loss::default() },
-            ..usable.clone()
-        };
-        let node = inputs_state("n", &[usable, stale]);
-        let rows: Vec<(u8, u64, bool, u64, u64, u64)> = node
-            .inputs
-            .iter()
-            .map(|row| {
-                let RequiredInput { verdict, age_nanos, stagnant, dropped, rejected, .. } = row;
-                (*verdict, *age_nanos, *stagnant, *dropped, *rejected, row.undecodable)
-            })
-            .collect();
-        assert_eq!(rows, [(RequiredInput::STALE, 900, true, 5, 7, 1)]);
-    }
-
-    #[test]
-    fn an_error_check_degrades_a_node_whose_inputs_are_usable() {
-        let ok = judged(&[("/a", InputVerdict::Usable, true)]);
-        for level in [NodeCheck::ERROR, NodeCheck::STALE] {
-            let state = state_of("n", &ok, vec![check("Device", level)]);
-            assert_eq!(state.state, NodeState::DEGRADED, "level {level}");
-            assert_eq!(state.checks, [check("Device", level)], "the row is kept");
-        }
-        let no_inputs = state_of("n", &[], vec![check("Device", NodeCheck::ERROR)]);
-        assert_eq!(no_inputs.state, NodeState::DEGRADED, "a driver has no inputs to degrade");
-    }
-
-    #[test]
-    fn a_warn_or_ok_check_shows_and_leaves_the_state_alone() {
-        let checks = vec![check("Rate", NodeCheck::WARN), check("Device", NodeCheck::OK)];
-        let state = state_of("n", &[], checks.clone());
-        assert_eq!(state.state, NodeState::INPUTS_USABLE);
-        assert_eq!(state.checks, checks);
-    }
-
-    #[test]
-    fn a_level_nobody_defined_is_a_fault_not_a_pass() {
-        let state = state_of("n", &[], vec![check("Device", 9)]);
-        assert_eq!(state.state, NodeState::DEGRADED);
-    }
-
-    #[test]
-    fn a_check_never_set_holds_the_node_waiting() {
-        let ok = judged(&[("/a", InputVerdict::Usable, true)]);
-        let state = state_of("n", &ok, vec![check("gnss/fix", NodeCheck::NOT_SET)]);
-        assert_eq!(state.state, NodeState::WAITING);
-    }
-
-    #[test]
-    fn an_input_that_never_arrived_stays_waiting_beside_an_error_check() {
-        let waiting = judged(&[("/a", InputVerdict::NeverArrived, false)]);
-        let state = state_of("n", &waiting, vec![check("Device", NodeCheck::ERROR)]);
-        assert_eq!(state.state, NodeState::WAITING);
-    }
-}
+#[path = "node_state/tests.rs"]
+mod tests;

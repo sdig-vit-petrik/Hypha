@@ -5,7 +5,7 @@
 use hypha_node::cycle::HyphaCycleInputMode;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
-use crate::common::{Bus, Cycle, MS, cycle, source, try_cycle};
+use crate::common::{Bus, Cycle, MS, cycle, try_cycle};
 
 use HyphaCycleInputMode::{Latest, Newest, Queued};
 
@@ -24,9 +24,8 @@ fn with_input(
     mode: HyphaCycleInputMode,
 ) -> (Cycle, u32) {
     let (_, _, subscriber) = bus.topic(4);
-    let input = source(set, Some(subscriber));
     let cycle = cycle(set, period);
-    let index = cycle.bind(set, &input, mode, 1).expect("an input");
+    let index = cycle.bind(set, Some(subscriber), mode, 1).expect("an input");
     (cycle, index)
 }
 
@@ -122,7 +121,7 @@ fn an_input_or_output_binding_refuses_what_the_cycle_cannot_run() {
         (
             "a newest input that keeps no sample",
             "",
-            |_, set| cycle(set, 0).bind(set, &source(set, None), Newest, 0).map(drop),
+            |_, set| cycle(set, 0).bind(set, None, Newest, 0).map(drop),
             Err(InvalidArgument),
         ),
         (
@@ -131,19 +130,17 @@ fn an_input_or_output_binding_refuses_what_the_cycle_cannot_run() {
             |_, set| {
                 let cycle = cycle(set, 10 * MS);
                 safe::cycle_commit(set, cycle.id)?;
-                cycle.bind(set, &source(set, None), Latest, 1).map(drop)
+                cycle.bind(set, None, Latest, 1).map(drop)
             },
             Err(InvalidState),
         ),
         (
-            "a source of another node's WaitSet",
+            "a subscriber of another node",
             "",
             |_, set| {
                 let peer = Bus::peer("peer");
-                let lease = peer.lease();
-                let (_, _, subscriber) = peer.topic(4);
-                let foreign = source(lease.waitset()?, Some(subscriber));
-                cycle(set, 10 * MS).bind(set, &foreign, Latest, 1).map(drop)
+                let (_, _, foreign) = peer.topic(4);
+                cycle(set, 10 * MS).bind(set, Some(foreign), Latest, 1).map(drop)
             },
             Err(InvalidArgument),
         ),
@@ -423,9 +420,9 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
         );
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
-        let input = source(set, wired.then(|| bus.topic(4).2));
+        let input = wired.then(|| bus.topic(4).2);
         let cycle = cycle(set, 10 * MS);
-        let index = cycle.bind(set, &input, Latest, 1).expect("an input");
+        let index = cycle.bind(set, input, Latest, 1).expect("an input");
         let bound = bus.supervise(set, &cycle, index, port, checks);
         let part = expected.as_ref().err().map_or("", |(_, part)| *part);
         let bound = bound.map(|result| result.map(|_| 1));
@@ -436,9 +433,9 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
     let bus = Bus::with_parameters("bind", "[ports.inputs.speed]\nsilence_ms = 250\n");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let input = source(set, Some(bus.topic(4).2));
+    let input = bus.topic(4).2;
     let cycle = cycle(set, 10 * MS);
-    let index = cycle.bind(set, &input, Latest, 1).expect("an input");
+    let index = cycle.bind(set, Some(input), Latest, 1).expect("an input");
     let refusal = |index| {
         bus.supervise(set, &cycle, index, "speed", (true, false))
             .map(drop)

@@ -14,9 +14,9 @@ use hypha_node::cycle::{
     HyphaSupervisionLimits, InputState,
 };
 use hypha_node::safe::{
-    self, CallbackAction, CycleId, CycleSnapshots, Error, HyphaInputSource, HyphaNode,
-    HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
-    PublisherSettings, SubscriberIdentity, SubscriberSettings, WaitSetLease,
+    self, CallbackAction, CycleId, CycleSnapshots, Error, HyphaNode, HyphaPublisher,
+    HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity, PublisherSettings,
+    SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
 use hypha_node::timeline::{CycleClock, HostClock, NodeSetup, TimeMode, Timeline, TimelineSource};
 
@@ -31,8 +31,9 @@ pub(crate) const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
 /// loaded host may take seconds, and a tighter bound would test its speed (#64).
 pub(crate) const HANG_LIMIT: Duration = Duration::from_secs(60);
 
-/// The replay source with another host clock.
-pub(crate) struct ReplayOn(pub(crate) &'static dyn HostClock);
+/// The replay source with another host clock, and with another interval at which a clock driver
+/// looks at its timeouts when there is one.
+pub(crate) struct ReplayOn(pub(crate) &'static dyn HostClock, pub(crate) Option<Duration>);
 
 impl TimelineSource for ReplayOn {
     fn mode(&self) -> Result<TimeMode, safe::Error> {
@@ -61,14 +62,15 @@ impl TimelineSource for ReplayOn {
         cycle: &hypha_node::cycle::Cycle,
         setup: &hypha_node::cycle::DriverSetup,
     ) -> Result<(Box<dyn CycleClock>, Duration), safe::Error> {
-        hypha_replay::source().driver_clock(set, cycle, setup)
+        let (clock, wake) = hypha_replay::source().driver_clock(set, cycle, setup)?;
+        Ok((clock, self.1.unwrap_or(wake)))
     }
 }
 
 /// Simulated time is process-wide: under `cargo test` the cases of this binary take turns.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// The binary's turn: simulated time and the executor are process-wide.
+/// The binary's turn: simulated time is process-wide.
 pub(crate) fn turn() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -85,13 +87,6 @@ pub(crate) struct Bus {
 }
 
 impl Bus {
-    /// A node that the test made itself, such as one of an executor. The test holds the
-    /// binary's turn.
-    pub(crate) fn of(node: Arc<HyphaNode>) -> Self {
-        let name = safe::node_name(&node).to_owned();
-        Self { node, name, simulated: false, _serial: None }
-    }
-
     /// A node on host time without a parameter file.
     pub(crate) fn new(label: &str) -> Self {
         Self::create(hypha_replay::source(), label, None, true, None)
@@ -237,6 +232,7 @@ impl Bus {
 
     /// Attach the supervision of `port` to binding `index`: `(silence, stagnation)` are the
     /// checks the port declares, and it reads its topic from its table.
+    #[expect(clippy::unused_self, reason = "it reads as what the bus does to its cycle")]
     pub(crate) fn supervise(
         &self,
         set: &HyphaWaitSet,
@@ -245,7 +241,7 @@ impl Bus {
         port: &str,
         checks: (bool, bool),
     ) -> Result<Option<HyphaSupervisionLimits>, (Error, String)> {
-        supervise_port(&self.node, set, cycle.id, index, port, checks)
+        supervise_port(set, cycle.id, index, port, checks)
     }
 
     /// Make binding `index` of `cycle` a trigger read as the port `port`, whose table gives
@@ -265,9 +261,8 @@ impl Drop for Bus {
     }
 }
 
-/// [`Bus::supervise`] for the node `node` and the cycle `cycle`.
+/// [`Bus::supervise`] for the cycle `cycle`.
 pub(crate) fn supervise_port(
-    node: &HyphaNode,
     set: &HyphaWaitSet,
     cycle: CycleId,
     index: u32,
@@ -279,7 +274,7 @@ pub(crate) fn supervise_port(
         check_stagnation: checks.1,
         takes_topic: true,
     };
-    safe::cycle_bind_input_supervision(set, cycle, node, &request, port, index)
+    safe::cycle_bind_input_supervision(set, cycle, &request, port, index)
 }
 
 /// A parameter table with one input port `trigger_<ms>` per silence limit in `limits_ms`.
@@ -339,17 +334,9 @@ fn send_clock(clock: &HyphaPublisher, nanos: u64, sent_nanos: Option<u64>) {
 /// times; `None` when none is queued.
 pub(crate) fn receive(subscriber: &HyphaSubscriber) -> Option<(Vec<u8>, u64, u64)> {
     let sample = safe::subscriber_receive(subscriber).expect("a receive")?;
-    let payload = safe::sample_payload(&sample).expect("the payload").to_vec();
-    let identity = safe::sample_identity(&sample).expect("the identity");
+    let payload = safe::sample_payload(&sample).to_vec();
+    let identity = safe::sample_identity(&sample);
     Some((payload, identity.transport_sent_nanos, identity.framework_sent_nanos))
-}
-
-/// An input source of `set` over `subscriber`; `None` is an unwired input.
-pub(crate) fn source(
-    set: &HyphaWaitSet,
-    subscriber: Option<Arc<HyphaSubscriber>>,
-) -> HyphaInputSource {
-    *safe::input_source_create(set, subscriber).map_err(|(error, _)| error).expect("a source")
 }
 
 /// The binding options of a required input in `mode` that takes `per_step` samples a step.
@@ -392,25 +379,25 @@ impl Cycle {
             .ok_or(Error::InvalidArgument)
     }
 
-    /// Bind `input` in `mode`, taking `per_step` samples a step.
+    /// Bind `subscriber` in `mode`, taking `per_step` samples a step; `None` is an unwired input.
     pub(crate) fn bind(
         &self,
         set: &HyphaWaitSet,
-        input: &HyphaInputSource,
+        subscriber: Option<Arc<HyphaSubscriber>>,
         mode: HyphaCycleInputMode,
         per_step: usize,
     ) -> Result<u32, Error> {
-        self.bind_with(set, input, options(mode, per_step))
+        self.bind_with(set, subscriber, options(mode, per_step))
     }
 
-    /// Bind `input` with `options`.
+    /// Bind `subscriber` with `options`.
     pub(crate) fn bind_with(
         &self,
         set: &HyphaWaitSet,
-        input: &HyphaInputSource,
+        subscriber: Option<Arc<HyphaSubscriber>>,
         options: HyphaCycleBindingOptions,
     ) -> Result<u32, Error> {
-        safe::cycle_bind_input(set, self.id, input, &options)
+        safe::cycle_bind_input(set, self.id, subscriber, &options)
     }
 
     /// Bind `publisher` as an output of `messages` a step.

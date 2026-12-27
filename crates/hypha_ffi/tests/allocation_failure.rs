@@ -53,7 +53,6 @@ const PROBE: &str = "HYPHA_ALLOCATION_FAILURE_PROBE";
 const TEST: &str = "an_allocation_that_fails_inside_the_library_aborts_the_process";
 
 #[test]
-#[cfg_attr(miri, ignore = "spawns a second process, which Miri cannot")]
 fn an_allocation_that_fails_inside_the_library_aborts_the_process() {
     if std::env::var_os(PROBE).is_some() {
         FAILING.with(|on| on.set(true));

@@ -62,7 +62,6 @@ class LoanedBuffer
 inline HyphaPublisherOptions publisherOptions(bool latch, uint64_t maxPayloadBytes = 0)
 {
     HyphaPublisherOptions options{};
-    options.size = sizeof(HyphaPublisherOptions);
     options.latch = latch ? 1 : 0;
     options.max_payload = maxPayloadBytes;
     return options;
@@ -77,7 +76,6 @@ inline constexpr int64_t DEFAULT_NO_PUBLISHER_WARNING_NANOS =
 inline HyphaSubscriberOptions subscriberOptions(size_t queueSize)
 {
     HyphaSubscriberOptions options{};
-    options.size = sizeof(HyphaSubscriberOptions);
     options.depth = queueSize;
     options.no_publisher_warning_after_nanos =
         static_cast<uint64_t>(DEFAULT_NO_PUBLISHER_WARNING_NANOS);

@@ -49,8 +49,9 @@ class TableNode final : public hypha::CycleNode
         hypha_test::advance(hypha::Duration::fromMillis(2));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 
   private:
@@ -78,7 +79,7 @@ class RateFromTableNode final : public hypha::CycleNode
         hypha_test::advance(hypha::Duration::fromMillis(2));
     }
 
-    void step(const hypha::CycleTime& time) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         const bool nowIsTheStepTime = hypha::now() == time.now;
         // The clock moves on while the step runs; the step still reads its own time.
@@ -86,6 +87,7 @@ class RateFromTableNode final : public hypha::CycleNode
         stepClockHeld = nowIsTheStepTime && hypha::now() == time.now;
         stampIsNow = hypha::fromRosTime(time.stamp) == time.now;
         hypha::requestStop();
+        return hypha::ready();
     }
 
     static inline bool stepClockHeld{false};
@@ -108,8 +110,9 @@ class LateBoundPortNode final : public hypha::CycleNode
         hypha_test::advance(hypha::Duration::fromMillis(2));
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
+        return hypha::ready();
     }
 
   private:
@@ -223,8 +226,9 @@ TEST_F(CycleNodeConfigTables, AConfiguredPortNameSelectsItsOwnSupervisionTable)
 
 struct NoStep
 {
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
+        return hypha::ready();
     }
 };
 
@@ -270,13 +274,14 @@ struct RecordState
     hypha::Arrivals<Float64>* arrivals;
     std::vector<StateSeen>*   seen;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         const auto state = this->arrivals->state();
         if (!state) {
             throw std::runtime_error("state() failed in step()");
         }
         this->seen->push_back(StateSeen{this->arrivals->samples().size(), *state});
+        return hypha::ready();
     }
 };
 
@@ -311,7 +316,6 @@ TEST_F(ComposedCycleOptions, InputStateInAStepCountsThisStepsWorkLimitDrops)
     EXPECT_EQ(first.state.capture.workLimitDrops, 2U);
     EXPECT_EQ(first.state.loss.workLimit, 2U);
     EXPECT_EQ(first.state.ageRejections, 0U);
-    EXPECT_GT(first.state.transport.loanBudget, 0U) << "the step's image carries the transport";
 
     const auto between = arrivals.state();
     ASSERT_TRUE(between.has_value());
@@ -336,9 +340,10 @@ struct CountSubscribers
     hypha::Output<Float64>* output;
     std::optional<size_t>*  count;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         *this->count = this->output->subscriberCount();
+        return hypha::ready();
     }
 };
 
@@ -373,7 +378,7 @@ struct SnapshotOnJoin
     hypha::Output<Float64>* output;
     size_t*                 known;
 
-    void operator()(const hypha::CycleTime&) const
+    hypha::State operator()(const hypha::CycleTime&) const
     {
         const size_t now = this->output->subscriberCount().value_or(0U);
         const bool   joined = now > *this->known;
@@ -381,6 +386,7 @@ struct SnapshotOnJoin
         Float64 message;
         message.data = joined ? 100.0 : 1.0;
         this->output->send(message);
+        return hypha::ready();
     }
 };
 

@@ -8,8 +8,8 @@ use std::sync::{Arc, Weak};
 use crate::HyphaStatus;
 #[cfg(feature = "replay")]
 use crate::boundary::{borrow_str, read_in};
-use crate::boundary::{require_size, try_guard, write_out};
-use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
+use crate::boundary::{require_non_null, try_guard, write_out};
+use crate::endpoint_types::HyphaInputState;
 use crate::waitset::{ClaimedWaitSet, waitset_here};
 use hypha_node::HyphaStep;
 use hypha_node::last_error::{record, refuse};
@@ -26,7 +26,9 @@ mod types;
 
 #[cfg(feature = "testing")]
 pub(crate) use image::close_steps_of_harness;
-pub(crate) use image::{OpenStep, close_step, close_steps_of, close_steps_of_cycle, open_step};
+pub(crate) use image::{
+    OpenStep, close_step, close_steps_of, close_steps_of_cycle, open_step, with_step,
+};
 
 pub use image::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
@@ -39,9 +41,8 @@ pub use image::{hypha_step_cycle_begin, hypha_step_cycle_end};
 pub use registration::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_set_class_based,
-    hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
+    hypha_cycle_set_trigger,
 };
-pub(crate) use types::CYCLE_STATE_SIZE;
 #[cfg(feature = "replay")]
 pub use types::HyphaClockDriverOptions;
 pub use types::{
@@ -230,12 +231,10 @@ pub unsafe extern "C" fn hypha_cycle_expect_participant(
 /// does). Before the first step the counters are zero and an input has no capture. Any thread
 /// may call it, while the cycle runs too.
 ///
-/// The caller owns `*head` and `inputs`; nothing is allocated and nothing is destroyed. The
-/// caller sets `head->size` to `sizeof(HyphaCycleState)` and the `size` of each of the first
-/// `head->input_count` entries of `inputs` to `sizeof(HyphaInputState)`, and nothing else.
-/// The library checks every size exactly: any other value is `InvalidArgument`, and nothing
-/// is written. A null `cycle` or `head`, or a null `inputs` with a `capacity` above zero, is
-/// `InvalidArgument` too. `inputs` may be null with a `capacity` of 0, to ask for the count.
+/// The caller owns `*head` and `inputs`; nothing is allocated and nothing is destroyed. A
+/// null `cycle` or `head`, or a null `inputs` with a `capacity` above zero, is
+/// `InvalidArgument`, and nothing is written. `inputs` may be null with a `capacity` of 0, to
+/// ask for the count.
 ///
 /// `Ok` fills `*head` and the first `head->input_count` entries. When `capacity` is less than
 /// the count, `TooLarge` is returned, `head->input_count` holds the count, and nothing else is
@@ -243,8 +242,7 @@ pub unsafe extern "C" fn hypha_cycle_expect_participant(
 ///
 /// # Safety
 /// `cycle` is null or a live cycle handle. `head` is null or one writable
-/// `HyphaCycleState` whose `size` is initialised. `inputs` is null or `capacity` writable
-/// `HyphaInputState`, each with an initialised `size`.
+/// `HyphaCycleState`. `inputs` is null or `capacity` writable `HyphaInputState`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_state(
     cycle: *const HyphaCycle,
@@ -255,8 +253,7 @@ pub unsafe extern "C" fn hypha_cycle_state(
     try_guard("hypha_cycle_state", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let snapshots = unsafe { snapshots_of(cycle) }?;
-        // SAFETY: `head` is null or readable for its `size` (`# Safety` of this function).
-        unsafe { require_size(head, CYCLE_STATE_SIZE) }?;
+        require_non_null(head)?;
         if inputs.is_null() && capacity != 0 {
             return Err(refuse(HyphaStatus::InvalidArgument, "inputs is null: capacity is not 0"));
         }
@@ -274,16 +271,11 @@ pub unsafe extern "C" fn hypha_cycle_state(
                 &format!("capacity is {capacity}: the cycle has {count} inputs"),
             ));
         }
-        for index in 0..count {
-            // SAFETY: `index < count <= capacity` writable entries (`# Safety` of this function).
-            unsafe { require_size(inputs.wrapping_add(index), INPUT_STATE_SIZE) }?;
-        }
         for (index, input) in state.inputs.into_iter().enumerate() {
-            // SAFETY: as in the loop above, and every entry's size passed the check.
+            // SAFETY: `index < count <= capacity` writable entries (`# Safety` of this function).
             unsafe { write_out(inputs.wrapping_add(index), input.into()) }?;
         }
-        let head_value =
-            HyphaCycleState { size: CYCLE_STATE_SIZE, input_count, health: state.health.into() };
+        let head_value = HyphaCycleState { input_count, health: state.health.into() };
         // SAFETY: `head` is non-null and writable (`# Safety` of this function).
         unsafe { write_out(head, head_value) }
     })
@@ -308,12 +300,7 @@ pub unsafe fn cycle_tick_open(
     let target = unsafe { CycleTarget::of(cycle.cast_const()) }?;
     // SAFETY: the handle stays live for the call, as above.
     let (set, id) = unsafe { target.waitset() }?;
-    let start = cycle_step_open(&set, id, missed_periods).map_err(|action| match action {
-        // COVERAGE: `cycle_step_open` refuses a step with `Fail` for a cycle the set does not
-        // hold; a live handle's cycle is held, and the destroy of its node ends the handle first.
-        CallbackAction::Fail(error) => HyphaStatus::from(error),
-        _ => HyphaStatus::InvalidState,
-    })?; // COVERAGE: the error return of the call above
+    let start = cycle_step_open(&set, id, missed_periods)?;
     let token = mint_token();
     if start.time.is_some() {
         let held = OpenStep::WaitSet {
@@ -353,6 +340,6 @@ pub unsafe fn cycle_tick_close(
     };
     match cycle_step_close(&set, id, answer) {
         CallbackAction::Fail(error) => HyphaStatus::from(error),
-        _ => HyphaStatus::Ok,
+        CallbackAction::Continue => HyphaStatus::Ok,
     }
 }

@@ -6,7 +6,6 @@ use hypha_time::{Duration, Time};
 fn each_unit_has_its_scale_and_keeps_the_sign() {
     for sign in [1, -1] {
         assert_eq!(Duration::from_nanos(sign * 250).nanos(), sign * 250);
-        assert_eq!(Duration::from_micros(sign * 500).nanos(), sign * 500_000);
         assert_eq!(Duration::from_millis(sign * 1_500).nanos(), sign * 1_500_000_000);
         assert_eq!(Duration::from_secs(sign * 2).nanos(), sign * 2_000_000_000);
     }
@@ -64,8 +63,6 @@ fn arithmetic_saturates_consistently() {
     assert_eq!((min_dur - Duration::from_nanos(1)).nanos(), i64::MIN);
     assert_eq!((-min_dur).nanos(), i64::MAX);
 
-    assert_eq!(Duration::from_micros(i64::MAX).nanos(), i64::MAX);
-    assert_eq!(Duration::from_micros(i64::MIN).nanos(), i64::MIN);
     assert_eq!(Duration::from_millis(i64::MAX).nanos(), i64::MAX);
     assert_eq!(Duration::from_millis(i64::MIN).nanos(), i64::MIN);
     assert_eq!(Duration::from_secs(i64::MAX).nanos(), i64::MAX);

@@ -140,11 +140,7 @@ impl<'bus> Followed<'bus> {
             .publisher_counts()
             .keys()
             .map(|stream| {
-                let schema = self
-                    .bus
-                    .resolve_schema_hash_now(&stream.topic, stream.schema_hash)
-                    .ok()
-                    .flatten();
+                let schema = self.bus.resolve_schema_hash(&stream.topic, stream.schema_hash);
                 describe(stream, schema.as_ref())
             })
             .collect()

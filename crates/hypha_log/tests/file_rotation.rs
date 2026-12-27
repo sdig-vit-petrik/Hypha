@@ -93,7 +93,6 @@ fn rotation_keeps_at_most_rotation_count_numbered_files_body() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "a scale test: a megabyte file takes Miri up to ten minutes")]
 fn an_existing_file_is_appended_and_counted_toward_the_limit() -> TestResult {
     in_own_process(
         "an_existing_file_is_appended_and_counted_toward_the_limit",
@@ -121,7 +120,6 @@ fn an_existing_file_is_appended_and_counted_toward_the_limit_body() -> TestResul
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "Miri outlasts the 10 s roll retry period it assumes")]
 fn a_failed_rotation_is_a_write_failure_and_the_write_continues() -> TestResult {
     in_own_process(
         "a_failed_rotation_is_a_write_failure_and_the_write_continues",
@@ -148,7 +146,6 @@ fn a_failed_rotation_is_a_write_failure_and_the_write_continues_body() -> TestRe
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "Miri outlasts the 10 s roll retry period it assumes")]
 fn a_failed_roll_warns_once_per_failure_period() -> TestResult {
     in_own_process(
         "a_failed_roll_warns_once_per_failure_period",
@@ -274,7 +271,6 @@ fn a_sink_whose_directory_vanished_after_a_roll_fails_its_next_line_body() -> Te
 
 #[cfg(target_os = "linux")]
 #[test]
-#[cfg_attr(miri, ignore = "Miri outlasts the 10 s roll retry period it assumes")]
 fn the_warning_of_a_failed_roll_reaches_the_console_and_counts_where_a_sink_cannot_take_it()
 -> TestResult {
     in_own_process(

@@ -2,9 +2,7 @@
 //! a registration call it makes is refused while the handle stays with the caller.
 
 use super::*;
-use crate::common::cycle::{
-    bind_input, bind_output, binding, commit, health, image_binding, source,
-};
+use crate::common::cycle::{bind_input, bind_output, binding, commit, health, image_binding};
 use crate::common::emit_message;
 use crate::common::pull::run_until_serving;
 
@@ -51,14 +49,11 @@ fn read_and_emit(context: &Context, step: HyphaStep) {
             return;
         }
         seen.binding = Some(image_binding(step, 0));
-        let mut view = super::common::cycle::sized_input();
-        let mut unsized_view = HyphaInputState::default();
+        let mut view = HyphaInputState::default();
         seen.refused_bindings = vec![
             hypha_cycle_image_binding(step, 99, &raw mut view),
             hypha_cycle_image_binding(step, 0, ptr::null_mut()),
-            hypha_cycle_image_binding(step, 0, &raw mut unsized_view),
             hypha_cycle_image_reject_sample(step, 0, 0, ptr::null_mut()),
-            hypha_cycle_image_reject_sample(step, 0, 0, &raw mut unsized_view),
         ];
         let mut sample = sample_view();
         if hypha_cycle_image_sample(step, 0, 0, &raw mut sample) == HyphaStatus::Ok {
@@ -90,8 +85,7 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         let pending = super::common::cycle::create(rig.waitset, "pending", 10_000_000);
         let context = Context { seen: Mutex::new(Seen::default()), pending, publisher: spare };
         let cycle = super::common::cycle::create(rig.waitset, "exec", 10_000_000);
-        let input = source(rig.waitset, rig.subscriber);
-        bind_input(cycle, input, HyphaCycleInputMode::Latest, 1);
+        bind_input(cycle, rig.subscriber, HyphaCycleInputMode::Latest, 1);
         bind_output(cycle, output, 1);
         commit(cycle);
         send_payload(rig.publisher, &[10, 20, 30, 40]);
@@ -109,8 +103,7 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         assert_eq!(view.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
         assert_eq!((view.has_capture, view.capture.sample_count, view.capture.has_held), (1, 1, 1));
         assert_eq!((view.capture.stagnant, view.capture.late), (0, 0), "unsupervised");
-        assert!(view.transport.loan_budget > 0, "the image carries the transport counters");
-        assert_eq!(seen.refused_bindings, [HyphaStatus::InvalidArgument; 5]);
+        assert_eq!(seen.refused_bindings, [HyphaStatus::InvalidArgument; 3]);
         assert_eq!(seen.payload, [10, 20, 30, 40]);
         let invalid = HyphaStatus::InvalidArgument;
         let refused = [HyphaStatus::NotAvailable, invalid, invalid, invalid];
@@ -124,7 +117,7 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         assert_eq!(binding(cycle, 0).capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
         hypha_cycle_destroy(cycle);
         hypha_cycle_destroy(pending);
-        hypha_input_source_destroy(input);
+        hypha_subscriber_destroy(rig.subscriber);
         hypha_subscriber_destroy(sub_out);
         hypha_subscriber_destroy(sub_spare);
         hypha_publisher_destroy(rig.publisher);

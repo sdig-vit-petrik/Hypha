@@ -7,20 +7,23 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use hypha_core::message::DecodeOwned as _;
+use hypha_core::message::{DecodeOwned as _, EncodeInto as _};
 use hypha_msgs::hypha_msgs::ReplayProgress;
+use hypha_msgs::rosgraph_msgs::Clock;
 use hypha_node::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
-use hypha_node::safe::{self, CallbackAction, Error, HyphaInputSource, HyphaPublisher};
+use hypha_node::safe::{self, CallbackAction, Error, HyphaPublisher};
 use hypha_node::timeline::{HostClock, SystemClock};
 
-use crate::common::step::push;
+use crate::common::step::{push, run_pulled};
 use crate::common::{
     Bus, CLOCK_MD5, Cycle, HANG_LIMIT, Log, MS, ReplayOn, clock_publisher, cycle, log, receive,
-    run_status, source, stepping, trigger_tables,
+    run_status, send, stepping, trigger_tables,
 };
+use hypha_testkit::unique_name;
+
 use crate::lockstep_chain::{Input, Kind, PERIOD, Record, SILENCE, Stage, on};
 
 const START: i64 = 1_000_000_000;
@@ -71,8 +74,8 @@ fn a_cycle_refuses_driver_options_it_cannot_run() {
     assert_eq!(set_driver(&rate, largest), Ok(()));
     assert_eq!(set_driver(&cycle(set, 0), options()), Err(Error::InvalidArgument), "no rate");
     let triggered = cycle(set, 0);
-    let input = source(set, Some(bus.topic(4).2));
-    let index = triggered.bind(set, &input, Queued, 1).expect("an input");
+    let input = bus.topic(4).2;
+    let index = triggered.bind(set, Some(input), Queued, 1).expect("an input");
     bus.trigger(set, &triggered, index, "trigger_100");
     assert_eq!(set_driver(&triggered, options()), Err(Error::InvalidArgument), "a trigger");
     // A participant needs a driver and a name.
@@ -151,7 +154,8 @@ fn a_driver_owns_the_clock_from_its_start_until_its_destroy_and_runs_alone() {
 
 /// A driver cycle on its own plain node, which emits its deadline and records what it read.
 struct Driver {
-    _input: (HyphaInputSource, HyphaPublisher),
+    /// The publisher that declared the input's topic.
+    _declarer: HyphaPublisher,
     steps: Log<Record>,
     _cycle: Cycle,
     bus: Bus,
@@ -174,8 +178,8 @@ impl Driver {
         });
         // A publisher opens the topic before the participants do.
         let declarer = bus.publisher(input, 0, 0);
-        let reader = source(set, Some(bus.subscriber(input, DEPTH)));
-        cycle.bind(set, &reader, Queued, DEPTH).expect("an input");
+        let reader = bus.subscriber(input, DEPTH);
+        cycle.bind(set, Some(reader), Queued, DEPTH).expect("an input");
         cycle.output(set, bus.publisher(output, 0, 0), 1);
         let options = HyphaClockDriverOptions { timeout_nanos: 5_000 * MS, ..options() };
         safe::cycle_set_clock_driver(set, cycle.id, options).expect("a driver");
@@ -188,7 +192,7 @@ impl Driver {
         cycle.commit(set);
         open_loop(false);
         drop(lease);
-        Self { _input: (reader, declarer), steps, _cycle: cycle, bus }
+        Self { _declarer: declarer, steps, _cycle: cycle, bus }
     }
 
     fn steps(&self) -> Vec<Record> {
@@ -384,7 +388,7 @@ impl HostClock for CoarseClock {
 /// The sample still has the later send time, or the round would hold the output back.
 #[test]
 fn a_clock_sample_is_stamped_after_the_output_sent_before_it() {
-    let bus = Bus::on_source("driver", &ReplayOn(&CoarseClock));
+    let bus = Bus::on_source("driver", &ReplayOn(&CoarseClock, None));
     let to_stage = format!("/{}", hypha_testkit::unique_name("drv_out"));
     let to_driver = format!("/{}", hypha_testkit::unique_name("drv_back"));
     let stage = Stage::new("stage", Kind::Echo, &[on(&to_stage, SILENCE)], &[&to_driver], 0);
@@ -398,6 +402,49 @@ fn a_clock_sample_is_stamped_after_the_output_sent_before_it() {
     assert_eq!(outputs.len(), 5, "one output a step");
     let ties: Vec<&u64> = outputs.iter().filter(|at| clocks.contains(at)).collect();
     assert_eq!(ties.len(), 0, "a sample tied with an output: {clocks:?} {outputs:?}");
+}
+
+/// #994: an acknowledgement wakes the driver. It looked for one every millisecond, so no step was
+/// shorter; a driver that looks once an hour would make none here.
+#[test]
+fn an_acknowledgement_wakes_the_driver() {
+    const HOUR: Duration = Duration::from_secs(3600);
+    let bus = Bus::on_source("driver", &ReplayOn(&SystemClock, Some(HOUR)));
+    let peer = Bus::peer("answers");
+    let clock = peer.reader("/clock", CLOCK_MD5, 64);
+    let identity = (ReplayProgress::TYPE_NAME, ReplayProgress::SCHEMA_HASH, "");
+    let progress = peer.framework_publisher("/clock_progress", identity);
+    let topics = ["drv_back", "drv_out"].map(|label| format!("/{}", unique_name(label)));
+    let driver = Driver::new(bus, (&topics[0], &topics[1]), &[&peer.name], true);
+    let steps = Arc::clone(&driver.steps);
+    let lease = driver.bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let shared = Arc::clone(&set.shared);
+    std::thread::scope(|scope| {
+        // The participant answers each `/clock` sample until the driver made 5 steps.
+        scope.spawn(|| {
+            turns_until(|| {
+                while let Some((payload, sent, _)) = receive(&clock) {
+                    let read = Clock::decode_from(&payload).expect("a /clock value").clock;
+                    let report = ReplayProgress {
+                        node: peer.name.clone(),
+                        clock_nanos: u64::from(read.secs) * 1_000_000_000 + u64::from(read.nsecs),
+                        clock_sent_nanos: sent,
+                        next_nanos: u64::MAX,
+                        sent: 0,
+                    };
+                    let mut bytes = vec![0; report.encoded_len()];
+                    report.encode_into(&mut bytes).expect("a report");
+                    send(&progress, &bytes);
+                }
+                log(&steps).len() >= 5
+            });
+            shared.request_stop().expect("a stop");
+        });
+        let report = run_pulled(set, None);
+        assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+    });
+    assert!(log(&steps).len() >= 5, "an acknowledgement did not wake the driver");
 }
 
 #[test]

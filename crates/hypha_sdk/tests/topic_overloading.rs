@@ -77,7 +77,7 @@ fn drain(subscriber: &mut RawSubscriber) -> Drained {
     loop {
         match subscriber.try_receive() {
             Ok(Some(sample)) => {
-                drained.payloads.push(sample.bytes().expect("payload").to_vec());
+                drained.payloads.push(sample.bytes().to_vec());
             }
             Ok(None) => return drained,
             Err(_) => drained.refusals = drained.refusals.saturating_add(1),
@@ -168,7 +168,7 @@ fn the_frames_of_the_other_type_never_reach_a_typed_subscriber_and_nothing_is_co
         counters.corrupt_payload,
     ];
     assert_eq!(refused, [0; 4], "schema_mismatch, not_newer, invalid_frame, corrupt_payload");
-    assert_eq!(first_in.missing_sequences().expect("count"), 0);
+    assert_eq!(first_in.missing_sequences(), 0);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn an_untyped_subscriber_reads_both_types_and_each_hash_resolves_to_its_own_iden
     let mut hashes = Vec::new();
     hypha_testkit::wait_until(Duration::from_secs(20), || {
         while let Ok(Some(sample)) = any_in.try_receive() {
-            let identity = sample.identity().expect("identity");
+            let identity = sample.identity();
             hashes.push(identity.schema_hash);
         }
         hashes.len() >= 2
@@ -197,11 +197,7 @@ fn an_untyped_subscriber_reads_both_types_and_each_hash_resolves_to_its_own_iden
     let cache = SchemaIdentityCache::new();
     let mut types = Vec::new();
     for hash in hashes {
-        let deadline = deadline_in(20);
-        let resolved = cache
-            .resolve_until(&reader, &topic, hash, deadline)
-            .expect("lookup")
-            .expect("retained identity");
+        let resolved = cache.resolve(&reader, &topic, hash, Instant::now()).expect("a record");
         types.push((resolved.data_type.clone(), resolved.md5.clone()));
     }
     types.sort();

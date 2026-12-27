@@ -15,7 +15,7 @@
 //!
 //! loop {
 //!     while let Some(sample) = readings.try_receive()? {
-//!         println!("{} bytes", sample.bytes().map_or(0, <[u8]>::len));
+//!         println!("{} bytes", sample.bytes().len());
 //!     }
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -36,9 +36,7 @@
 //! )?;
 //! let sample: Option<ReceivedSample> = input.try_receive()?;
 //! if let Some(sample) = sample {
-//!     if let Some(payload) = sample.bytes() {
-//!         println!("{} bytes", payload.len());
-//!     }
+//!     println!("{} bytes", sample.bytes().len());
 //! }
 //! # Ok(())
 //! # }
@@ -70,7 +68,7 @@
 //! // framework creates no thread; nothing drains it behind this loop.
 //! while bus.ok() {
 //!     if let Some(sample) = input.try_receive()? {
-//!         assert_eq!(sample.bytes(), Some(b"scan".as_slice()));
+//!         assert_eq!(sample.bytes(), b"scan");
 //!         break;
 //!     }
 //! }
@@ -121,7 +119,7 @@ pub mod schema;
 mod status;
 pub mod waitset;
 
-pub use hypha_node::safe::{pool_size, port_bytes};
+pub use hypha_node::safe::port_bytes;
 
 /// A count, size or time as `f64` for a displayed statistic. Above 2^53 the
 /// value rounds; no display needs it exact.
@@ -145,7 +143,7 @@ pub use follow::{
     FollowError, Listing, ListingFeed, ListingWork, Refusal, StreamFollower, StreamKey,
     StreamListings, StreamSelector,
 };
-pub use hypha_node::safe::{CheckId, Freshness, SetLevel};
+pub use hypha_node::safe::{CheckId, Freshness, SetLevel, StateLevel};
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberState,
@@ -155,11 +153,12 @@ pub use raw::{
     BusNode, DiagnosticsReport, GraphWatch, NodeInfo, RawPublisher, StateReport, TopicInfo, domain,
     is_cli_node_name, list_nodes, topic_matches_pattern,
 };
-pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
+pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaIdentityCache};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
 /// What a publisher's pool reserves, and how many loans a publisher holds by default.
 pub use hypha_node::safe::PUBLISHER_LOANED_SAMPLES as DEFAULT_LOANED_SAMPLES;
+pub use hypha_node::safe::PortBytes;
 pub use hypha_node::safe::codec;
 pub use hypha_node::safe::crc32c;
 pub use hypha_node::safe::message;
@@ -176,6 +175,5 @@ pub use hypha_node::safe::{
     DEFAULT_QUEUE, MAX_LOANED_SAMPLES, MAX_PUBLISHERS, MAX_QUEUE, MAX_QUEUE_BYTES, MAX_SUBSCRIBERS,
     effective_queue,
 };
-pub use hypha_node::safe::{PoolSize, PortBytes};
 pub use hypha_node::safe::{RosDuration, RosTime};
 pub use hypha_node::safe::{is_valid_md5, schema_hash_from_md5};

@@ -107,7 +107,7 @@ impl Survivors {
     /// Takes every queued sample and files it by its tag.
     fn drain(&mut self) {
         while let Some(sample) = self.subscriber.try_receive().expect("receive") {
-            let bytes = sample.bytes().expect("an accepted sample has a payload");
+            let bytes = sample.bytes();
             let (tag, counter_bytes) = bytes.split_first().expect("a frame starts with its tag");
             let counter =
                 u64::from_le_bytes(counter_bytes.try_into().expect("an eight byte counter"));
@@ -198,7 +198,7 @@ fn a_killed_reader_does_not_stop_its_publisher() {
     survivors.publish_and_read(FRAMES_AFTER_THE_KILL, Duration::ZERO);
 
     survivors.assert_intact();
-    assert_eq!(survivors.subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(survivors.subscriber.missing_sequences(), 0);
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn a_reader_killed_while_it_holds_samples_does_not_exhaust_the_pool() {
     survivors.publish_and_read(FRAMES_AFTER_THE_KILL, Duration::ZERO);
 
     survivors.assert_intact();
-    assert_eq!(survivors.subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(survivors.subscriber.missing_sequences(), 0);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn a_publisher_killed_with_an_unsent_loan_costs_the_survivors_nothing() {
         .collect();
     assert_eq!(survivors.peer_frames, sent, "the frames of the killed publisher");
     survivors.assert_intact();
-    assert_eq!(survivors.subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(survivors.subscriber.missing_sequences(), 0);
 
     // The dead node's name, with its loan, is free for a new run.
     let second_run = Peer::start("flood", &peer_node, &topic, "b");
@@ -318,17 +318,13 @@ fn consumer_node() -> std::sync::Arc<safe::HyphaNode> {
 }
 
 /// Binds a latest input of `cycle` to `topic` as the supervised port `port`.
-#[expect(
-    clippy::unnecessary_box_returns,
-    reason = "the library hands out the box and takes it back"
-)]
 fn bind_supervised_input(
     node: &std::sync::Arc<safe::HyphaNode>,
     set: &safe::HyphaWaitSet,
     cycle: safe::CycleId,
     topic: &str,
     port: &str,
-) -> Box<safe::HyphaInputSource> {
+) {
     let identity = safe::SubscriberIdentity {
         data_type: "test/Bytes",
         expected_md5: Some(MD5),
@@ -336,29 +332,27 @@ fn bind_supervised_input(
     };
     let settings = safe::SubscriberSettings { depth: 8, no_publisher_warning_after_nanos: 0 };
     let subscriber = safe::subscribe_typed(node, topic, &identity, settings).expect("subscriber");
-    let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
-    let source = source.expect("input source");
     let latest = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Latest,
         max_samples_per_iteration: 0,
         optional: false,
     };
-    let binding = safe::cycle_bind_input(set, cycle, &source, &latest).expect("input bound");
+    let binding =
+        safe::cycle_bind_input(set, cycle, Some(subscriber), &latest).expect("input bound");
     let request = HyphaInputSupervisionRequest {
         unsupervised: false,
         check_stagnation: false,
         takes_topic: false,
     };
-    let attached = safe::cycle_bind_input_supervision(set, cycle, node, &request, port, binding);
+    let attached = safe::cycle_bind_input_supervision(set, cycle, &request, port, binding);
     assert!(attached.expect("supervision bound").is_some(), "the silence limit of '{port}'");
-    source
 }
 
 /// The counters of every frame `reader` has, in arrival order.
 fn counters(reader: &mut RawSubscriber) -> Vec<u64> {
     std::iter::from_fn(|| reader.try_receive().expect("receive"))
         .map(|sample| {
-            let bytes = sample.bytes().expect("an accepted sample has a payload");
+            let bytes = sample.bytes();
             let counter = bytes.get(1..).expect("a frame starts with its tag");
             u64::from_le_bytes(counter.try_into().expect("an eight byte counter"))
         })
@@ -379,8 +373,8 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     let snapshots = safe::cycle_snapshots(set, cycle).expect("the snapshots of the cycle");
     // The steps read nothing: the test reads the cycle's bindings between the runs.
     let steps = std::sync::atomic::AtomicUsize::new(0);
-    let first_source = bind_supervised_input(&node, set, cycle, &first_topic, "first");
-    let second_source = bind_supervised_input(&node, set, cycle, &second_topic, "second");
+    bind_supervised_input(&node, set, cycle, &first_topic, "first");
+    bind_supervised_input(&node, set, cycle, &second_topic, "second");
     safe::cycle_commit(set, cycle).expect("cycle committed");
     // A plain reader of each output; the peer sends when both outputs have two readers.
     let bus = BusNode::new(&unique_name("kill_step_reader")).expect("node");
@@ -413,15 +407,13 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
         }
         assert!(started.elapsed() < DEADLINE, "no stale verdict within {DEADLINE:?}");
     }
-    assert_eq!(first_reader.missing_sequences().expect("count"), 0);
-    assert_eq!(second_reader.missing_sequences().expect("count"), 0);
+    assert_eq!(first_reader.missing_sequences(), 0);
+    assert_eq!(second_reader.missing_sequences(), 0);
     assert_eq!(counters(&mut second_reader), Vec::<u64>::new(), "nothing arrives after the kill");
     let health = safe::cycle_state(held).health;
     assert_eq!(health.callback_failures, 0, "no step of the consumer failed");
 
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
-    assert!(safe::input_source_destroy(first_source).is_ok(), "source destroyed");
-    assert!(safe::input_source_destroy(second_source).is_ok(), "source destroyed");
     drop(lease);
     safe::node_destroy(&node);
 }

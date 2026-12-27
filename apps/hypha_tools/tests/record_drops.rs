@@ -4,6 +4,7 @@
 // The helpers of `common` that the other replay tests use are unused here.
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;
+use common::stderr_text;
 
 use hypha_sdk::BusNode;
 use hypha_sdk::md5::md5_from_definition;
@@ -62,12 +63,6 @@ fn signal(child: &Child, signal: &str) {
     let status =
         Command::new("kill").arg(signal).arg(child.id().to_string()).status().expect("kill runs");
     assert!(status.success(), "kill {signal} {}", child.id());
-}
-
-fn stderr_text(child: &mut Child) -> String {
-    let mut text = String::new();
-    child.stderr.take().expect("stderr").read_to_string(&mut text).expect("stderr text");
-    text
 }
 
 /// Counts the messages of `topic` in a finished MCAP file. The file must read to its end.

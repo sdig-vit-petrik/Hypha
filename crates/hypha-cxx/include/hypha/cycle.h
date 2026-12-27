@@ -221,7 +221,6 @@ template <typename M>
 inline HyphaInputState emptyInputState()
 {
     HyphaInputState state{};
-    state.size = sizeof(state);
     return state;
 }
 

@@ -305,6 +305,8 @@ class SensorSourceNode final : public hypha::ApplicationNode
     void started(hypha::Node& /*node*/) override
     {
         this->started_ = true;
+        // No cycle, so no step returns the state of the node.
+        hypha::setState(hypha::ready());
         std::printf("sensor_source: ready\n");
         std::fflush(stdout);
     }

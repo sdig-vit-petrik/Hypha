@@ -209,14 +209,12 @@ fn run_tui_loop(
             state.notice = Some(error);
             None
         }) {
-            let (Some(identity), Some(bytes)) = (received.identity(), received.bytes()) else {
-                continue;
-            };
+            let identity = received.identity();
             state.on_sample(
                 identity.topic,
                 identity.schema_hash,
                 identity.transport_sent_nanos,
-                bytes,
+                received.bytes(),
             );
         }
 
@@ -305,16 +303,12 @@ fn resolve_one_schema(
         return;
     };
     let key = (topic, schema_hash);
-    match bus.resolve_schema_hash_now(&key.0, schema_hash) {
-        Ok(Some(schema)) => {
+    match bus.resolve_schema_hash(&key.0, schema_hash) {
+        Some(schema) => {
             retry_schemas.remove(&key);
             state.apply_schema(&key.0, schema_hash, &schema.data_type, &schema.md5);
         }
-        Ok(None) => {
-            retry_schemas.insert(key, retry_deadline());
-        }
-        Err(error) => {
-            state.notice = Some(format!("schema lookup failed: {error}"));
+        None => {
             retry_schemas.insert(key, retry_deadline());
         }
     }

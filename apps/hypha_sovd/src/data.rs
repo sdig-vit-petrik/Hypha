@@ -235,18 +235,21 @@ fn health_rows(health: &Health, silent: bool) -> Vec<Row> {
     let state = &health.state;
     let reported = || s(utc_date_time(health.reported_utc_nanos));
     let word = match state.state {
-        NodeState::INPUTS_USABLE => "INPUTS_USABLE".to_owned(),
+        NodeState::READY => "READY".to_owned(),
         NodeState::WAITING => "WAITING".to_owned(),
         NodeState::DEGRADED => "DEGRADED".to_owned(),
         other => format!("STATE {other}"),
     };
+    let reason =
+        if state.reason.is_empty() { String::new() } else { format!(": {}", state.reason) };
     let line = if silent {
-        word.clone()
+        format!("{word}{reason}")
     } else {
-        format!("{word} at {} UTC", utc_time(health.reported_utc_nanos))
+        format!("{word} at {} UTC{reason}", utc_time(health.reported_utc_nanos))
     };
     let data = obj([
         ("state", s(word)),
+        ("reason", s(state.reason.as_str())),
         ("reported", reported()),
         ("silent", Json::Bool(silent)),
         ("log_lines_dropped", int(state.log_lines_dropped)),

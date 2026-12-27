@@ -84,31 +84,8 @@ impl Error {
 pub enum CallbackAction {
     /// Go on with the run.
     Continue,
-    /// Go on, after a failure the run survives; the failure is counted.
-    ContinueAfter(Error),
-    /// Stop the run and report a requested stop.
-    Stop,
-    /// Stop as requested, after a failure; the failure is counted.
-    StopAfter(Error),
     /// Stop the run and report its failure with this error.
     Fail(Error),
-}
-
-impl CallbackAction {
-    /// The failure the answer reports, counted whatever the run does next.
-    #[must_use]
-    pub const fn failure(self) -> Option<Error> {
-        match self {
-            Self::Continue | Self::Stop => None,
-            Self::ContinueAfter(error) | Self::StopAfter(error) | Self::Fail(error) => Some(error),
-        }
-    }
-
-    /// Whether the run goes on after this answer, with or without a failure.
-    #[must_use]
-    pub const fn continues(self) -> bool {
-        matches!(self, Self::Continue | Self::ContinueAfter(_))
-    }
 }
 
 impl From<hypha_core::frame_validation::FrameRejection> for Error {
@@ -239,18 +216,12 @@ mod error_code_tests {
     }
 
     #[test]
-    fn every_error_describes_itself_and_every_answer_reports_its_failure() {
-        use super::CallbackAction;
+    fn every_error_describes_itself() {
         for error in EVERY_ERROR {
             assert!(!error.describe().is_empty(), "{error:?}");
             let text = error.to_string();
             assert!(text.ends_with(&format!("(status {})", error as i32)), "{text}");
-            assert_eq!(CallbackAction::Fail(error).failure(), Some(error));
-            assert_eq!(CallbackAction::StopAfter(error).failure(), Some(error));
-            assert_eq!(CallbackAction::ContinueAfter(error).failure(), Some(error));
         }
-        assert_eq!(CallbackAction::Continue.failure(), None);
-        assert_eq!(CallbackAction::Stop.failure(), None);
     }
 
     #[test]

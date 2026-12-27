@@ -43,10 +43,10 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - **A queue of large messages is held to 64 MiB.** A subscriber's queue in a port is
   `min(depth, max(1, 64 MiB / sample))` (`qos::effective_queue`); a deeper queue is not reserved
   and a full one drops, counted. The publisher warns at each admission of such a queue.
-- **A subscriber that names no MD5 never creates a stream.** A publisher, or a subscriber of a
-  literal topic with an MD5, creates the stream when none exists. A subscriber that names no
-  MD5, or a wildcard, is refused with `NotAvailable` until a stream exists, so a tool that
-  subscribes first waits until `BusNode::list_topics` lists the topic.
+- **A subscriber that names no MD5 never creates a stream.** A publisher, or a subscriber
+  with an MD5, creates the stream when none exists. A subscriber that names no MD5 is refused
+  with `NotAvailable` until a stream exists, so a tool that subscribes first waits until
+  `BusNode::list_topics` lists the topic.
 - macOS has no `/dev/shm`, and the transport still works. `hypha_shm` keeps a domain under
   `/tmp/hypha[-<domain>]` there, as plain files mapped shared. Do not read the absent
   `/dev/shm` as a broken environment: bus-backed tests run normally. Look for stale
@@ -69,30 +69,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   in the process that kills it. A test that kills one and inspects the registry
   can therefore be reaped early by another process's node creation in its domain,
   one reason every nextest process runs in a domain of its own (below).
-- A wildcard subscription follows topics created later, at the registry epoch. Matching
-  lists every stream of the machine, so the cost grows with the machine, not with the
-  subscription. A receive therefore reads the domain's listing epoch (one atomic load of
-  `registry.lock`) and matches the pattern again only when the epoch moved since the last
-  match and no writer holds it (an odd epoch waits for the next poll). A receive whose
-  epoch stood still does no discovery, not on a timer either: repeated at 50 ms it took
-  most of a core in a node with 40 publishers and in `hypha top`. The epoch moves with
-  every change of the registry, so a burst of node starts costs a match for each change.
-  A matching stream joins as at creation. One that refuses the subscriber (all 64 slots
-  taken) is logged once and skipped for the life of the subscription: a retry takes the registry
-  lock, which moves the epoch, so it would run at every poll. A failed enumeration, or a
-  registry lock that times out, keeps the streams read so far and is tried again when the
-  epoch moves next. The creation itself still fails on a refusal, because a partial
-  subscription at creation would silently follow only some matching topics. A joined
-  stream stays while the subscriber holds its entry, so the set only grows; a publisher
-  that leaves is handled as for a literal subscription. A literal topic that names no
-  MD5 reads the streams that exist at creation and joins no later one.
-  `hypha_core::port::topic_matches_pattern` owns the matching
-  rules and reaches the Rust tools as `hypha::topic_matches_pattern`, so no node
-  writes a second matcher. `hypha_core::port::is_valid_topic_pattern` owns which
-  patterns are accepted: a `*` must be a whole segment, and `**` only the last
-  one. `open_subscriber` refuses any other pattern with `InvalidTopic`.
-  `crates/hypha_shm/tests/wildcard_topic_lifecycle.rs` and the unit tests of
-  `hypha_shm::subscriber` hold the contract, including the count of matches.
+- A subscription names one topic. A tool that reads the topics of a pattern lists the streams
+  when the graph changes and subscribes to each (`hypha_sdk::StreamFollower`). Listing reads
+  every stream of the machine, so it runs on a graph event and never on a timer: repeated at
+  50 ms it took most of a core in `hypha top`. `hypha_core::port::topic_matches_pattern` owns
+  the matching rules and reaches the tools as `hypha_sdk::topic_matches_pattern`, so no tool
+  writes a second matcher.
 - A reclaim that fails for the node's own dead run stops the node from starting
   (`Backend`, code 41), because the run still holds the name's ports. A dead CLI tool
   node's failed reclaim is logged at `Error` with its name and pid, and the new node still
@@ -124,15 +106,15 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   accessed, changed or modified for 3 days, so a domain left idle that long loses its files. A bounded publisher whose full pool exceeds the free space at creation
   logs `needs <n> bytes of shared memory`: slots × (56 B of frame header + payload,
   aligned to 8), with slots = the sum over its subscribers of (depth + 2 borrowed) + history
-  + loans (`qos::pool_samples_for`), each depth held to 64 MiB of samples. A port adds a chunk
+  + loans (`qos::port_bytes`), each depth held to 64 MiB of samples. A port adds a chunk
   as each subscriber joins.
   Budget for the whole pool. Give a variable-size
   topic of known size a byte limit on its endpoints.
   Every framework-owned variable-size publisher names a bound (`~/state` 64 KiB).
   A bounded publisher whose full pool takes more than half of the whole `/dev/shm` logs a
   warning too, though it fits what is free: the topics of a domain share it. A bounded
-  publisher whose pool is a megabyte or more logs it at start (`publisher pool: <n> samples
-  of <b> bytes, <t> bytes`), and `hypha topic pool` gives the number before a node exists.
+  publisher whose pool is a megabyte or more logs it at start (`publisher port: <n> slots of
+  <b> bytes, <t> bytes of shared memory`), and `hypha topic pool` gives the number before a node exists.
   The rule and worked numbers for an image or a cloud are in `docs/cpp-api.md` §7.1.
 - A sample's slot is not its message. The message is the first `payload_len` bytes after
   the frame header; the slot keeps the size the publisher loaned, so a shrunk loan
@@ -206,8 +188,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `hypha topic`.
 - A data frame carries a schema hash, not a type identity. `RawSample`'s
   `data_type` and `md5` are empty on receive paths; the wire header holds only
-  `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash` or
-  `hypha::SchemaIdentityCache`. Never key deduplication,
+  `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash`, or through
+  `SchemaIdentityCache` for every sample of a stream. Never key deduplication,
   routing, or channel identity on `md5` from a received sample.
 - A `.srv` half carries its own MD5, not the service's. The request and response
   types are identified by their own message text, as ROS 1 gives them; the service MD5
@@ -274,7 +256,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   holds the same handle: the stop touches only the `WaitSetShared` (`running`, the
   native stop, the failure flag), which the C entry reaches through the raw handle
   without a reference to the `!Sync` `WaitSet`, and the run borrows the `RefCell` fields
-  (`native`, `registrations`, `cycles`, `input_sources`) for each of its calls, and none between a work item and its `done`. Every other
+  (`native`, `registrations`, `cycles`) for each of its calls, and none between a work item and its `done`. Every other
   C entry that names a `WaitSet` or a cycle claims it first (`WaitSetShared::claim`,
   through `hypha_ffi` `waitset_here`, whose result holds the claim until the call
   returns) and returns `InvalidState` when another thread holds it; a run claims it from its first
@@ -282,9 +264,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   compare-and-swap of an owner token, so of a call and a run that start at once exactly
   one gets the `WaitSet` (#83); a call between a work item and its `waitset_done` is inside
   the run's claim. A thread other than the
-  holder never forms `&HyphaWaitSet`. A Rust path that reaches a `WaitSet` without a C
-  entry (an input source's destroy) claims it
-  itself. The cycle snapshots are read
+  holder never forms `&HyphaWaitSet`. The cycle snapshots are read
   through the C handle's `Arc<CycleSnapshots>` alone. A configuration call on the
   run's own thread uses `try_borrow_mut` and reports `InvalidState` instead of panicking when
   a borrow is live. Do not add a field a
@@ -306,7 +286,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   - The output's publisher must hold one loan per message of the step. Its loan
     count is the output's `perStep()`, set at bind. A publisher with fewer loans is refused
     with `ResourceLimit`, because its shortfall would look like a full pool.
-  - The loan count is part of the pool size of each publisher's segment (`qos::pool_samples_for`), so
+  - The loan count is part of the pool size of each publisher's segment (`qos::port_bytes`), so
     raising it changes the segment size. Run `hypha clean` with the domain stopped after changing it.
   - The sequence number is assigned at dispatch, not at reserve. A reserved message
     that is never sent therefore leaves no gap. A message dropped for lack of a loan
@@ -446,29 +426,21 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   benchmarks need the shared-memory directory (`/dev/shm` on Linux, `/tmp` on macOS). Compare medians run on the same idle
   machine; a difference within the reported spread is noise. They are not a CI gate:
   shared runners are too noisy.
-- Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
-  runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
-  `hypha_core`, `hypha_log`, `hypha_msgs`, the node-free tests of
-  `hypha_node`, the ring, mask and layout tests of `hypha_shm`, and the tests of
-  `hypha_sys` and `hypha_testing_mcap` that call no foreign function (those that map
-  a file, signal, spawn a process or compress with lz4 or zstd are ignored under Miri)
-  under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
-  `target-miri/`, with isolation off (the crates read the wall clock and write temp
-  files). It finds undefined behaviour, data races and leaks in Rust only: no
-  node, so no shared memory of a domain, no C or C++, no
-  spawned process, no `O_NONBLOCK` reopen of fd 2. Property tests run four cases
-  under `cfg!(miri)`; a test Miri cannot run names the reason in
-  `cfg_attr(miri, ignore = "...")`, and a test that spawns itself through
-  `hypha_log`'s `in_own_process` runs in place under nextest. It takes seven to
-  eleven minutes on 22 cores, bounded by the slowest tests (about seven minutes for
-  `the_depth_and_expansion_limits_refuse_exactly_what_passes_them`); a new
-  wall-clock bound or scale test needs the same `ignore`. A second pass runs the
-  `under_concurrency` tests of the `hypha_shm` ring and masks under many seeds
-  (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and weak-load
-  values. `HYPHA_MIRI_PACKAGES` narrows the crates.
-- `.github/workflows/memory-models.yml` runs weekly, never on a pull request: Miri on
-  `hypha_wire`, `hypha_shm` and `hypha_sys`, `scripts/loom.sh`, `scripts/sanitize.sh`
-  with each sanitizer, `scripts/fuzz.sh 60` and `scripts/coverage.sh`. The full
+- Miri runs the tests of the crates with `unsafe` or lock-free code. `scripts/miri.sh` runs
+  `hypha_wire`, `hypha_sys`, `hypha_testing_mcap` and the ring, mask and layout tests of
+  `hypha_shm` under `cargo miri nextest`, on the nightly of `docker/rust-nightly`, into
+  `target-miri/`, with isolation off (the crates read the wall clock and write temp files).
+  It finds undefined behaviour, data races and leaks in Rust only. It runs no node, so no
+  shared memory of a domain, no C or C++, and no spawned process: a test Miri cannot run
+  names the reason in `cfg_attr(miri, ignore = "...")`. The crates where the lints forbid
+  `unsafe` are left out: their tests took three quarters of the time (#1058).
+  Property tests run four cases under `cfg!(miri)`. The time depends on the load of the host,
+  and `.config/nextest-miri.toml` ends a test after twenty minutes: a new scale test needs an
+  `ignore`. A second pass runs the `under_concurrency` tests of the `hypha_shm` ring and masks
+  under many seeds (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and
+  weak-load values.
+- `.github/workflows/memory-models.yml` runs weekly, never on a pull request:
+  `scripts/miri.sh`, `scripts/loom.sh`, `scripts/sanitize.sh` with each sanitizer, `scripts/fuzz.sh 60` and `scripts/coverage.sh`. The full
   `qualification` job stays on manual dispatch. `scripts/repo-health.sh` prints the
   last result.
 - Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`

@@ -2,7 +2,7 @@
 //! `/tf_static`-style latching, the clients' time, and per-topic rate limiting.
 
 use super::protocol::ConnectionGraph;
-use super::server::{FoxgloveServer, ServerOptions, epoch_nanos_now};
+use super::server::{FoxgloveServer, PublishTime, ServerOptions, epoch_nanos_now};
 use crate::{CLOCK_TOPIC, lock};
 use hypha_sdk::SchemaIdentityCache;
 use hypha_sdk::{BusNode, ResolvedSchema, SampleIdentity, TopicInfo};
@@ -158,7 +158,7 @@ pub struct FoxgloveBridge {
     server: FoxgloveServer,
     state: Mutex<BridgeState>,
     /// A frame carries only a schema hash, so the complete type identity comes
-    /// from the retained schema service.
+    /// from the schema record of its stream.
     identities: SchemaIdentityCache,
 }
 
@@ -167,8 +167,8 @@ impl FoxgloveBridge {
     ///
     /// # Errors
     /// Returns an error if the WebSocket server binding fails.
-    pub fn start(config: BridgeConfig) -> std::io::Result<Self> {
-        let server = FoxgloveServer::bind(config.server_options.clone())?;
+    pub fn start(config: BridgeConfig, bus: &Arc<BusNode>) -> std::io::Result<Self> {
+        let server = FoxgloveServer::bind(config.server_options.clone(), bus)?;
         Ok(Self {
             config,
             server,
@@ -220,7 +220,7 @@ impl FoxgloveBridge {
                 .any(|pattern| hypha_sdk::topic_matches_pattern(pattern, topic))
     }
 
-    /// Reports a schema failure once per topic.
+    /// Reports once per topic why its samples are not served.
     fn warn_unresolved(&self, topic: &str, cause: &str) {
         let mut state = lock(&self.state);
         let should_report = state.unresolved_reported.insert(topic.to_owned());
@@ -249,6 +249,7 @@ impl FoxgloveBridge {
             return;
         };
 
+        self.server.set_publish_time(PublishTime::Clock(clock_ns));
         let frame = self.lock_state().client_time.on_clock(clock_ns, epoch_nanos_now());
         self.send_time(frame);
     }
@@ -338,15 +339,8 @@ impl FoxgloveBridge {
         // A report takes this lock itself.
         drop(state);
 
-        let identity =
-            match self.identities.resolve(bus, topic, schema_hash, std::time::Instant::now()) {
-                Ok(identity) => identity,
-                Err(cause) => {
-                    self.warn_unresolved(topic, &format!("schema lookup failed: {cause}"));
-                    None
-                }
-            };
-        let Some(identity) = identity else {
+        let now = std::time::Instant::now();
+        let Some(identity) = self.identities.resolve(bus, topic, schema_hash, now) else {
             self.lock_state().pending_by_topic.insert(topic.to_owned(), pending());
             return None;
         };
@@ -403,14 +397,8 @@ impl FoxgloveBridge {
             if !opens {
                 continue;
             }
-            match bus.resolve_schema_hash_now(&stream.name, stream.schema_hash) {
-                Ok(Some(identity)) => {
-                    self.open_channel(&stream.name, stream.schema_hash, &identity, false);
-                }
-                Ok(None) => {}
-                Err(cause) => {
-                    self.warn_unresolved(&stream.name, &format!("schema lookup failed: {cause}"));
-                }
+            if let Some(identity) = bus.resolve_schema_hash(&stream.name, stream.schema_hash) {
+                self.open_channel(&stream.name, stream.schema_hash, &identity, false);
             }
         }
     }
@@ -473,8 +461,15 @@ impl FoxgloveBridge {
     /// nothing did. The listing also tells whether a process publishes `/clock`.
     pub fn set_listing(&self, bus: &BusNode, listing: &[TopicInfo]) {
         self.open_listed_channels(bus, listing);
-        self.lock_state().client_time.clock_published =
+        let clock_published =
             listing.iter().any(|stream| stream.published && stream.name == CLOCK_TOPIC);
+        let mut state = self.lock_state();
+        state.client_time.clock_published = clock_published;
+        if !state.client_time.simulated {
+            let time = if clock_published { PublishTime::Awaited } else { PublishTime::Host };
+            self.server.set_publish_time(time);
+        }
+        drop(state);
         self.server.set_connection_graph(connection_graph(listing));
     }
 
@@ -619,9 +614,9 @@ mod tests {
             port: 0,
             max_frame_age: std::time::Duration::from_secs(60),
         };
-        let bridge =
-            FoxgloveBridge::start(BridgeConfig { server_options, ..BridgeConfig::default() })
-                .expect("a bridge on a free port");
+        let bus = Arc::new(BusNode::new(&hypha_testkit::unique_name("fox_jump")).expect("a node"));
+        let config = BridgeConfig { server_options, ..BridgeConfig::default() };
+        let bridge = FoxgloveBridge::start(config, &bus).expect("a bridge on a free port");
         let channel = bridge.server.add_channel("/map", "std_msgs/Bool", "bool data\n");
         bridge.server.latch_replace(channel, 1, Arc::from([7_u8].as_slice()));
         let url = format!("ws://127.0.0.1:{}", bridge.local_port());

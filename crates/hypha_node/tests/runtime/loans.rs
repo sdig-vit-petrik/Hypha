@@ -172,7 +172,7 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
 
     let mut received = 0_usize;
     while let Some(sample) = safe::subscriber_receive(&subscriber).expect("receive") {
-        let payload = safe::sample_payload(&sample).expect("payload");
+        let payload = safe::sample_payload(&sample);
         assert!(!payload.is_empty(), "non-empty verified payload");
         received += 1;
     }
@@ -210,7 +210,7 @@ impl HostClock for FixedClock {
 /// reports, and the monotonic stamp its frames carry, are the source's.
 #[test]
 fn a_node_reads_the_host_clock_of_its_source() {
-    let bus = Bus::on_source("fixed_clock", &ReplayOn(&FixedClock));
+    let bus = Bus::on_source("fixed_clock", &ReplayOn(&FixedClock, None));
     assert_eq!(u64::try_from(bus.node.host_clock().steady().nanos()).expect("a u64"), FIXED_NANOS);
     let (_, publisher, subscriber) = bus.topic(4);
     send(&publisher, b"x");

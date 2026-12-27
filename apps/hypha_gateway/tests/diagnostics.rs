@@ -34,7 +34,7 @@ fn a_refusal_is_counted_by_cause_and_published_while_a_subscriber_listens() -> R
     let peer = join("peer")?;
     let _stream = door_publisher(&peer, &in_topic)?;
     let gateway = join("gateway")?;
-    let node_name = gateway.name()?;
+    let node_name = gateway.name().to_owned();
     let mut endpoints = EndpointManager::new(&gateway);
     let mut id = None;
     assert!(wait_until(LIMIT, || {

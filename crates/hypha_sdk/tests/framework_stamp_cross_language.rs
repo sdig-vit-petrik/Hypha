@@ -75,7 +75,7 @@ fn receive_two(subscriber: &mut RawSubscriber) -> [RawSample; 2] {
     let mut identities = Vec::new();
     hypha_testkit::wait_until(WAIT_LIMIT, || {
         while let Some(sample) = subscriber.try_receive().expect("receive") {
-            identities.push(sample.to_raw_sample().expect("a frame from the peer has an identity"));
+            identities.push(sample.to_raw_sample());
         }
         identities.len() >= 2
     });
@@ -141,9 +141,8 @@ fn framework_stamp_round_trips_between_cxx_and_rust() {
             SIM_STAMP.to_string(),
             OVERRIDE_STAMP.to_string(),
         ]);
-        let reached = hypha_testkit::wait_until(WAIT_LIMIT, || {
-            publisher.min_subscriber_buffer().expect("subscriber buffers").is_some()
-        });
+        let reached =
+            hypha_testkit::wait_until(WAIT_LIMIT, || publisher.min_subscriber_buffer().is_some());
         assert!(reached, "the C++ subscriber connected in time");
         assert!(publisher.publish(&[7]), "the clock-stamped frame is sent");
         assert!(

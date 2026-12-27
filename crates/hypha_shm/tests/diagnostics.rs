@@ -1,6 +1,6 @@
 //! A refusal, or a damaged file of the domain, is reported in the log with what it names,
 //! and the endpoints go on: a reserved topic name, a segment
-//! a subscriber cannot read, a schema record that cannot be removed.
+//! a subscriber cannot read.
 #![cfg(test)]
 
 mod support;
@@ -92,30 +92,4 @@ fn a_subscriber_skips_a_publisher_segment_that_is_gone_or_damaged() {
     let line = format!("topic '{}': a ring named a chunk", damaged.name);
     assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
     drop((gone_publisher, damaged_publisher));
-}
-
-/// A schema record that cannot be removed when its last endpoint drops stays on disk, and
-/// the line names the schema and the topic.
-#[test]
-fn a_schema_record_that_cannot_be_removed_is_left_with_a_line() {
-    install();
-    let transport = Transport::with_name(&unique_name("record")).expect("transport");
-    let name = topic("record_stays");
-    let definition = "string data\n";
-    let md5 = hypha_msgdef::md5::md5_from_definition("std_msgs/String", definition).expect("md5");
-    let spec = TopicSpec::new(&name)
-        .with_type("std_msgs/String")
-        .with_md5(&md5)
-        .with_definition(definition);
-    let hash = Stream::of(&spec).expect("a stream").schema_hash;
-    let publisher = transport.publish(&spec).expect("publisher");
-    let record = hypha_shm::schema_file_path(&name, hash).expect("the record's path");
-    assert!(record.is_file(), "the publisher wrote its record");
-    std::fs::remove_file(&record).expect("remove the record");
-    std::fs::create_dir(&record).expect("a directory in place of the record");
-    drop(publisher);
-    let line = format!("the schema {hash:016x} of topic '{name}' stays on disk");
-    assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
-    assert!(record.is_dir(), "the record stays");
-    std::fs::remove_dir(&record).expect("remove");
 }

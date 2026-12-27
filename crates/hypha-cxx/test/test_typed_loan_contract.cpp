@@ -41,20 +41,6 @@ class TypedLoanContract : public ::testing::Test
         this->node.emplace("typed_loan_contract");
     }
 
-    template <typename M>
-    hypha::RawSubscriber collect(const std::string& topic, std::vector<std::vector<uint8_t>>& into)
-    {
-        return hypha::subscribeRawOfType(
-                   topic,
-                   hypha::RawType{
-                       .dataType = hypha::codec::dataType<M>(), .md5 = hypha::codec::md5Sum<M>()
-                   },
-                   [&into](const hypha::RawSample& sample) {
-                       into.emplace_back(sample.bytes.begin(), sample.bytes.end());
-                   }
-        ).value();
-    }
-
     void deliver()
     {
         (void)this->node->runFor(hypha::Duration::fromMillis(5));
@@ -144,7 +130,7 @@ void wireIdentity(TypedLoanContract& fixture, const std::string& topic)
 {
     using Element = typename hypha::Loan<M>::Element;
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = fixture.template collect<M>(topic, seen);
+    auto                              sub = hypha_test::collectBytes<M>(topic, seen);
     auto                              pub = hypha::Node().advertise<M>(hypha::Topic{topic});
     uint32_t                          seq = 0;
     size_t                            frames = 0;
@@ -283,7 +269,7 @@ TEST_F(TypedLoanContract, PublishingAMovedFromLoanTakesNoSequence)
 {
     const std::string                 topic = testTopic("/image");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<sensor_msgs::Image>(topic, seen);
+    auto               sub = hypha_test::collectBytes<sensor_msgs::Image>(topic, seen);
     auto               pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
     sensor_msgs::Image plain{};  // empty strings: a moved-from head has the same shape
     plain.width = 2;
@@ -308,8 +294,8 @@ TEST_F(TypedLoanContract, ALoanOfAnotherPublisherIsRefused)
     const std::string                 topicB = testTopic("/b");
     std::vector<std::vector<uint8_t>> seenA;
     std::vector<std::vector<uint8_t>> seenB;
-    auto                              subA = this->collect<sensor_msgs::Image>(topicA, seenA);
-    auto                              subB = this->collect<sensor_msgs::Image>(topicB, seenB);
+    auto subA = hypha_test::collectBytes<sensor_msgs::Image>(topicA, seenA);
+    auto subB = hypha_test::collectBytes<sensor_msgs::Image>(topicB, seenB);
     auto pubA = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topicA});
     auto pubB = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topicB});
     auto loan = pubA.loan(headOf<sensor_msgs::Image>(), 18);
@@ -350,7 +336,7 @@ TEST_F(TypedLoanContract, HeadChangesOfTheSameLengthsAreSentAndOthersRefused)
     using sensor_msgs::PointCloud2;
     const std::string                 topic = testTopic("/cloud");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<PointCloud2>(topic, seen);
+    auto                              sub = hypha_test::collectBytes<PointCloud2>(topic, seen);
     auto pub = hypha::Node().advertise<PointCloud2>(hypha::Topic{topic});
 
     // Same length, other content: sent, and the bytes are those of the changed message.
@@ -395,7 +381,7 @@ TEST_F(TypedLoanContract, AnUnwrittenLoanSendsZerosNotAnEarlierFrame)
 {
     const std::string                 topic = testTopic("/image");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<sensor_msgs::Image>(topic, seen);
+    auto             sub = hypha_test::collectBytes<sensor_msgs::Image>(topic, seen);
     auto             pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
     constexpr size_t SIZE = 4096;
     for (int round = 0; round < 8; ++round) {
@@ -477,7 +463,7 @@ TEST_F(TypedLoanContract, PutWritesNumbersAtAnUnalignedDataStart)
 {
     const std::string                 topic = testTopic("/f");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<std_msgs::Float64MultiArray>(topic, seen);
+    auto sub = hypha_test::collectBytes<std_msgs::Float64MultiArray>(topic, seen);
     auto pub = hypha::Node().advertise<std_msgs::Float64MultiArray>(hypha::Topic{topic});
     auto loan = pub.loan(headOf<std_msgs::Float64MultiArray>(), 8 * sizeof(double));
     ASSERT_TRUE(loan.has_value());

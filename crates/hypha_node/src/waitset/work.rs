@@ -263,11 +263,6 @@ impl CallbackDispatcher<'_> {
             Target::Housekeeping => {
                 // An endpoint came or went, or a second passed: admit the new subscribers, which
                 // get the latched samples.
-                // Every run starts with this wake ready: only a moved epoch is an event.
-                let epoch = node.transport.graph_epoch();
-                if node.graph_seen.swap(epoch, std::sync::atomic::Ordering::Relaxed) != epoch {
-                    self.core.acted = true;
-                }
                 node.transport.housekeep();
                 return Err(EventOutcome::Drained);
             }
@@ -339,10 +334,7 @@ impl CallbackDispatcher<'_> {
                 }
                 // A refused frame was taken from the queue, so valid traffic behind it
                 // still reaches its callback.
-                Err(_) => {
-                    self.core.acted = true;
-                    BatchStep::Refused
-                }
+                Err(_) => BatchStep::Refused,
                 Ok(None) => BatchStep::Exhausted,
             };
             if !drain.turn.record(step) {
@@ -376,7 +368,7 @@ impl CallbackDispatcher<'_> {
         if slow {
             drain.slow = drain.slow.saturating_add(1);
         }
-        let stop_early = !result.continues();
+        let stop_early = result != CallbackAction::Continue;
         if stop_early {
             drain.answer = Some(result);
         }
@@ -531,7 +523,7 @@ impl CallbackDispatcher<'_> {
             Ok(start) => (None, Some(start)),
             // COVERAGE: `step_begin` fails only for a drain fault or a borrowed step state, as the
             // marks of `begin_step` and `step_begin` say.
-            Err(action) => (Some(action), None),
+            Err(error) => (Some(CallbackAction::Fail(error)), None),
         };
         WorkItem::Step(StepWork { attachment, cycle: cycle.id, from, refused, start, timing })
     }

@@ -152,6 +152,13 @@ impl Port {
     }
 }
 
+/// The shortest silence limit of `silences`, in nanoseconds, where zero is no limit: the longest
+/// a triggered cycle goes without a step. `None` when no port has a limit.
+#[must_use]
+pub fn shortest_silence(silences: &[i64]) -> Option<i64> {
+    silences.iter().copied().filter(|silence| *silence > 0).min()
+}
+
 /// The ports, fallback anchor and stall state of one triggered cycle.
 #[derive(Debug)]
 pub struct TriggerSchedule {
@@ -184,13 +191,12 @@ impl TriggerSchedule {
         if !counted || negative {
             return None;
         }
-        let shortest = silences.iter().copied().filter(|silence| *silence > 0).min();
         Some(Self {
             ports: silences
                 .iter()
                 .map(|&silence| Port { silence, last_step: None, newest: false })
                 .collect(),
-            shortest,
+            shortest: shortest_silence(silences),
             first: None,
             ran: None,
             capped: false,
@@ -223,13 +229,6 @@ impl TriggerSchedule {
     /// sample does not move it; the step at it clears it.
     pub const fn set_deadline(&mut self, at: Option<i64>) {
         self.deadline = at;
-    }
-
-    /// The shortest silence limit of the ports, in nanoseconds: the fallback interval.
-    /// `None` when no port has a limit.
-    #[must_use]
-    pub fn shortest(&self) -> Option<i64> {
-        self.shortest
     }
 
     /// Write to `out` the events that run now, in order: the pending samples of every

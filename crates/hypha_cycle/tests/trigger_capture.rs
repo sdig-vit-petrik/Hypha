@@ -97,22 +97,19 @@ fn triggered(ports: &[(&[u64], u64)]) -> CycleRuntime {
 }
 
 #[test]
-fn a_trigger_is_an_enabled_queued_binding_on_a_history_of_its_own() {
+fn a_trigger_is_an_enabled_queued_binding() {
     let mut runtime = CycleRuntime::new();
-    let shared = history(&[10]);
     let _ = runtime.add_binding(history(&[]), latest()).expect("binding 0");
     let _ = runtime.add_disabled_binding(queued(1)).expect("binding 1");
-    let _ = runtime.add_binding(Arc::clone(&shared), queued(1)).expect("binding 2");
-    // Each sample of the shared history would step twice.
-    let _ = runtime.add_binding(shared, queued(1)).expect("binding 3");
-    let _ = runtime.add_binding(history(&[]), queued(1)).expect("binding 4");
-    for index in [4, 2, 4] {
+    let _ = runtime.add_binding(history(&[10]), queued(1)).expect("binding 2");
+    let _ = runtime.add_binding(history(&[]), queued(1)).expect("binding 3");
+    for index in [3, 2, 3] {
         runtime.set_trigger(index).expect("a queued trigger");
     }
-    for index in [0, 1, 3, 5] {
+    for index in [0, 1, 4] {
         assert_eq!(runtime.set_trigger(index), Err(CycleError::InvalidArgument), "{index}");
     }
-    assert_eq!(runtime.triggers(), [2, 4], "in binding order, each once");
+    assert_eq!(runtime.triggers(), [2, 3], "in binding order, each once");
 }
 
 #[test]

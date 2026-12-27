@@ -2,21 +2,12 @@
 #![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, queued};
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, CycleRuntime,
     CycleTime, InputVerdict, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
-
-fn queued(max_samples_per_iteration: usize) -> BindingOptions {
-    BindingOptions {
-        mode: CaptureMode::Queued,
-        silence_nanos: 0,
-        max_samples_per_iteration,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    }
-}
 
 #[test]
 fn shared_bindings_acknowledge_overrun_independently() {
@@ -26,13 +17,13 @@ fn shared_bindings_acknowledge_overrun_independently() {
     let mut fast = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
     let mut slow = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
 
-    fast.capture(&history, queued(8), 10);
+    fast.capture(&history, queued(8, 0), 10);
     assert_eq!(fast.samples.len(), 2);
     let _ = history.push(&[3], 3, 3);
     let _ = history.push(&[4], 4, 4);
 
-    fast.capture(&history, queued(8), 10);
-    slow.capture(&history, queued(8), 10);
+    fast.capture(&history, queued(8, 0), 10);
+    slow.capture(&history, queued(8, 0), 10);
     assert_eq!(fast.lost_since_capture, 0);
     assert_eq!(fast.counters.overrun_total, 0);
     assert_eq!(slow.lost_since_capture, 2);
@@ -47,12 +38,12 @@ fn queued_capture_keeps_backlog_and_consumes_only_examined_samples() {
     }
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
 
-    binding.capture(&history, queued(2), 10);
+    binding.capture(&history, queued(2, 0), 10);
     assert_eq!(binding.samples.len(), 2);
     assert_eq!(binding.verdict, InputVerdict::Usable);
     assert_eq!(binding.samples[0].payload.to_vec(), &[0]);
 
-    binding.capture(&history, queued(2), 10);
+    binding.capture(&history, queued(2, 0), 10);
     assert_eq!(binding.samples.len(), 2);
     assert_eq!(binding.samples[0].payload.to_vec(), &[2]);
 }
@@ -106,17 +97,15 @@ fn captured_views_share_the_owned_payload() {
 }
 
 #[test]
-fn shared_history_is_unlocked_during_step_and_both_bindings_capture() {
-    let history = Arc::new(Mutex::new(CycleHistory::new(4).expect("valid limits")));
-    {
-        let mut held = history.lock().expect("history lock");
-        let _ = held.push(&[1], 1, 1);
-        let _ = held.push(&[2], 2, 2);
-    }
+fn a_history_is_unlocked_during_the_step_and_each_mode_captures_its_own() {
+    let mut samples = CycleHistory::new(4).expect("valid limits");
+    let _ = samples.push(&[1], 1, 1);
+    let _ = samples.push(&[2], 2, 2);
+    let histories = [samples.clone(), samples].map(|history| Arc::new(Mutex::new(history)));
     let mut runtime = CycleRuntime::new();
     runtime
         .add_binding(
-            Arc::clone(&history),
+            Arc::clone(&histories[0]),
             BindingOptions {
                 mode: CaptureMode::Latest,
                 silence_nanos: 0,
@@ -125,14 +114,15 @@ fn shared_history_is_unlocked_during_step_and_both_bindings_capture() {
             },
         )
         .expect("latest binding");
-    runtime.add_binding(Arc::clone(&history), queued(2)).expect("queued binding");
+    runtime.add_binding(Arc::clone(&histories[1]), queued(2, 0)).expect("queued binding");
 
     let result = runtime.run_iteration(
         CycleTime { capture_steady_nanos: 3, ..CycleTime::default() },
         || 3,
         Some(0),
         |captures, _| {
-            assert!(history.try_lock().is_ok(), "history guard must be released before step");
+            let unlocked = histories.iter().all(|history| history.try_lock().is_ok());
+            assert!(unlocked, "each history guard must be released before the step");
             assert_eq!(captures[0].samples.len(), 1);
             assert_eq!(captures[0].samples[0].payload.to_vec(), &[2]);
             assert_eq!(captures[1].samples.len(), 2);
@@ -154,7 +144,7 @@ fn queued_cursors_wrap_across_the_u64_boundary() {
     let _ = history.push(&[3], 3, 3);
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 4).expect("binding");
 
-    binding.capture(&history, queued(4), 10);
+    binding.capture(&history, queued(4, 0), 10);
 
     assert_eq!(binding.samples.len(), 3);
     assert_eq!(binding.samples[0].sequence, u64::MAX - 1);
@@ -288,12 +278,12 @@ fn a_merged_sample_keeps_a_queued_cursor_and_the_rejected_marks_right() {
     assert!(history.reject(late), "the sample stamped 30 is undecodable");
     // The step at 20 takes what is stamped below it.
     history.settle(20);
-    binding.capture_on(&history, queued(8), CaptureClock::Replay { cut_nanos: 20 });
+    binding.capture_on(&history, queued(8, 0), CaptureClock::Replay { cut_nanos: 20 });
     assert_eq!(binding.samples.iter().map(|s| s.payload.to_vec()[0]).collect::<Vec<_>>(), [10]);
     // The other publisher's 25 slots in before the rejected 30.
     let _ = history.push_from(&[25], 25, 25, from(2, 25));
     history.settle(40);
-    binding.capture_on(&history, queued(8), CaptureClock::Replay { cut_nanos: 40 });
+    binding.capture_on(&history, queued(8, 0), CaptureClock::Replay { cut_nanos: 40 });
     let taken: Vec<u8> = binding.samples.iter().map(|s| s.payload.to_vec()[0]).collect();
     assert_eq!(taken, [25], "the 30 is rejected, the 10 was taken before");
     assert!(
@@ -305,16 +295,15 @@ fn a_merged_sample_keeps_a_queued_cursor_and_the_rejected_marks_right() {
     assert_eq!(history.samples().iter().filter(|s| history.is_rejected(s.sequence)).count(), 1);
 }
 
-/// Two cycles share a source: a triggered one takes the sample stamped at its time, then a rate
-/// cycle steps at that time and reads only what is stamped before it. What the first took stays
-/// taken when a sample of another publisher comes.
+/// A step takes the sample stamped at its time; a later bound at that time settles less. What
+/// the step took stays taken when a sample of another publisher comes.
 #[test]
-fn a_step_that_reads_less_does_not_lower_what_an_earlier_step_settled() {
+fn a_lower_bound_does_not_lower_what_an_earlier_step_settled() {
     let mut history = CycleHistory::new(16).expect("valid limits");
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
     let from = |publisher| SampleOrigin { publisher_id: publisher, sequence: 1 };
     let mut take = |history: &CycleHistory| -> Vec<u8> {
-        binding.capture_on(history, queued(8), CaptureClock::ReplayThrough { cut_nanos: 20 });
+        binding.capture_on(history, queued(8, 0), CaptureClock::ReplayThrough { cut_nanos: 20 });
         binding.samples.iter().map(|sample| sample.payload.to_vec()[0]).collect()
     };
     let _ = history.push_from(&[5], 20, 20, from(5));

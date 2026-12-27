@@ -4,13 +4,14 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::source::HyphaInputSource;
+use super::source::CycleInputSource;
 pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
 use super::state::{CycleId, CycleSnapshots};
 use super::types::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
+use crate::subscriber::HyphaSubscriber;
 use crate::waitset::HyphaWaitSet;
 
 /// Creates an uncommitted cycle `name`, owned by `set`, with rate `period_nanos`
@@ -55,12 +56,13 @@ pub(super) fn capture_options(
     let share = selected.max_samples_per_iteration;
     let (mode, share) = match selected.mode {
         HyphaCycleInputMode::Latest => (hypha_cycle::CaptureMode::Latest, share),
+        // A queued input that takes no sample.
+        _ if share == 0 => return Err(Error::InvalidArgument),
         HyphaCycleInputMode::Queued => (hypha_cycle::CaptureMode::Queued, share),
         // Newest only: a share of one; the older pending samples are work-limit drops. A
         // trigger takes one sample per step whatever its share; the schedule passes the
         // older ones.
-        HyphaCycleInputMode::Newest if share > 0 => (hypha_cycle::CaptureMode::Queued, 1),
-        HyphaCycleInputMode::Newest => return Err(Error::InvalidArgument),
+        HyphaCycleInputMode::Newest => (hypha_cycle::CaptureMode::Queued, 1),
     };
     Ok(hypha_cycle::BindingOptions {
         mode,
@@ -71,59 +73,48 @@ pub(super) fn capture_options(
     })
 }
 
-/// Binds `source` to the uncommitted cycle `cycle` of `set` with `options`; returns the
-/// binding index.
+/// Binds an input of the uncommitted cycle `cycle` of `set` that drains `subscriber` alone, or
+/// an unwired input for `None`; returns the binding index. The cycle takes the given share of
+/// the subscriber, which feeds this input for the rest of its life. A refusal drops the share
+/// and leaves the subscriber unclaimed.
 ///
 /// # Errors
-/// `InvalidArgument` for a cycle `set` does not hold, a source of another `WaitSet` or
-/// an unknown mode; `InvalidState` for a committed cycle; a
-/// refusal of the cycle runtime.
+/// `InvalidArgument` for a cycle `set` does not hold, a subscriber of another node or a queued
+/// input that takes no sample a step; `InvalidOperation` for a subscriber another input, a
+/// registration or an owning receive drains; `InvalidState` for a committed cycle.
 pub fn cycle_bind_input(
     set: &HyphaWaitSet,
     cycle: CycleId,
-    input: &HyphaInputSource,
+    subscriber: Option<Arc<HyphaSubscriber>>,
     selected: &HyphaCycleBindingOptions,
 ) -> Result<u32, Error> {
     let cycle = set.cycle(cycle)?;
-    bind_input(set, &cycle, input, selected)
-}
-
-pub(crate) fn bind_input(
-    set: &HyphaWaitSet,
-    cycle: &Cycle,
-    input: &HyphaInputSource,
-    selected: &HyphaCycleBindingOptions,
-) -> Result<u32, Error> {
-    let selected = *selected;
     let mut registration = cycle.configurable()?;
-    if !Cycle::owns_source(set, &input.inner) {
-        return Err(Error::InvalidArgument);
-    }
-    let options = capture_options(&selected)?;
-    if options.mode == hypha_cycle::CaptureMode::Queued {
-        input.inner.queued_bindings.fetch_add(1, Ordering::AcqRel);
-        input.inner.reserve_arrivals(selected.max_samples_per_iteration);
-    } else {
-        input.inner.latest_bindings.fetch_add(1, Ordering::AcqRel);
-    }
-    let binding = match input.inner.history.as_ref() {
+    let options = capture_options(selected)?;
+    let input = CycleInputSource::open(set, subscriber, selected)?;
+    let subscriber = input.subscriber.as_deref();
+    let binding = match input.history.as_ref() {
         Some(history) => registration.runtime.add_binding(Arc::clone(history), options),
         None => registration.runtime.add_disabled_binding(options),
     };
     let index = binding.map_err(Error::from)?;
-    input.inner.required.fetch_or(!selected.optional, Ordering::AcqRel);
-    registration.inputs.push(Arc::clone(&input.inner));
-    let subscriber = input.inner.subscriber.as_deref();
     crate::locked(&cycle.snapshots.last_step).inputs.push(super::InputState {
-        topic: input.inner.topic.clone(),
+        topic: input.topic.clone(),
         data_type: subscriber.map(|subscriber| subscriber.data_type.clone()).unwrap_or_default(),
         md5: subscriber.map(|subscriber| subscriber.md5.clone()).unwrap_or_default(),
         required: subscriber.is_some() && !selected.optional,
         ..super::InputState::default()
     });
-    registration.input_options.push(selected);
+    registration.inputs.push(input);
+    registration.input_options.push(*selected);
     registration.port_names.push(String::new());
     Ok(index)
+}
+
+/// True when a cycle owns `publisher`.
+#[must_use]
+pub fn publisher_cycle_owned(publisher: &HyphaPublisher) -> bool {
+    publisher.cycle_owned.load(Ordering::Acquire)
 }
 
 /// Binds the publisher `owned` to the uncommitted cycle `cycle` of `set`; returns the
@@ -133,8 +124,7 @@ pub(crate) fn bind_input(
 /// # Errors
 /// `InvalidArgument` for a cycle `set` does not hold, a zero message count or a publisher
 /// of another node; `ResourceLimit` for a publisher with fewer loans than the count;
-/// `InvalidState` for a publisher another cycle owns or a committed cycle; a refusal of the
-/// cycle runtime.
+/// `InvalidState` for a committed cycle; a refusal of the cycle runtime.
 pub fn cycle_bind_output(
     set: &HyphaWaitSet,
     cycle: CycleId,
@@ -179,17 +169,11 @@ fn reserve_output<'cycle>(
     if !holds_enough_loans {
         return Err(Error::ResourceLimit);
     }
-    if endpoint.cycle_owned.swap(true, Ordering::AcqRel) {
-        return Err(Error::InvalidState);
-    }
-    let added = registration.runtime.add_output(endpoint.max_payload_bytes, max_messages_per_step);
-    // COVERAGE: `add_output` refuses only a count of zero, which `max_messages_per_step`
-    // above excluded, or a 2^32nd output, which memory cannot hold; the closure frees the
-    // publisher for another cycle and returns the status.
-    let index = added.map_err(|status| {
-        endpoint.cycle_owned.store(false, Ordering::Release);
-        Error::from(status)
-    })?;
+    let index =
+        registration.runtime.add_output(endpoint.max_payload_bytes, max_messages_per_step)?;
+    // No other cycle owns it, for the caller gave it by value; the C ABI asks this flag before
+    // it takes a handle.
+    endpoint.cycle_owned.store(true, Ordering::Release);
     Ok(OutputSlot { registration, index })
 }
 
@@ -198,9 +182,9 @@ fn reserve_output<'cycle>(
 /// adds nothing.
 ///
 /// # Errors
-/// `InvalidArgument` for a cycle `set` does not hold, an unknown, latest or unwired
-/// binding, or one whose history another trigger reads; `ResourceLimit` past the most
-/// triggers a cycle has; `InvalidState` for a committed cycle.
+/// `InvalidArgument` for a cycle `set` does not hold, or an unknown, latest or unwired
+/// binding; `ResourceLimit` past the most triggers a cycle has; `InvalidState` for a
+/// committed cycle.
 pub fn cycle_set_trigger(
     set: &HyphaWaitSet,
     cycle: CycleId,
@@ -256,15 +240,16 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
         check_cycle_config(node)?;
     }
     let silences = trigger_silences(cycle, &registration)?;
+    let due_nanos = match &silences {
+        Some(silences) => hypha_cycle::trigger_schedule::shortest_silence(silences),
+        None => Some(cycle.period_nanos()),
+    };
     let driver = registration.driver.is_some();
     check_clock_owner(node, cycle, driver)?;
     // A downstream can see a replay cycle wait for its first clock, and the cycle cuts
     // its inputs by stamp.
     if node.on_sim_time() {
         node.timeline.commit(node)?;
-        for source in &registration.inputs {
-            source.replayed.store(true, Ordering::Release);
-        }
     }
     let step: &mut CycleStep = &mut registration;
     step.supervision.resize_with(step.inputs.len(), RefCell::default);
@@ -280,20 +265,19 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     };
     drop(registration);
     let attached = match attach {
-        Attach::Driver(setup) => {
-            crate::waitset::attach_driver_cycle(set, cycle, &setup).map(|id| (id, Vec::new()))
-        }
+        Attach::Driver(setup) => crate::waitset::attach_driver_cycle(set, cycle, &setup),
         Attach::Triggered { silences, newest, listeners } => {
             crate::waitset::attach_triggered_cycle(set, cycle, silences, newest, listeners)
         }
         Attach::Timer => crate::waitset::attach_cycle_timer(set, cycle).map(|id| (id, Vec::new())),
     };
-    let (attachment, trigger_attachments) = attached?;
+    let (attachment, wake_attachments) = attached?;
     let mut registration = cycle.step_mut()?;
     registration.attachment = attachment;
-    registration.trigger_attachments = trigger_attachments;
+    registration.wake_attachments = wake_attachments;
     node.committed_cycles.fetch_add(1, Ordering::AcqRel);
     node.drives_clock.fetch_or(driver, Ordering::AcqRel);
+    crate::locked(&cycle.snapshots.last_step).due_nanos = due_nanos;
     cycle.snapshots.committed.store(true, Ordering::Release);
     Ok(())
 }
@@ -320,7 +304,7 @@ fn trigger_listeners(
         .map(|&index| {
             let source = registration.inputs.get(index);
             let subscriber = source.and_then(|source| source.subscriber.as_deref());
-            subscriber.ok_or(Error::InvalidState)?.port.open_listeners().map_err(Error::from)
+            Ok(subscriber.ok_or(Error::InvalidState)?.port.open_listeners())
         })
         .collect()
 }
@@ -468,7 +452,7 @@ pub fn cycle_destroy(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     let (attachments, committed_driver) = {
         let held = set.cycle(cycle)?;
         let step = held.step_ref()?;
-        let listeners = step.trigger_attachments.iter().copied();
+        let listeners = step.wake_attachments.iter().copied();
         let attachments: Vec<_> = std::iter::once(step.attachment).chain(listeners).collect();
         (attachments, step.driver.is_some())
     };
@@ -481,7 +465,7 @@ pub fn cycle_destroy(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
             if step.attachment == attachment {
                 step.attachment = 0;
             } else {
-                step.trigger_attachments.retain(|id| *id != attachment);
+                step.wake_attachments.retain(|id| *id != attachment);
             }
         }
     }

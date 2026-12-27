@@ -123,14 +123,14 @@ when a function has no mark or two, or when a marked function no longer exists.
 |---|---|---|
 | ABI revision and status text | subset | `hypha_abi_revision` `hypha_last_error` |
 | Time | subset | `hypha_clock_now_nanos` `hypha_clock_steady_now_nanos` `hypha_clock_is_sim_time` |
-| Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` `hypha_topic_validate_public_name` |
+| Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` `hypha_node_set_state` `hypha_topic_validate_public_name` |
 | Publisher and loans | subset | `hypha_publish` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
 | Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_state` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
 | WaitSet | subset | `hypha_node_default_waitset` `hypha_waitset_attach_subscription` `hypha_waitset_attach_timer` `hypha_waitset_detach` `hypha_waitset_next` `hypha_waitset_done` `hypha_waitset_request_stop` `hypha_waitset_request_failure` |
-| Cycle registration | subset | `hypha_cycle_create` `hypha_cycle_bind_input` `hypha_cycle_bind_input_supervision` `hypha_cycle_bind_output` `hypha_cycle_set_trigger` `hypha_cycle_commit` `hypha_cycle_destroy` `hypha_input_source_create` `hypha_input_source_destroy` |
+| Cycle registration | subset | `hypha_cycle_create` `hypha_cycle_bind_input` `hypha_cycle_bind_input_supervision` `hypha_cycle_bind_output` `hypha_cycle_set_trigger` `hypha_cycle_commit` `hypha_cycle_destroy` |
 | Cycle step: inputs | subset | `hypha_cycle_image_sample` `hypha_cycle_image_held` `hypha_cycle_image_alive` `hypha_cycle_image_binding` `hypha_cycle_image_reject_sample` |
 | Cycle step: outputs | subset | `hypha_cycle_emission_reserve` `hypha_cycle_emission_commit` `hypha_cycle_emission_set_deadline` `hypha_cycle_emission_lend` `hypha_cycle_emission_send` `hypha_cycle_emission_return` |
-| Cycle state | subset | `hypha_cycle_state` |
+| Cycle state | subset | `hypha_cycle_state` `hypha_step_set_state` |
 | Simulated clock and replay | not needed | `hypha_clock_enable_sim_time` `hypha_clock_disable_sim_time` `hypha_clock_set_sim_time` `hypha_clock_advance_sim_time` `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
 | Parameter file | not needed | `hypha_config_create` `hypha_config_destroy` `hypha_node_config` `hypha_config_unread_keys` `hypha_config_check_unread` `hypha_config_key_hint` `hypha_config_ignore` `hypha_config_resolve_key` `hypha_config_value` `hypha_config_list_len` `hypha_config_list_value` `hypha_param_topic` `hypha_param_validate_number` `hypha_param_validate_nonempty` `hypha_cycle_set_class_based` |
 | Discovery and reported checks | not needed | `hypha_graph_snapshot` `hypha_graph_snapshot_nodes` `hypha_graph_node` `hypha_graph_topic` `hypha_graph_destroy` `hypha_node_check_declare` `hypha_node_check_set` `hypha_node_check_release` `hypha_node_checks_tick` |
@@ -142,7 +142,8 @@ Notes on the marks:
 
 - `hypha_clock_is_sim_time` is in the subset so that an application can check AoU-17 at
   start.
-- `hypha_node_state` is in the subset because AoU-04 needs the state of the node.
+- `hypha_node_state`, `hypha_step_set_state` and `hypha_node_set_state` are in the subset because
+  AoU-04 needs the state of the node.
 - A safety function calls `hypha_node_create` with a null `config` and no parameter file.
   It sets the limits of a supervised input in code, with
   `hypha_cycle_bind_input_supervision`.
@@ -219,7 +220,7 @@ failure modes that each one covers are in the Covered by column of
 | AoU-01 | The system has a watchdog outside the hypha processes and a safe state that is reached without any message from hypha. It covers a process that hangs, dies, or is late. hypha gives no deadline guarantee. |
 | AoU-02 | Every input of a safety function is a supervised cycle input with a `silence_ms`. The step reads the verdict before the value and treats `Stale` and `NeverArrived` as defined cases. |
 | AoU-03 | A plain `hypha::Node` subscriber is not used for an input of a safety function, or the application judges age and loss itself from the sample's send time and `missingSequences()`. |
-| AoU-04 | The system reads the counters and `~/state` of every safety-related node in operation and treats a growing fault counter as a finding. |
+| AoU-04 | The system reads the counters and `~/state` of every safety-related node in operation and treats a growing fault counter as a finding (details below). |
 | AoU-05 | A refused publish is a defined case of the application. |
 | AoU-06 | Every topic of the domain has a payload limit, and the shared-memory volume holds the sum of all segments at their limits. |
 | AoU-07 | Queue depth and step budget are sized for the worst-case rate. A counted loss on an input of a safety function is a fault of the system. |
@@ -247,6 +248,12 @@ failure modes that each one covers are in the Covered by column of
 | AoU-29 | The memory of the host and of each safety-related process is sized for the worst case, so that no allocation fails in operation (details below). |
 | AoU-30 | An application keeps a `hypha::ConfigFile` alive while it uses a `ConfigView` or `ConfigList` of it: the views borrow the file, and nothing detects a view used after the file is destroyed (FM-124). A value read through a view is a copy and stays valid. |
 | AoU-31 | A process does not `fork` without `exec` after it created a node (details below). |
+
+### AoU-04: details
+
+- `state` and `reason` are what the step of the application returned. hypha does not check them: a
+  step that ignores a stale input can return `READY`.
+- The `inputs`, the `checks` and the counters are hypha's own judgement. Read them beside the state.
 
 ### AoU-19: details
 

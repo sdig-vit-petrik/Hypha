@@ -10,7 +10,6 @@ use support::{TestResult, in_own_process, log_table, parameter_file, temp_dir};
 const SINK: &str = "[log]\nconsole = false\n[log.sink.a]\npath = \"locked.log\"\n";
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn a_second_prepare_of_a_locked_file_is_invalid_state() -> TestResult {
     in_own_process(
         "a_second_prepare_of_a_locked_file_is_invalid_state",
@@ -31,7 +30,6 @@ fn a_second_prepare_of_a_locked_file_is_invalid_state_body() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn a_file_locked_by_another_holder_is_invalid_state() -> TestResult {
     in_own_process(
         "a_file_locked_by_another_holder_is_invalid_state",

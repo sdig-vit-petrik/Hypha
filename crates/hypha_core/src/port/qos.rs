@@ -4,8 +4,8 @@
 //! included, admits up to [`MAX_PUBLISHERS`] publishers and [`MAX_SUBSCRIBERS`]
 //! subscribers, and each subscriber asks for its own queue of 1 to [`MAX_QUEUE`] samples.
 //! These are ceilings, not reservations: a transport takes memory for the endpoints and
-//! messages a topic has now. A payload bound belongs to each publisher. A transport adds
-//! the layout of its samples ([`pool_size`]) and its own diagnostics.
+//! messages a topic has now. A payload bound belongs to each publisher. A transport sizes
+//! its ports by them in its own layout and adds its own diagnostics.
 
 use crate::port::{PayloadCapacity, PortError};
 
@@ -56,45 +56,6 @@ pub const fn queue_depth(depth: usize) -> Result<usize, PortError> {
     }
 }
 
-/// Samples in the pool of one publisher for subscribers whose queues hold `depths`
-/// samples: each queue full and its borrowed samples, the latch and the loans. A publisher
-/// sizes its port by this for the subscribers it has, and grows it when more join.
-#[must_use]
-pub fn pool_samples_for(depths: impl IntoIterator<Item = usize>, loaned_samples: usize) -> usize {
-    depths
-        .into_iter()
-        .map(|depth| depth.saturating_add(MAX_BORROWED_SAMPLES))
-        .fold(0, usize::saturating_add)
-        .saturating_add(HISTORY_SIZE)
-        .saturating_add(loaned_samples)
-}
-
-/// What the pool of one publisher takes: its samples and their size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PoolSize {
-    /// Samples in the pool ([`pool_samples_for`]).
-    pub samples: usize,
-    /// Bytes of one sample carrying the payload bound: the headers and the payload, aligned.
-    pub sample_bytes: usize,
-    /// `samples * sample_bytes`: the shared memory a full pool takes. A sample is resident
-    /// once written, so it is the most a publisher takes, reached when every subscriber's
-    /// queue is full.
-    pub bytes: u64,
-}
-
-/// The pool of one publisher for subscribers whose queues hold `depths` samples, holding
-/// `loaned_samples` loans, whose samples take `sample_bytes` each in the transport's layout.
-#[must_use]
-pub fn pool_size(
-    depths: impl IntoIterator<Item = usize>,
-    loaned_samples: usize,
-    sample_bytes: usize,
-) -> PoolSize {
-    let samples = pool_samples_for(depths, loaned_samples);
-    let bytes = u64::try_from(samples.saturating_mul(sample_bytes)).unwrap_or(u64::MAX);
-    PoolSize { samples, sample_bytes, bytes }
-}
-
 /// The payload limit of a publisher that asked for `requested`, of a type whose encoded
 /// size is `fixed` when it is fixed. A fixed-size type is bounded to its exact size,
 /// whatever was asked, and to one byte at least (an empty message).
@@ -115,8 +76,7 @@ pub fn resolve_payload(
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_QUEUE, MAX_QUEUE, MAX_QUEUE_BYTES, effective_queue, pool_samples_for, pool_size,
-        queue_depth, resolve_payload,
+        DEFAULT_QUEUE, MAX_QUEUE, MAX_QUEUE_BYTES, effective_queue, queue_depth, resolve_payload,
     };
     use crate::port::{PayloadCapacity, PortError};
 
@@ -149,15 +109,6 @@ mod tests {
         for (depth, sample_bytes, held) in rows {
             assert_eq!(effective_queue(depth, sample_bytes), held, "{depth} of {sample_bytes}");
         }
-    }
-
-    #[test]
-    fn a_pool_holds_each_queue_and_its_borrows_the_latch_and_the_loans() {
-        assert_eq!(pool_samples_for([2, 2], 2), 2 * (2 + 2) + 1 + 2);
-        assert_eq!(pool_samples_for([], 2), 1 + 2);
-        let mono = pool_size([2, 2], 2, 5_000_152);
-        assert_eq!(mono.samples, 11);
-        assert_eq!(mono.bytes, 11 * 5_000_152);
     }
 
     #[test]

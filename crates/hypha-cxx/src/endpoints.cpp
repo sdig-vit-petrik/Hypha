@@ -265,7 +265,6 @@ hypha::InputState SubscriberHandle::state() const
         return {};
     }
     HyphaInputState raw{};
-    raw.size = sizeof(raw);
     require(Status(hypha_subscriber_state(subscriber, &raw)), "subscriber state");
     return toInputState(raw);
 }
@@ -304,7 +303,7 @@ void SubscriberHandle::release()
 
 ::HyphaStatus subscribeOnNode(
     HyphaNode*                        node,
-    const std::string&                pattern,
+    const std::string&                topic,
     const std::optional<std::string>& dataType,
     const std::string&                md5,
     const std::string&                definition,
@@ -316,8 +315,8 @@ void SubscriberHandle::release()
     const size_t typeLength = dataType.has_value() ? dataType->size() : 0;
     return hypha_subscribe_typed(
         node,
-        pattern.data(),
-        pattern.size(),
+        topic.data(),
+        topic.size(),
         typeName,
         typeLength,
         md5.data(),
@@ -330,7 +329,7 @@ void SubscriberHandle::release()
 }
 
 LoanedRawSubscriberHandle openLoanedSubscriber(
-    const std::string&            pattern,
+    const std::string&            topic,
     const std::string&            dataType,
     const std::string&            md5,
     const std::string&            definition,
@@ -343,7 +342,7 @@ LoanedRawSubscriberHandle openLoanedSubscriber(
     }
     HyphaSubscriber* subscriber = nullptr;
     const Status     status = subscribeOnNode(
-        node, pattern, std::optional<std::string>(dataType), md5, definition, options, &subscriber
+        node, topic, std::optional<std::string>(dataType), md5, definition, options, &subscriber
     );
     if (status != HYPHA_STATUS_OK) {
         return LoanedRawSubscriberHandle(status);
@@ -363,7 +362,7 @@ RawPublisherHandle publishRaw(
 }
 
 std::expected<SubscriberHandle, Status> attachSubscription(
-    const std::string&                           pattern,
+    const std::string&                           topic,
     std::function<void(const hypha::RawSample&)> callback,
     const std::optional<std::string>&            dataType,
     const std::string&                           md5,
@@ -376,10 +375,10 @@ std::expected<SubscriberHandle, Status> attachSubscription(
         return std::unexpected(Status::InvalidState);
     }
     std::shared_ptr<ffi::Subscription> held = std::make_shared<ffi::Subscription>();
-    held->pattern = pattern;
+    held->topic = topic;
     held->callback = std::move(callback);
     const Status status =
-        subscribeOnNode(node, pattern, dataType, md5, definition, options, held->subscriber.put());
+        subscribeOnNode(node, topic, dataType, md5, definition, options, held->subscriber.put());
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(status);
     }
@@ -400,7 +399,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
     if (registerStatus != HYPHA_STATUS_OK) {
         held->subscriber.reset();
         hypha::detail::error(
-            "subscription '" + pattern + "' was refused by the WaitSet: status "
+            "subscription '" + topic + "' was refused by the WaitSet: status "
             + std::to_string(registerStatus.asInt())
         );
         return std::unexpected(registerStatus);
@@ -510,20 +509,6 @@ createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, 
     return created;
 }
 
-std::expected<UniqueInputSource, ::HyphaStatus>
-createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber)
-{
-    HyphaInputSource*   created = nullptr;
-    const ::HyphaStatus status = hypha_input_source_create(waitset, subscriber, &created);
-    if (status != HYPHA_STATUS_OK) {
-        if (subscriber != nullptr) {
-            hypha_subscriber_destroy(subscriber);
-        }
-        return std::unexpected(status);
-    }
-    return UniqueInputSource(created);
-}
-
 hypha::InputState toInputState(const HyphaInputState& raw)
 {
     hypha::InputState state{};
@@ -550,9 +535,6 @@ hypha::InputState toInputState(const HyphaInputState& raw)
         raw.transport.invalid_frame,
         raw.transport.corrupt_payload,
         raw.transport.schema_mismatch,
-        raw.transport.loan_budget,
-        raw.transport.loan_held,
-        raw.transport.loan_refused,
         raw.transport.waiting_publishers,
     };
     return state;
@@ -561,17 +543,13 @@ hypha::InputState toInputState(const HyphaInputState& raw)
 std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cycle)
 {
     HyphaCycleState head{};
-    head.size = sizeof(head);
     // A cycle with inputs answers the call without room with its count and TooLarge.
     const ::HyphaStatus counted = hypha_cycle_state(cycle, &head, nullptr, 0);
     if (counted != HYPHA_STATUS_OK && counted != HYPHA_STATUS_TOO_LARGE) {
         return std::unexpected(counted);
     }
     std::vector<HyphaInputState> raw(head.input_count);
-    for (HyphaInputState& input : raw) {
-        input.size = sizeof(input);
-    }
-    const ::HyphaStatus read = hypha_cycle_state(cycle, &head, raw.data(), raw.size());
+    const ::HyphaStatus          read = hypha_cycle_state(cycle, &head, raw.data(), raw.size());
     if (read != HYPHA_STATUS_OK) {
         return std::unexpected(read);
     }
@@ -581,18 +559,6 @@ std::expected<CycleStateRead, ::HyphaStatus> readCycleState(const HyphaCycle* cy
         state.inputs.push_back(toInputState(input));
     }
     return state;
-}
-
-::HyphaStatus cycleBindOutput(
-    HyphaCycle* cycle, HyphaPublisher* endpoint, uint32_t maxMessagesPerStep, uint32_t* outIndex
-)
-{
-    const ::HyphaStatus bound =
-        hypha_cycle_bind_output(cycle, endpoint, maxMessagesPerStep, outIndex);
-    if (bound != HYPHA_STATUS_OK) {
-        hypha_publisher_destroy(endpoint);
-    }
-    return bound;
 }
 
 namespace {
@@ -606,7 +572,6 @@ namespace {
 )
 {
     HyphaInputSupervisionRequest raw{};
-    raw.node = request.node;
     raw.name = request.name.data();
     raw.name_len = request.name.size();
     raw.unsupervised = request.unsupervised;

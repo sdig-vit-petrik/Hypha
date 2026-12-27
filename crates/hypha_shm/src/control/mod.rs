@@ -17,7 +17,7 @@ use hypha_core::port::stream::Stream;
 use hypha_core::port::{PortError, qos};
 use hypha_sys::shm::AtomicMapping;
 
-use crate::layout::{ControlShape, PortState, WORD, control, publisher_entry, subscriber_entry};
+use crate::layout::{PortState, WORD, control, publisher_entry, subscriber_entry};
 use crate::registry::{Liveness, Registry, failed, open_private};
 
 /// Backend code of a control segment that is not one of this build, or of another stream.
@@ -80,15 +80,14 @@ pub(crate) struct Control {
     map: AtomicMapping,
     /// The device and inode of the file mapped: [`Self::is_current`] compares them.
     identity: (u64, u64),
-    shape: ControlShape,
     directory: PathBuf,
     name: String,
 }
 
 impl Control {
     /// Open the stream of `stream` under the locked `registry`, or create it when
-    /// `may_create`, naming `creator` in its text. Every stream has the one shape of
-    /// [`qos`], so any endpoint may open what another created.
+    /// `may_create`. Every stream has the one shape of [`qos`], so any endpoint may open what
+    /// another created.
     ///
     /// # Errors
     /// [`PortError::NotAvailable`] for a stream that does not exist and may not be
@@ -97,7 +96,6 @@ impl Control {
         registry: &Registry,
         stream: &Stream,
         may_create: bool,
-        creator: &str,
     ) -> Result<Self, PortError> {
         let name = stream.service_name();
         let directory = stream_directory(registry.directory(), &name);
@@ -106,7 +104,7 @@ impl Control {
             if !may_create {
                 return Err(PortError::NotAvailable);
             }
-            write_segment(&directory, &name, stream, creator)?;
+            write_segment(&directory, &name, stream)?;
         }
         let control = Self::open(&directory)?.ok_or(PortError::NotAvailable)?;
         if control.name != name {
@@ -150,12 +148,7 @@ impl Control {
         if word(control::MAGIC) != crate::layout::CONTROL_MAGIC {
             return Err(corrupted(path, "has no control magic"));
         }
-        let shape = ControlShape {
-            max_publishers: usize::try_from(word(control::MAX_PUBLISHERS)).unwrap_or(0),
-            subscribers: usize::try_from(word(control::SUBSCRIBERS)).unwrap_or(0),
-        };
-        let max_depth = usize::try_from(word(control::MAX_DEPTH)).unwrap_or(0);
-        if shape.words().saturating_mul(WORD) > len || max_depth == 0 {
+        if len < control::WORDS.saturating_mul(WORD) {
             return Err(corrupted(path, "is shorter than its tables"));
         }
         let text_len = usize::try_from(word(control::TEXT_LEN)).unwrap_or(usize::MAX);
@@ -167,22 +160,18 @@ impl Control {
             .map_err(|_| corrupted(path, "has no readable text"))?;
         file.read_exact_at(&mut text_bytes, text_offset)
             .map_err(|_| corrupted(path, "has no readable text"))?;
-        let text = core::str::from_utf8(&text_bytes)
+        let name = core::str::from_utf8(&text_bytes)
             .map_err(|_| corrupted(path, "has no readable text"))?;
-        let Some((name, _creator)) = text.split_once('\n') else {
+        if name.is_empty() {
             return Err(corrupted(path, "has no stream name"));
-        };
-        // The header sizes every ring and table: it must state the one stream shape.
-        if (shape, max_depth) != (STREAM_SHAPE, qos::MAX_QUEUE) {
-            return Err(corrupted(path, "has a header that is not the stream shape of this build"));
         }
-        Ok(Self { map, identity, shape, directory: directory.to_path_buf(), name: name.to_owned() })
+        Ok(Self { map, identity, directory: directory.to_path_buf(), name: name.to_owned() })
     }
 
     /// Every word of the header and the tables, for the fault tests to write into.
     #[cfg(test)]
     pub(crate) fn words(&self) -> &[AtomicU64] {
-        self.map.atomics_u64(0, self.shape.words()).unwrap_or_default()
+        self.map.atomics_u64(0, control::WORDS).unwrap_or_default()
     }
 
     /// The stream's name.
@@ -193,18 +182,6 @@ impl Control {
     /// The stream's directory.
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
-    }
-
-    /// The subscriber slots of the stream: [`qos::MAX_SUBSCRIBERS`].
-    #[cfg(test)]
-    pub(crate) const fn subscriber_slots(&self) -> usize {
-        self.shape.subscribers
-    }
-
-    /// The deepest queue of the stream, every ring's capacity: [`qos::MAX_QUEUE`].
-    #[expect(clippy::unused_self, reason = "read like the stream's other limits")]
-    pub(crate) const fn max_depth(&self) -> usize {
-        qos::MAX_QUEUE
     }
 
     fn header_word(&self, index: usize) -> Option<&AtomicU64> {
@@ -238,23 +215,21 @@ impl Control {
 
     fn publisher_words(&self, index: usize) -> Option<&[AtomicU64]> {
         let at =
-            self.shape.publishers_at().checked_add(index.checked_mul(control::PUBLISHER_WORDS)?)?;
-        (index < self.shape.max_publishers).then_some(())?;
+            control::PUBLISHERS_AT.checked_add(index.checked_mul(control::PUBLISHER_WORDS)?)?;
+        (index < qos::MAX_PUBLISHERS).then_some(())?;
         self.map.atomics_u64(at.checked_mul(WORD)?, control::PUBLISHER_WORDS)
     }
 
     pub(crate) fn subscriber_words(&self, index: usize) -> Option<&[AtomicU64]> {
-        let at = self
-            .shape
-            .subscribers_at()
-            .checked_add(index.checked_mul(control::SUBSCRIBER_WORDS)?)?;
-        (index < self.shape.subscribers).then_some(())?;
+        let at =
+            control::SUBSCRIBERS_AT.checked_add(index.checked_mul(control::SUBSCRIBER_WORDS)?)?;
+        (index < qos::MAX_SUBSCRIBERS).then_some(())?;
         self.map.atomics_u64(at.checked_mul(WORD)?, control::SUBSCRIBER_WORDS)
     }
 
     /// The publisher entries that are not free.
     pub(crate) fn publishers(&self) -> impl Iterator<Item = PublisherEntry> + '_ {
-        (0..self.shape.max_publishers).filter_map(|index| {
+        (0..qos::MAX_PUBLISHERS).filter_map(|index| {
             let (state, node, port) = publisher_entry::read(self.publisher_words(index)?)?;
             Some(PublisherEntry { index, state, node, port })
         })
@@ -262,7 +237,7 @@ impl Control {
 
     /// The subscriber entries that are active.
     pub(crate) fn subscribers(&self) -> impl Iterator<Item = SubscriberEntry> + '_ {
-        (0..self.shape.subscribers).filter_map(|index| self.subscriber(index))
+        (0..qos::MAX_SUBSCRIBERS).filter_map(|index| self.subscriber(index))
     }
 
     /// Subscriber entry `index`, when active: one snapshot ([`subscriber_entry::read`]).
@@ -336,7 +311,7 @@ impl Control {
         node: u64,
         port: u64,
     ) -> Result<usize, PortError> {
-        let index = (0..self.shape.max_publishers)
+        let index = (0..qos::MAX_PUBLISHERS)
             .find(|index| {
                 self.publisher_words(*index)
                     .and_then(|words| words.get(publisher_entry::STATE))
@@ -429,11 +404,11 @@ impl Control {
         depth: usize,
         topic: &str,
     ) -> Result<(usize, u64), PortError> {
-        let free = (0..self.shape.subscribers).find(|index| self.subscriber(*index).is_none());
+        let free = (0..qos::MAX_SUBSCRIBERS).find(|index| self.subscriber(*index).is_none());
         let Some(index) = free else {
             log::error!(target: "hypha/transport",
                 "hypha_shm: topic '{topic}' holds the {} subscribers a topic admits; this subscriber \
-                 is refused", self.shape.subscribers);
+                 is refused", qos::MAX_SUBSCRIBERS);
             return Err(PortError::ResourceLimit);
         };
         let words = self.subscriber_words(index).ok_or(PortError::ResourceLimit)?;
@@ -487,37 +462,21 @@ impl Control {
     }
 }
 
-/// The tables of every control segment: one entry per publisher a stream admits, one per
-/// subscriber.
-const STREAM_SHAPE: ControlShape =
-    ControlShape { max_publishers: qos::MAX_PUBLISHERS, subscribers: qos::MAX_SUBSCRIBERS };
-
 /// The bytes of every control segment.
 pub(crate) const fn control_bytes() -> usize {
-    STREAM_SHAPE.words().saturating_mul(WORD)
+    control::WORDS.saturating_mul(WORD)
 }
 
 /// Write the control segment of `stream` in `directory`, whole, then rename it into place.
-fn write_segment(
-    directory: &Path,
-    name: &str,
-    stream: &Stream,
-    creator: &str,
-) -> Result<(), PortError> {
-    let shape = STREAM_SHAPE;
-    let text = format!("{name}\n{creator}");
-    let text_bytes = control::TEXT_WORDS.saturating_mul(WORD);
-    if text.len() > text_bytes {
-        return Err(failed("cannot name a stream", "its name and creator exceed the text area"));
+fn write_segment(directory: &Path, name: &str, stream: &Stream) -> Result<(), PortError> {
+    if name.len() > control::TEXT_WORDS.saturating_mul(WORD) {
+        return Err(failed("cannot name a stream", "its name exceeds the text area"));
     }
-    let mut bytes = vec![0_u8; shape.words().saturating_mul(WORD)];
+    let mut bytes = vec![0_u8; control_bytes()];
     let header = [
         (control::MAGIC, crate::layout::CONTROL_MAGIC),
-        (control::MAX_PUBLISHERS, u64::try_from(shape.max_publishers).unwrap_or(0)),
-        (control::SUBSCRIBERS, u64::try_from(shape.subscribers).unwrap_or(0)),
-        (control::MAX_DEPTH, u64::try_from(qos::MAX_QUEUE).unwrap_or(0)),
         (control::SCHEMA_HASH, stream.schema_hash),
-        (control::TEXT_LEN, u64::try_from(text.len()).unwrap_or(0)),
+        (control::TEXT_LEN, u64::try_from(name.len()).unwrap_or(0)),
     ];
     for (index, value) in header {
         let at = index.saturating_mul(WORD);
@@ -526,8 +485,8 @@ fn write_segment(
         }
     }
     let text_at = control::HEADER_WORDS.saturating_mul(WORD);
-    if let Some(area) = bytes.get_mut(text_at..text_at.saturating_add(text.len())) {
-        area.copy_from_slice(text.as_bytes());
+    if let Some(area) = bytes.get_mut(text_at..text_at.saturating_add(name.len())) {
+        area.copy_from_slice(name.as_bytes());
     }
     DirBuilder::new()
         .recursive(true)

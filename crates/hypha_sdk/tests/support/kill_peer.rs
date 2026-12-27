@@ -92,7 +92,7 @@ fn admit_readers(
             }
         })
         .expect("streams");
-        let readers_found = safe::publisher_subscriber_count(publisher) >= Some(readers);
+        let readers_found = safe::publisher_subscriber_count(publisher) >= readers;
         let done = readers_found && all_admitted(streams.into_iter(), 0);
         if !done {
             std::thread::sleep(POLL_PERIOD);

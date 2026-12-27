@@ -17,12 +17,9 @@ const MAX_INCLUDED_FILES: usize = 256;
 /// Shrunk failures are kept here, relative to the crate directory, and replayed first.
 const REGRESSIONS: &str = "proptest-regressions/config_properties.txt";
 
-/// Miri interprets every step: a handful of cases still walks each code path.
-const MIRI_CASES: u32 = 4;
-
 fn config(cases: u32) -> ProptestConfig {
     ProptestConfig {
-        cases: if cfg!(miri) { MIRI_CASES } else { cases },
+        cases,
         failure_persistence: Some(Box::new(FileFailurePersistence::Direct(REGRESSIONS))),
         ..ProptestConfig::default()
     }
@@ -386,7 +383,6 @@ proptest! {
     #![proptest_config(config(32))]
 
     #[test]
-    #[cfg_attr(miri, ignore = "every case reads up to 256 files, slow under an interpreter")]
     fn a_wide_include_tree_of_shared_files_finishes(
         depth in 1..=16_usize,
         fan in 1..=4_usize,

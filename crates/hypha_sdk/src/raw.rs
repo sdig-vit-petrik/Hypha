@@ -1,6 +1,6 @@
 //! Raw pub/sub: a topic identity plus bytes, with no compiled-in message type.
 
-use crate::{CheckId, Freshness, SetLevel};
+use crate::{CheckId, Freshness, SetLevel, StateLevel};
 use std::sync::Arc;
 
 mod discovery;
@@ -10,7 +10,7 @@ use discovery::{list_topic_ports, open_graph_watch};
 /// True when `name` is a CLI tool node name, `_hyphacli_<tool>`. Any number of
 /// processes run under one such name, and the tools do not show them.
 pub use hypha_node::safe::is_cli_node_name;
-/// True when `topic` is matched by the subscription `pattern`: `*` is one
+/// True when `topic` is matched by the filter `pattern`: `*` is one
 /// segment, a trailing `**` the remaining ones, `**` alone every topic.
 pub use hypha_node::safe::topic_matches_pattern;
 pub use publisher::RawPublisher;
@@ -63,7 +63,7 @@ pub struct TopicInfo {
 /// The largest `~/state` report, in serialized bytes, as the C++ SDK bounds it.
 const STATE_PAYLOAD_BOUND: usize = 65_536;
 
-/// The publisher of a node's own report on `~/state` (`hypha_msgs/NodeState`): its health
+/// The publisher of a node's own report on `~/state` (`hypha_msgs/NodeState`): its state, its
 /// checks and the log engine's losses. An application publishes it about once a second.
 pub struct StateReport {
     publisher: RawPublisher,
@@ -76,7 +76,7 @@ impl StateReport {
     #[must_use]
     pub fn publish(&mut self, node: &BusNode) -> bool {
         use crate::message::EncodeInto;
-        // The report tick judges the checks no step judges, and logs what changed.
+        // The report tick logs what changed of the state and the checks.
         ffi::node_checks_tick(&node.node);
         let state = ffi::node_state(&node.node);
         self.buffer.resize(state.encoded_len(), 0);
@@ -106,11 +106,10 @@ pub struct DiagnosticsReport {
 }
 
 impl DiagnosticsReport {
-    /// Whether a subscriber would receive an array now. True when the transport cannot
-    /// tell.
+    /// Whether a subscriber would receive an array now.
     #[must_use]
     pub fn wanted(&self) -> bool {
-        self.publisher.subscriber_count() != Some(0)
+        self.publisher.subscriber_count() > 0
     }
 
     /// Publish `status` as one array, stamped with the framework clock. False when the
@@ -157,23 +156,18 @@ impl BusNode {
     }
 
     /// The node name: the name given to [`BusNode::new`].
-    ///
-    /// # Errors
-    /// Returns a message when the library refuses the read.
-    pub fn name(&self) -> Result<String, String> {
-        Ok(ffi::node_name(&self.node).to_owned())
+    #[must_use]
+    pub fn name(&self) -> &str {
+        ffi::node_name(&self.node)
     }
 
-    /// Subscribes to a literal topic or a wildcard pattern (`"**"`).
+    /// Subscribes to `topic`.
     ///
-    /// A `*` must be a whole segment, and `**` must be the last one. It names no schema, so
-    /// it reads every stream of each matching topic, one per schema. A wildcard reads the
-    /// streams that exist when it is created and joins each matching stream created later,
-    /// at a later read; with no match yet it is still accepted. A literal topic reads the
-    /// streams that exist when it is created and joins no later one; it is refused
-    /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps the
-    /// default queue, [`crate::DEFAULT_QUEUE`] samples; a depth above [`crate::MAX_QUEUE`]
-    /// is refused.
+    /// It names no schema, so it reads every stream of the topic, one per schema, that exists
+    /// when it is created, and joins no later one ([`crate::StreamFollower`] does, also for
+    /// the topics that match a pattern). It is refused (`NotAvailable`) when nobody has opened
+    /// the topic yet. A `depth` of zero keeps the default queue, [`crate::DEFAULT_QUEUE`]
+    /// samples; a depth above [`crate::MAX_QUEUE`] is refused.
     ///
     /// The subscriber reads a publisher's frames from its admission on: frames sent before
     /// do not reach it and are not counted as loss. The admission is at once, unless the
@@ -182,12 +176,8 @@ impl BusNode {
     /// other subscribe call of a `BusNode` follows the same rule.
     /// # Errors
     /// Returns a message when the library refuses the subscription.
-    pub fn subscribe_raw(
-        &self,
-        topic_pattern: &str,
-        depth: usize,
-    ) -> Result<RawSubscriber, String> {
-        self.subscribe_raw_with_options(topic_pattern, SubscriberOptions::default().keeping(depth))
+    pub fn subscribe_raw(&self, topic: &str, depth: usize) -> Result<RawSubscriber, String> {
+        self.subscribe_raw_with_options(topic, SubscriberOptions::default().keeping(depth))
     }
 
     /// Subscribes with explicit options (the queue depth), as
@@ -197,10 +187,10 @@ impl BusNode {
     /// Returns a message when the library refuses the subscription.
     pub fn subscribe_raw_with_options(
         &self,
-        topic_pattern: &str,
+        topic: &str,
         options: SubscriberOptions,
     ) -> Result<RawSubscriber, String> {
-        subscribe_on(&self.node, topic_pattern, "", "", options)
+        subscribe_on(&self.node, topic, "", "", options)
     }
 
     /// Subscribes to the stream of `md5` on the topic: messages of `data_type` with that
@@ -211,15 +201,15 @@ impl BusNode {
     /// Returns a message when the library refuses the subscription.
     pub fn subscribe_raw_with_schema(
         &self,
-        topic_pattern: &str,
+        topic: &str,
         data_type: &str,
         md5: &str,
         options: SubscriberOptions,
     ) -> Result<RawSubscriber, String> {
-        subscribe_on(&self.node, topic_pattern, data_type, md5, options)
+        subscribe_on(&self.node, topic, data_type, md5, options)
     }
 
-    /// Subscribes to the one stream of `schema_hash` on the literal `topic`, which the caller
+    /// Subscribes to the one stream of `schema_hash` on `topic`, which the caller
     /// knows from [`BusNode::list_topics`]: no MD5 is needed, so a stream whose publisher gave
     /// no definition is read too. A stream that does not exist is `NotAvailable`.
     ///
@@ -281,9 +271,19 @@ impl BusNode {
             .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
     }
 
+    /// Set the state of this node, which has no cycle, to `level` for `reason`, at most 256
+    /// bytes. It holds until the next call; until the first the node is `WAITING`.
+    ///
+    /// # Errors
+    /// Returns a message when the node has a cycle, whose step returns the state.
+    pub fn set_state(&self, level: StateLevel, reason: &str) -> Result<(), String> {
+        ffi::node_set_state(&self.node, level, reason)
+            .map_err(|error| named_error("cannot set the state", error))
+    }
+
     /// Declare one check of this node (#819): a named fact its application sets, judged by
     /// `freshness`. `cycle` names the cycle an [`Freshness::EveryStep`] check counts; empty for
-    /// another rule. A check never set holds the node `WAITING`.
+    /// another rule. No check changes the state of the node ([`Self::set_state`]).
     ///
     /// # Errors
     /// Returns a message for a bad name (1 to 128 bytes of `[a-z0-9_/]`), a description over

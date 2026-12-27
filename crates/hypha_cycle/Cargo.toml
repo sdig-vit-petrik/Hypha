@@ -15,7 +15,6 @@ testing = []
 [dependencies]
 hypha_core = { path = "../hypha_core" }
 hypha_time = { path = "../hypha_time" }
-hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
 [dev-dependencies]

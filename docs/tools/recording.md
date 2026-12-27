@@ -135,9 +135,9 @@ or `max` for no pacing). Every replayed topic notifies, so a callback subscriber
 - Complete files only: the player maps the file into memory, so never replay a recording `hypha
   record` is still writing, and let nothing change or truncate a file during a replay.
 - No skipping. Every message is published; a replay that cannot keep its schedule runs late, and the
-  effective-rate line says what set the rate (`replay-flow-control.md` §6.2). The player serves its
-  executor while it waits, so the schema records (republished as hypha schema servers) answer through the
-  replay, and late subscribers and the ROS 1 bridge resolve each frame.
+  effective-rate line says what set the rate (`replay-flow-control.md` §6.2). The player's
+  publishers write the schema records of the recording, so late subscribers and the ROS 1 bridge resolve
+  each frame.
 
 `--clock` also publishes `/clock`, so nodes started with `HYPHA_USE_SIM_TIME=1` follow the
 recording's time. One player per domain: it refuses to start while another process publishes `/clock`

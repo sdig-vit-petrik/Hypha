@@ -33,12 +33,12 @@ fn a_crashed_publisher_stops_being_counted() {
     let transport = Transport::new().expect("transport");
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-    assert_eq!(subscriber.publisher_count(), Ok(1), "the publisher of a live node is counted");
+    assert_eq!(subscriber.publisher_count(), 1, "the publisher of a live node is counted");
 
     child.kill().expect("kill crash_node_helper");
     child.wait().expect("reap killed helper");
 
-    assert_eq!(subscriber.publisher_count(), Ok(0), "the publisher of a dead node is not counted");
+    assert_eq!(subscriber.publisher_count(), 0, "the publisher of a dead node is not counted");
 }
 
 /// A topic holds 64 publishers, one of them of a node that then dies: a 65th is refused

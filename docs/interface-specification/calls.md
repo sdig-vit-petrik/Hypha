@@ -16,11 +16,11 @@ Every call that can fail returns `HyphaStatus`:
 | 5 | `Disconnected` | The endpoint is closed. |
 | 6 | `Backend` | The transport failed for a reason of its own: a send that fails inside the transport, or an internal loan failure. Each cause has its own backend code in the table of `crates/hypha_shm/src/lib.rs`. |
 | 7 | `Panic` | A foreign callback threw, or returned this status. What the callback did before it threw stays done. A Rust fault inside the library never returns this status: it aborts the process. |
-| 8 | `BorrowLimit` | The subscriber already holds its effective maximum. No sample was consumed. |
+| 8 | `BorrowLimit` | The subscriber already holds two samples of a publisher that has more. No sample was consumed. |
 | 9 | `InvalidFrame` | The received bytes are not an hypha frame. Accessor outputs are unchanged. |
 | 10 | `InvalidOperation` | A subscriber was used in a second delivery style: owning receive or `WaitSet` dispatch. No sample was consumed. |
 | 11 | `NotAvailable` | The requested value exists in principle but the backend cannot supply it right now (e.g. an unresolved schema). |
-| 12 | `InvalidSchema` | A schema record failed validation, or a lookup found a record that does not match the requested identity. |
+| 12 | `InvalidSchema` | A typed endpoint names no type or no valid MD5, or a cycle's optional port table is malformed. |
 | 13 | `ResourceLimit` | A fixed internal capacity (schema publishers, resolver subscribers, the command queue) is exhausted. |
 | 14 | — | Retired. No function returns it. |
 | 15 | `CorruptPayload` | The frame CRC-32C does not match the sample's header fields, payload and topic. |
@@ -39,12 +39,12 @@ at the boundary and the call is reported as having had no effect. A fault inside
 the Rust library is not a status: a Rust panic aborts the process, so no call
 continues after one.
 
-The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
+The cycle calls (`hypha_cycle_*`) give these causes:
 
 | Status | Cause |
 |---|---|
 | `InvalidArgument` | A malformed pointer, option or index. |
-| `InvalidOperation` | A competing receive style on a managed source. |
+| `InvalidOperation` | A subscriber that another cycle input, a registration or an owning receive drains, at the bind of an input. |
 | `InvalidState` | An attachment conflict, a topology change during a run. An emission reservation left open or committed with none open. |
 | `ResourceLimit` | A fixed resource limit, an allocation failure for an emission, or a publisher whose loan count is below an output's messages per step at bind. |
 | `TooLarge` | An emission above the maximum payload of its publisher. |
@@ -78,13 +78,15 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   /`hypha_subscribe_typed` has exactly one matching `_destroy`. Destroying twice, or
   using a handle afterwards, is a caller fault the library cannot detect. The node's
   `WaitSet` and a cycle are borrowed handles that their owner destroys.
-- Endpoint options. `hypha_publish` takes `HyphaPublisherOptions { size, latch,
+- A call that consumes a handle consumes it whatever it returns: `hypha_loan_send` the loan,
+  `hypha_cycle_bind_output` the publisher. A publisher a cycle already owns is refused and
+  stays that cycle's.
+- Endpoint options. `hypha_publish` takes `HyphaPublisherOptions { latch,
   loaned_samples, max_payload, initial_payload }`. `hypha_subscribe_typed` takes
-  `HyphaSubscriberOptions { size, depth, no_publisher_warning_after_nanos }`. `size` must equal
-  the library's `sizeof` of the struct, or the call is `InvalidArgument`. A topic's service is
+  `HyphaSubscriberOptions { depth, no_publisher_warning_after_nanos }`. A topic's service is
   not configured: every stream admits 64 publishers and 64 subscribers, and a 65th is
   `ResourceLimit`. A `depth` of 0 is the default 32; one above 256 is `InvalidArgument`
-  ([runtime.md](runtime.md#service-limits-and-wildcards)).
+  ([runtime.md](runtime.md#service-limits)).
 - A loan must be released. `hypha_publisher_loan_frame` hands
   out a buffer that is returned by either `hypha_loan_send` or
   `hypha_loan_drop`. Losing the pointer holds a transport buffer until the
@@ -107,8 +109,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   also after the node's destruction. A destroy returns `void`, accepts null and never fails:
   it frees the handle, and the cycle leaves its `WaitSet` at once, or, while another thread
   uses the `WaitSet` or the caller works on a step of the cycle, at the next safe point of the
-  thread that holds the `WaitSet`. `hypha_input_source_destroy` and
-  `hypha_step_cycle_destroy` follow the same shape.
+  thread that holds the `WaitSet`. `hypha_step_cycle_destroy` follows the same shape.
 - A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and
@@ -191,9 +192,7 @@ process, not to one node:
 - Topic names: a public topic name begins with `/`. `/hypha` and every name under
   `/hypha/` belong to the framework and are refused with `InvalidTopic`
   (`hypha_topic_validate_public_name` too), except `/hypha/intercept/`, where `hypha
-  intercept` publishes its state. The transport keeps its own services under that
-  prefix (`hypha/hk/` for housekeeping), and a topic's bus name only drops the leading
-  `/`: a topic `/hypha/hk/x` would otherwise collide with them.
+  intercept` publishes its state.
 - Restart when time goes back. A timer or cycle of a `WaitSet` that sees simulated
   time go back, and a `WaitSet` of a node on simulated time (lockstep or follow, not a CLI
   tool) that reads a `/clock` lower than the node's last one, end the run with `ClockRewound`. The process then builds its node again; C++ `runNode`
@@ -247,7 +246,7 @@ same image and emission calls take as a live cycle's, until `hypha_step_cycle_en
 | `hypha_step_cycle_bind_output(cycle, spec, out_index, out_enabled)` | Binds an in-memory output port with `perStep` bound; resolves `optionalTopic` from `config` |
 | `hypha_step_cycle_input_silence(cycle, binding, out_silence_nanos)` | Resolves `silence_ms` from `config` in nanoseconds (0 for untimed) |
 | `hypha_step_cycle_deliver_input(cycle, binding, payloads, count, sent_nanos, out_silence_nanos)` | Pushes encoded payloads sent at `sent_nanos`, judged on the next step by `silence_ms` |
-| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_state)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and writes the binding's `HyphaInputState` (when `out_state` is not null; its `size` is checked first) |
+| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_state)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and writes the binding's `HyphaInputState` (when `out_state` is not null) |
 | `hypha_step_cycle_begin(cycle, now_nanos, out_step, out_at_deadline)` | Opens one headless step at `now_nanos` and writes its token and the `at_deadline` flag; one step is open at a time |
 | `hypha_step_cycle_end(cycle, step, status)` | Ends the step. `Ok` keeps what the step sent on the enabled outputs; any other `status` sends nothing. Returns a latched emission error, else a `status` that is not `Ok`, and `InvalidArgument` for a `status` that is no status value (which also sends nothing) |
 | `hypha_step_cycle_sent_count(cycle, output, out)` | Writes how many payloads `output` sent in the last step |

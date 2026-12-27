@@ -1,16 +1,16 @@
 //! The health of a domain as findings: one fact each, with a stable code, the node, topic or
 //! check it is about, and a severity.
 //!
-//! The verdict of a node is the node's own: `~/state` says `INPUTS_USABLE`, `WAITING` or
-//! `DEGRADED` by the one rule of `hypha_node::node_state`. A finding explains it and adds
-//! nothing to it: an input or a check that holds a node back is an error while the node is
-//! not usable, and a warning otherwise. `hypha top` and `hypha doctor` read these rules, so
-//! the two show one verdict.
+//! The verdict of a node is the node's own: the state its step returned, with its reason. An
+//! input that is not usable or a failed check is a fact beside it: an error while the node is
+//! not ready, since it can be the cause, and a warning while the node says `READY`. That may be
+//! right, or the step forgot the input. `hypha top` and `hypha doctor` read these rules, so the
+//! two show one verdict.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
+use crate::msgs::hypha_msgs::{NodeCheck, NodeCycle, NodeState, RequiredInput};
 use crate::{NodeInfo, TopicInfo, approx_f64};
 
 /// How much a finding weighs: an error makes the domain unhealthy, a warning only shows.
@@ -87,30 +87,28 @@ pub fn check_level_word(level: u8) -> String {
     }
 }
 
-/// Whether the state counts the check against the node: any level but `OK` and `WARN`.
+/// Whether the check failed: any level but `OK` and `WARN`.
 #[must_use]
 pub fn check_blocks(check: &NodeCheck) -> bool {
     !matches!(check.level, NodeCheck::OK | NodeCheck::WARN)
-}
-
-/// Whether an input holds its node back: a verdict other than usable, or stagnant data.
-#[must_use]
-pub fn input_unusable(input: &RequiredInput) -> bool {
-    input.verdict != RequiredInput::USABLE || input.stagnant
 }
 
 /// The findings of one node's `~/state`.
 #[must_use]
 pub fn state_findings(node: &str, state: &NodeState) -> Vec<Finding> {
     let known_state =
-        matches!(state.state, NodeState::INPUTS_USABLE | NodeState::WAITING | NodeState::DEGRADED);
-    let held_back = state.state != NodeState::INPUTS_USABLE;
+        matches!(state.state, NodeState::READY | NodeState::WAITING | NodeState::DEGRADED);
+    let held_back = state.state != NodeState::READY;
     let weight = if held_back { Severity::Error } else { Severity::Warn };
     let mut findings = Vec::new();
     if !known_state {
         let detail = format!("state code {}", state.state);
         findings.push(Finding::of_node(Severity::Error, "NODE_STATE_UNKNOWN", node, detail));
+    } else if held_back {
+        let code = if state.state == NodeState::WAITING { "NODE_WAITING" } else { "NODE_DEGRADED" };
+        findings.push(Finding::of_node(Severity::Error, code, node, state.reason.clone()));
     }
+    findings.extend(state.cycles.iter().filter_map(|cycle| overdue_finding(node, cycle)));
     for input in &state.inputs {
         findings.extend(input_findings(node, input, weight));
     }
@@ -141,12 +139,27 @@ pub fn state_findings(node: &str, state: &NodeState) -> Vec<Finding> {
         let detail = format!("{} writes", state.log_write_failures);
         findings.push(Finding::of_node(Severity::Warn, "LOG_WRITE_FAILED", node, detail));
     }
-    let explained = findings.iter().any(|finding| finding.severity == Severity::Error);
-    if held_back && known_state && !explained {
-        let code = if state.state == NodeState::WAITING { "NODE_WAITING" } else { "NODE_DEGRADED" };
-        findings.push(Finding::of_node(Severity::Error, code, node, String::new()));
-    }
     findings
+}
+
+/// A cycle that has a longest time between two steps is overdue past three of them, and never
+/// within one report period.
+const OVERDUE_FLOOR_NANOS: u64 = 1_000_000_000;
+
+/// The warning about a cycle that stopped stepping: its node keeps the state the last step
+/// returned, which can be `READY`. A cycle before its first step is `WAITING` already.
+fn overdue_finding(node: &str, cycle: &NodeCycle) -> Option<Finding> {
+    let limit = cycle.due_nanos.saturating_mul(3).max(OVERDUE_FLOOR_NANOS);
+    if cycle.due_nanos == 0 || cycle.steps == 0 || cycle.age_nanos <= limit {
+        return None;
+    }
+    let detail = format!(
+        "cycle '{}': the last step was {:.2} s ago, one is due every {:.3} s",
+        cycle.name,
+        approx_f64(cycle.age_nanos) / 1e9,
+        approx_f64(cycle.due_nanos) / 1e9
+    );
+    Some(Finding::of_node(Severity::Warn, "CYCLE_OVERDUE", node, detail))
 }
 
 fn input_findings(node: &str, input: &RequiredInput, weight: Severity) -> Vec<Finding> {

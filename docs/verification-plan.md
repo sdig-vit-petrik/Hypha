@@ -60,9 +60,13 @@ Structural coverage:
 
 Miri:
 
-- Miri does not run `hypha_ffi`, because it cannot run a node. A node maps shared files, which
+- Miri runs the crates with `unsafe` or lock-free code: `hypha_wire`, `hypha_sys`,
+  `hypha_testing_mcap`, and the ring, mask and layout modules of `hypha_shm`.
+- It does not run `hypha_ffi`, because it cannot run a node. A node maps shared files, which
   Miri does not support, and many tests start a second process.
-- Of `hypha_shm`, Miri runs only the ring, mask and layout modules.
+- It does not run the crates where the lints forbid `unsafe`. Safe Rust has no undefined
+  behaviour and no data race unless a library below it has a defect. The sanitizers run the
+  tests of these crates.
 
 Sanitizers:
 

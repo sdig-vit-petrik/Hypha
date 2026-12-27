@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hypha_node::cycle::InputCapture;
-use hypha_node::safe::{self, CallbackAction, Error, HyphaInputSource, HyphaPublisher};
+use hypha_node::safe::{self, CallbackAction, Error, HyphaPublisher};
 
 use crate::common::step::push;
-use crate::common::{Bus, Cycle, Log, MS, log, run, send, set_clock, source, try_stepping};
+use crate::common::{Bus, Cycle, Log, MS, log, run, send, set_clock, try_stepping};
 
 use hypha_node::cycle::HyphaCycleInputMode::Latest;
 
@@ -45,7 +45,6 @@ struct Rig {
     /// The cycle's name and the input's topic, as the log lines name them.
     name: String,
     topic: String,
-    _source: HyphaInputSource,
     ticks: Log<Tick>,
     flags: Arc<Flags>,
     now: i64,
@@ -59,7 +58,6 @@ impl Rig {
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
         let (topic, publisher, subscriber) = bus.topic(4);
-        let input = source(set, Some(subscriber));
         let (ticks, flags) = (Log::default(), Arc::new(Flags::default()));
         let (kept, applied) = (Arc::clone(&ticks), Arc::clone(&flags));
         let name = hypha_testkit::unique_name("sup_cycle");
@@ -80,13 +78,13 @@ impl Rig {
             CallbackAction::Continue
         })
         .expect("a cycle");
-        cycle.bind(set, &input, Latest, 1).expect("an input");
+        cycle.bind(set, Some(subscriber), Latest, 1).expect("an input");
         let stagnation = limits.contains("stagnation_ms");
         bus.supervise(set, &cycle, 0, "speed", (true, stagnation)).expect("the limits");
         cycle.commit(set);
         drop(lease);
         let now = 1_000_000_000;
-        Self { publisher, cycle, name, topic, _source: input, ticks, flags, now, bus }
+        Self { publisher, cycle, name, topic, ticks, flags, now, bus }
     }
 
     /// Run slices of 10 ms of simulated time until `done` holds, at most 300; `before` runs

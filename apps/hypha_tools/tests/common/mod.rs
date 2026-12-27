@@ -5,7 +5,7 @@ use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
 use hypha_tools::replay_sync::{
     PROGRESS_DATA_TYPE, PROGRESS_DEFINITION, PROGRESS_TOPIC, Progress, encode_progress,
 };
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read as _};
 use std::process::{Child, ChildStdout, ExitStatus};
 use std::time::Duration;
 
@@ -34,6 +34,14 @@ impl Drop for Killed {
             let _ = self.0.wait();
         }
     }
+}
+
+/// What `child` wrote to its piped standard error, read to its end.
+#[allow(dead_code, reason = "not every test binary that includes this module reads it")]
+pub(crate) fn stderr_text(child: &mut Child) -> String {
+    let mut text = String::new();
+    child.stderr.take().expect("stderr").read_to_string(&mut text).expect("stderr text");
+    text
 }
 
 /// Waits for `hypha play` to exit, and kills it when it still runs after `limit`.
@@ -148,8 +156,8 @@ impl<'bus> Responder<'bus> {
         let mut samples = Vec::new();
         self.leave_when_due();
         while let Some(sample) = self.clock.try_receive().expect("a clock receive") {
-            let nanos = decode_clock(sample.bytes().expect("a clock payload"));
-            let sent = sample.identity().expect("a clock identity").transport_sent_nanos;
+            let nanos = decode_clock(sample.bytes());
+            let sent = sample.identity().transport_sent_nanos;
             if self.newest.is_some_and(|newest| nanos < newest) {
                 self.leaving_since = Some(std::time::Instant::now());
                 self.leave_when_due();

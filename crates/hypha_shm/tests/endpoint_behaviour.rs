@@ -2,18 +2,12 @@
 #![cfg(test)]
 
 mod support;
-use support::sealed_send;
 use support::test_log::{install, logged};
+use support::{sealed_send, send_bytes};
 
 use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::{MAX_BORROWED_SAMPLES, Publisher, Transport, list_nodes};
 use hypha_testkit::unique_name;
-
-fn send(publisher: &mut Publisher, payload: &[u8]) {
-    let mut loan = publisher.loan(payload.len()).expect("loan");
-    loan.as_mut_bytes().copy_from_slice(payload);
-    loan.send_frame(sealed_send::metadata(), 0).expect("send");
-}
 
 #[test]
 fn all_active_nodes_and_services_are_listed() {
@@ -50,7 +44,7 @@ fn invalid_topics_are_refused() {
     let publisher =
         transport.publish(&TopicSpec::new(&topic).with_type("std_msgs/String")).expect("publisher");
     assert_eq!(publisher.topic(), topic);
-    assert_eq!(publisher.subscriber_count(), Some(0));
+    assert_eq!(publisher.subscriber_count(), 0);
     assert!(publisher.loan(5).is_ok());
 }
 
@@ -59,9 +53,9 @@ fn a_published_message_arrives_in_shared_storage() {
     let transport = Transport::with_name(&unique_name("coverage_round_trip")).expect("transport");
     let topic = format!("/{}", unique_name("round_trip"));
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2);
-    let mut publisher = transport.publish(&spec).expect("publisher");
+    let publisher = transport.publish(&spec).expect("publisher");
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-    send(&mut publisher, b"payload");
+    send_bytes(&publisher, b"payload");
 
     let sample = subscriber.try_receive().expect("receive").expect("sample");
     assert_eq!(sample.topic(), topic);
@@ -93,32 +87,6 @@ fn a_shrunk_loan_arrives_with_its_first_bytes_and_a_longer_size_is_refused() {
 }
 
 #[test]
-fn a_wildcard_subscriber_discovers_matching_topics() {
-    let transport = Transport::with_name(&unique_name("coverage_wildcard")).expect("transport");
-    let prefix = format!("/{}", unique_name("wildcard"));
-    let first_topic = format!("{prefix}/first");
-    let second_topic = format!("{prefix}/second");
-    let mut first = transport
-        .publish(&TopicSpec::new(&first_topic).with_type("std_msgs/String"))
-        .expect("first publisher");
-    let mut second = transport
-        .publish(&TopicSpec::new(&second_topic).with_type("std_msgs/String"))
-        .expect("second publisher");
-    let pattern = format!("{prefix}/*");
-    let subscriber = transport
-        .subscribe(&TopicSpec::new(&pattern).with_type("std_msgs/String").keeping(2))
-        .expect("wildcard subscriber");
-    assert!(subscriber.try_receive().expect("discover services").is_none());
-    send(&mut first, b"one");
-    send(&mut second, b"two");
-
-    let first_sample = subscriber.try_receive().expect("receive").expect("first sample");
-    let second_sample = subscriber.try_receive().expect("receive").expect("second sample");
-    assert_ne!(first_sample.topic(), second_sample.topic());
-    assert!(subscriber.try_receive().expect("empty receive").is_none());
-}
-
-#[test]
 fn a_latched_message_is_replayed_to_a_late_subscriber() {
     let transport = Transport::with_name(&unique_name("coverage_schema")).expect("transport");
     let topic = format!("/{}", unique_name("schema"));
@@ -128,8 +96,8 @@ fn a_latched_message_is_replayed_to_a_late_subscriber() {
         .with_definition("uint32 value")
         .keeping(2)
         .latched();
-    let mut publisher = transport.publish(&spec).expect("publisher");
-    send(&mut publisher, b"data");
+    let publisher = transport.publish(&spec).expect("publisher");
+    send_bytes(&publisher, b"data");
     let late_subscriber = transport.subscribe(&spec).expect("subscriber");
     transport.housekeep();
     let sample = late_subscriber.try_receive().expect("receive").expect("latched sample");
@@ -256,7 +224,7 @@ fn a_session_name_that_cannot_be_a_node_file_line_is_refused() {
     }
     let first = Transport::with_name(&unique_name("node_id_a")).expect("transport");
     let second = Transport::with_name(&unique_name("node_id_b")).expect("transport");
-    let (first, second) = (first.node_id().expect("an id"), second.node_id().expect("an id"));
+    let (first, second) = (first.node_id(), second.node_id());
     assert_ne!(first, second);
 }
 
@@ -286,10 +254,10 @@ fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
     let topic = format!("/{}", unique_name("borrow_limit"));
     let spec =
         TopicSpec::new(&topic).with_type("std_msgs/String").keeping(MAX_BORROWED_SAMPLES + 1);
-    let mut publisher = transport.publish(&spec).expect("publisher");
+    let publisher = transport.publish(&spec).expect("publisher");
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     for byte in 0..=MAX_BORROWED_SAMPLES {
-        send(&mut publisher, &[u8::try_from(byte).expect("a byte")]);
+        send_bytes(&publisher, &[u8::try_from(byte).expect("a byte")]);
     }
     let mut held: Vec<_> = (0..MAX_BORROWED_SAMPLES)
         .map(|_| subscriber.try_receive().expect("receive").expect("sample"))
@@ -315,9 +283,9 @@ fn growth_of_every_publisher_with_unread_frames_loses_nothing() {
         .map(|_| transport.publish(&spec).expect("publisher"))
         .collect();
     for publisher in &mut publishers {
-        send(publisher, &[1_u8; 32]);
-        send(publisher, &[2_u8; 64]);
-        send(publisher, &[3_u8; 128]);
+        send_bytes(publisher, &[1_u8; 32]);
+        send_bytes(publisher, &[2_u8; 64]);
+        send_bytes(publisher, &[3_u8; 128]);
     }
     let held: Vec<_> = std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
         .map(|sample| sample.payload()[0])

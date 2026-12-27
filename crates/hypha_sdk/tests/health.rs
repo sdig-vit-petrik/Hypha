@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use hypha_sdk::health::{Finding, Severity, listing_findings, registry_findings, state_findings};
-use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
+use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeCycle, NodeState, RequiredInput};
 use hypha_sdk::{NodeInfo, TopicInfo};
 
 fn stream(name: &str, schema_hash: u64, publishers: &[&str], subscribers: &[&str]) -> TopicInfo {
@@ -88,9 +88,10 @@ fn a_waiting_subscriber_is_a_warning_on_its_topic() {
     assert!(listing_findings(&[waiting(0)]).is_empty());
 }
 
-/// An input or check weighs as an error only while the node's own state is not usable.
+/// The state is a finding of its own with the node's reason, whatever the inputs and checks
+/// say. An input or a check beside it is an error only while the node is not ready.
 #[test]
-fn a_finding_is_an_error_only_while_the_node_is_held_back() {
+fn a_node_that_is_not_ready_is_an_error_and_facts_beside_a_ready_one_are_warnings() {
     let late = RequiredInput {
         topic: "/a".into(),
         verdict: RequiredInput::STALE,
@@ -98,20 +99,47 @@ fn a_finding_is_an_error_only_while_the_node_is_held_back() {
     };
     let failed = NodeCheck { name: "C".into(), level: NodeCheck::STALE, ..NodeCheck::default() };
     let cases = [
-        (NodeState::DEGRADED, Severity::Error),
-        (NodeState::WAITING, Severity::Error),
-        (NodeState::INPUTS_USABLE, Severity::Warn),
+        (NodeState::DEGRADED, Some("NODE_DEGRADED"), Severity::Error),
+        (NodeState::WAITING, Some("NODE_WAITING"), Severity::Error),
+        (NodeState::READY, None, Severity::Warn),
     ];
-    for (code, severity) in cases {
+    for (code, own, severity) in cases {
         let state = NodeState {
             state: code,
+            reason: "no fix yet".into(),
             inputs: vec![late.clone()],
             checks: vec![failed.clone()],
             ..NodeState::default()
         };
-        let weights: Vec<Severity> =
-            state_findings("n", &state).iter().map(|finding| finding.severity).collect();
+        let findings = state_findings("n", &state);
+        let (of_state, beside) = findings.split_at(usize::from(own.is_some()));
+        assert_eq!(of_state.first().map(|finding| finding.code), own);
+        assert!(of_state.iter().all(|finding| finding.detail == "no fix yet"), "{of_state:?}");
+        let weights: Vec<Severity> = beside.iter().map(|finding| finding.severity).collect();
         assert_eq!(weights, [severity, severity], "state {code}");
+    }
+}
+
+/// A cycle that stopped stepping keeps its last state, so its age is what shows it.
+#[test]
+fn a_cycle_is_overdue_past_three_of_its_longest_gaps_and_one_second() {
+    const MS: u64 = 1_000_000;
+    let cases = [
+        // (due, age, steps, overdue)
+        (MS, 900 * MS, 5, false),
+        (MS, 1_001 * MS, 5, true),
+        (1_000 * MS, 3_000 * MS, 5, false),
+        (1_000 * MS, 3_001 * MS, 5, true),
+        (0, 9_000_000 * MS, 5, false),
+        (MS, 0, 0, false),
+    ];
+    for (due_nanos, age_nanos, steps, overdue) in cases {
+        let cycle =
+            NodeCycle { name: "slow".into(), steps, age_nanos, due_nanos, ..NodeCycle::default() };
+        let state = NodeState { cycles: vec![cycle], ..NodeState::default() };
+        let codes: Vec<&str> = state_findings("n", &state).iter().map(|f| f.code).collect();
+        let expected: &[&str] = if overdue { &["CYCLE_OVERDUE"] } else { &[] };
+        assert_eq!(codes, expected, "due {due_nanos}, age {age_nanos}, {steps} steps");
     }
 }
 

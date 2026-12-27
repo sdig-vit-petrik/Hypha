@@ -87,8 +87,7 @@ pub enum Trigger {
     Wake,
     /// Run on a fixed period, whatever the publisher does.
     Periodic(core::time::Duration),
-    /// Run when the dispatcher's own deadline is due, with no native guard (see
-    /// [`Dispatcher::next_deadline`]).
+    /// Run when the deadline that the driver of the run names is due, with no native guard.
     Timed,
 }
 
@@ -116,32 +115,6 @@ pub enum EventOutcome {
     Fail(PortError),
 }
 
-/// What the run loop reports to the application; borrowed for the whole run.
-pub trait Dispatcher {
-    /// An attachment is ready. Take one bounded turn of work from it.
-    fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome;
-
-    /// A periodic registration is due. `missed` counts skipped periods.
-    fn on_interval(&mut self, attachment: AttachmentId, missed: u64) -> Progression;
-
-    /// Runs before every bounded dispatch turn, so work it publishes goes out the same turn.
-    fn on_timers(&mut self) -> Progression {
-        Progression::Continue
-    }
-
-    /// Runs after every bounded dispatch turn, whatever else happened.
-    fn on_tick(&mut self) -> Progression {
-        Progression::Continue
-    }
-
-    /// The earliest [`Trigger::Timed`] deadline on the host's monotonic clock
-    /// ([`hypha_time::steady_now`]), or `None`. A deadline that has passed is due now.
-    /// `now` is the run loop's reading of that clock before this wait.
-    fn next_deadline(&mut self, _now: hypha_time::Time) -> Option<hypha_time::Time> {
-        None
-    }
-}
-
 /// How many registrations one `WaitSet` accepts, including internal ones.
 pub const MAX_REGISTRATIONS: usize = 128;
 
@@ -151,25 +124,23 @@ pub const MAX_REGISTRATIONS: usize = 128;
 pub struct TurnState {
     /// The registration has work waiting for its next turn.
     pub ready: Vec<bool>,
-    /// Periodic ticks observed but not yet reported.
-    pub due: Vec<u64>,
     /// The registration the next turn looks at first.
     cursor: usize,
+    /// The registration had its event in the turn in progress.
+    called: Vec<bool>,
 }
 
 impl TurnState {
     /// Every attachment starts ready, so data queued at run entry is delivered.
     #[must_use]
     pub fn new(count: usize) -> Self {
-        Self { ready: vec![true; count], due: vec![0; count], cursor: 0 }
+        Self { ready: vec![true; count], cursor: 0, called: Vec::with_capacity(count) }
     }
 
     /// Start again as [`Self::new`] would, for `count` registrations, keeping the buffers.
     pub fn reset(&mut self, count: usize) {
         self.ready.clear();
         self.ready.resize(count, true);
-        self.due.clear();
-        self.due.resize(count, 0);
         self.cursor = 0;
     }
 
@@ -187,14 +158,8 @@ impl TurnState {
         }
     }
 
-    /// Record `ticks` periods of registration `index`: it is ready for one turn.
-    pub fn add_ticks(&mut self, index: usize, ticks: u64) {
-        if ticks == 0 {
-            return;
-        }
-        if let Some(due) = self.due.get_mut(index) {
-            *due = due.saturating_add(ticks);
-        }
+    /// Makes registration `index` ready for one turn: it was notified, or its period came.
+    pub fn make_ready(&mut self, index: usize) {
         if let Some(ready) = self.ready.get_mut(index) {
             *ready = true;
         }
@@ -208,64 +173,36 @@ impl TurnState {
         let place = |id: &AttachmentId| old.iter().position(|held| held == id);
         let ready = new
             .iter()
-            .map(|id| place(id).and_then(|at| self.ready.get(at)).copied().unwrap_or(true));
-        let due =
-            new.iter().map(|id| place(id).and_then(|at| self.due.get(at)).copied().unwrap_or(0));
-        let (ready, due) = (ready.collect(), due.collect());
+            .map(|id| place(id).and_then(|at| self.ready.get(at)).copied().unwrap_or(true))
+            .collect();
         let after = old.get(self.cursor..).unwrap_or_default();
         self.cursor =
             after.iter().find_map(|id| new.iter().position(|held| held == id)).unwrap_or(0);
-        (self.ready, self.due) = (ready, due);
-        let follow = |walked: Option<(usize, AttachmentId)>| {
-            walked.and_then(|(_, id)| new.iter().position(|held| *held == id).map(|at| (at, id)))
-        };
-        walk.after_interval = follow(walk.after_interval);
-        walk.answering = follow(walk.answering);
+        self.called = new
+            .iter()
+            .map(|id| place(id).and_then(|at| self.called.get(at)) == Some(&true))
+            .collect();
+        self.ready = ready;
+        walk.answering = walk
+            .answering
+            .and_then(|(_, id)| new.iter().position(|held| *held == id).map(|at| (at, id)));
     }
 
-    /// Deliver one bounded turn of work to the registrations `ids`, rotating over the
-    /// ready ones so a busy one cannot starve the others. `Some` ends the run.
-    pub fn dispatch_turn(
-        &mut self,
-        ids: &[AttachmentId],
-        budget: u32,
-        dispatcher: &mut impl Dispatcher,
-    ) -> Option<RunReport> {
-        let mut walk = TurnWalk::default();
-        while let Some(call) = self.next_call(&mut walk, ids, budget) {
-            let report = match call {
-                TurnCall::Interval { attachment, missed } => {
-                    terminal(dispatcher.on_interval(attachment, missed), attachment)
-                }
-                TurnCall::Event(attachment) => {
-                    self.event_answered(&mut walk, dispatcher.on_event(attachment))
-                }
-            };
-            if report.is_some() {
-                return report;
-            }
-        }
-        None
-    }
-
-    /// The next call of the bounded turn that `walk` follows, or `None` when the turn is
-    /// over. A turn has `budget` calls, and at least one for each registration: a run may end
-    /// after one turn, and the next one starts at the first registration again. A due registration gets its [`TurnCall::Interval`] before its
-    /// [`TurnCall::Event`]; the answer to an event goes to [`Self::event_answered`], the
-    /// answer to an interval to [`terminal`].
-    pub fn next_call(
+    /// The registration whose event the bounded turn that `walk` follows calls next, or `None`
+    /// when the turn is over. A turn calls each ready registration once, from where the last
+    /// turn stopped: one that has more work waits for the next turn. The answer goes to [`Self::event_answered`].
+    pub fn next_event(
         &mut self,
         walk: &mut TurnWalk,
         ids: &[AttachmentId],
-        budget: u32,
-    ) -> Option<TurnCall> {
-        if let Some((index, attachment)) = walk.after_interval.take() {
-            walk.answering = Some((index, attachment));
-            return Some(TurnCall::Event(attachment));
-        }
+    ) -> Option<AttachmentId> {
         let count = ids.len();
-        let budget = u32::try_from(count).map_or(budget, |count| budget.max(count));
-        while walk.spent < budget && walk.examined < count {
+        if !walk.started {
+            walk.started = true;
+            self.called.clear();
+            self.called.resize(count, false);
+        }
+        while walk.examined < count {
             let index = self.cursor.checked_rem(count)?;
             self.cursor = index.wrapping_add(1).checked_rem(count)?;
             walk.examined = walk.examined.saturating_add(1);
@@ -277,20 +214,19 @@ impl TurnState {
             if !self.ready.get(index).copied().unwrap_or(false) {
                 continue;
             }
-            walk.examined = 0;
-            walk.spent = walk.spent.saturating_add(1);
-            let missed = self.due.get_mut(index).map_or(0, core::mem::take);
-            if missed > 0 {
-                walk.after_interval = Some((index, attachment));
-                return Some(TurnCall::Interval { attachment, missed: missed.saturating_sub(1) });
+            if let Some(called) = self.called.get_mut(index)
+                && core::mem::replace(called, true)
+            {
+                continue;
             }
+            walk.examined = 0;
             walk.answering = Some((index, attachment));
-            return Some(TurnCall::Event(attachment));
+            return Some(attachment);
         }
         None
     }
 
-    /// Record the answer to the last [`TurnCall::Event`] of `walk`. `Some` ends the run.
+    /// Record the answer to the last event [`Self::next_event`] gave `walk`. `Some` ends the run.
     pub fn event_answered(
         &mut self,
         walk: &mut TurnWalk,
@@ -311,85 +247,37 @@ impl TurnState {
     }
 }
 
-/// One call of a bounded turn, which [`TurnState::next_call`] hands out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnCall {
-    /// A periodic registration is due: see [`Dispatcher::on_interval`].
-    Interval {
-        /// The registration.
-        attachment: AttachmentId,
-        /// The periods it skipped.
-        missed: u64,
-    },
-    /// A registration is ready: see [`Dispatcher::on_event`].
-    Event(AttachmentId),
-}
-
 /// Where one bounded turn stands between its calls.
 #[derive(Debug, Default)]
 pub struct TurnWalk {
-    spent: u32,
+    /// The turn has begun: its registrations are marked as not called yet.
+    started: bool,
+    /// The positions looked at since the last call.
     examined: usize,
-    /// The registration whose event follows the interval just handed out.
-    after_interval: Option<(usize, AttachmentId)>,
     /// The registration whose event answer comes next.
     answering: Option<(usize, AttachmentId)>,
 }
 
-impl TurnWalk {
-    /// The registration of the [`TurnCall::Interval`] handed out last, whose event comes next.
-    #[must_use]
-    pub fn interval(&self) -> Option<AttachmentId> {
-        self.after_interval.map(|(_, attachment)| attachment)
-    }
-}
-
 /// Turn a dispatcher answer into a run report, or `None` to keep running.
 #[must_use]
-pub fn terminal(progression: Progression, attachment: AttachmentId) -> Option<RunReport> {
+pub fn terminal(progression: Progression) -> Option<RunReport> {
     match progression {
         Progression::Continue => None,
         Progression::Stop => Some(RunReport::requested()),
-        Progression::Fail(cause) => Some(RunReport::runtime_failed(cause, Some(attachment))),
+        Progression::Fail(cause) => Some(RunReport::runtime_failed(cause, None)),
     }
 }
 
-/// How a run's wait keeps time. The one place that reads a clock for the wait of a run:
-/// [`next_wait_slice`] and the readings of [`Self::instant`] and [`Self::steady`]
-/// (`scripts/check-size-and-boundaries.sh`, rule 1b).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Pace {
-    /// The host's clocks: a wait sleeps until the next deadline or periodic tick, and a
-    /// periodic registration ticks from the time that passed.
-    #[default]
-    Host,
-    /// No clock: a wait never sleeps and a run has no deadline. Every periodic registration
-    /// ticks once per turn, and a deadline ends the run after its first turn.
-    Manual,
-}
-
-impl Pace {
-    /// The host's monotonic clock as an `Instant`, or `None` under [`Self::Manual`].
-    #[must_use]
-    pub fn instant(self) -> Option<std::time::Instant> {
-        (self == Self::Host).then(std::time::Instant::now)
-    }
-
-    /// The host's monotonic clock as framework time, or `None` under [`Self::Manual`].
-    #[must_use]
-    pub fn steady(self) -> Option<hypha_time::Time> {
-        (self == Self::Host).then(hypha_time::steady_now)
-    }
-}
-
-/// How long the next native wait blocks: `None` when the run's `deadline` elapsed,
-/// `Some(None)` for no limit (nothing is due and the run has no deadline), else the limit.
+/// How long the next native wait of a run blocks at `now`: `None` when the run's `deadline`
+/// passed, `Some(None)` for no limit (nothing is due and the run has no deadline), else the
+/// limit.
 ///
 /// The first turn always happens without blocking: setup on a loaded host can outlast a
 /// short limit.
 #[must_use]
 pub fn next_wait_slice(
-    deadline: Option<std::time::Instant>,
+    deadline: Option<hypha_time::Time>,
+    now: hypha_time::Time,
     has_pending_work: bool,
     first_turn: bool,
 ) -> Option<Option<core::time::Duration>> {
@@ -397,7 +285,7 @@ pub fn next_wait_slice(
     let Some(deadline) = deadline else {
         return Some(slice);
     };
-    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    let remaining = time_until(deadline, now);
     if remaining.is_zero() {
         return first_turn.then_some(Some(core::time::Duration::ZERO));
     }

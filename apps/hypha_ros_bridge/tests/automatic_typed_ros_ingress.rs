@@ -419,7 +419,7 @@ where
     let mut received = None;
     hypha_testkit::wait_until(limit, || {
         received = subscriber.try_receive().ok().flatten().map(|sample| {
-            let bytes = sample.bytes().expect("payload");
+            let bytes = sample.bytes();
             M::decode_from(bytes).expect("a frame of the subscribed schema decodes")
         });
         received.is_some()
@@ -442,7 +442,7 @@ fn bridged_schema_reader_child() {
     let schema_hash = hypha_sdk::schema_hash_from_md5(COUNTER_V1_MD5).expect("a valid MD5");
     let mut resolved = None;
     hypha_testkit::wait_until(RESOLVE_LIMIT, || {
-        resolved = reader.resolve_schema_hash(&topic, schema_hash).ok().flatten();
+        resolved = reader.resolve_schema_hash(&topic, schema_hash);
         resolved.is_some()
     });
     let schema = resolved.expect("the bridge must answer a schema query from another process");

@@ -17,6 +17,6 @@ fn a_received_sample_reports_the_instant_the_transport_sent_it() {
     let sample = subscriber.try_receive().expect("receive");
     let sample = sample.expect("the published frame arrived");
 
-    let identity = sample.identity().expect("identity");
+    let identity = sample.identity();
     assert!(identity.transport_sent_nanos > 0, "a sent frame carries a send time");
 }

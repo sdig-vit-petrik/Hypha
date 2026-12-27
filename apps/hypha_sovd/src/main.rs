@@ -141,14 +141,12 @@ fn follow(shared: &Shared, boot: u32, state_dir: PathBuf) -> Result<(), String> 
             known.listing = listing;
         }
         while let Some(sample) = follower.next_sample()? {
-            let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) else {
-                continue;
-            };
+            let identity = sample.identity();
             let node = identity.topic.trim_start_matches('/').trim_end_matches("/state");
             if Some(identity.schema_hash) != state_hash || node.contains('/') {
                 continue;
             }
-            let Ok(state) = NodeState::decode_from(bytes) else { continue };
+            let Ok(state) = NodeState::decode_from(sample.bytes()) else { continue };
             let at = stamp(boot);
             shared.report(&mut shared.lock(), node, &failing_of(&state), at);
             let now = known.replay.at(hypha_sdk::clock::steady_now_nanos());
@@ -178,12 +176,9 @@ fn read_topic(bus: &BusNode, listing: &[TopicInfo], topic: &str) -> ReadAnswer {
         .iter()
         .find(|stream| stream.name == topic && stream.publishers > 0)
         .ok_or_else(|| RequestError::NoResource(format!("'{topic}' has no publisher")))?;
-    let schema = bus
-        .resolve_schema_hash_now(topic, stream.schema_hash)
-        .map_err(|error| RequestError::Failed(error.to_string()))?
-        .ok_or_else(|| {
-            RequestError::Unavailable(format!("the schema of '{topic}' is not known yet"))
-        })?;
+    let schema = bus.resolve_schema_hash(topic, stream.schema_hash).ok_or_else(|| {
+        RequestError::Unavailable(format!("the schema of '{topic}' is not known yet"))
+    })?;
     let mut reflected = MessageSchema::from_definition(&schema.data_type, &schema.definition)
         .map_err(RequestError::Failed)?;
     let options = SubscriberOptions::default().keeping(1);
@@ -195,11 +190,8 @@ fn read_topic(bus: &BusNode, listing: &[TopicInfo], topic: &str) -> ReadAnswer {
             let waited = server::READ_WAIT.as_millis();
             RequestError::Unavailable(format!("no sample of '{topic}' within {waited} ms"))
         })?;
-    let bytes = sample
-        .bytes()
-        .ok_or_else(|| RequestError::Failed(format!("a sample of '{topic}' has no bytes")))?;
-    let value =
-        read_tree(&mut reflected, &schema.data_type, bytes).map_err(RequestError::Failed)?;
+    let value = read_tree(&mut reflected, &schema.data_type, sample.bytes())
+        .map_err(RequestError::Failed)?;
     Ok(data_reply(topic, &schema.data_type, from_value(&value)))
 }
 
@@ -274,7 +266,7 @@ impl Known {
         let steady = hypha_sdk::clock::steady_now_nanos();
         let mut clock = None;
         while let Some(sample) = self.clock.next_sample()? {
-            let time = sample.bytes().and_then(RosTime::decode_clock).map(RosTime::as_nanos);
+            let time = RosTime::decode_clock(sample.bytes()).map(RosTime::as_nanos);
             clock = time.and_then(|nanos| i64::try_from(nanos).ok()).or(clock);
         }
         self.replay.tick(steady, clock);
@@ -287,7 +279,7 @@ impl Known {
         self.processes.retain(|pid, _| alive.contains(pid));
         self.load.sample(&alive, Instant::now());
         self.types.learn(&self.listing, |topic, hash| {
-            bus.resolve_schema_hash_now(topic, hash).ok().flatten().map(|schema| schema.data_type)
+            bus.resolve_schema_hash(topic, hash).map(|schema| schema.data_type)
         });
         Host {
             name,

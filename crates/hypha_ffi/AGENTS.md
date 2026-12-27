@@ -15,13 +15,12 @@ This crate holds the C wrappers over `hypha_node::safe` and nothing else. The ro
 
 Every function that the pull ABI adds or keeps (#649, #666 to #670) follows these rules, and so does any other function an ABI change touches. Older functions that break them stay until a pull ABI step replaces them; do not copy their habits.
 
-1. The caller owns every handle and frees it with that handle's own destroy. Nothing changes owner only on success. No function returns a pointer into another object.
+1. The caller owns every handle and frees it with that handle's own destroy. A call that consumes a handle consumes it whatever it returns; nothing changes owner only on success. No function returns a pointer into another object. Two calls are the exceptions: `hypha_node_config` and `hypha_node_default_waitset` lend a handle that the node owns and frees.
 2. Data that lives for one work item is plain data in the item (`{ptr, len}` views) or an id the library checks, never a pointer to a Rust object.
-3. A struct the caller fills starts with `uint32_t size`. Bits or fields the library does not know are refused.
-4. One string type, `{ptr, len}`. A null pointer with a nonzero length is `InvalidArgument`. "Absent" is a separate flag, not null.
-5. One flag shape, a `uint8_t` that is 0 or 1; any other value is refused. One destroy shape: it returns `void` and takes null.
-6. `Ok` means every output is filled. A message that was dropped is a status, not `Ok` with a null output.
-7. Every status that is not `Ok` records a reason, and every call clears the last reason on entry. Three calls leave the reason as it is: `hypha_last_error`, which reads it, and `hypha_log_write` and `hypha_log_enabled`, so a caller may log a failure before it reads the reason. One status enum, `HyphaStatus`, for every function.
-8. An unknown value in any enum-like field is refused with `InvalidArgument`.
+3. One string type, `{ptr, len}`. A null pointer with a nonzero length is `InvalidArgument`. "Absent" is a separate flag, not null.
+4. One flag shape, a `uint8_t` that is 0 or 1; any other value is refused. One destroy shape: it returns `void` and takes null.
+5. `Ok` means every output is filled. A message that was dropped is a status, not `Ok` with a null output.
+6. Every status that is not `Ok` records a reason, and every call clears the last reason on entry. Three calls leave the reason as it is: `hypha_last_error`, which reads it, and `hypha_log_write` and `hypha_log_enabled`, so a caller may log a failure before it reads the reason. One status enum, `HyphaStatus`, for every function.
+7. An unknown value in any enum-like field, and a bit or field the library does not know, is refused with `InvalidArgument`.
 
 Each pull ABI pull request lists the rules it applies.

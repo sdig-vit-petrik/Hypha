@@ -13,13 +13,13 @@ fn steady_traffic_reports_no_missing_sequence() {
     let mut subscriber = bus
         .subscribe_raw_with_options(&topic, SubscriberOptions::default().keeping(1))
         .expect("subscriber");
-    assert_eq!(subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(subscriber.missing_sequences(), 0);
 
     for value in 0_u8..4 {
         assert!(publisher.publish(&[value]));
         assert!(subscriber.try_receive().expect("receive").is_some());
     }
-    assert_eq!(subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(subscriber.missing_sequences(), 0);
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn an_overflowing_queue_reports_the_samples_it_dropped() {
     }
     assert!(subscriber.try_receive().expect("receive").is_some(), "the newest frame survives");
 
-    let missing = subscriber.missing_sequences().expect("count");
+    let missing = subscriber.missing_sequences();
     assert!(missing >= 4, "four frames were dropped, the count reports {missing}");
 }
 
@@ -65,7 +65,7 @@ fn a_publisher_that_came_after_the_subscriber_owes_it_its_first_frames() {
         assert!(publisher.publish(&[value]));
     }
     assert!(subscriber.try_receive().expect("receive").is_some(), "the newest frame survives");
-    assert_eq!(subscriber.missing_sequences().expect("count"), 2);
+    assert_eq!(subscriber.missing_sequences(), 2);
     assert_eq!(subscriber.sent_before_first(), 0, "nothing was sent before the subscriber");
 }
 
@@ -90,7 +90,7 @@ fn a_late_joiner_does_not_count_what_was_sent_before_it_as_lost() {
         received += 1;
     }
     assert_eq!(received, 3, "the frames sent before the subscriber are history");
-    assert_eq!(subscriber.missing_sequences().expect("count"), 0);
+    assert_eq!(subscriber.missing_sequences(), 0);
     assert_eq!(subscriber.sent_before_first(), 3, "the late joiner's evidence");
 }
 
@@ -151,7 +151,7 @@ fn a_subscriber_and_a_publisher_created_at_once_count_no_loss() {
         }
         drop(publisher);
         let before = reader.sent_before_first();
-        assert_eq!(reader.missing_sequences().expect("count"), 0, "{received} of {sent}");
+        assert_eq!(reader.missing_sequences(), 0, "{received} of {sent}");
         assert_eq!(received + before, sent, "{received} received, {before} before, of {sent}");
         with_frames += usize::from(received > 0);
         came_after += usize::from(received == sent);

@@ -111,10 +111,7 @@ impl App {
     pub(crate) fn ready(&self) -> bool {
         self.online
             && !self.silent
-            && self
-                .health
-                .as_ref()
-                .is_none_or(|health| health.state.state == NodeState::INPUTS_USABLE)
+            && self.health.as_ref().is_none_or(|health| health.state.state == NodeState::READY)
     }
 }
 

@@ -5,7 +5,6 @@
 use std::os::raw::c_char;
 
 use hypha_node as node;
-use hypha_node::HyphaNode;
 
 use crate::HyphaStatus;
 use crate::boundary::flag;
@@ -153,30 +152,15 @@ pub struct HyphaCycleHealth {
 /// The head of `hypha_cycle_state`: the number of inputs of the cycle and its cumulative
 /// outcomes as of the last finished step. The caller owns the struct, which holds no pointer
 /// and needs no destroy.
-///
-/// `size` is `sizeof(HyphaCycleState)` of the caller's header, set by the caller; it must
-/// equal the library's, or the call is `HYPHA_STATUS_INVALID_ARGUMENT`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleState {
-    /// Set by the caller to `sizeof(HyphaCycleState)`; the library checks it exactly.
-    pub size: u32,
     /// The number of inputs of the cycle: the entries `hypha_cycle_state` fills, one per
     /// binding, in binding order. Set also when the call is `HYPHA_STATUS_TOO_LARGE`.
     pub input_count: u32,
     /// The cycle's counters.
     pub health: HyphaCycleHealth,
 }
-
-/// `sizeof(HyphaCycleState)`, as the caller must pass it in `size`.
-pub(crate) const CYCLE_STATE_SIZE: u32 = {
-    let size = size_of::<HyphaCycleState>();
-    assert!(size <= u32::MAX as usize);
-    #[expect(clippy::cast_possible_truncation, reason = "checked on the line above")]
-    {
-        size as u32
-    }
-};
 
 /// What one input's supervision binding reads: the port table, the checks the code
 /// It is read for the call only.
@@ -190,8 +174,6 @@ pub(crate) const CYCLE_STATE_SIZE: u32 = {
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct HyphaInputSupervisionRequest {
-    /// The node whose parameter file holds `ports.inputs.<name>`. Not null.
-    pub node: *const HyphaNode,
     /// The port name, `name_len` UTF-8 bytes. Empty for an unnamed port, which
     /// accepts no declared check.
     pub name: *const c_char,

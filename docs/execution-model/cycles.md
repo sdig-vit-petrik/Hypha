@@ -20,7 +20,8 @@ wired or has never received a sample is `NeverArrived`; one past its limit is `S
 
 A cycle is a periodic (or triggered) registration on the node's `WaitSet`. State lives in
 the members of the `hypha::CycleNode`; its `Latest`, `Arrivals` and `Output` ports hold the
-typed capture of each call to `void step(const hypha::CycleTime& time)`. A `CycleNode`
+typed capture of each call to `hypha::State step(const hypha::CycleTime& time)`, whose return is
+the state of the node ([cpp-api/parameters.md](../cpp-api/parameters.md) §9.1). A `CycleNode`
 takes its rate from `rate_hz` in `[cycle]` or from `setRate()` in `setup()`, and its
 triggers from `setTrigger(port)`. The cycle has the node's name; a composed `hypha::Cycle`
 has its own and uses `setRate()`.
@@ -73,18 +74,17 @@ diagnostics; reading them does not move the capture.
   instead. A system-clock step is not a gap. A cycle committed before the first simulated
   time arrives reports a large count at its first tick: start such a cycle after simulated
   time arrives.
-- A managed source copies each payload into its history below the C ABI and releases
+- An input copies each payload into its history below the C ABI and releases
   the transport loan at once, except a large `View` input read in place (cpp-api.md §5.0).
   A drain reads a sample of 64 KiB or more in place on host time and in an open-loop
-  playback (simulated time, `HYPHA_OPEN_LOOP=1`), unless a `Latest` binding reads the
-  source there: its replay cut can pick a sample behind the newest, which the drain would
+  playback (simulated time, `HYPHA_OPEN_LOOP=1`), except for a `Latest` input in the
+  playback: its replay cut can pick a sample behind the newest, which the drain would
   give back. In the lockstep a drain copies: a frame sent after the round's `/clock` sample
   waits beside the history across drains, and a copy frees its slot for the publisher.
   The history limit counts samples, not bytes. Never reinterpret a serialized payload as a
   C++ message with vectors or strings.
 - Rate-cycle inputs do not wake the `WaitSet`; only triggers do (section 6.6). Each tick
-  drains every bound source into its history before capture; cycles that share a source
-  share its history. Size a source's queue for at least one period of arrivals: an
+  drains every input into its history before capture. Size an input's queue for at least one period of arrivals: an
   overflow drops old samples, and a queued input counts the sequence gap in
   `overrun_total` after the next surviving sample (a `Latest` input does not).
 - On simulated time the `/clock` subscriber is notified, so the node wakes when time
@@ -134,8 +134,7 @@ table (a ROS timeout of 0.0) or the tag `unsupervised` in code means no limit. W
 either, the start is refused; an input never loses its limit because a key was left out
 (`hypha_cycle::port_limits`). An *untimed* input is `NeverArrived` before its first
 sample and `Usable` after, never stale, and logs no fault (`Input::untimed()`,
-"no time limit" in `hypha top`). A required
-untimed input keeps the node `WAITING` until its first sample.
+"no time limit" in `hypha top`).
 
 The runtime (`hypha_cycle`) detects; the application decides what a fault means. There are
 two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale`) and
@@ -258,7 +257,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
    one step runs with no trigger sample, and again every shortest limit until a trigger
    comes. Untimed triggers count for no fallback. A cycle whose triggers are all untimed
    runs no fallback, and no step before its first trigger: `~/state` shows its required
-   inputs `NEVER_ARRIVED` and the node `WAITING` (`Cycle::health()` counts 0 steps), as a ROS
+   inputs `NEVER_ARRIVED` and the node `WAITING`, "not stepped yet" (`Cycle::health()` counts 0 steps), as a ROS
    callback with no timeout never runs.
    - The limit counts from the last step, or from the cycle's first evaluation if later; a
      trigger stamped before the first evaluation moves it no earlier. In the fallback step
@@ -282,8 +281,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      each fallback runs, at the last trigger stamp plus multiples of the limit, so replays
      repeat them.
 4. Wake-up: each trigger wakes the `WaitSet` when its publisher notifies, and the
-   `WaitSet` wakes at the next fallback or step deadline (item 8). A cycle input names one
-   topic: a subscriber of a pattern is refused (`InvalidTopic`). On simulated time the wake
+   `WaitSet` wakes at the next fallback or step deadline (item 8). On simulated time the wake
    follows a cycle timer (section 11.1).
 5. Simulated time in the lockstep: a step at T runs when the clock is at least T. The
    scheduler raises `/clock` to T only after it settled every value before T, and a step

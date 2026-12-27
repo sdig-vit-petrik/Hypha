@@ -12,8 +12,8 @@ use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
 use crate::common::step::{push, sample, value_of};
 use crate::common::{
-    Bus, Log, MS, Step, cycle, log, receive, run, run_until, send, set_clock, source, stepping,
-    tick, trigger_tables,
+    Bus, Log, MS, Step, cycle, log, receive, run, run_until, send, set_clock, stepping, tick,
+    trigger_tables,
 };
 
 use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
@@ -104,8 +104,7 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
         push(&kept, (held, step.binding(0).ok().and_then(|view| view.capture)));
         CallbackAction::Continue
     });
-    let input = source(set, Some(subscriber));
-    cycle.bind(set, &input, Latest, 1).expect("an input");
+    cycle.bind(set, Some(subscriber), Latest, 1).expect("an input");
     cycle.commit(set);
     assert!(run_until(set, || !log(&ticks).is_empty()));
     for value in [10, 50] {
@@ -175,6 +174,19 @@ fn the_message_stamp_is_framework_time_on_simulated_time_and_wall_time_otherwise
         |(stamp, valid): &(i64, bool)| *valid && stamp % 10_000_000 == 0 && *stamp <= 1_500_000_000;
     assert!(simulated.iter().all(on_grid), "{simulated:?}");
     assert_eq!(simulated.last().map(|stamp| stamp.0), Some(1_500_000_000));
+
+    // A step opened outside a run has no deadline: it stamps the reading of the clock.
+    let set = lease.waitset().expect("the WaitSet");
+    let seen: Log<i64> = Log::default();
+    let kept = Arc::clone(&seen);
+    let cycle = stepping(set, 10 * MS, move |step| {
+        push(&kept, step.time.message_stamp_nanos);
+        CallbackAction::Continue
+    });
+    cycle.commit(set);
+    set_clock(1_504_000_000);
+    assert_eq!(tick(set, cycle.id), CallbackAction::Continue);
+    assert_eq!(log(&seen), [1_504_000_000]);
 }
 
 #[test]
@@ -450,33 +462,6 @@ fn a_node_that_left_refuses_every_loan_and_send_with_invalid_state() {
     }
 }
 
-/// A step that stops the run, or goes on after a failure, authorizes no publication: what it
-/// staged is not sent, and the answer reaches the run as it was given.
-#[test]
-fn a_step_that_stops_or_goes_on_after_a_failure_sends_nothing() {
-    let answers = [
-        CallbackAction::Stop,
-        CallbackAction::StopAfter(Error::Timeout),
-        CallbackAction::ContinueAfter(Error::Timeout),
-    ];
-    for answer in answers {
-        let bus = Bus::new("emit_stop");
-        let lease = bus.lease();
-        let set = lease.waitset().expect("the WaitSet");
-        let topic = format!("/{}", hypha_testkit::unique_name("emit_stop"));
-        let publisher = bus.publisher(&topic, 0, 2);
-        let subscriber = bus.subscriber(&topic, 16);
-        let cycle = stepping(set, MS, move |step| {
-            step.emit(0, &[1]).expect("a message");
-            answer
-        });
-        cycle.output(set, publisher, 2);
-        cycle.commit(set);
-        assert_eq!(tick(set, cycle.id), answer);
-        assert!(receive(&subscriber).is_none(), "{answer:?} sends nothing");
-    }
-}
-
 #[test]
 fn a_tick_of_a_cycle_the_set_no_longer_holds_fails_with_invalid_state() {
     let bus = Bus::new("tick_gone");
@@ -499,9 +484,8 @@ fn a_host_tick_of_a_triggered_cycle_fails_before_its_step_runs() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, _, subscriber) = bus.topic(4);
-    let input = source(set, Some(subscriber));
     let triggered = cycle(set, 0);
-    let index = triggered.bind(set, &input, Queued, 1).expect("an input");
+    let index = triggered.bind(set, Some(subscriber), Queued, 1).expect("an input");
     bus.trigger(set, &triggered, index, "trigger_100");
     triggered.commit(set);
     assert_eq!(tick(set, triggered.id), CallbackAction::Fail(Error::InvalidArgument));
@@ -515,13 +499,12 @@ fn every_rejected_sample_counts_as_undecodable_for_its_input() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(4);
-    let input = source(set, Some(subscriber));
     let rejecting = stepping(set, MS, |step| {
         let held = safe::image_held(step.image, 0).expect("a held sample");
         safe::image_reject_sample(step.image, 0, held.sequence).expect("a rejection");
         CallbackAction::Continue
     });
-    rejecting.bind(set, &input, Latest, 1).expect("an input");
+    rejecting.bind(set, Some(subscriber), Latest, 1).expect("an input");
     rejecting.commit(set);
     // The first rejection writes the log line; the second, so soon after, only counts.
     for value in [1, 2] {

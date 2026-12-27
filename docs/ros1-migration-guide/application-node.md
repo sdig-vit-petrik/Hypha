@@ -179,7 +179,7 @@ if (!this->odom_.enabled()) {
 |---|---|---|
 | `msg.header.stamp.toSec()` | `hypha::fromRosTime(msg.header.stamp)` (`hypha/message_stamp.h`) | Returns `std::optional<hypha::Time>`, empty when `nsecs` is one second or more. `Time::nanos()` gives integer nanoseconds. |
 | `header.stamp = ros::Time::now()` | `header.stamp = hypha::toRosTime(hypha::now())` | Throws `std::out_of_range` for a time before the epoch or after 2106. |
-| `header.stamp = ros::Time(seconds)`, `ros::Time(sec, nsec)`, `ros::Time().fromNSec(n)` | `hypha::rosTimeFromSeconds(seconds)`, `hypha::rosTimeFromNanos(n)` (`hypha/message_stamp.h`) | The same checks as `toRosTime`. Named by unit, not overloads of `toRosTime`, so an integer is never taken for seconds. |
+| `header.stamp = ros::Time(seconds)`, `ros::Time(sec, nsec)`, `ros::Time().fromNSec(n)` | `hypha::rosTimeFromSeconds(seconds)`, `hypha::toRosTime(hypha::Time::fromNanos(n))` (`hypha/message_stamp.h`) | The same checks as `toRosTime`. Named by unit, so an integer is never taken for seconds. |
 | `ros::spin()` | `hypha::runNode<App>(argc, argv, "name")` | Runs `node.run()` and returns the exit code of §10.2. |
 | `ros::shutdown()` from another thread | `hypha::requestStop()` | The one call another thread may make on a running node. For a failure, `failRun(reason)`. |
 | `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` gives the `Status` of the last attempt | The status names the reason: a disabled publisher, a message too large, an exhausted pool, a transport failure. |

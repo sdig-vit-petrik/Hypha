@@ -8,8 +8,10 @@
 ///     class Follower : public hypha::CycleNode {
 ///         hypha::Latest<Pose> pose{*this, "pose"};
 ///         hypha::Output<Twist> command{*this, "command"};
-///         void step(const hypha::CycleTime&) override {
-///             if (pose.usable()) command.send(follow(*pose));
+///         hypha::State step(const hypha::CycleTime&) override {
+///             if (!pose.usable()) return hypha::waiting("no pose");
+///             command.send(follow(*pose));
+///             return hypha::ready();
 ///         }
 ///     };
 ///

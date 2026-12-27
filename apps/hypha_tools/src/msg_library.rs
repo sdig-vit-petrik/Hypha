@@ -3,10 +3,12 @@
 //! A message path is a directory of packages: `<path>/<package>/<Name>.msg`, as hypha
 //! installs them in `share/hypha/msg`, or `<path>/<package>/msg/<Name>.msg`, as a ROS
 //! package keeps them. A type is looked up in the paths in order; the first file wins.
+//! A tool that is on the bus takes the type of a topic from its streams ([`types_on_topic`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use hypha_sdk::BusNode;
 use hypha_sdk::msgdef::parse::parse_message;
 use hypha_sdk::msgdef::resolve::{SpecSet, definition_text_with_padding, message_identity};
 use hypha_sdk::msgdef::spec::TypeName;
@@ -113,6 +115,46 @@ pub fn installed_message_path(executable: &Path) -> Option<PathBuf> {
     let prefix = executable.parent()?.parent()?;
     let path = prefix.join("share").join("hypha").join("msg");
     path.is_dir().then_some(path)
+}
+
+/// The types of the streams of `topic` on the bus, a publisher's or a subscriber's, each once;
+/// only those named `wanted` when it is given.
+///
+/// # Errors
+/// The text of a listing that failed.
+pub fn types_on_topic(
+    bus: &BusNode,
+    topic: &str,
+    wanted: Option<&str>,
+) -> Result<Vec<Resolved>, String> {
+    let mut types: Vec<Resolved> = Vec::new();
+    for stream in bus.list_topics()?.iter().filter(|stream| stream.name == topic) {
+        let Some(schema) = bus.resolve_schema_hash(topic, stream.schema_hash) else { continue };
+        let named = wanted.is_none_or(|wanted| wanted == schema.data_type);
+        if named && !types.iter().any(|known| known.md5 == schema.md5) {
+            types.push(Resolved {
+                type_name: schema.data_type,
+                definition: schema.definition,
+                md5: schema.md5,
+            });
+        }
+    }
+    Ok(types)
+}
+
+/// The type `full` (`package/Name`) from `paths`, then from the messages installed beside the
+/// tool.
+///
+/// # Errors
+/// The text that names what is wrong with the name, or the type that no path holds.
+pub fn type_in_paths(full: &str, mut paths: Vec<PathBuf>) -> Result<Resolved, String> {
+    let type_name = full
+        .split_once('/')
+        .filter(|(package, name)| !package.is_empty() && !name.is_empty() && !name.contains('/'))
+        .map(|(package, name)| TypeName::new(package, name))
+        .ok_or_else(|| format!("{full} is not a package/Name type"))?;
+    paths.extend(std::env::current_exe().ok().and_then(|exe| installed_message_path(&exe)));
+    MessageLibrary::new(paths).resolve(&type_name).map_err(|cause| cause.to_string())
 }
 
 #[cfg(test)]

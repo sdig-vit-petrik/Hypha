@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hypha_sdk::clean::{DomainSelection, clean, domain_shared_memory};
 use hypha_sdk::clock::steady_now_nanos;
 
+use crate::load::pacing::host_timer_baseline;
 use crate::load::protocol::{
     FromWorker, PublisherPlan, PublisherResult, Stage, SubscriberPlan, SubscriberResult, Times,
     ToWorker, WorkerPlan, decode_worker_line, encode,
@@ -56,6 +57,9 @@ pub struct Paths {
     /// The recording, when the recorder runs; `None` puts it beside the report.
     pub recording: Option<PathBuf>,
 }
+
+/// How long each run measures the timer of its host.
+const TIMER_SPAN: Duration = Duration::from_secs(1);
 
 /// Runs the workload of `paths`; the result is the exit code: 0 pass, 1 a limit failed,
 /// 70 the run failed. `stop` is set by SIGINT and SIGTERM.
@@ -104,6 +108,8 @@ pub fn run(paths: &Paths, stop: &AtomicBool) -> u8 {
         started_unix_ns,
     };
 
+    // Before any worker runs, so that it is the host's alone.
+    let timer = host_timer_baseline(TIMER_SPAN);
     let mut session = Session::new(workload, domain.clone(), recording, stop);
     let executed = session.execute();
     session.end_children();
@@ -115,6 +121,7 @@ pub fn run(paths: &Paths, stop: &AtomicBool) -> u8 {
         eprintln!("hypha load: kept the shared memory of {}: {}", kept.domain, kept.reason);
     }
     let mut report = session.report(config, executed.err());
+    report.host.timer = Some(timer);
     report.limits =
         if report.outcome == Outcome::RunFailed { Vec::new() } else { limits::evaluate(&report) };
     if report.outcome != Outcome::RunFailed && report.limits.iter().any(|limit| !limit.pass) {
@@ -858,7 +865,7 @@ impl<'a> Session<'a> {
             schema: SCHEMA.to_owned(),
             outcome: if failure.is_some() { Outcome::RunFailed } else { Outcome::Pass },
             reason: failure,
-            host: host(),
+            host: Host::of_this_machine(),
             config,
             not_measured: self.not_measured(),
             topics,
@@ -938,26 +945,6 @@ fn count_recorded(path: &Path) -> Result<BTreeMap<String, u64>, String> {
     Ok(counts)
 }
 
-/// One word of `uname`, such as `-n` for the host name.
-fn uname(flag: &str) -> Option<String> {
-    let output = Command::new("uname").arg(flag).stderr(Stdio::null()).output().ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
-    let text = text.trim();
-    (output.status.success() && !text.is_empty()).then(|| text.to_owned())
-}
-
-fn host() -> Host {
-    Host {
-        hostname: uname("-n"),
-        os: std::env::consts::OS.to_owned(),
-        os_release: uname("-r"),
-        arch: std::env::consts::ARCH.to_owned(),
-        cpus: thread::available_parallelism().ok().map(std::num::NonZeroUsize::get),
-        hypha_version: env!("CARGO_PKG_VERSION").to_owned(),
-        build: if cfg!(debug_assertions) { "debug" } else { "release" }.to_owned(),
-    }
-}
-
 /// Microseconds of a nanosecond value, rounded up, for the summary.
 fn micros(nanos: u64) -> u64 {
     nanos.div_ceil(1_000)
@@ -1011,6 +998,9 @@ fn print_summary(report: &Report, path: &Path) {
     for limit in report.limits.iter().filter(|limit| !limit.pass) {
         let measured = limit.measured.map_or_else(|| "not measured".to_owned(), |v| v.to_string());
         println!("  limit failed: {} on {}: {measured} > {}", limit.key, limit.scope, limit.limit);
+    }
+    if let Some(timer) = &report.host.timer {
+        println!("  {timer}");
     }
     println!("  report: {}", path.display());
 }

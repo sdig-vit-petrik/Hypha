@@ -9,7 +9,8 @@ Two programs and one header of payload bounds, in the shape of a ported ROS 1 Li
   publishes the centroid of the cloud in the cloud's frame from that worker.
 - `inc/sensor_pipeline_bounds.h` holds the payload bounds of the source's topics.
 
-Both programs are started by `hypha::runNode`, so each publishes `~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
+Both programs are started by `hypha::runNode`, so each publishes `~/state` (without a cycle they
+set the state with `hypha::setState()`) and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
 table; `startup_exit_code.cmake` checks the exit code. `sensor_pipeline_compare` and
 `replay_check.sh` are the replay recipe: they replay a recorded fixture into the processor
 on simulated time and compare two outputs by header stamp. The porting rules behind the code are in
@@ -104,7 +105,7 @@ The timer prints three lines every `report_period_ms` (500 ms), and the destruct
 once more at exit with `final` in place of `report`:
 
 ```text
-report t=<s> imu received=<n> missing=<n> not_newer=<n> invalid_frame=<n> corrupt_payload=<n> schema_mismatch=<n> loan_budget=<n> loan_held=<n> loan_refused=<n>
+report t=<s> imu received=<n> missing=<n> not_newer=<n> invalid_frame=<n> corrupt_payload=<n> schema_mismatch=<n>
 report t=<s> cloud received=<n> missing=<n> ... (the same fields)
 report t=<s> node timer_missed=<n> handover_dropped=<n> processed=<n> published=<n> publish_failed=<n> bad_cloud=<n>
 ```

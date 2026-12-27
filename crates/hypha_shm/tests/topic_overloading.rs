@@ -24,7 +24,7 @@ fn each_schema_of_a_name_is_its_own_stream() {
 
     assert_eq!(received(&first_in), [1, 3], "no frame of the other schema reaches a reader");
     assert_eq!(received(&second_in), [2]);
-    assert_eq!(first_in.publisher_count().expect("count"), 1, "its own stream's publisher");
+    assert_eq!(first_in.publisher_count(), 1, "its own stream's publisher");
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn a_reader_of_every_schema_reads_each_stream_that_exists() {
     let mut bytes = received(&reader);
     bytes.sort_unstable();
     assert_eq!(bytes, [1, 2]);
-    let listeners = reader.open_listeners().expect("listeners");
+    let listeners = reader.open_listeners();
     assert_eq!(listeners.len(), 2, "a reader of every schema listens to each stream");
 }
 
@@ -55,20 +55,41 @@ fn a_reader_of_every_schema_of_a_topic_with_no_stream_is_not_available() {
     assert!(matches!(transport.subscribe(&every), Err(PortError::NotAvailable)));
 }
 
+/// A reader of the streams that exist is refused as the reader of one stream is, and leaves no
+/// entry behind in a stream that took it.
 #[test]
-fn a_wildcard_with_a_schema_reads_only_that_schema() {
-    let transport = Transport::with_name(&unique_name("overload_pattern")).expect("transport");
-    let prefix = format!("/{}", unique_name("overload_pattern"));
-    let topic = format!("{prefix}/joint");
-    let first_out = transport.publish(&first(&topic)).expect("first publisher");
-    let second_out = transport.publish(&second(&topic)).expect("second publisher");
-    let pattern = first(&format!("{prefix}/*"));
-    let reader = transport.subscribe(&pattern).expect("wildcard of the first schema");
+fn a_reader_of_every_schema_is_refused_whole() {
+    let transport = Transport::with_name(&unique_name("overload_refused")).expect("transport");
+    let topic = format!("/{}", unique_name("overload_refused"));
+    let open = transport.publish(&first(&topic)).expect("first publisher");
+    let _full = transport.publish(&second(&topic)).expect("second publisher");
+    let every = TopicSpec::new(&topic).reading_every_schema();
+    let refusal = |spec: &TopicSpec| transport.subscribe(spec).err();
+    assert_eq!(refusal(&every.clone().keeping(257)), Some(PortError::InvalidArgument));
 
-    send(&second_out, 2);
-    send(&first_out, 1);
+    // The subscribers fill every slot of the second stream alone.
+    let _held: Vec<_> = (0..hypha_shm::qos::MAX_SUBSCRIBERS)
+        .map(|_| transport.subscribe(&second(&topic)).expect("a subscriber"))
+        .collect();
+    assert_eq!(refusal(&every), Some(PortError::ResourceLimit));
+    assert_eq!(open.subscriber_count(), 0, "no entry stays in the first stream");
+}
 
-    assert_eq!(received(&reader), [1]);
+/// A subscription names one topic, whichever streams of it it reads.
+#[test]
+fn a_name_with_a_star_is_refused() {
+    let transport = Transport::with_name(&unique_name("overload_star")).expect("transport");
+    let topic = format!("/{}/joint", unique_name("overload_star"));
+    let _out = transport.publish(&first(&topic)).expect("publisher");
+    let parent = topic.trim_end_matches("/joint");
+    for name in [format!("{parent}/*"), format!("{parent}/**"), "**".to_owned()] {
+        let own = first(&name);
+        let every = TopicSpec::new(&name).reading_every_schema();
+        let one = TopicSpec::new(&name).reading_stream(1);
+        for spec in [own, every, one] {
+            assert_eq!(transport.subscribe(&spec).err(), Some(PortError::InvalidTopic), "{spec:?}");
+        }
+    }
 }
 
 #[test]

@@ -119,11 +119,33 @@ pub fn serialize_unadvertise(channel_ids: &[u32]) -> String {
     serde_json::to_string(&msg).unwrap_or_default()
 }
 
+/// A channel that a client publishes on (`clientPublish`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ClientChannel {
+    /// The id the client chose, which its message frames carry.
+    pub id: u32,
+    /// Bus topic name.
+    pub topic: String,
+    /// Message encoding, one of the server's `supportedEncodings`.
+    pub encoding: String,
+    /// Schema name (e.g. "`std_msgs/Bool`").
+    #[serde(rename = "schemaName")]
+    pub schema_name: String,
+    /// The definition the client encodes with, when it sends one.
+    pub schema: Option<String>,
+}
+
 /// Inbound client message from Foxglove Studio.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ClientMessage {
     /// Inbound opcode ("subscribe", "unsubscribe", etc.).
     pub op: String,
+    /// Channels list if op is "advertise".
+    #[serde(default)]
+    pub channels: Vec<ClientChannel>,
+    /// Channel IDs list if op is "unadvertise".
+    #[serde(rename = "channelIds", default)]
+    pub channel_ids: Vec<u32>,
     /// Subscriptions list if op is "subscribe".
     pub subscriptions: Option<Vec<ClientSubscription>>,
     /// Subscription IDs list if op is "unsubscribe".
@@ -135,6 +157,32 @@ pub struct ClientMessage {
 #[must_use]
 pub fn parse_client_message(json_str: &str) -> Option<ClientMessage> {
     serde_json::from_str(json_str).ok()
+}
+
+/// The channel id and the message of a client's binary frame `[0x01][channelId:4B LE][message]`;
+/// `None` for another frame.
+#[must_use]
+pub fn parse_client_data(frame: &[u8]) -> Option<(u32, &[u8])> {
+    let (&opcode, rest) = frame.split_first()?;
+    let (id, message) = rest.split_first_chunk::<4>()?;
+    (opcode == BinaryOpcode::MessageData as u8).then_some((u32::from_le_bytes(*id), message))
+}
+
+#[derive(Debug, Serialize)]
+struct StatusMsg<'a> {
+    op: &'static str,
+    /// 2 is an error.
+    level: u8,
+    message: &'a str,
+    id: &'a str,
+}
+
+/// Serializes a `status` message that tells a client of an error. A later one with the same
+/// `id` takes its place in the viewer.
+#[must_use]
+pub fn serialize_error_status(id: &str, message: &str) -> String {
+    let status = StatusMsg { op: "status", level: 2, message, id };
+    serde_json::to_string(&status).unwrap_or_default()
 }
 
 /// Creates a binary message frame `[0x01][subId:4B LE][timestampNs:8B LE][payload]`.

@@ -151,7 +151,7 @@ step that fails always fails the run ([execution-model/cycles.md](execution-mode
 | FM-113 | A publisher cannot grow its port | `/dev/shm` full, a mapping refused (`ENOMEM`, `EAGAIN` under `RLIMIT_MEMLOCK`), `EMFILE`, no free index range, a full chunk table | The new subscriber waits, and the publisher logs the cause and tries again. No frame to an admitted subscriber is refused or lost. A loan that needs a larger slot class fails (`ResourceLimit`). | FSR-11; §3.10 | R (cycle input), U (plain subscriber) | AoU-24, AoU-27 |
 | FM-114 | A subscriber waits for a publisher's admission | FM-113 at its join | The subscriber gets nothing from that publisher until it is admitted. It counts the frames before that as lost only when the publisher came after it (`communication-integrity.md` §3.1). It warns once after 2 s and logs one line when it is admitted (details below). | FSR-11; §3.10 | R | AoU-24 |
 | FM-115 | A subscriber cannot map a chunk | `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`, a 32-bit address space | Its receive fails with `ResourceLimit` when no other publisher has a sample for it, and it logs one error line. It tries the mapping again after 1 s. Its ring evicts meanwhile, and the loss shows in `loss.sequence`. Other subscribers are not affected. | FSR-10; §3.10 | R | AoU-24 |
-| FM-116 | A subscriber never releases the samples it holds | Application defect | The subscriber pins 2 slots, and its next receive fails with `BorrowLimit`. The publisher and the other subscribers go on. | FSR-27, SHM-P2; §3.10 | R | AoU-04 |
+| FM-116 | A subscriber never releases the samples it holds | Application defect | The subscriber pins 2 slots of each publisher, and its next receive of a further sample fails with `BorrowLimit`. The publisher and the other subscribers go on. | FSR-27, SHM-P2; §3.10 | R | AoU-04 |
 | FM-117 | A domain of a previous revision | An upgrade without `hypha clean` | A control segment or a chunk of another layout is refused with `Backend` (status 6). A log line names the file and `hypha clean`. | SHM-C2; §3.10 | C | AoU-19 |
 | FM-118 | A node dies and no endpoint joins its streams after it | SIGKILL, a crash | An endpoint of the same stream finds the dead node within about 5 s and frees its entries and files (details below). | FSR-27, SHM-K7; §3.10 | C | AoU-01, AoU-16 |
 | FM-126 | A subscriber's hold bits claim more slots than it was given | A stray write into its own region; a defect that takes samples and never releases them | The publisher expels the subscriber, which gets no frame of that publisher until it is created again. No loan is refused. Every other subscriber keeps every frame (details below). | FSR-27, SHM-P5; §3.10 | R | AoU-28 |
@@ -276,11 +276,12 @@ effect: the descriptors are close-on-exec, and `exec` drops the mappings.
 |---|---|---|
 | Registry | `HYREG001` | is refused at node creation |
 | Bell table | `HYBEL001` | is refused at node creation |
-| Control segment of a stream | `HYCTL006` | is refused at the open of a port |
+| Control segment of a stream | `HYCTL007` | is refused at the open of a port |
 | Slot chunk | `HYSLT001` | is refused when a subscriber maps it (FM-117) |
 
-- The port tables and the deepest queue are part of the check of a control segment. A build
-  with other limits is therefore refused as well.
+- The sizes of the port tables and the deepest queue are part of the layout that the magic word
+  of a control segment names. A build with other limits carries another magic word and is
+  refused as well. A unit test holds the limits and the magic word together.
 - A listing leaves out a stream of another build and warns once for each process.
 - A frame of another format is refused (FM-11).
 
@@ -318,7 +319,7 @@ read-only map of a recording. The tools are outside the item.
 | FM-95 | An access to a mapping waits for a page | A swapped-out page; the first touch of a slot | The thread waits for the kernel. The delay shows as FM-16, FM-32 or FM-33. | — | R (cycle input, period), U (plain subscriber) | AoU-24 |
 | FM-96 | A mapping shows wrong bytes | Memory fault; kernel defect; a stray write | In a frame, the CRC refuses it (FM-10). In the slot masks, rings and tables, nothing detects it (FM-23). | `hypha_core/frame_validation` | C (frame), U (control part) | AoU-09, AoU-28, O-1 |
 | FM-97 | A subscriber writes into a payload or another subscriber's region | A defect in the subscriber's process | The write faults and ends that subscriber (FM-40). The publisher and the other subscribers keep working. A process that maps the file writable on its own is not stopped (details below). | FSR-27, SHM-D2; `hypha_ffi/payload_write_isolation`, §3.10 | F (subscriber) | AoU-12 |
-| FM-98 | The registry lock is not granted | Its holder is stopped, hangs or is traced | The waiter gives up after 2 s. The open or the graph change fails with backend code 20 and a log line. Of loans, sends and receives, only the receive of a wildcard subscription can wait for this lock (details below). | §3.10 | R | AoU-16 |
+| FM-98 | The registry lock is not granted | Its holder is stopped, hangs or is traced | The waiter gives up after 2 s. The open or the graph change fails with backend code 20 and a log line. No loan, send or receive waits for this lock (details below). | §3.10 | R | AoU-16 |
 | FM-99 | A node's file lock outlives it, or is lost while it lives | Kernel defect; `/dev/shm` is not local | A dead node seen as alive keeps its ports and slots until a node of its name starts. A live node seen as dead can lose its ports to another node, and a second node can take its name (FM-42 fails). | §3.10 | U | AoU-23 |
 | FM-100 | A wake-up fails | The kernel refuses the wake call; or the bell is gone, because its `WaitSet` ended or its handle is damaged | A callback or a triggered cycle gets the sample late (details below). A cycle at a fixed rate is not affected. | §3.10 | R (refused call), U (bell gone) | AoU-21 |
 | FM-101 | A wake-up is lost silently or arrives late | Kernel defect; load | The subscriber's pending flag stays raised. The reader takes the sample when its `WaitSet` next wakes, at the latest at the housekeeping tick (1 s). A cycle input is `Stale` past its `silence_ms`. | — | R (cycle input), U (callback, until the next wake-up) | AoU-21 |
@@ -344,9 +345,6 @@ or the region of another subscriber.
 
 - A loan and a receive look for dead nodes every 5 s, and need the lock to remove one. They try
   the lock once. When another holder has it, they go on and try again a second later.
-- A receive of a wildcard subscription joins each new topic that matches. It waits for the lock
-  then, at most 2 s. When it does not get the lock, it goes on and tries again at the next
-  receive.
 
 #### FM-100: details
 
@@ -423,7 +421,6 @@ The tables cite this section where a unit test shows the row.
   - `unit:hypha_shm::fault_tests::kill::a_subscriber_killed_at_any_step_leaves_no_slot_held`
   - `unit:hypha_shm::fault_tests::storm::peers_killed_at_any_moment_cost_the_survivors_nothing`
   - `unit:hypha_shm::fault_tests::crash::a_node_that_dies_at_any_step_is_reclaimed_whole`
-  - `unit:hypha_shm::subscriber::tests::a_wildcard_joins_a_later_stream_after_a_registry_writer_died`
 - FM-50
   - `unit:hypha_shm::fault_tests::chunks_process::t3_tmpfs_a_full_dev_shm_stops_a_join_never_a_send` (by hand, O-10)
 - FM-51
@@ -464,7 +461,7 @@ The tables cite this section where a unit test shows the row.
   - `unit:hypha_shm::fault_tests::chunks::frames_sent_while_an_admission_is_refused_are_owed_to_a_subscriber_that_was_there`
 - FM-115
   - `unit:hypha_shm::subscriber::tests::a_chunk_that_cannot_be_mapped_fails_the_receive_and_is_tried_each_second`
-  - `unit:hypha_shm::subscriber::tests::a_stream_that_cannot_be_mapped_keeps_no_other_stream_of_a_wildcard_waiting`
+  - `unit:hypha_shm::subscriber::tests::a_stream_that_cannot_be_mapped_keeps_no_other_stream_waiting`
 - FM-116
   - `unit:hypha_shm::fault_tests::chunks::a_reader_that_holds_samples_forever_stops_alone`
 - FM-117

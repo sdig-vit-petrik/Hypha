@@ -43,7 +43,7 @@ class RestartPeer final : public hypha::CycleNode
         std::fflush(stdout);
     }
 
-    void step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime&) override
     {
         if (!this->printed_) {
             this->printed_ = true;
@@ -61,6 +61,7 @@ class RestartPeer final : public hypha::CycleNode
         if (this->stepMillis_ > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(this->stepMillis_));
         }
+        return hypha::ready();
     }
 
   private:

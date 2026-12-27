@@ -112,9 +112,10 @@ fn a_usable_node_with_ok_checks_is_healthy() {
 }
 
 #[test]
-fn a_degraded_node_is_explained_by_its_stale_input_and_failed_check() {
+fn a_degraded_node_gives_its_reason_with_its_stale_input_and_failed_check() {
     let node = ReportingNode::start("dr_bad", |_| NodeState {
         state: NodeState::DEGRADED,
+        reason: "no position".into(),
         inputs: vec![
             RequiredInput {
                 topic: "/odom".into(),
@@ -148,13 +149,14 @@ fn a_degraded_node_is_explained_by_its_stale_input_and_failed_check() {
     assert_eq!(
         findings(&output),
         [
+            format!("ERROR NODE_DEGRADED node={name}: no position"),
             format!("ERROR INPUT_STALE node={name} topic=/odom: last 1.50 s ago"),
             format!("ERROR CHECK_ERROR node={name} check=GNSS_FIX: no fix"),
             format!("WARN  INPUT_LOSS node={name} topic=/imu: 4 dropped"),
             format!("WARN  CHECK_WARN node={name} check=RATE: 8 Hz"),
         ]
     );
-    assert!(summary(&output).ends_with("2 errors, 2 warnings: unhealthy"), "{}", summary(&output));
+    assert!(summary(&output).ends_with("3 errors, 2 warnings: unhealthy"), "{}", summary(&output));
 }
 
 #[test]

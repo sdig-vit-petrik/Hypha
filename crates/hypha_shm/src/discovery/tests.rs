@@ -16,7 +16,7 @@ fn domain_directory(label: &str) -> PathBuf {
     let directory =
         std::env::temp_dir().join(format!("hypha_shm_discovery_{label}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
-    for sub in ["nodes", "streams", "schemas"] {
+    for sub in ["nodes", "streams"] {
         std::fs::create_dir_all(directory.join(sub)).expect("create");
     }
     directory
@@ -32,7 +32,7 @@ fn stream() -> Stream {
 }
 
 fn open(registry: &Registry, stream: &Stream) -> Control {
-    Control::open_or_create(registry, stream, true, "t").expect("control")
+    Control::open_or_create(registry, stream, true).expect("control")
 }
 
 #[test]
@@ -147,8 +147,7 @@ fn a_reclaim_removes_the_own_dead_run_and_dead_tools_only() {
     for (path, port) in [(&shared_dir, 11), (&solo_dir, 12)] {
         std::fs::write(crate::chunk::slot_chunk_path(path, port, 1), b"x").expect("segment");
     }
-    let record = crate::schema::record_path_in(&directory, &solo.topic, solo.schema_hash);
-    std::fs::create_dir_all(record.parent().expect("parent")).expect("create");
+    let record = crate::schema::record_path(&directory, &solo);
     std::fs::write(&record, b"").expect("record");
 
     // A segment no entry names: its publisher was killed between the naming of the file
@@ -283,41 +282,6 @@ fn a_listing_leaves_out_a_stream_whose_name_its_directory_does_not_match() {
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
-/// A damaged segment that names another stream is removed with its dead node's ports, and
-/// the schema record of the stream it names, which is live, stays (#743).
-#[test]
-fn a_reclaim_of_a_stream_that_names_another_leaves_the_other_record() {
-    use std::os::unix::fs::FileExt;
-
-    install();
-    let directory = domain_directory("misnamed");
-    let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    let alive = NodeFile::register(&registry, "lidar").expect("node");
-    dead_node(&directory, 90, "camera");
-    let damaged = open(&registry, &stream());
-    damaged.add_publisher(&registry, 90, 11).expect("publisher");
-    let other = Stream { topic: "/scan".to_owned(), schema_hash: 7 };
-    open(&registry, &other).add_publisher(&registry, alive.id(), 12).expect("publisher");
-    let record = crate::schema::record_path_in(&directory, &other.topic, other.schema_hash);
-    std::fs::create_dir_all(record.parent().expect("parent")).expect("create");
-    std::fs::write(&record, b"").expect("record");
-    let ctl = damaged.directory().join("ctl");
-    let bytes = std::fs::read(&ctl).expect("read");
-    let at = bytes.windows(4).position(|window| window == b"odom").expect("the name");
-    let file = std::fs::OpenOptions::new().write(true).open(&ctl).expect("open");
-    file.write_all_at(b"scan", u64::try_from(at).expect("offset")).expect("damage the name");
-    let damaged_dir = damaged.directory().to_path_buf();
-    drop(damaged);
-
-    reclaim_dead_nodes(&registry, "camera").expect("reclaim");
-
-    assert!(!damaged_dir.exists(), "the stream of the dead node is removed");
-    assert!(record.exists(), "the record of the stream it named stays");
-    let line = format!("the stream {} named another stream", damaged_dir.display());
-    assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
-    std::fs::remove_dir_all(directory).expect("remove");
-}
-
 /// A reclaim finds what it removes already gone: no streams directory, a stream with no
 /// segment, a port whose segment file is not there.
 #[test]
@@ -398,9 +362,8 @@ fn a_node_directory_that_cannot_be_listed_fails_the_reclaim_and_is_named() {
 }
 
 /// Reclaiming a dead node also removes what its crash leaves beside the tables: the
-/// temporaries of a stream, the temporary of a schema record it was writing, unplaced
-/// `.node.new` files, and bell slots owned by dead nodes. Live bells and other nodes'
-/// temporaries stay.
+/// temporaries of a stream, that of its schema record included, unplaced `.node.new` files,
+/// and bell slots owned by dead nodes. Live bells and the record stay.
 #[test]
 fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     use crate::wake::{Doorbell, Waker, Woken, open_bell_table};
@@ -410,26 +373,21 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     let live = NodeFile::register(&registry, "live").expect("node");
     std::fs::write(node_path(&directory, 90), "camera\n4242\nexe\n").expect("write");
     let stream_directory = stream_directory(&directory, "odom@0000000000000007");
-    let schemas_dir = directory.join("schemas");
-    for path in [&stream_directory, &schemas_dir] {
-        std::fs::create_dir_all(path).expect("create");
-    }
+    std::fs::create_dir_all(&stream_directory).expect("create");
     let planted = |path: PathBuf| {
         std::fs::write(&path, b"x").expect("write");
         path
     };
     let gone = [
         planted(stream_directory.join("ctl.new")),
-        planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.90.3")),
+        planted(stream_directory.join("schema.new")),
         planted(directory.join("nodes/95.node.new")),
     ];
-    let other_node = planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.9.1"));
-    let record = planted(schemas_dir.join("deadbeef_0000000000000007"));
+    let record = planted(stream_directory.join("schema"));
     let live_bell = Doorbell::bind(&registry, &table, live.id()).expect("a live bell");
     let live_handle = live_bell.handle();
     let dead_bell = Doorbell::bind(&registry, &table, 90).expect("a dead node's bell");
     let dead_handle = dead_bell.handle();
-    let kept = [record, other_node];
 
     // Node 90 is the dead run of "camera".
     let node_90 = NodeRecord {
@@ -446,45 +404,10 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     for path in &gone {
         assert!(!path.exists(), "{} is left", path.display());
     }
-    for path in &kept {
-        assert!(path.exists(), "{} is gone", path.display());
-    }
+    assert!(record.exists(), "{} is gone", record.display());
 
     drop((dead_bell, live_bell, live));
     drop(registry);
-    std::fs::remove_dir_all(directory).expect("remove");
-}
-
-/// A stream that goes with its last port leaves its schema record when that cannot be
-/// removed, with a line; the reclaim still succeeds.
-#[test]
-fn a_schema_record_that_cannot_be_removed_stays_with_a_line() {
-    install();
-    let directory = domain_directory("record");
-    let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    dead_node(&directory, 90, "camera");
-    let solo = stream();
-    open(&registry, &solo).add_publisher(&registry, 90, 11).expect("publisher");
-    let record = crate::schema::record_path_in(&directory, &solo.topic, solo.schema_hash);
-    std::fs::create_dir_all(&record).expect("a directory in place of the record");
-    reclaim_dead_nodes(&registry, "camera").expect("reclaim");
-    assert!(logged(log::Level::Warn, "the record of the stream 'odom@0000000000000007' stays"));
-    assert!(!node_path(&directory, 90).exists());
-    drop(registry);
-    std::fs::remove_dir_all(directory).expect("remove");
-}
-
-/// The record of a stream that is gone is removed with its probe; one that cannot be is
-/// left with a line.
-#[test]
-fn a_probe_that_cannot_remove_an_orphan_record_says_so() {
-    install();
-    let directory = domain_directory("orphan");
-    let orphan = stream();
-    let record = crate::schema::record_path_in(&directory, &orphan.topic, orphan.schema_hash);
-    std::fs::create_dir_all(&record).expect("a directory in place of the record");
-    assert_eq!(live_publishers_in(&directory, "/odom", 7), Ok(None));
-    assert!(logged(log::Level::Warn, "the record of a gone stream of topic '/odom' stays"));
     std::fs::remove_dir_all(directory).expect("remove");
 }
 

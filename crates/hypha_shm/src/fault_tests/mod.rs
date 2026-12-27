@@ -39,7 +39,7 @@ pub(crate) fn clocked(
         let nanos = read.load(std::sync::atomic::Ordering::Acquire);
         hypha_time::Time::from_nanos(i64::try_from(nanos).unwrap_or(-1))
     });
-    crate::Transport::with_clock(name, steady, crate::waitset::Pace::Host).expect("a transport")
+    crate::Transport::with_clock(name, steady).expect("a transport")
 }
 
 /// Write `bytes` to a new file `path` of mode 0600, as every file of a domain is.

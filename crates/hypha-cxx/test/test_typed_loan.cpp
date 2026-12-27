@@ -23,21 +23,6 @@ class TypedLoanFixture : public ::testing::Test
         this->node.emplace("typed_loan_test");
     }
 
-    /// The payloads of @p topic's frames, as they arrive, after a short run.
-    template <typename M>
-    hypha::RawSubscriber collect(const std::string& topic, std::vector<std::vector<uint8_t>>& into)
-    {
-        return hypha::subscribeRawOfType(
-                   topic,
-                   hypha::RawType{
-                       .dataType = hypha::codec::dataType<M>(), .md5 = hypha::codec::md5Sum<M>()
-                   },
-                   [&into](const hypha::RawSample& sample) {
-                       into.emplace_back(sample.bytes.begin(), sample.bytes.end());
-                   }
-        ).value();
-    }
-
     void deliver()
     {
         (void)this->node->runFor(hypha::Duration::fromMillis(5));
@@ -95,7 +80,7 @@ TEST_F(TypedLoanFixture, AnImageWrittenInPlaceSendsTheBytesOfTheTypedPublish)
 {
     const std::string                 topic = testTopic("/image");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<sensor_msgs::Image>(topic, seen);
+    auto sub = hypha_test::collectBytes<sensor_msgs::Image>(topic, seen);
     auto pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
 
     sensor_msgs::Image whole = imageHead();
@@ -118,7 +103,7 @@ TEST_F(TypedLoanFixture, ACloudShrunkAtThePublishSendsTheBytesOfTheTypedPublish)
 {
     const std::string                 topic = testTopic("/cloud");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<sensor_msgs::PointCloud2>(topic, seen);
+    auto sub = hypha_test::collectBytes<sensor_msgs::PointCloud2>(topic, seen);
     auto pub = hypha::Node().advertise<sensor_msgs::PointCloud2>(hypha::Topic{topic});
 
     // Room for 10 points; the revolution ends after 7.
@@ -173,7 +158,7 @@ TEST_F(TypedLoanFixture, ALoanPastTheLoanCountIsReportedAndADroppedLoanReturnsIt
 {
     const std::string                 topic = testTopic("/image");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<sensor_msgs::Image>(topic, seen);
+    auto sub = hypha_test::collectBytes<sensor_msgs::Image>(topic, seen);
     auto pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
 
     // A publisher holds two loans at once.
@@ -223,7 +208,7 @@ TEST_F(TypedLoanFixture, AChangedStringOrAnOverlongSizeSendsNothing)
 {
     const std::string                 topic = testTopic("/image");
     std::vector<std::vector<uint8_t>> seen;
-    auto                              sub = this->collect<sensor_msgs::Image>(topic, seen);
+    auto sub = hypha_test::collectBytes<sensor_msgs::Image>(topic, seen);
     auto pub = hypha::Node().advertise<sensor_msgs::Image>(hypha::Topic{topic});
 
     auto renamed = pub.loan(imageHead(), 45);

@@ -13,7 +13,7 @@ use hypha_node::safe::{
 use hypha_node::waitset::HyphaAttachmentId;
 
 use crate::common::step::{
-    Log, attach_subscription, attach_subscription_with_set, push, try_attach_timer,
+    Log, attach_subscription, attach_subscription_with_set, push, stopper, try_attach_timer,
 };
 use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_pulled, run_until, send};
 
@@ -47,7 +47,7 @@ fn a_callback_may_attach_timers_up_to_the_limit_and_is_refused_the_rest() {
             }
         };
         push(&kept, (attached, refusal));
-        CallbackAction::Stop
+        stopper(set)()
     });
     send(&publisher, &[1]);
     assert_eq!(until_stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
@@ -66,10 +66,11 @@ fn a_queue_deeper_than_one_batch_is_drained_over_several_turns_in_order() {
     let (_, publisher, subscriber) = bus.topic(32);
     let delivered: Log<u8> = Log::default();
     let kept = Arc::clone(&delivered);
+    let stop = stopper(set);
     attach_subscription(set, subscriber, move |delivery| {
         let value = delivery.payload.first().copied().expect("a one-byte payload");
         push(&kept, value);
-        if value == QUEUED { CallbackAction::Stop } else { CallbackAction::Continue }
+        if value == QUEUED { stop() } else { CallbackAction::Continue }
     });
     for value in 1..=QUEUED {
         send(&publisher, &[value]);
@@ -78,25 +79,20 @@ fn a_queue_deeper_than_one_batch_is_drained_over_several_turns_in_order() {
     assert_eq!(log(&delivered), (1..=QUEUED).collect::<Vec<_>>());
 }
 
-/// Run a wildcard subscription whose callback answers `answer` to its one sample.
-fn wildcard_run(label: &str, answer: CallbackAction) -> HyphaWaitSetRunReport {
-    let bus = Bus::new(label);
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let prefix = hypha_testkit::unique_name("wild");
-    // A pattern is polled: it has no listener, and the run reads its queue on every wake.
-    let publisher = bus.publisher(&format!("/{prefix}/a"), 0, 0);
-    let subscriber = bus.subscriber(&format!("/{prefix}/**"), 8);
-    attach_subscription(set, subscriber, move |_| answer);
-    send(&publisher, &[1]);
-    until_stopped(set)
-}
-
 #[test]
-fn a_wildcard_subscription_ends_the_run_with_the_answer_of_its_callback() {
-    let stopped = wildcard_run("wildcard_stop", CallbackAction::Stop);
+fn a_subscription_ends_the_run_with_the_answer_of_its_callback() {
+    let answered = |label: &str, answer: fn(&HyphaWaitSet) -> CallbackAction| {
+        let bus = Bus::new(label);
+        let lease = bus.lease();
+        let set = lease.waitset().expect("the WaitSet");
+        let (_, publisher, subscriber) = bus.topic(8);
+        attach_with_set(set, subscriber, answer);
+        send(&publisher, &[1]);
+        until_stopped(set)
+    };
+    let stopped = answered("answer_stop", |set| stopper(set)());
     assert_eq!(stopped.reason, safe::HYPHA_RUN_REASON_STOPPED);
-    let failed = wildcard_run("wildcard_fail", CallbackAction::Fail(Error::Backend));
+    let failed = answered("answer_fail", |_| CallbackAction::Fail(Error::Backend));
     assert_eq!(failed.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
     assert_eq!(failed.status, hypha_node::status::Error::Backend as i32);
 }
@@ -107,13 +103,14 @@ fn a_node_that_asks_for_no_slow_callback_line_still_counts_the_slow_callback() {
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(8);
-    attach_subscription(set, subscriber, |_| {
+    let stop = stopper(set);
+    attach_subscription(set, subscriber, move |_| {
         // Busy past the 10 ms a subscription callback has by default.
         let began = Instant::now();
         while began.elapsed() < Duration::from_millis(15) {
             std::hint::spin_loop();
         }
-        CallbackAction::Stop
+        stop()
     });
     send(&publisher, &[1]);
     assert_eq!(until_stopped(set).slow_callbacks, 1);
@@ -165,7 +162,7 @@ fn a_hundred_and_fifty_runs_of_attach_and_self_detach_never_reach_the_registrati
         let id = Arc::clone(&own);
         let attached = attach_with_set(set, bus.subscriber(&topic, 8), move |set| {
             safe::waitset_detach(set, id.load(Ordering::SeqCst)).expect("a detach of its own");
-            CallbackAction::Stop
+            stopper(set)()
         });
         own.store(attached, Ordering::SeqCst);
         send(&publisher, &[1]);

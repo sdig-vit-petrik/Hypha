@@ -25,6 +25,6 @@ fn a_node_state_frame_carries_the_hash_of_its_md5() {
         received.is_some()
     });
     let sample = received.unwrap_or_else(|| panic!("no frame arrived on {TOPIC}"));
-    let identity = sample.identity().expect("the frame's identity");
+    let identity = sample.identity();
     assert_eq!(identity.schema_hash, expected, "the frame carries the MD5's hash");
 }

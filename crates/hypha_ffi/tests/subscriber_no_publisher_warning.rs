@@ -59,11 +59,8 @@ fn fixture_on(label: &str, topic: &str, warn_after_nanos: u64) -> Fixture {
     let topic_c = c_text(topic);
     let data_type = c_text(DATA_TYPE);
     let md5 = c_text(MD5);
-    let qos = HyphaSubscriberOptions {
-        depth: 4,
-        no_publisher_warning_after_nanos: warn_after_nanos,
-        ..Default::default()
-    };
+    let qos =
+        HyphaSubscriberOptions { depth: 4, no_publisher_warning_after_nanos: warn_after_nanos };
     let mut subscriber = ptr::null_mut();
     assert_eq!(
         unsafe {
@@ -127,17 +124,6 @@ fn the_waitset_warns_once_naming_the_topic_and_the_domain() {
 
     run_for(fixture.waitset, 400_000_000);
     assert_eq!(warning_lines(&fixture).len(), 1, "a later turn repeats the warning");
-    unsafe {
-        hypha_node_destroy(fixture.node);
-    }
-}
-
-#[test]
-fn a_wildcard_subscription_never_warns_about_a_missing_publisher() {
-    let pattern = format!("/{}/**", unique("no_publisher_wild"));
-    let fixture = fixture_on("wildcard_quiet", &pattern, 100_000_000);
-    run_for(fixture.waitset, 600_000_000);
-    assert!(warning_lines(&fixture).is_empty(), "{:?}", warning_lines(&fixture));
     unsafe {
         hypha_node_destroy(fixture.node);
     }

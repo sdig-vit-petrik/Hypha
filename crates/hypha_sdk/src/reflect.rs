@@ -103,18 +103,11 @@ impl SchemaCache {
     ) -> Option<Result<&mut MessageSchema, &str>> {
         let key = (topic.to_owned(), data_type.to_owned(), md5.to_owned());
         if !self.schemas.contains_key(&key) {
-            let definition = match bus.lookup_definition(topic, data_type, md5) {
-                Ok(Some(definition)) => definition,
-                Ok(None) => return None,
-                Err(cause) => {
-                    eprintln!("{}: schema lookup failed for '{topic}': {cause}", self.tool);
-                    return None;
-                }
-            };
-            if definition.is_empty() {
+            let found = bus.resolve_schema_hash(topic, crate::schema_hash_from_md5(md5)?)?;
+            if (found.data_type.as_str(), found.md5.as_str()) != (data_type, md5) {
                 return None;
             }
-            let schema = MessageSchema::from_definition(data_type, &definition);
+            let schema = MessageSchema::from_definition(data_type, &found.definition);
             if let Err(cause) = &schema {
                 eprintln!(
                     "{}: '{data_type}' on '{topic}' could not be decoded: {cause}",

@@ -7,6 +7,7 @@
 #include "hypha/cycle.h"
 #include "hypha/detail/owner_ref.h"
 #include "hypha/detail/report.h"
+#include "hypha/introspection.h"
 #include "hypha/options.h"
 #include "hypha/topic.h"
 
@@ -45,6 +46,7 @@ struct HeadlessBinder
     ::HyphaStatus (*bindInput)(HyphaStepCycle*, const HyphaStepInputSpec*, uint32_t*, uint8_t*);
     ::HyphaStatus (*bindOutput)(HyphaStepCycle*, const HyphaStepOutputSpec*, uint32_t*, uint8_t*);
     void (*throwConfigError)(::HyphaStatus, const char*);  // always throws
+    uint32_t* outputCount;  // the outputs bound so far
 };
 #endif
 
@@ -58,6 +60,14 @@ struct StepFailure : std::runtime_error
     }
 
     ::HyphaStatus status;
+};
+
+/// @brief The identity of the messages of a port: its ROS type name, definition hash and text.
+struct MessageType
+{
+    const char* dataType;
+    const char* md5;
+    const char* definition;
 };
 
 }  // namespace detail
@@ -133,9 +143,13 @@ class Port
     /// @brief Fail the step of an output past perStep(@p bound), naming the busiest trigger.
     [[noreturn]] void failPerStep(const std::string& output, uint32_t bound);
 
-    ::HyphaStatus bindInputSource(
+    /// @brief Bind an input that reads @p topic, for messages of @p type, to @p cycle; an empty
+    ///        topic binds a disabled input. The queue of its subscriber holds perStep() when
+    ///        @p queued, else queueSize(), whose zero is the library's default.
+    ::HyphaStatus openInput(
         HyphaCycle*                  cycle,
-        HyphaInputSource*            source,
+        const std::string&           topic,
+        const detail::MessageType&   type,
         bool                         queued,
         const detail::InputSettings& settings,
         uint32_t&                    index
@@ -230,7 +244,7 @@ struct StepEmission
 };
 
 /// @brief The step of a cycle, type-erased: one indirect call per step, no allocation after start.
-using StepFunction = std::function<void(const CycleTime&)>;
+using StepFunction = std::function<State(const CycleTime&)>;
 
 /// @brief Runs the ports and the step for one registered cycle on every step item.
 class CycleRunner
@@ -253,6 +267,12 @@ class CycleRunner
     ///        exception of the step propagates.
     ::HyphaStatus invokeWith(HyphaStep step, const CycleTime& time);
 
+    /// @brief What the last step returned.
+    [[nodiscard]] const State& state() const noexcept
+    {
+        return this->state_;
+    }
+
   private:
     /// @brief Log that the step threw @p what, or, when null, an exception that is not a
     ///        std::exception. A failure to log is dropped: the run reports the step's failure.
@@ -260,6 +280,7 @@ class CycleRunner
 
     StepFunction               step_;
     std::shared_ptr<CycleLink> link_;
+    State                      state_ = waiting("not stepped yet");
 };
 
 }  // namespace detail

@@ -3,7 +3,6 @@
 
 use hypha_fieldbus::{Manifest, Plan, RosSchema, Route};
 use hypha_sdk::BusNode;
-use hypha_sdk::schema::SchemaError;
 
 use crate::{Cause, Refused};
 
@@ -19,7 +18,7 @@ pub fn load_manifest(path: &str) -> Result<Manifest, Refused> {
 }
 
 /// The schema of the one stream of the route's topic, `None` when the topic has no stream
-/// or its schema record is not retained yet.
+/// or no endpoint of it gives a definition.
 ///
 /// # Errors
 /// [`Cause::Config`] for a topic of two schemas or a record that does not verify,
@@ -46,14 +45,7 @@ pub fn live_schema(node: &BusNode, route: &Route) -> Result<Option<RosSchema>, R
             ));
         }
     };
-    let record = node.resolve_schema_hash_now(topic, hash).map_err(|error| {
-        let cause = match error {
-            SchemaError::Backend | SchemaError::Disconnected => Cause::Backend,
-            _ => Cause::Config,
-        };
-        Refused::new(cause, format!("fieldbus: {topic}: {error}"))
-    })?;
-    record
+    node.resolve_schema_hash(topic, hash)
         .map(|record| {
             RosSchema::from_record(&record.data_type, &record.md5, &record.definition)
                 .map_err(|error| Refused::new(Cause::Config, format!("fieldbus: {topic}: {error}")))

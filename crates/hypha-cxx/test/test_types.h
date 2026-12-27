@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hypha/hypha.h"
+#include "hypha/raw.h"
 
 #include <gtest/gtest.h>
 
@@ -14,6 +15,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace hypha_test {
 
@@ -104,6 +106,48 @@ bool advanceUntil(
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return true;
+}
+
+/// @brief advanceUntil(), with @p publish called once in each slice. @p done only observes.
+template <typename Publish, typename Done>
+bool publishUntil(
+    hypha::Node& node, Publish&& publish, Done&& done, std::chrono::milliseconds limit
+)
+{
+    return advanceUntil(
+        node,
+        [&publish, &done] {
+            const bool isDone = done();
+            if (!isDone) {
+                publish();
+            }
+            return isDone;
+        },
+        limit
+    );
+}
+
+/// @brief A subscriber that keeps the bytes of each frame of type @p M on @p topic.
+template <typename M>
+hypha::RawSubscriber collectBytes(const std::string& topic, std::vector<std::vector<uint8_t>>& into)
+{
+    return hypha::subscribeRawOfType(
+               topic,
+               hypha::RawType{
+                   .dataType = hypha::codec::dataType<M>(), .md5 = hypha::codec::md5Sum<M>()
+               },
+               [&into](const hypha::RawSample& sample) {
+                   into.emplace_back(sample.bytes.begin(), sample.bytes.end());
+               }
+    ).value();
+}
+
+/// @brief The time of a step at @p nanos.
+inline hypha::CycleTime stepAt(int64_t nanos)
+{
+    hypha::CycleTime time;
+    time.now = hypha::Time::fromNanos(nanos);
+    return time;
 }
 
 /// @brief The `~/state` record of the session node now; an empty record, and a failed
@@ -217,7 +261,7 @@ class StepCycle : public hypha::Cycle
   public:
     using hypha::Cycle::Cycle;
 
-    virtual void step(const hypha::CycleTime& time) = 0;
+    virtual hypha::State step(const hypha::CycleTime& time) = 0;
 
     std::expected<void, std::string> start(hypha::Node& node)
     {
@@ -229,9 +273,9 @@ class StepCycle : public hypha::Cycle
     {
         StepCycle* cycle;
 
-        void operator()(const hypha::CycleTime& time) const
+        hypha::State operator()(const hypha::CycleTime& time) const
         {
-            this->cycle->step(time);
+            return this->cycle->step(time);
         }
     };
 };

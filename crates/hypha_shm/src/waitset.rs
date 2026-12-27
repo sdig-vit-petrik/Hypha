@@ -1,32 +1,28 @@
-//! Caller-owned execution: the application attaches work to a `WaitSet` and calls
-//! [`WaitSet::run`] on a thread it owns. This module creates no thread
-//! (`docs/architecture/shm-transport.md` §7).
+//! Caller-owned execution: the application attaches work to a `WaitSet` and drives a run
+//! ([`WaitSet::start_run`], [`RunLoop::next`]) on a thread it owns. This module creates no
+//! thread (`docs/architecture/shm-transport.md` §7).
 //!
-//! A `WaitSet` sleeps on the wait word of its bell (a futex), at most until the dispatcher's
+//! A `WaitSet` sleeps on the wait word of its bell (a futex), at most until its driver's
 //! deadline or the next periodic tick; with neither it waits for a ring: a sample, a stop
 //! request, a process stop or a node's shutdown. After a wake it reads the word
 //! first, then takes each attached entry's pending flag (SHM-W2), then dispatches; the next
 //! wait is on the value it read, so a ring after that read ends the wait at once.
 //!
-//! The session's [`Pace`] says how a run keeps time. Under [`Pace::Host`] a run reads the
-//! host clocks and sleeps as above. Under [`Pace::Manual`] it reads no clock and never
-//! enters the native wait: each turn ticks every periodic registration once, and a caller
-//! that drives the turns decides what time it is.
+//! A run reads the time from the session's steady source alone
+//! ([`Transport::with_clock`](crate::Transport::with_clock)).
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
 use std::sync::Arc;
-use std::time::Instant;
 
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{
-    AttachmentId, RunReport, StopReason, TurnCall, TurnState, TurnWalk, next_free_identifier,
+    AttachmentId, RunReport, StopReason, TurnState, TurnWalk, next_free_identifier,
     next_wait_slice, terminal, time_until,
 };
+use hypha_time::Cadence;
 
-pub use hypha_core::port::dispatch::{
-    Dispatcher, EventOutcome, MAX_REGISTRATIONS, Pace, Progression, Trigger,
-};
+pub use hypha_core::port::dispatch::{EventOutcome, MAX_REGISTRATIONS, Progression, Trigger};
 
 use crate::layout::subscriber_entry;
 use crate::subscriber::EntryHandle;
@@ -100,7 +96,7 @@ impl Listener {
     }
 }
 
-/// One registration. The `WaitSet` holds the listeners; the dispatcher the endpoint.
+/// One registration. The `WaitSet` holds the listeners; the driver of the run the endpoint.
 #[derive(Debug)]
 struct Registration {
     id: AttachmentId,
@@ -244,63 +240,12 @@ impl WaitSet {
         Ok(())
     }
 
-    /// Run on the calling thread until a stop or a failure. `budget` bounds the turns
-    /// before readiness is checked again.
+    /// Start a run of this `WaitSet` that `RunLoop::next` drives, one call at a time, for at
+    /// most `limit` if it has one. End it with [`Self::end_run`].
     #[must_use]
-    pub fn run(&mut self, budget: u32, dispatcher: &mut impl Dispatcher) -> RunReport {
-        self.run_bounded(budget, None, dispatcher)
-    }
-
-    /// Run for at most `limit`, then stop as if the application had asked. A limit is time,
-    /// which a [`Pace::Manual`] session has no clock for: its run fails with
-    /// [`PortError::InvalidState`].
-    #[must_use]
-    pub fn run_for(
-        &mut self,
-        budget: u32,
-        limit: Duration,
-        dispatcher: &mut impl Dispatcher,
-    ) -> RunReport {
-        match self.session.pace().instant() {
-            Some(now) => self.run_bounded(budget, now.checked_add(limit), dispatcher),
-            None => RunReport::runtime_failed(PortError::InvalidState, None),
-        }
-    }
-
-    fn run_bounded(
-        &self,
-        budget: u32,
-        deadline: Option<Instant>,
-        dispatcher: &mut impl Dispatcher,
-    ) -> RunReport {
-        let mut run = self.start_run(budget, deadline);
-        loop {
-            let call = match run.next(self, |now| dispatcher.next_deadline(now)) {
-                Next::Call(call) => call,
-                Next::End(report) => return self.end_run(report),
-            };
-            let answer = match call {
-                Call::Timers => Answer::Progress(dispatcher.on_timers()),
-                Call::Interval { attachment, missed } => {
-                    Answer::Progress(dispatcher.on_interval(attachment, missed))
-                }
-                Call::Event(attachment) => Answer::Event(dispatcher.on_event(attachment)),
-                Call::Tick => Answer::Progress(dispatcher.on_tick()),
-            };
-            if let Some(report) = run.answer(answer) {
-                return self.end_run(report);
-            }
-        }
-    }
-
-    /// Start a run of this `WaitSet` that `RunLoop::next` drives, one call at a time, until
-    /// `deadline` if it has one. `budget` bounds the calls of one turn. End it with
-    /// [`Self::end_run`].
-    #[must_use]
-    pub fn start_run(&self, budget: u32, deadline: Option<Instant>) -> RunLoop {
+    pub fn start_run(&self, limit: Option<Duration>) -> RunLoop {
         let mut run = RunLoop {
-            budget,
-            deadline,
+            deadline: None,
             ids: Vec::new(),
             ticks: Vec::new(),
             state: TurnState::new(0),
@@ -310,15 +255,14 @@ impl WaitSet {
             at: At::Wait,
             walk: TurnWalk::default(),
         };
-        self.restart_run(&mut run, budget, deadline);
+        self.restart_run(&mut run, limit);
         run
     }
 
     /// [`Self::start_run`] into `run`, whose buffers the new run keeps: a run started
-    /// this way allocates nothing. Under [`Pace::Manual`] a `deadline` is not compared with
-    /// a clock: the run takes its first turn and ends.
-    pub fn restart_run(&self, run: &mut RunLoop, budget: u32, deadline: Option<Instant>) {
-        let started = self.session.pace().instant();
+    /// this way allocates nothing.
+    pub fn restart_run(&self, run: &mut RunLoop, limit: Option<Duration>) {
+        let started = self.session.steady();
         let registrations = &self.registrations;
         run.ids.clear();
         run.ids.extend(registrations.iter().map(|registration| registration.id));
@@ -333,8 +277,10 @@ impl WaitSet {
         for (index, registration) in registrations.iter().enumerate() {
             registration.start(&mut run.state, index);
         }
-        run.budget = budget;
-        run.deadline = deadline;
+        run.deadline = limit.map(|limit| {
+            let limit = hypha_time::Duration::from_std(limit).nanos();
+            hypha_time::Time::from_nanos(started.nanos().saturating_add(limit))
+        });
         run.changes = self.changes;
         run.first_turn = true;
         run.at = At::Wait;
@@ -356,28 +302,21 @@ impl WaitSet {
     }
 }
 
-/// What a run asks of its dispatcher: each is one call of [`Dispatcher`].
+/// What a run asks of its driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Call {
-    /// [`Dispatcher::on_timers`], before each bounded turn.
+    /// Before each bounded turn, so work it publishes goes out the same turn.
     Timers,
-    /// [`Dispatcher::on_interval`].
-    Interval {
-        /// The periodic registration.
-        attachment: AttachmentId,
-        /// The periods it skipped.
-        missed: u64,
-    },
-    /// [`Dispatcher::on_event`].
+    /// An attachment is ready, or its period came: take one bounded turn of work from it.
     Event(AttachmentId),
-    /// [`Dispatcher::on_tick`], after each bounded turn.
+    /// After each bounded turn, whatever else happened.
     Tick,
 }
 
-/// The dispatcher's answer to a [`Call`].
+/// The driver's answer to a [`Call`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
-    /// The answer to [`Call::Timers`], [`Call::Interval`] or [`Call::Tick`].
+    /// The answer to [`Call::Timers`] or [`Call::Tick`].
     Progress(Progression),
     /// The answer to [`Call::Event`].
     Event(EventOutcome),
@@ -386,7 +325,7 @@ pub enum Answer {
 /// What [`RunLoop::next`] hands out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
-    /// A call for the dispatcher; its answer goes to [`RunLoop::answer`].
+    /// A call for the driver; its answer goes to [`RunLoop::answer`].
     Call(Call),
     /// The run is over; [`WaitSet::end_run`] gives its final report.
     End(RunReport),
@@ -409,10 +348,10 @@ enum At {
 /// caller may run each call's work, and come back, as it likes.
 #[derive(Debug)]
 pub struct RunLoop {
-    budget: u32,
-    deadline: Option<Instant>,
+    deadline: Option<hypha_time::Time>,
     ids: Vec<AttachmentId>,
-    ticks: Vec<Option<(Duration, Instant)>>,
+    /// The ticks of each periodic registration, in the order of `ids`.
+    ticks: Vec<Option<Cadence>>,
     state: TurnState,
     /// The `changes` of the `WaitSet` as of the registrations above.
     changes: u64,
@@ -422,15 +361,11 @@ pub struct RunLoop {
     walk: TurnWalk,
 }
 
-/// The first tick of a periodic registration that a run began at `started`, or `None` for a
-/// run with no clock (`started` is `None`): that run ticks each turn instead.
-fn first_tick(
-    registration: &Registration,
-    started: Option<Instant>,
-) -> Option<(Duration, Instant)> {
-    match (registration.trigger, started) {
-        (Trigger::Periodic(period), Some(started)) if !period.is_zero() => {
-            started.checked_add(period).map(|next| (period, next))
+/// The ticks of a periodic registration that a run began at `started`.
+fn first_tick(registration: &Registration, started: hypha_time::Time) -> Option<Cadence> {
+    match registration.trigger {
+        Trigger::Periodic(period) if !period.is_zero() => {
+            Some(Cadence::new(hypha_time::Duration::from_std(period), started))
         }
         _ => None,
     }
@@ -440,7 +375,7 @@ impl RunLoop {
     /// Follow the attaches and detaches since the last call: a registration that stayed keeps
     /// its state, and a new one starts as at the start of a run.
     fn sync(&mut self, set: &WaitSet) {
-        let (started, old) = (set.session.pace().instant(), core::mem::take(&mut self.ids));
+        let (started, old) = (set.session.steady(), core::mem::take(&mut self.ids));
         let old_ticks = core::mem::take(&mut self.ticks);
         self.ids.extend(set.registrations.iter().map(|registration| registration.id));
         self.state.realign(&old, &self.ids, &mut self.walk);
@@ -459,7 +394,9 @@ impl RunLoop {
     }
 
     /// Wait as the run needs and hand out the next call, or the end of the run.
-    /// `next_deadline` answers as [`Dispatcher::next_deadline`] does, for the wait.
+    /// `next_deadline` gives the earliest [`Trigger::Timed`] deadline on the host's monotonic
+    /// clock, or `None`; it gets the loop's reading of that clock before this wait, and a
+    /// deadline that has passed is due now.
     pub fn next(
         &mut self,
         set: &WaitSet,
@@ -469,18 +406,14 @@ impl RunLoop {
             self.sync(set);
         }
         if self.at == At::Turn {
-            return Next::Call(
-                match self.state.next_call(&mut self.walk, &self.ids, self.budget) {
-                    Some(TurnCall::Interval { attachment, missed }) => {
-                        Call::Interval { attachment, missed }
-                    }
-                    Some(TurnCall::Event(attachment)) => Call::Event(attachment),
-                    None => {
-                        self.at = At::Tick;
-                        Call::Tick
-                    }
+            let event = self.state.next_event(&mut self.walk, &self.ids);
+            return Next::Call(event.map_or_else(
+                || {
+                    self.at = At::Tick;
+                    Call::Tick
                 },
-            );
+                Call::Event,
+            ));
         }
         if let Some(report) = self.wait(set, next_deadline) {
             return Next::End(report);
@@ -489,7 +422,7 @@ impl RunLoop {
         Next::Call(Call::Timers)
     }
 
-    /// Take the dispatcher's answer to the call [`Self::next`] handed out last. `Some`
+    /// Take the driver's answer to the call [`Self::next`] handed out last. `Some`
     /// ends the run with that report.
     pub fn answer(&mut self, answer: Answer) -> Option<RunReport> {
         match (self.at, answer) {
@@ -497,18 +430,14 @@ impl RunLoop {
                 // Timers first, so a sample one publishes goes out this turn.
                 self.at = At::Turn;
                 self.walk = TurnWalk::default();
-                terminal(progression, 0)
-            }
-            (At::Turn, Answer::Progress(progression)) => {
-                let attachment = self.walk_interval();
-                terminal(progression, attachment)
+                terminal(progression)
             }
             (At::Turn, Answer::Event(outcome)) => {
                 self.state.event_answered(&mut self.walk, outcome)
             }
             (At::Tick, Answer::Progress(progression)) => {
                 self.at = At::Wait;
-                terminal(progression, 0)
+                terminal(progression)
             }
             // COVERAGE: each answer follows the call of its kind that `next` handed out; a
             // caller that answers out of turn ends the run with InvalidState.
@@ -516,34 +445,21 @@ impl RunLoop {
         }
     }
 
-    /// The registration of the interval call just answered.
-    fn walk_interval(&self) -> AttachmentId {
-        self.walk.interval().unwrap_or(0)
-    }
-
-    /// The native wait of a run on host time: until the next deadline or periodic tick, the
-    /// run's own deadline, or a ring. `Err` is the report of a run that ended.
+    /// The native wait of a run: until the next deadline or periodic tick, the run's own
+    /// deadline, or a ring. `Err` is the report of a run that ended.
     fn sleep(
         &self,
         set: &WaitSet,
         next_deadline: impl FnOnce(hypha_time::Time) -> Option<hypha_time::Time>,
         first: bool,
     ) -> Result<(), RunReport> {
-        let pending = self.state.has_pending_work();
-        let Some(mut slice) = next_wait_slice(self.deadline, pending, first) else {
+        let (now, pending) = (set.session.steady(), self.state.has_pending_work());
+        let Some(mut slice) = next_wait_slice(self.deadline, now, pending, first) else {
             return Err(RunReport::deadline());
         };
-        let pace = set.session.pace();
-        if let Some(now) = pace.steady()
-            && let Some(due) = next_deadline(now)
-        {
+        let ticks = self.ticks.iter().flatten().map(Cadence::next_deadline);
+        for due in next_deadline(now).into_iter().chain(ticks) {
             slice = Some(shorter(slice, time_until(due, now)));
-        }
-        // COVERAGE: `sleep` runs only under `Pace::Host`, where `instant` is always `Some`.
-        if let Some(instant) = pace.instant() {
-            for (_, next) in self.ticks.iter().flatten() {
-                slice = Some(shorter(slice, next.saturating_duration_since(instant)));
-            }
         }
         if slice != Some(Duration::ZERO) {
             set.session.count_native_wait();
@@ -567,13 +483,7 @@ impl RunLoop {
             return Some(RunReport::requested());
         }
         let first = core::mem::take(&mut self.first_turn);
-        let pace = set.session.pace();
-        if pace == Pace::Manual {
-            // No clock: a deadline is spent once the first turn ran, and nothing sleeps.
-            if self.deadline.is_some() && !first {
-                return Some(RunReport::deadline());
-            }
-        } else if let Err(report) = self.sleep(set, next_deadline, first) {
+        if let Err(report) = self.sleep(set, next_deadline, first) {
             return Some(report);
         }
         // SHM-W2: the word first, then the flags, so a send after the scan ends the next
@@ -583,33 +493,17 @@ impl RunLoop {
             return Some(RunReport::requested());
         }
         for (index, registration) in set.registrations.iter().enumerate() {
-            if matches!(registration.trigger, Trigger::Event | Trigger::Wake)
-                && registration.take()
-                && let Some(ready) = self.state.ready.get_mut(index)
+            if matches!(registration.trigger, Trigger::Event | Trigger::Wake) && registration.take()
             {
-                *ready = true;
+                self.state.make_ready(index);
             }
         }
-        let Some(instant) = pace.instant() else {
-            // No clock: every periodic registration ticks once per turn.
-            for (index, registration) in set.registrations.iter().enumerate() {
-                if matches!(registration.trigger, Trigger::Periodic(period) if !period.is_zero()) {
-                    self.state.add_ticks(index, 1);
-                }
-            }
-            return None;
-        };
+        let now = set.session.steady();
         for (index, tick) in self.ticks.iter_mut().enumerate() {
-            let Some((period, next)) = tick else { continue };
-            if instant < *next {
-                continue;
+            // Ticks that passed together count as one: a cadence stays on its period's grid.
+            if tick.as_mut().is_some_and(|tick| tick.advance(now).fired() > 0) {
+                self.state.make_ready(index);
             }
-            let late = instant.saturating_duration_since(*next).as_nanos();
-            let missed = late.checked_div(period.as_nanos()).unwrap_or(0);
-            let count = u64::try_from(missed).unwrap_or(u64::MAX).saturating_add(1);
-            let step = period.saturating_mul(u32::try_from(count).unwrap_or(u32::MAX));
-            *next = next.checked_add(step).unwrap_or(instant);
-            self.state.add_ticks(index, count);
         }
         None
     }

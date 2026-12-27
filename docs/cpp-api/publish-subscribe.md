@@ -76,13 +76,14 @@ step throws `std::logic_error`. A refused loan (`PoolExhausted`, `LoanLimit`, `R
 its own and `sent(output)` holds the message.
 
 ```cpp
-void step(const hypha::CycleTime&) override {
+hypha::State step(const hypha::CycleTime&) override {
     for (const hypha::ViewPtr<PointCloud2>& cloud : this->input.samples()) {
         auto loan = this->output.loan(headOf(*cloud), cloud->data.size());
         if (!loan) { continue; }                       // no slot free: nothing lost
         const size_t used = downsample(*cloud, loan->data());   // writes the points
         this->output.send(std::move(*loan), used);
     }
+    return hypha::ready();
 }
 ```
 
@@ -96,7 +97,7 @@ bytes after the head; write each field with `std::memcpy`, since an array of the
 starts at any byte.
 
 ```cpp
-void step(const hypha::CycleTime&) override {
+hypha::State step(const hypha::CycleTime&) override {
     for (const hypha::ViewPtr<PointCloud2>& cloud : this->input.samples()) {
         this->output.sendInPlace(headOf(*cloud), cloud->data.size(),
             [&](hypha::Loan<PointCloud2>& loan) {
@@ -113,6 +114,7 @@ void step(const hypha::CycleTime&) override {
                 return kept * loan.message().point_step;
             });
     }
+    return hypha::ready();
 }
 ```
 
@@ -127,12 +129,12 @@ To react to each message as it arrives, create a subscriber with a callback,
 `node.subscribe<M>(port | hypha::Topic{"/x"}, callback, options...)`, and run the node
 (`examples/sensor_pipeline/src/cloud_processor.cpp` binds two member functions with `hypha::bind`). A bare string
 names `[ports.inputs.<port>]` (section 9). Options: `hypha::queueSize(n)`, the depth of its
-queue (section 7), and, for a port, `hypha::optionalTopic` (section 5.3). The callback is optional. A literal topic wakes the run per
-sample; a `*` pattern is polled every 1 ms (execution-model.md §7-8). A cycle input port warns about
+queue (section 7), and, for a port, `hypha::optionalTopic` (section 5.3). The callback is optional. Each sample wakes
+the run (execution-model.md §7). A name with `*` is refused with `InvalidTopic`. A cycle input port warns about
 a missing publisher like a subscriber, once per topic. Literal topic versus port name, and porting a
 ROS 1 node to an `ApplicationNode`:
 [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#103-literal-topic-or-port-name). Reference:
-`hypha/subscriber.h` (type check, patterns, the no-publisher warning), `hypha/node.h`.
+`hypha/subscriber.h` (type check, the no-publisher warning), `hypha/node.h`.
 
 Several types on one topic. A topic carries one stream per message type and version (its MD5).
 `subscribe<A>("/x")` and `subscribe<B>("/x")`, a `Latest<A>` and an `Arrivals<B>` on one port name,
@@ -179,7 +181,7 @@ auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onClo
 A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
 `visitArrivalsInOrder()`, to its stamp function and its visitor), and
 `Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`). On
-host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
+host time, and for an `Arrivals` port in an open-loop playback, the input keeps a
 message of 64 KiB or more in the subscriber's slot. In the lockstep, or for a smaller message, the
 step reads the input's copy, in place all the same. A
 `std::shared_ptr<const M>` converts to a `ViewPtr<M>` over the message's own array, so a test that
@@ -283,8 +285,7 @@ time limit) when its table sets `silence_ms = 0` (a ROS timeout of 0.0, the depl
 its code tags it `unsupervised` (an input that never has one: a configuration topic, a port without
 a table). An untimed input is `NeverArrived` before its first sample, `Usable` after, never
 `stale()`; `port.untimed()` says so. `advisory` and `unsupervised` combine: an input that may never
-be published and never expires (an operator's pause switch). A required untimed input keeps the node
-`WAITING` until its first sample.
+be published and never expires (an operator's pause switch).
 
 ```cpp
 // twist_mux: a lock masks the velocities below its priority. One declaration for every
@@ -303,7 +304,7 @@ A bridge, a test or a benchmark that cannot name its types at compile time sends
 and bytes with `hypha::rawPublisher` (`<hypha/raw_publisher.h>`):
 `examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` reads
 them with `subscribeRawOfType`. A node whose types are compiled in publishes with
-`Publisher<M>`. A pattern subscription is the tools' (`hypha_sdk`); the C++ SDK has none.
+`Publisher<M>`.
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so
   `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone.

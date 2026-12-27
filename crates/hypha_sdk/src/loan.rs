@@ -52,30 +52,29 @@ pub struct ReceivedSample {
 }
 
 impl ReceivedSample {
-    /// The message payload, or `None` when the sample is unavailable.
+    /// The message payload.
     #[must_use]
-    pub fn bytes(&self) -> Option<&[u8]> {
-        ffi::sample_payload(&self.sample).ok()
+    pub fn bytes(&self) -> &[u8] {
+        ffi::sample_payload(&self.sample)
     }
 
-    /// Identity from the frame and subscription, or `None` for a malformed frame.
+    /// Identity from the frame and subscription.
     #[must_use]
-    pub fn identity(&self) -> Option<SampleIdentity<'_>> {
-        ffi::sample_identity(&self.sample).ok()
+    pub fn identity(&self) -> SampleIdentity<'_> {
+        ffi::sample_identity(&self.sample)
     }
 
     /// Copies this sample into an owned raw value.
     #[must_use]
-    pub fn to_raw_sample(&self) -> Option<RawSample> {
-        let identity = self.identity()?;
-        let bytes = self.bytes()?.to_vec();
-        Some(RawSample {
+    pub fn to_raw_sample(&self) -> RawSample {
+        let identity = self.identity();
+        RawSample {
             topic: identity.topic.to_owned(),
             transport_sent_nanos: identity.transport_sent_nanos,
             framework_sent_nanos: identity.framework_sent_nanos,
             schema_hash: identity.schema_hash,
-            bytes,
-        })
+            bytes: self.bytes().to_vec(),
+        }
     }
 }
 
@@ -88,8 +87,8 @@ impl RawSubscriber {
     /// Takes one sample, or `None` when the queue is empty.
     ///
     /// # Errors
-    /// Returns an error when the ABI refuses the operation, including a full
-    /// owning-sample budget or a mixed receive mode.
+    /// Returns an error when the library refuses the operation: two samples of a publisher
+    /// that has more are held already, or the subscriber is in another receive mode.
     pub fn try_receive(&mut self) -> Result<Option<ReceivedSample>, ReceiveError> {
         match ffi::subscriber_receive(&self.subscriber) {
             Ok(Some(sample)) => Ok(Some(ReceivedSample { sample })),
@@ -100,11 +99,9 @@ impl RawSubscriber {
 
     /// Counts the frames this subscriber lost before it read them: the sequence
     /// values skipped between accepted frames of one publisher. The count only grows.
-    ///
-    /// # Errors
-    /// Never fails: the count is the subscriber's own.
-    pub fn missing_sequences(&self) -> Result<u64, String> {
-        Ok(self.subscriber.missing_sequences())
+    #[must_use]
+    pub fn missing_sequences(&self) -> u64 {
+        self.subscriber.missing_sequences()
     }
 
     /// Frames that the publishers this subscriber has met sent before the first one it
@@ -128,12 +125,9 @@ impl RawSubscriber {
     }
 
     /// Counts the publishers currently connected to this subscriber's topic.
-    ///
-    /// # Errors
-    /// Returns an error when the transport cannot read the count.
-    pub fn publisher_count(&self) -> Result<usize, String> {
+    #[must_use]
+    pub fn publisher_count(&self) -> usize {
         ffi::subscriber_publisher_count(&self.subscriber)
-            .map_err(|error| named_error("cannot read the publisher count", error))
     }
 }
 
@@ -163,7 +157,7 @@ impl SubscriberState {
 /// Open a raw subscriber without registering it with an executor.
 pub(crate) fn subscribe_on(
     node: &ffi::HyphaNode,
-    topic_pattern: &str,
+    topic: &str,
     data_type: &str,
     expected_md5: &str,
     options: SubscriberOptions,
@@ -174,9 +168,9 @@ pub(crate) fn subscribe_on(
         depth: options.depth,
         no_publisher_warning_after_nanos: ffi::HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
     };
-    ffi::subscribe_typed(node, topic_pattern, &identity, settings)
+    ffi::subscribe_typed(node, topic, &identity, settings)
         .map(|subscriber| RawSubscriber { subscriber })
-        .map_err(|error| named_error(format!("subscribe failed for '{topic_pattern}'"), error))
+        .map_err(|error| named_error(format!("subscribe failed for '{topic}'"), error))
 }
 
 /// Why a stream could not be subscribed to.

@@ -256,13 +256,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_cycle_commit => |_live| { assert_eq!(unsafe { hypha_cycle_commit(null_mut()) }, INVALID) }
     hypha_cycle_destroy => |_live| { unsafe { hypha_cycle_destroy(null_mut()) } }
-    hypha_input_source_create => |_live| {
-        assert_eq!(
-            unsafe { hypha_input_source_create(null_mut(), null_mut(), &mut null_mut()) },
-            INVALID
-        );
-    }
-    hypha_input_source_destroy => |_live| { unsafe { hypha_input_source_destroy(null_mut()) } }
     hypha_node_state => |live| {
         let mut length = 0_usize;
         assert_eq!(unsafe { hypha_node_state(null(), null_mut(), 0, &raw mut length) }, INVALID);
@@ -286,7 +279,6 @@ static ROWS: &[Row] = rows! {
     hypha_node_check_declare => |live| {
         let name = c_text("gnss/fix");
         let one = HyphaCheckDeclaration {
-            size: u32::try_from(size_of::<HyphaCheckDeclaration>()).unwrap_or(0),
             name: name.as_ptr(),
             name_len: 8,
             description: null(),
@@ -307,12 +299,6 @@ static ROWS: &[Row] = rows! {
             unsafe { hypha_node_check_declare(live.node, &raw const one, null_mut()) },
             INVALID,
             "a null id"
-        );
-        let wrong_size = HyphaCheckDeclaration { size: 1, ..one };
-        assert_eq!(
-            unsafe { hypha_node_check_declare(live.node, &raw const wrong_size, &raw mut id) },
-            INVALID,
-            "a size other than the struct's"
         );
         let null_name = HyphaCheckDeclaration { name: null(), ..one };
         assert_eq!(
@@ -338,6 +324,15 @@ static ROWS: &[Row] = rows! {
     hypha_node_check_release => |live| {
         assert_eq!(unsafe { hypha_node_check_release(null(), 0) }, INVALID);
         assert_eq!(unsafe { hypha_node_check_release(live.node, 99) }, INVALID);
+    }
+    hypha_node_set_state => |live| {
+        assert_eq!(unsafe { hypha_node_set_state(null(), 0, null(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_node_set_state(live.node, 3, null(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_node_set_state(live.node, 0, null(), 1) }, INVALID);
+    }
+    hypha_step_set_state => |_live| {
+        assert_eq!(unsafe { hypha_step_set_state(0, 0, null(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_step_set_state(0, 3, null(), 0) }, INVALID);
     }
     hypha_node_checks_tick => |live| {
         assert_eq!(unsafe { hypha_node_checks_tick(null()) }, INVALID);
@@ -556,7 +551,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_subscriber_state => |live| {
         let mut out = HyphaInputState {
-            size: u32::try_from(size_of::<HyphaInputState>()).expect("small"),
             age_rejections: 7,
             ..HyphaInputState::default()
         };

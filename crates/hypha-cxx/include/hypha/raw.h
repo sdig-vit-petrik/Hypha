@@ -118,7 +118,8 @@ struct RawSample
 
     Time transportSent;
 
-    /// Framework time at which the publisher sent the frame.
+    /// Framework time of the frame: the time of the step for the output of a cycle, the time
+    /// of the send for any other publisher. Measure a latency with transportSent.
     Time frameworkSent;
 
     /// Time between the send and this delivery, on the host monotonic clock.
@@ -167,8 +168,7 @@ struct InputLoss
 };
 
 /// @brief What the transport of one input counted, read one by one and not at one instant.
-///        Each counter but `loanBudget`, `loanHeld` and `waitingPublishers` only grows, and
-///        wraps.
+///        Each counter but `waitingPublishers` only grows, and wraps.
 struct InputTransport
 {
     /// Frames refused because their sequence was not newer than the last accepted one of
@@ -181,12 +181,6 @@ struct InputTransport
     /// Frames whose header names another schema than the stream they arrived on: a fault
     /// of their sender. A frame of another type of the topic is on another stream.
     uint64_t schemaMismatch{0};
-    /// The owning samples the subscriber may hold at once.
-    uint64_t loanBudget{0};
-    /// The owning samples it holds now.
-    uint64_t loanHeld{0};
-    /// Owning receives refused because the budget was full.
-    uint64_t loanRefused{0};
     /// The live publishers of the subscriber's streams that have not admitted it yet: each
     /// waits for the memory its admission needs. A state, not a counter; the stream from
     /// such a publisher starts at its admission.

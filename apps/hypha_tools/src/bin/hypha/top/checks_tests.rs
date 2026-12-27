@@ -2,12 +2,6 @@
 
 use super::*;
 
-type Input = hypha_sdk::msgs::hypha_msgs::RequiredInput;
-
-fn input(topic: &str, md5: &str, verdict: u8) -> Input {
-    Input { topic: topic.to_owned(), md5: md5.to_owned(), verdict, ..Input::default() }
-}
-
 #[test]
 fn the_card_lists_failing_checks_first_and_counts_what_it_does_not_show() {
     type Check = hypha_sdk::msgs::hypha_msgs::NodeCheck;
@@ -64,32 +58,14 @@ fn the_card_lists_failing_checks_first_and_counts_what_it_does_not_show() {
 }
 
 #[test]
-fn the_badge_of_a_degraded_node_names_the_input_the_check_or_both() {
+fn the_badge_is_the_state_of_the_step_with_its_reason() {
     type State = hypha_sdk::msgs::hypha_msgs::NodeState;
-    type Check = hypha_sdk::msgs::hypha_msgs::NodeCheck;
-    let failed = Check { level: Check::ERROR, ..Check::default() };
-    let degraded = |inputs: Vec<Input>, checks: Vec<Check>| State {
-        state: State::DEGRADED,
-        inputs,
-        checks,
-        ..State::default()
+    let badge = |state, reason: &str| {
+        state_badge(&State { state, reason: reason.to_owned(), ..State::default() }).0
     };
-    let stale = input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::STALE);
-    let usable = input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::USABLE);
-    assert_eq!(
-        degraded_badge(&degraded(vec![stale.clone()], vec![])),
-        "[✖ DEGRADED / STALE INPUTS]"
-    );
-    assert_eq!(
-        degraded_badge(&degraded(vec![usable.clone()], vec![failed.clone()])),
-        "[✖ DEGRADED / FAILED CHECK]"
-    );
-    assert_eq!(
-        degraded_badge(&degraded(vec![], vec![failed.clone()])),
-        "[✖ DEGRADED / FAILED CHECK]"
-    );
-    assert_eq!(
-        degraded_badge(&degraded(vec![stale], vec![failed])),
-        "[✖ DEGRADED / STALE INPUTS, FAILED CHECK]"
-    );
+    assert_eq!(badge(State::READY, ""), "[● READY]");
+    assert_eq!(badge(State::READY, "idle: no job"), "[● READY: idle: no job]");
+    assert_eq!(badge(State::WAITING, "no fix yet"), "[▲ WAITING: no fix yet]");
+    assert_eq!(badge(State::DEGRADED, "3 satellites"), "[✖ DEGRADED: 3 satellites]");
+    assert_eq!(badge(9, "x"), "[UNKNOWN STATE]");
 }

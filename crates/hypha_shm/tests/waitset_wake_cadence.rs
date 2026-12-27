@@ -1,15 +1,17 @@
 //! A `WaitSet` wakes for its timers and its notifications alone: nothing polls.
+#![cfg(test)]
 #![expect(clippy::arithmetic_side_effects, reason = "the turn counts are small")]
+
+mod support;
+use support::{Dispatcher, drive};
 
 use core::time::Duration;
 
 use hypha_core::port::{TopicSpec, dispatch::AttachmentId};
 use hypha_shm::Transport;
-use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
+use hypha_shm::waitset::{EventOutcome, Progression, Trigger};
 use hypha_testkit::unique_name;
 use hypha_time::{Time, steady_now};
-
-const BUDGET: u32 = 64;
 
 /// The period of the timer these tests hold: a 5 Hz cycle.
 const TIMER_PERIOD: hypha_time::Duration = hypha_time::Duration::from_nanos(200_000_000);
@@ -33,10 +35,6 @@ impl TimerDispatcher {
 impl Dispatcher for TimerDispatcher {
     fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
         EventOutcome::Drained
-    }
-
-    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
-        Progression::Continue
     }
 
     fn on_timers(&mut self) -> Progression {
@@ -72,11 +70,11 @@ fn assert_wakes_follow_the_timer(dispatcher: &TimerDispatcher, what: &str) {
 #[test]
 fn a_waitset_with_only_a_timer_wakes_at_the_timer_rate() {
     let transport = Transport::with_name(&unique_name("cadence_timer")).expect("transport");
-    let mut waitset = transport.waitset(&unique_name("cadence_timer_ctl")).expect("waitset");
+    let mut waitset = transport.waitset().expect("waitset");
     waitset.attach(Vec::new(), Trigger::Timed).expect("attach the timer");
 
     let mut dispatcher = TimerDispatcher::new();
-    let _report = waitset.run_for(BUDGET, RUN_LENGTH, &mut dispatcher);
+    let _report = drive(&waitset, Some(RUN_LENGTH), &mut dispatcher);
 
     // The wakes per timer run are the claim, not how many runs a loaded host managed: a
     // 50 ms poll would add about 15 turns to the 5 runs of an idle host.
@@ -89,13 +87,13 @@ fn an_idle_subscription_adds_no_wake() {
     let spec = TopicSpec::new(&format!("/{}", unique_name("cadence_event_topic")))
         .with_type("hypha_test/Data");
     let subscriber = transport.subscribe(&spec).expect("subscribe");
-    let mut waitset = transport.waitset(&unique_name("cadence_event_ctl")).expect("waitset");
-    let listener = subscriber.open_listeners().expect("open a listener");
+    let mut waitset = transport.waitset().expect("waitset");
+    let listener = subscriber.open_listeners();
     waitset.attach(listener, Trigger::Event).expect("attach the subscription");
     waitset.attach(Vec::new(), Trigger::Timed).expect("attach the timer");
 
     let mut dispatcher = TimerDispatcher::new();
-    let _report = waitset.run_for(BUDGET, RUN_LENGTH, &mut dispatcher);
+    let _report = drive(&waitset, Some(RUN_LENGTH), &mut dispatcher);
 
     // Nothing is published, so the run wakes for the timer alone, as without the listener.
     assert_wakes_follow_the_timer(&dispatcher, "an idle subscription woke the run");

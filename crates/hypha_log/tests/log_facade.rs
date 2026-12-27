@@ -163,7 +163,6 @@ const OTHER_LOGGER_TEST: &str =
     "another_logger_that_owns_the_log_crate_is_named_once_on_standard_error";
 
 #[test]
-#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
 fn another_logger_that_owns_the_log_crate_is_named_once_on_standard_error() -> TestResult {
     if std::env::var_os(OTHER_LOGGER_CHILD).is_some() {
         log::set_logger(&OTHER).map_err(|error| format!("{error}"))?;

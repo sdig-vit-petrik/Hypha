@@ -24,12 +24,9 @@ const REGRESSIONS: &str = "proptest-regressions/msgdef_properties.txt";
 
 const PACKAGE: &str = "p";
 
-/// Miri interprets every step: a handful of cases still walks each code path.
-const MIRI_CASES: u32 = 4;
-
 fn config(cases: u32) -> ProptestConfig {
     ProptestConfig {
-        cases: if cfg!(miri) { MIRI_CASES } else { cases },
+        cases,
         failure_persistence: Some(Box::new(FileFailurePersistence::Direct(REGRESSIONS))),
         ..ProptestConfig::default()
     }

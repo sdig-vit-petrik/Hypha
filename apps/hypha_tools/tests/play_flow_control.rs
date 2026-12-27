@@ -147,8 +147,8 @@ fn spawn_player_with_stdout(path: &Path, extra: &[&str], stdout: Stdio) -> Child
 fn drain_data(data: &mut [RawSubscriber], trace: &mut Trace) {
     for subscriber in data {
         while let Some(sample) = subscriber.try_receive().expect("a data receive") {
-            let value = *sample.bytes().expect("a payload").first().expect("one byte");
-            let sent = sample.identity().expect("an identity").transport_sent_nanos;
+            let value = *sample.bytes().first().expect("one byte");
+            let sent = sample.identity().transport_sent_nanos;
             trace.data.push((value, sent));
         }
     }

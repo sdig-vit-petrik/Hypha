@@ -231,8 +231,7 @@ pub unsafe extern "C" fn hypha_config_resolve_key(
 /// refuses an unset topic with `NotAvailable` and `topic = ""` with `InvalidArgument`;
 /// `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for both. `InvalidArgument`: another
 /// direction or rule, an empty name or an entry that is not a table with a text `topic`.
-/// `InvalidTopic`: an invalid topic or a subscription pattern (`/*/state`). `TooLarge`: a
-/// short buffer.
+/// `InvalidTopic`: an invalid topic. `TooLarge`: a short buffer.
 ///
 /// # Safety
 /// `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`

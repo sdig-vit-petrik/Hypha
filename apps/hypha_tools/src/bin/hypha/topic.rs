@@ -4,7 +4,7 @@ use crate::cli::{connect, parse_cli};
 use clap::{Parser, Subcommand};
 use hypha_sdk::SchemaIdentityCache;
 use hypha_sdk::reflect::{MAX_ARRAY_PRINT_ELEMENTS, SchemaCache, decode_message_limited};
-use hypha_sdk::{BusNode, ResolvedSchema, StreamKey, TopicInfo};
+use hypha_sdk::{BusNode, StreamKey, TopicInfo};
 use hypha_tools::delay::Delays;
 use hypha_tools::echo_args::EchoArgs;
 use hypha_tools::figures::{StampWindow, format_bandwidth};
@@ -125,15 +125,9 @@ fn run_list(bus: &BusNode, verbose: bool) -> ExitCode {
 }
 
 /// The type a listed stream is shown with: its message type, and the start of its MD5 when
-/// another stream has its name; its schema hash when no definition is known, and a lookup that
-/// fails is said once on standard error.
+/// another stream has its name; its schema hash when no definition is known.
 fn list_type(bus: &BusNode, stream: &TopicInfo, shared: bool) -> String {
-    let schema =
-        bus.resolve_schema_hash_now(&stream.name, stream.schema_hash).unwrap_or_else(|cause| {
-            eprintln!("hypha topic list: schema lookup failed for '{}': {cause}", stream.name);
-            None
-        });
-    match schema {
+    match bus.resolve_schema_hash(&stream.name, stream.schema_hash) {
         Some(schema) if shared => type_label(&schema.data_type, &schema.md5),
         Some(schema) => schema.data_type,
         None => stream_label(None, stream.schema_hash),
@@ -180,10 +174,11 @@ fn run_echo(bus: &Arc<BusNode>, echo: &EchoArgs) -> ExitCode {
     while bus.ok() && (max_count == 0 || count < max_count) {
         followed.refresh();
         if let Some(received) = followed.next() {
-            let Some(sample) = received.to_raw_sample() else { continue };
+            let sample = received.to_raw_sample();
             count = count.saturating_add(1);
             let stream = StreamKey { topic: sample.topic.clone(), schema_hash: sample.schema_hash };
-            let resolved = resolve_identity(bus, &identities, &sample.topic, sample.schema_hash);
+            let resolved =
+                identities.resolve(bus, &sample.topic, sample.schema_hash, Instant::now());
             let shared = followed.is_shared(&stream);
             // One table has one header: the rows of two streams cannot share it, and a header
             // before every row is no table. The streams are named, and the user picks one.
@@ -202,7 +197,7 @@ fn run_echo(bus: &Arc<BusNode>, echo: &EchoArgs) -> ExitCode {
                 print_label(label.as_deref());
             }
             let Some(identity) = resolved else {
-                let note = format!("<schema not yet resolved, {} bytes>", sample.bytes.len());
+                let note = format!("<no definition, {} bytes>", sample.bytes.len());
                 report_unprinted(echo.plot, &note);
                 continue;
             };
@@ -307,12 +302,12 @@ fn run_hz(bus: &Arc<BusNode>, topic: &str, window: usize, streams: &StreamFlags)
     while bus.ok() {
         followed.refresh();
         while let Some(received) = followed.next() {
-            let Some(sample) = received.to_raw_sample() else { continue };
-            let stream = StreamKey { topic: sample.topic, schema_hash: sample.schema_hash };
+            let sent = received.identity();
+            let stream = StreamKey { topic: sent.topic.to_owned(), schema_hash: sent.schema_hash };
             rates
                 .entry(stream)
                 .or_insert_with(|| hz_window(window))
-                .record(sample.transport_sent_nanos, sample.bytes.len());
+                .record(sent.transport_sent_nanos, received.bytes().len());
         }
 
         if last_report.elapsed() >= REPORT_PERIOD {
@@ -367,12 +362,10 @@ fn run_delay(bus: &Arc<BusNode>, input: &str, output: &str, window: usize) -> Ex
         // before an output that was taken is already on the bus when the inputs are taken.
         let mut sent_outputs = Vec::new();
         while let Some(received) = outputs.next() {
-            sent_outputs.extend(received.identity().map(|id| id.transport_sent_nanos));
+            sent_outputs.push(received.identity().transport_sent_nanos);
         }
         while let Some(received) = inputs.next() {
-            if let Some(identity) = received.identity() {
-                delays.on_input(identity.transport_sent_nanos);
-            }
+            delays.on_input(received.identity().transport_sent_nanos);
         }
         for sent in sent_outputs {
             delays.on_output(sent);
@@ -428,12 +421,12 @@ fn run_bw(bus: &Arc<BusNode>, topic: &str, streams: &StreamFlags) -> ExitCode {
     while bus.ok() {
         followed.refresh();
         while let Some(received) = followed.next() {
-            let Some(sample) = received.to_raw_sample() else { continue };
-            let stream = StreamKey { topic: sample.topic, schema_hash: sample.schema_hash };
+            let sent = received.identity();
+            let stream = StreamKey { topic: sent.topic.to_owned(), schema_hash: sent.schema_hash };
             windows
                 .entry(stream)
                 .or_insert_with(bw_window)
-                .record(sample.transport_sent_nanos, sample.bytes.len());
+                .record(sent.transport_sent_nanos, received.bytes().len());
         }
 
         if last_report.elapsed() >= REPORT_PERIOD {
@@ -472,27 +465,6 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Verb::Bw { topic, streams } => run_bw(&bus, &topic, &streams),
         Verb::Pub { args } => publish::run(&bus, &args),
         Verb::Pool { .. } => ExitCode::SUCCESS,
-    }
-}
-
-/// How long a tool waits for a retained schema record before it reports the
-/// message as undescribed. The record follows the first data frame.
-const SCHEMA_WAIT: Duration = Duration::from_millis(1500);
-
-/// Resolves a frame's type identity, reporting a resolver failure once.
-fn resolve_identity(
-    bus: &BusNode,
-    identities: &SchemaIdentityCache,
-    topic: &str,
-    schema_hash: u64,
-) -> Option<Arc<ResolvedSchema>> {
-    let deadline = Instant::now().checked_add(SCHEMA_WAIT).unwrap_or_else(Instant::now);
-    match identities.resolve_until(bus, topic, schema_hash, deadline) {
-        Ok(identity) => identity,
-        Err(cause) => {
-            eprintln!("hypha topic: schema lookup failed for '{topic}': {cause}");
-            None
-        }
     }
 }
 

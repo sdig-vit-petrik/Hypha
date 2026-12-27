@@ -72,7 +72,7 @@ row. Every item has `x-medkit.access` `read`.
 
 | `id` of an app | Category | `value`, as an example |
 |---|---|---|
-| `state` | `x-hypha-health` | `DEGRADED at 14:32:05 UTC` |
+| `state` | `x-hypha-health` | `DEGRADED at 14:32:05 UTC: no position`; the state the step returned, with its reason |
 | `check:<name>` | `x-hypha-health` | `ERROR: only 3 satellites in view`; every declared check, also `OK` and `NOT_SET` |
 | `input:<topic>` | `x-hypha-health` | `STALE, 1.80 s old, 3 dropped`; every required input |
 | `cpu`, `memory`, `uptime` | `sysInfo` | `34.2 %` of one core, `212.0 MiB` resident, `3 h 12 min` |
@@ -155,7 +155,7 @@ node does nothing for it.
 
 ## Ready
 
-A node is `ready` while it runs, its report is not older than 3 s and its state is `INPUTS_USABLE`. A
+A node is `ready` while it runs, its report is not older than 3 s and its state is `READY`. A
 node that runs and never sent a state is `ready`. One that restarted and does not report is not. The host is `ready` when every node that runs is, and
 at least one does.
 
@@ -168,12 +168,13 @@ description is the fault's name, and its message is what the technician reads.
 | Source | Code | Fault while |
 |---|---|---|
 | A declared check | `CHECK:<name>` | `ERROR` or `STALE`; `WARN` is a fault of severity warning |
+| The state of a node | `STATE` | Its step returned `DEGRADED`, and no check of the node is at `ERROR` or `STALE`: a failed check already says what is wrong. The reason is the message. `WAITING` is no fault, since each start passes through it |
 | A node | `NODE_DEAD` | It reported since the server started and is dead now, or silent for 3 s |
 | The server | `FAULT_MEMORY` | The memory file could not be read or written; stored at once. It passes at the next write that succeeds |
 
-A required input that is stale is not a fault yet: it shows in the node's state (`hypha doctor`).
-While a node is dead or silent its checks say nothing, so its check faults pass and `NODE_DEAD`
-stands for them.
+A required input that is stale is no fault: it shows as a row of the node's data and in `hypha doctor`.
+While a node is dead or silent its checks and its state say nothing, so their faults pass and
+`NODE_DEAD` stands for them.
 
 A node that reads `/clock` reports by simulated time, so its 3 s count only while `/clock` goes on, and
 never faster than the host's clock. A replay that stops, runs slowly or ends makes no node silent. A

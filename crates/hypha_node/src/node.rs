@@ -45,7 +45,6 @@ pub struct HyphaNode {
     pub(crate) cycle_list: std::sync::Arc<crate::cycle::CycleList>,
     /// True while a committed cycle of this node drives `/clock`.
     pub(crate) drives_clock: std::sync::atomic::AtomicBool,
-    pub(crate) schema: crate::schema::SchemaState,
     /// The `[log] slow_callback_ms` of the parameter file: the budget of every callback of
     /// this node, 0 for no warning line. `None` leaves each callback its own default
     /// (`hypha_core::dispatch::callback_budget`).
@@ -55,6 +54,8 @@ pub struct HyphaNode {
     pub(crate) turns: std::sync::atomic::AtomicU64,
     /// The checks the application reports about itself, for `~/state`.
     pub(crate) checks: std::sync::Mutex<crate::node_checks::NodeChecks>,
+    /// The state an application without a cycle set, and the state logged last.
+    pub(crate) own_state: std::sync::Mutex<crate::node_state::OwnState>,
     /// Set once by [`node_destroy`]: the node has left the bus. Every publisher of the node
     /// holds a share and sends nothing afterwards (#97).
     pub(crate) left: std::sync::Arc<AtomicBool>,
@@ -65,8 +66,6 @@ pub struct HyphaNode {
     /// The samples the node's own publishers have sent: every publisher of the application
     /// and of its cycles, not the framework's. Its replay progress reports the count.
     pub(crate) sent_samples: Arc<std::sync::atomic::AtomicU64>,
-    /// The graph epoch the node last handled.
-    pub(crate) graph_seen: std::sync::atomic::AtomicU64,
     /// Declared last so every port owned by `HyphaNode` drops before the transport node.
     pub(crate) transport: crate::backend::Transport,
 }
@@ -150,10 +149,22 @@ fn log_error(cause: &hypha_log::LogError) -> Error {
 impl HyphaNode {
     /// The host clocks of this node, from its timeline source. `hypha_node` and
     /// `hypha_replay` read the monotonic and the wall clock through it, or through a copy an
-    /// endpoint took at its creation; the plain timers and framework time read `hypha_time`.
+    /// endpoint took at its creation; framework time reads `hypha_time`.
     #[must_use]
     pub fn host_clock(&self) -> &'static dyn crate::timeline::HostClock {
         self.source.host_clock()
+    }
+
+    /// The time that schedules this node's timers and cycles: simulated time when the process
+    /// is on it, else the steady time of [`Self::host_clock`], which its `WaitSet`s wait on.
+    pub(crate) fn scheduling_now(&self) -> hypha_time::Time {
+        if hypha_time::is_sim_time() { hypha_time::now() } else { self.host_clock().steady() }
+    }
+
+    /// The time a plain timer or a check starts from: on simulated time the framework time,
+    /// which is the event's time inside a replayed callback, else as [`Self::scheduling_now`].
+    pub(crate) fn event_now(&self) -> hypha_time::Time {
+        if self.on_sim_time() { hypha_time::framework_now() } else { self.host_clock().steady() }
     }
 
     /// True while the node has not been asked to stop, by `hypha_node_shutdown` or by
@@ -263,13 +274,8 @@ pub fn node_create(
     let node_name = effective_node_name(name, parameters)?;
     let slow_callback_ms = parameters.log_table().and_then(hypha_log::slow_callback_ms);
     let clock = source.host_clock();
-    let pace = if clock.sleeps() {
-        crate::backend::waitset::Pace::Host
-    } else {
-        crate::backend::waitset::Pace::Manual
-    };
     let steady = crate::backend::Steady::new(move || clock.steady());
-    let transport = crate::backend::Transport::with_clock(&node_name, steady, pace).map_err(|cause| {
+    let transport = crate::backend::Transport::with_clock(&node_name, steady).map_err(|cause| {
         log::error!(target: "hypha", "hypha: node creation refused: the transport node '{node_name}' cannot be opened: {cause:?}");
         Error::from(cause)
     })?;
@@ -321,14 +327,13 @@ pub fn node_create(
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
         cycle_list: std::sync::Arc::default(),
         drives_clock: std::sync::atomic::AtomicBool::new(false),
-        schema: crate::schema::SchemaState::default(),
         slow_callback_ms,
         turns: std::sync::atomic::AtomicU64::new(0),
         checks: std::sync::Mutex::default(),
+        own_state: std::sync::Mutex::default(),
         left: std::sync::Arc::default(),
         visible_before,
         sent_samples: Arc::default(),
-        graph_seen: std::sync::atomic::AtomicU64::new(transport.graph_epoch()),
         transport,
     };
     node.timeline.start(&node)?;

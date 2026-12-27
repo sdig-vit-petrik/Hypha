@@ -12,7 +12,6 @@ each send. How the topic is read decides whether that wakes anything:
 | Callback subscription (`subscribe`, `subscribeRawOfType`, Rust `WaitSet::attach_subscription`) | Yes: the `WaitSet` opens a listener. |
 | A triggered cycle's triggers | Yes: the `WaitSet` listens on each trigger topic. |
 | A rate cycle's inputs | No: drained at the tick, with no listener. |
-| A wildcard pattern | No event service spans a pattern; it is polled (section 8). |
 
 A publisher with no listening reader signals nobody; each topic costs one small event
 service. A wake never disturbs a rate cycle's schedule.
@@ -27,17 +26,6 @@ notification is a wake hint, not a count: the queue is authoritative. Nothing po
 sample whose notification was lost waits for the next one; the failure is logged. There is no relay thread: the thread in `run()` waits on
 the listener.
 
-## 8. Wildcard subscriptions
-
-A wildcard pattern has no single event service, so its callback subscription is polled
-every 1 ms: about 1000 wakes a second and up to 1 ms latency. A literal topic does not wake
-an idle run, so nodes that must stay idle subscribe to literal topics. A node of rate cycles
-wakes only at its rates and timers; with nothing due, a wait lasts at most 1 s.
-
-The poll also joins topics created after the subscription: when the registry epoch has
-moved since the last poll, it matches the pattern again (`docs/engineering-traps.md`). A poll
-whose epoch stood still reads one word and matches nothing.
-
 ## 9. Waiting
 
 The C++ SDK has no blocking read. The `WaitSet` is the wait.
@@ -51,7 +39,7 @@ Two `WaitSet`s on two threads do, so state they share needs your own locking.
 
 ### 10.2 What a callback may do
 
-It may publish, read a subscriber that no `WaitSet` drives, read the schema caches, attach
+It may publish, read a subscriber that no `WaitSet` drives, resolve a schema, attach
 and detach, and ask for a stop. It may **not**:
 
 - Attach or detach from another thread: a call that names the `WaitSet` from another thread
@@ -60,7 +48,7 @@ and detach, and ask for a stop. It may **not**:
   context is released at once; an item of it that is already out stays valid until it is
   done.
 - Block on a reply. A service call is `call(request, onResult)`, answered at a later
-  turn; a blocking call is refused (section 5.1).
+  turn; a blocking call is refused with `InvalidState`.
 
 Detach a registration before you destroy the object its context points to. The endpoint
 stays alive until the detach, but the context is only borrowed: a callback on a freed

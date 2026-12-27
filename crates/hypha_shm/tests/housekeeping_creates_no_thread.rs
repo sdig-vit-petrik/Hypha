@@ -1,17 +1,12 @@
 //! Housekeeping runs on the caller's `WaitSet`, not on a thread of its own.
 #![cfg(test)]
 
+mod support;
+use support::thread_count;
+
 use hypha_core::port::TopicSpec;
 use hypha_shm::Transport;
 use hypha_testkit::unique_name;
-
-/// Count the threads of this process through the operating system.
-fn thread_count() -> usize {
-    let pid = std::process::id();
-    let output =
-        std::process::Command::new("ps").args(["-M", &pid.to_string()]).output().expect("ps -M");
-    String::from_utf8_lossy(&output.stdout).lines().count().saturating_sub(1)
-}
 
 #[test]
 fn a_latched_publisher_creates_no_thread() {
@@ -40,7 +35,7 @@ fn many_schema_publishers_create_no_thread() {
         publishers.push(transport.publish(&spec).expect("publish with definition"));
     }
 
-    assert_eq!(thread_count(), before, "a schema server must not start a worker");
+    assert_eq!(thread_count(), before, "a schema record must not start a worker");
 }
 
 #[test]

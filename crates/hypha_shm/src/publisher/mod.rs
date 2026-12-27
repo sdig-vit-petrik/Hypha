@@ -55,8 +55,6 @@ pub(crate) struct Shared {
     growth_warnings: hypha_time::Throttle,
     pool_refusals: Mutex<hypha_core::port::RefusalEpisode>,
     pool_refusing: AtomicBool,
-    /// After the port, so the record goes when the port is gone.
-    _schema_release: crate::schema::SchemaRelease,
 }
 
 impl Shared {
@@ -107,7 +105,6 @@ impl Publisher {
     /// under that lock.
     pub(crate) fn create(
         settings: PublisherSettings,
-        schema_release: crate::schema::SchemaRelease,
         held: Option<Registry>,
     ) -> Result<Option<Self>, PortError> {
         let registry = match held {
@@ -141,8 +138,7 @@ impl Publisher {
         let port = match Port::open(&settings, port_id) {
             Ok(Some(port)) => port,
             other => {
-                // Unlock before `schema_release` can drop: it takes the registry lock. A
-                // stream removed under the base chunk (`Ok(None)`) is opened again by the
+                // A stream removed under the base chunk (`Ok(None)`) is opened again by the
                 // caller.
                 if let Ok(registry) = Registry::lock(settings.session.directory(), Access::Write) {
                     control.set_publisher_state(&registry, entry, crate::layout::PortState::Free);
@@ -168,7 +164,6 @@ impl Publisher {
             growth_warnings: hypha_time::Throttle::new(chunks::WARNING_INTERVAL_NANOS),
             pool_refusals: Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: AtomicBool::new(false),
-            _schema_release: schema_release,
         };
         Ok(Some(Self { shared: Arc::new(shared) }))
     }
@@ -248,18 +243,8 @@ impl Publisher {
     /// The number of live subscriber ports on this topic on this machine. A subscriber whose
     /// node is dead is not counted (#775).
     #[must_use]
-    pub fn subscriber_count(&self) -> Option<usize> {
-        Some(self.live_subscribers().count())
-    }
-
-    /// The live subscribers of this topic this publisher does not serve: each waits for the
-    /// unit its admission makes (shm-transport §6.5), or was expelled (`SHM-P5`).
-    #[must_use]
-    pub fn waiting_subscribers(&self) -> usize {
-        let admitted = self.shared.control.admitted(self.shared.entry);
-        self.live_subscribers()
-            .filter(|entry| admitted & crate::layout::slot_bit(entry.index) == 0)
-            .count()
+    pub fn subscriber_count(&self) -> usize {
+        self.live_subscribers().count()
     }
 
     /// The smallest queue among the live subscribers of this topic, or `None` when it has

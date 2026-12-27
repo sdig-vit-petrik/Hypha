@@ -1,20 +1,20 @@
-//! A cycle input reads a large frame in place, where it arrived: a slot goes back once every
+//! A cycle input reads a large frame in place, where it arrived: a slot goes back once the
 //! binding took its sample, and a sample held past the borrow budget is copied out. On
 //! simulated time an open-loop playback reads in place as host time does, and the lockstep
 //! copies each frame into the history. Each step reads every byte of its frames. The ledger rules are tested in `hypha_cycle`
 //! (`tests/pin_ledger.rs`).
 #![expect(clippy::arithmetic_side_effects, reason = "test arithmetic on small known values")]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use hypha_cycle::HistorySample;
 use hypha_node::cycle::HyphaCycleInputMode::{self, Latest, Queued};
-use hypha_node::safe::{self, CallbackAction, HyphaInputSource, HyphaPublisher};
+use hypha_node::safe::{self, CallbackAction, HyphaPublisher};
 
 use crate::common::step::{Log, push};
 use crate::common::{
-    Bus, Cycle, MS, clock_publisher, log, publish_clock, run_until, send, source, stepping,
+    Bus, Cycle, MS, clock_publisher, log, publish_clock, run_until, send, stepping,
 };
 
 /// Large enough to be read in place (`PIN_MIN_BYTES` is 64 KiB). A frame of value `v` is
@@ -25,7 +25,7 @@ const FRAME_BYTES: usize = 100_000;
 const UNDECODABLE: u8 = 255;
 
 /// What one step saw: the value of each sample it read (the held sample last, for a
-/// `Latest` input), and how many samples the source held in place during the step.
+/// `Latest` input), and how many samples the input held in place during the step.
 type Read = (Vec<u8>, usize);
 
 /// The value of a frame whose every byte the step read intact; zero for any other.
@@ -43,7 +43,8 @@ fn frame_value(sample: &HistorySample) -> u8 {
 struct Rig {
     bus: Bus,
     publisher: HyphaPublisher,
-    source: Arc<HyphaInputSource>,
+    /// What the input held in place during the last step, and what it copied out until then.
+    last_in_place: Arc<Mutex<(usize, u64)>>,
     _cycle: Cycle,
     reads: Log<Read>,
 }
@@ -53,9 +54,9 @@ impl Rig {
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
         let (_, publisher, subscriber) = bus.topic(4);
-        let source = Arc::new(source(set, Some(subscriber)));
         let reads: Log<Read> = Log::default();
-        let (kept, input) = (Arc::clone(&reads), Arc::clone(&source));
+        let last_in_place: Arc<Mutex<(usize, u64)>> = Arc::default();
+        let (kept, last) = (Arc::clone(&reads), Arc::clone(&last_in_place));
         let cycle = stepping(set, 10 * MS, move |step| {
             let mut values: Vec<u8> = step.samples(0).into_iter().map(frame_value).collect();
             if mode == Latest {
@@ -65,15 +66,17 @@ impl Rig {
                 }
                 values.extend(safe::image_held(step.image, 0).map(|held| frame_value(&held)));
             }
+            let in_place = safe::image_in_place(step.image, 0).expect("the input");
+            *last.lock().expect("the last step") = in_place;
             if !values.is_empty() {
-                push(&kept, (values, safe::input_source_in_place(&input).0));
+                push(&kept, (values, in_place.0));
             }
             CallbackAction::Continue
         });
-        cycle.bind(set, &source, mode, 4).expect("an input");
+        cycle.bind(set, Some(subscriber), mode, 4).expect("an input");
         cycle.commit(set);
         drop(lease);
-        Self { bus, publisher, source, _cycle: cycle, reads }
+        Self { bus, publisher, last_in_place, _cycle: cycle, reads }
     }
 
     fn send(&self, value: u8) {
@@ -87,9 +90,9 @@ impl Rig {
         assert!(run_until(lease.waitset().expect("the WaitSet"), read), "{value} was never read");
     }
 
-    /// `(held in place, copied out)` of the source now.
+    /// `(held in place, copied out)` of the input in the last step.
     fn in_place(&self) -> (usize, u64) {
-        safe::input_source_in_place(&self.source)
+        *self.last_in_place.lock().expect("the last step")
     }
 
     fn reads(&self) -> Vec<Read> {

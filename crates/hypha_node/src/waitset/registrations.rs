@@ -12,9 +12,6 @@ use crate::timeline::CycleClock;
 use hypha_core::port::dispatch::MAX_REGISTRATIONS;
 use hypha_time::Cadence;
 
-/// How often a wildcard subscription, which has no event service, is read.
-const WILDCARD_POLL_PERIOD: Duration = Duration::from_millis(1);
-
 /// A registration, decoded and checked.
 pub(crate) enum Request {
     Subscription {
@@ -88,12 +85,6 @@ pub(crate) fn attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttach
     Ok(id)
 }
 
-/// The clock of a plain timer: framework time for a timer on simulated time, which is
-/// the event's time inside a replayed callback, else the host's monotonic scheduling clock.
-fn clock_now(sim_time: bool) -> hypha_time::Time {
-    if sim_time { hypha_time::framework_now() } else { hypha_time::scheduling_now() }
-}
-
 /// Attach `subscriber` to the `WaitSet`: each sample it takes comes out of the run as a work
 /// item. The registration shares the subscriber until the detach or the destruction of the
 /// `WaitSet`.
@@ -134,7 +125,6 @@ pub fn waitset_attach_timer(
 /// run ends it.
 ///
 /// # Errors
-/// `InvalidArgument` for a subscriber of a wildcard pattern (it has no listener),
 /// `ResourceLimit` at the registration limit, and the transport's error otherwise.
 pub fn waitset_attach_data_wake(
     set: &HyphaWaitSet,
@@ -142,12 +132,7 @@ pub fn waitset_attach_data_wake(
 ) -> Result<HyphaAttachmentId, Error> {
     let mut listeners = Vec::new();
     for subscriber in subscribers {
-        let opened = subscriber.port.open_listeners().map_err(Error::from)?;
-        // A wildcard subscriber has no listener, so no sample of it could wake the run.
-        if opened.is_empty() {
-            return Err(Error::InvalidArgument);
-        }
-        listeners.extend(opened);
+        listeners.extend(subscriber.port.open_listeners());
     }
     attach(set, Request::DataWake { listeners })
 }
@@ -156,18 +141,8 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
     match request {
         Request::Subscription { subscriber } => {
             let previous = subscriber.attach_for_dispatch()?;
-            // A wildcard pattern has no event service, so it is read on the poll period; a
-            // topic has one per stream, and a sample on any of them wakes the run.
-            let attached =
-                subscriber.port.open_listeners().map_err(Error::from).and_then(|listeners| {
-                    let trigger = if listeners.is_empty() {
-                        Trigger::Periodic(WILDCARD_POLL_PERIOD)
-                    } else {
-                        Trigger::Event
-                    };
-                    set.native_attach(listeners, trigger)
-                });
-            match attached {
+            // One listener per stream: a sample on any of them wakes the run.
+            match set.native_attach(subscriber.port.open_listeners(), Trigger::Event) {
                 Ok(id) => Ok((id, Target::Subscription { subscriber })),
                 // COVERAGE: the native attach fails only at the backend's registration limit,
                 // which the check before it keeps, or on a faulty transport; the subscriber
@@ -186,7 +161,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let cadence = match (cycle.is_some() && sim_time, hypha_time::sim_time_has_value()) {
                 (true, true) => Cadence::on_grid(framework_period, hypha_time::now()),
                 (true, false) => Cadence::awaiting_grid(framework_period),
-                (false, _) => Cadence::new(framework_period, clock_now(sim_time)),
+                (false, _) => Cadence::new(framework_period, set.node().event_now()),
             };
             // A plain timer made before the first clock value starts on that value, not on
             // the placeholder zero. One made during a run is anchored now, not at the
@@ -273,9 +248,19 @@ pub(crate) fn attach_triggered_cycle(
     listeners: Vec<Vec<crate::backend::Listener>>,
 ) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest };
+    attach_with_wakes(set, request, listeners.into_iter().flatten().collect())
+}
+
+/// Attach the cycle of `request`, and each of `listeners` to wake it. Returns the registration
+/// of the cycle and those of the listeners. On failure nothing stays attached.
+fn attach_with_wakes(
+    set: &HyphaWaitSet,
+    request: Request,
+    listeners: Vec<crate::backend::Listener>,
+) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let wake = attach(set, request)?;
     let mut attached = Vec::with_capacity(listeners.len());
-    for listener in listeners.into_iter().flatten() {
+    for listener in listeners {
         match attach(set, Request::TriggerWake { listener: Box::new(listener) }) {
             Ok(id) => attached.push(id),
             // COVERAGE: each listener attach fails only at the registration limit or on a
@@ -293,7 +278,8 @@ pub(crate) fn attach_triggered_cycle(
 }
 
 /// Attach the uncommitted cycle `cycle` of `set` as the driver of `/clock` that `setup`
-/// describes, with the clock the node's timeline source gives it.
+/// describes, with the clock the node's timeline source gives it. Returns as
+/// [`attach_triggered_cycle`] does: the listeners are those of the input that wakes the clock.
 ///
 /// # Errors
 /// The status of the source, which refuses a driver without simulated time, or of the
@@ -302,9 +288,14 @@ pub(crate) fn attach_driver_cycle(
     set: &HyphaWaitSet,
     cycle: &Cycle,
     setup: &crate::cycle::DriverSetup,
-) -> Result<HyphaAttachmentId, Error> {
+) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let (clock, wake) = set.node().source.driver_clock(set, cycle, setup)?;
-    attach(set, Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) })
+    let listeners = match clock.wake_input() {
+        Some(input) => crate::locked(input.subscriber()).port.open_listeners(),
+        None => Vec::new(),
+    };
+    let request = Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) };
+    attach_with_wakes(set, request, listeners)
 }
 
 /// Attach the framework-time timer of `cycle`, a cycle of `set`. The cycle is its owner.

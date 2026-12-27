@@ -51,7 +51,7 @@ fn writer(topic: &str) {
             subscriber_receive(endpoint).expect("a receive")
         })
         .expect("the frame arrives");
-    let payload = sample_payload(&received).expect("the payload");
+    let payload = sample_payload(&received);
     say("holding");
     let place = payload.as_ptr().cast_mut();
     // SAFETY: none to give: this write is the fault under test. It hits a page mapped read-only.
@@ -60,7 +60,6 @@ fn writer(topic: &str) {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "spawns a second process, which Miri cannot")]
 fn a_write_into_a_received_message_ends_that_subscriber_and_no_other() {
     if let Ok(topic) = std::env::var(TOPIC_VARIABLE) {
         writer(&topic);

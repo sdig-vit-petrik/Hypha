@@ -1,4 +1,4 @@
-//! Owning receive loan budget: exhaustion, refusal, and release-then-retry.
+//! The samples an owning receive may hold: two of a publisher, a refusal, and a release.
 
 use hypha_node::status::Error;
 use hypha_sdk::{BusNode, ReceiveError, SubscriberOptions};
@@ -7,12 +7,10 @@ use hypha_testkit::unique_name;
 const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
 
 #[test]
-fn exhausting_the_loan_budget_refuses_until_a_sample_is_released() {
-    let bus = BusNode::new(&unique_name("loan_budget_node")).expect("node");
-    let topic = format!("/hypha_node/loan_budget/{}", unique_name("topic"));
+fn a_third_held_sample_is_refused_until_one_is_released() {
+    let bus = BusNode::new(&unique_name("borrow_limit")).expect("node");
+    let topic = format!("/hypha_node/borrow_limit/{}", unique_name("topic"));
     let mut publisher = bus.publish_raw(&topic, "std_msgs/Bytes", MD5, "").expect("publisher");
-    // A depth of four is over the transport's own borrow cap of two, so the cap is the
-    // budget that refuses the third loan.
     let options = SubscriberOptions::default().keeping(4);
     let mut subscriber = bus.subscribe_raw_with_options(&topic, options).expect("subscriber");
 
@@ -29,10 +27,6 @@ fn exhausting_the_loan_budget_refuses_until_a_sample_is_released() {
     let third = subscriber.try_receive();
     let refused = third.err().map(ReceiveError::status);
     assert_eq!(refused, Some(Error::BorrowLimit as i32));
-
-    let counters = subscriber.state().read().transport;
-    assert_eq!((counters.loan_budget, counters.loan_held), (2, 2));
-    assert!(counters.loan_refused > 0);
 
     drop(first);
 

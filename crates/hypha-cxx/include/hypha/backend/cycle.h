@@ -32,16 +32,6 @@ void registerCycle(uint64_t id, CycleStepRunner run);
 /// @brief Stop serving cycle @p id.
 void unregisterCycle(uint64_t id);
 
-/// @brief A managed source over @p subscriber, which the source takes; a refused
-///        create destroys it. A null @p subscriber makes a disabled source.
-std::expected<UniqueInputSource, ::HyphaStatus>
-createInputSource(HyphaWaitSet* waitset, HyphaSubscriber* subscriber);
-
-/// @brief Bind a publisher as an output of @p cycle. The endpoint is taken in every case.
-::HyphaStatus cycleBindOutput(
-    HyphaCycle* cycle, HyphaPublisher* endpoint, uint32_t maxMessagesPerStep, uint32_t* outIndex
-);
-
 /// @brief One input's state as the C ABI reports it, in the SDK's types. An input that has not
 ///        captured yet has the default capture.
 hypha::InputState toInputState(const HyphaInputState& raw);
@@ -61,7 +51,6 @@ struct InputSupervisionRequest
 {
     HyphaCycle*      cycle{nullptr};
     uint32_t         index{0};
-    const HyphaNode* node{nullptr};
     std::string_view name;
     uint8_t          unsupervised{0};
     uint8_t          checkStagnation{0};

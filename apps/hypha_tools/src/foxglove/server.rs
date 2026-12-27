@@ -1,17 +1,20 @@
 //! Blocking multi-client WebSocket server speaking `foxglove.websocket.v1`.
 
 use super::protocol::{
-    Channel, ConnectionGraph, FOXGLOVE_SUBPROTOCOL, create_binary_message, create_time_message,
-    parse_client_message, serialize_advertise, serialize_connection_graph_update,
-    serialize_server_info, serialize_unadvertise,
+    Channel, ClientChannel, ConnectionGraph, FOXGLOVE_SUBPROTOCOL, create_binary_message,
+    create_time_message, parse_client_data, parse_client_message, serialize_advertise,
+    serialize_connection_graph_update, serialize_error_status, serialize_server_info,
+    serialize_unadvertise,
 };
 use crate::lock;
+use crate::msg_library::{Resolved, type_in_paths, types_on_topic};
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
@@ -40,8 +43,11 @@ const CLIENT_POLL: Duration = Duration::from_millis(20);
 /// takes no more bytes: frames that come meanwhile go out together, not one wake-up each.
 const BUSY_POLL: Duration = Duration::from_millis(2);
 
+/// The one message encoding of the bus.
+const ENCODING: &str = "ros1";
+
 /// Server-level configuration.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServerOptions {
     /// Listen address.
     pub address: String,
@@ -59,6 +65,83 @@ impl Default for ServerOptions {
             port: 8765,
             max_frame_age: Duration::from_millis(500),
         }
+    }
+}
+
+/// The time that a message of a client is stamped with. A cycle input takes no sample that is
+/// ahead of its clock (FM-18), so on simulated time it is the `/clock` the bridge read last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PublishTime {
+    /// Nobody publishes `/clock`: the time of the host.
+    #[default]
+    Host,
+    /// `/clock` has a publisher and no value yet: nothing can be stamped.
+    Awaited,
+    /// The last `/clock` value, in nanoseconds.
+    Clock(u64),
+}
+
+/// What one client publishes on the bus: a publisher for each channel it advertised. They
+/// close when the client leaves.
+struct ClientPublishers {
+    bus: Weak<BusNode>,
+    open: HashMap<u32, RawPublisher>,
+    /// Why the last message was not sent. A viewer sends on after a refusal, so a cause that
+    /// repeats is told once.
+    refused: Option<String>,
+}
+
+impl ClientPublishers {
+    /// Open a publisher for `channel`.
+    ///
+    /// # Errors
+    /// The text that tells the client why it cannot publish there.
+    fn advertise(&mut self, channel: &ClientChannel) -> Result<(), String> {
+        let refused = |cause: &str| format!("cannot publish '{}': {cause}", channel.topic);
+        let bus = self.bus.upgrade().ok_or_else(|| refused("the bridge stops"))?;
+        if channel.encoding != ENCODING {
+            return Err(refused(&format!("the encoding is {}, not {ENCODING}", channel.encoding)));
+        }
+        let typed = published_type(&bus, channel).map_err(|cause| refused(&cause))?;
+        let (md5, definition) = (&typed.md5, &typed.definition);
+        let options = PublisherOptions::default();
+        let publisher =
+            bus.publish_raw_configured(&channel.topic, &typed.type_name, md5, definition, options)?;
+        self.open.insert(channel.id, publisher);
+        Ok(())
+    }
+
+    /// Send the message of the binary frame `frame`, stamped with `time`.
+    ///
+    /// # Errors
+    /// The text that tells the client why the message was not sent.
+    fn send(&mut self, frame: &[u8], time: PublishTime) -> Result<(), String> {
+        let (id, message) = parse_client_data(frame).ok_or("not a message frame")?;
+        let publisher =
+            self.open.get_mut(&id).ok_or_else(|| format!("channel {id} is not advertised"))?;
+        let sent = match time {
+            PublishTime::Host => publisher.publish(message),
+            PublishTime::Clock(nanos) => publisher.publish_at_framework_nanos(message, nanos),
+            PublishTime::Awaited => return Err("/clock has no value yet: nothing sent".to_owned()),
+        };
+        if sent { Ok(()) } else { Err(format!("the bus refused the message of channel {id}")) }
+    }
+}
+
+/// The type of the messages that a client sends on `channel`: by the definition it gives, since
+/// it encodes with that one, else the type of that name on the topic, else the installed one.
+fn published_type(bus: &BusNode, channel: &ClientChannel) -> Result<Resolved, String> {
+    let name = &channel.schema_name;
+    if let Some(definition) = channel.schema.as_ref().filter(|text| !text.is_empty()) {
+        let md5 = hypha_sdk::md5::md5_from_definition(name, definition)
+            .ok_or_else(|| format!("the definition of {name} does not parse"))?;
+        return Ok(Resolved { type_name: name.clone(), definition: definition.clone(), md5 });
+    }
+    let mut types = types_on_topic(bus, &channel.topic, Some(name))?;
+    match types.len() {
+        0 => type_in_paths(name, Vec::new()),
+        1 => Ok(types.remove(0)),
+        _ => Err(format!("the topic has several versions of {name}")),
     }
 }
 
@@ -97,6 +180,7 @@ pub struct FoxgloveServer {
     /// The connection graph last set, which a client gets whole when it subscribes to it.
     /// Locked after `clients` wherever both are held.
     graph: Arc<Mutex<ConnectionGraph>>,
+    publish_time: Arc<Mutex<PublishTime>>,
 }
 
 /// The state a client's worker reads beside its own socket.
@@ -106,6 +190,10 @@ struct Shared {
     clients: Arc<Mutex<HashMap<usize, ClientHandle>>>,
     latched: Arc<Mutex<HashMap<u32, Vec<LatchedSample>>>>,
     graph: Arc<Mutex<ConnectionGraph>>,
+    /// The node that clients publish on. Its owner alone keeps it: a peer that never ends its
+    /// handshake would hold it past the stop of the bridge.
+    bus: Weak<BusNode>,
+    publish_time: Arc<Mutex<PublishTime>>,
 }
 
 impl Shared {
@@ -120,15 +208,24 @@ impl Shared {
         }
         clients.insert(client_id, handle);
     }
+
+    /// Tells a client why what it asked for was refused; a later error with the same `id`
+    /// replaces it in the viewer.
+    fn tell_error(&self, client_id: usize, id: &str, cause: &str) {
+        println!("[Client {client_id}] Refused: {cause}");
+        if let Some(handle) = lock(&self.clients).get(&client_id) {
+            try_enqueue(handle, QueuedFrame::lasting_text(serialize_error_status(id, cause)));
+        }
+    }
 }
 
 impl FoxgloveServer {
     /// Binds to `options.address:options.port` and starts listening for
-    /// Foxglove Studio connections.
+    /// Foxglove Studio connections. A client publishes on `bus`.
     ///
     /// # Errors
     /// Returns an error if the address binding fails.
-    pub fn bind(options: ServerOptions) -> std::io::Result<Self> {
+    pub fn bind(options: ServerOptions, bus: &Arc<BusNode>) -> std::io::Result<Self> {
         let listener = TcpListener::bind((options.address.as_str(), options.port))?;
         listener.set_nonblocking(true)?;
         let local_port = listener.local_addr()?.port();
@@ -146,7 +243,10 @@ impl FoxgloveServer {
             clients: Arc::clone(&clients),
             latched: Arc::clone(&latched),
             graph: Arc::clone(&graph),
+            bus: Arc::downgrade(bus),
+            publish_time: Arc::default(),
         };
+        let publish_time = Arc::clone(&shared.publish_time);
 
         let listener_thread =
             Self::spawn_listener_thread(listener, Arc::clone(&stop_signal), shared);
@@ -161,6 +261,7 @@ impl FoxgloveServer {
             next_channel_id,
             latched,
             graph,
+            publish_time,
         })
     }
 
@@ -253,8 +354,8 @@ impl FoxgloveServer {
         // continuation of an earlier session.
         let server_info = serialize_server_info(
             SERVER_NAME,
-            &["time", "connectionGraph"],
-            &["ros1"],
+            &["time", "connectionGraph", "clientPublish"],
+            &[ENCODING],
             &epoch_nanos_now().to_string(),
             &HashMap::new(),
         );
@@ -284,6 +385,8 @@ impl FoxgloveServer {
         let mut socket_full = false;
         // A frame the idle wait below took, sent first by the next pass.
         let mut held: Option<QueuedFrame> = None;
+        let mut publishers =
+            ClientPublishers { bus: shared.bus.clone(), open: HashMap::new(), refused: None };
         'serve: while !stop_signal.load(Ordering::Relaxed) {
             let mut sent = false;
             loop {
@@ -333,7 +436,16 @@ impl FoxgloveServer {
 
             match ws.read() {
                 Ok(Message::Text(txt)) => {
-                    Self::handle_client_text(client_id, &txt, shared);
+                    Self::handle_client_text(client_id, &txt, shared, &mut publishers);
+                }
+                Ok(Message::Binary(frame)) => {
+                    let time = *lock(&shared.publish_time);
+                    let refused = publishers.send(&frame, time).err();
+                    if let Some(cause) = refused.as_ref().filter(|_| refused != publishers.refused)
+                    {
+                        shared.tell_error(client_id, "publish", cause);
+                    }
+                    publishers.refused = refused;
                 }
                 Ok(Message::Close(_)) => {
                     println!("[Client {client_id}] Disconnected cleanly ({remote_addr}).");
@@ -371,10 +483,26 @@ impl FoxgloveServer {
     /// Applies one inbound text frame's subscribe/unsubscribe requests, and
     /// replays each new subscription's latched sample(s) immediately. A client that subscribes
     /// to the connection graph gets the whole graph at once.
-    fn handle_client_text(client_id: usize, text: &str, shared: &Shared) {
+    fn handle_client_text(
+        client_id: usize,
+        text: &str,
+        shared: &Shared,
+        publishers: &mut ClientPublishers,
+    ) {
         let Some(client_msg) = parse_client_message(text) else {
             return;
         };
+        for channel in &client_msg.channels {
+            match publishers.advertise(channel) {
+                Ok(()) => println!("[Client {client_id}] Publishes on '{}'", channel.topic),
+                Err(cause) => {
+                    shared.tell_error(client_id, &format!("advertise {}", channel.topic), &cause);
+                }
+            }
+        }
+        for id in &client_msg.channel_ids {
+            publishers.open.remove(id);
+        }
 
         let mut newly_subscribed: Vec<(u32, u32)> = Vec::new(); // (sub_id, channel_id)
 
@@ -497,6 +625,11 @@ impl FoxgloveServer {
                 }
             }
         }
+    }
+
+    /// Sets the time that the clients' messages are stamped with from now on.
+    pub fn set_publish_time(&self, time: PublishTime) {
+        *lock(&self.publish_time) = time;
     }
 
     /// Broadcasts the `TIME_DATA` opcode (0x02) to every connected client.

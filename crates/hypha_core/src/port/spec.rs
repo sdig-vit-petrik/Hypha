@@ -36,7 +36,7 @@ pub enum PayloadCapacity {
 /// One topic, and what it promises.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicSpec {
-    /// A flat topic name, or a wildcard pattern for a subscription.
+    /// A flat topic name.
     pub name: String,
     /// The subscriber's queue depth; `None` takes the default
     /// ([`crate::port::qos::DEFAULT_QUEUE`]).
@@ -208,21 +208,13 @@ pub enum SchemaScope {
     Stream(u64),
 }
 
-/// Which schema record a lookup accepts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SchemaSelector {
-    /// Select the exact ROS message MD5.
-    Md5(String),
-    /// Select a compact frame schema hash: the first eight bytes of the MD5.
-    Hash(u64),
-}
-
 /// Segments of a topic or pattern, ignoring empty ones.
 fn segments(text: &str) -> impl Iterator<Item = &str> {
     text.split('/').filter(|segment| !segment.is_empty())
 }
 
-/// True when `topic` is matched by a subscription `pattern`.
+/// True when `topic` is matched by `pattern`, a filter of a tool: a subscription names one
+/// topic.
 ///
 /// `*` stands for exactly one segment, a trailing `**` for the remaining segments, and
 /// `**` alone matches every topic. Empty segments are ignored.
@@ -250,26 +242,8 @@ pub fn topic_matches_pattern(pattern: &str, topic: &str) -> bool {
         .all(|(expected, actual)| expected == "*" || expected == actual)
 }
 
-/// True when `pattern` is a subscription pattern that [`topic_matches_pattern`]
-/// can follow.
-///
-/// A `*` must be a whole segment, or `**` as the last segment. A pattern with no
-/// segment, or any other `*`, is refused.
-#[must_use]
-pub fn is_valid_topic_pattern(pattern: &str) -> bool {
-    let segment_count = segments(pattern).count();
-    let has_segment = segment_count > 0;
-    let last_index = segment_count.saturating_sub(1);
-    let stars_are_well_placed = segments(pattern).enumerate().all(|(index, segment)| {
-        let is_last = index == last_index;
-        !segment.contains('*') || segment == "*" || (segment == "**" && is_last)
-    });
-    has_segment && stars_are_well_placed
-}
-
 /// The topic namespaces under `/hypha/` that hypha's own tools publish in. Every other
-/// name under `/hypha/` is the framework's: the transport keeps its services there
-/// (`hypha/hk/...`), and a topic's bus name drops only the leading `/`.
+/// name under `/hypha/` is kept for the framework.
 pub const FRAMEWORK_TOPIC_NAMESPACES: [&str; 1] = ["/hypha/intercept/"];
 
 /// True when `name` is reserved for the framework: `/hypha` itself, and every name under

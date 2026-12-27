@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 mod common;
-use common::TestError;
+use common::{TestError, run_with_emissions};
 use hypha_cycle::{CycleError, CycleRuntime, CycleTime, StagedMessage};
 
 fn runtime(output_count: usize, per_output_limit: u32, payload_limit: usize) -> CycleRuntime {
@@ -29,10 +29,10 @@ fn iterate(
 ) -> (Result<(), TestError>, Vec<usize>) {
     let mut emissions = Vec::new();
     let mut sent = Vec::new();
-    let result = runtime.run_iteration_with_emissions(
-        time(),
+    let result = run_with_emissions(
+        runtime,
+        (time(), Some(0)),
         || 1,
-        Some(0),
         &mut emissions,
         |_, _, out, budget| {
             for (value, &(output, len)) in staged.iter().enumerate() {
@@ -107,10 +107,10 @@ fn a_failed_send_ends_the_iteration_after_the_messages_before_it() {
 fn a_message_that_the_step_gives_back_leaves_room_for_another() {
     let mut runtime = runtime(1, 1, 8);
     let mut emissions: Vec<StagedMessage<()>> = Vec::new();
-    let result = runtime.run_iteration_with_emissions(
-        time(),
+    let result = run_with_emissions(
+        &mut runtime,
+        (time(), Some(0)),
         || 1,
-        Some(0),
         &mut emissions,
         |_, _, _, budget| {
             budget.admit(0, 1)?;
@@ -138,9 +138,7 @@ fn an_output_that_allows_no_message_per_iteration_is_refused() {
 fn an_iteration_begun_and_ended_apart_counts_its_messages_once() {
     let mut runtime = runtime(1, 2, 8);
     let mut emissions: Vec<StagedMessage<Vec<u8>>> = Vec::new();
-    let open = runtime.begin_iteration(time(), || 5, Some(7), &mut emissions);
-    assert!(open.is_ok(), "the capture failed: {open:?}");
-    let Ok(open) = open else { return };
+    let open = runtime.begin_iteration(time(), || 5, Some(7), &mut emissions).expect("open");
     assert_eq!((open.time().callback_start_nanos, open.time().message_stamp_nanos), (5, Some(7)));
 
     let admitted: Vec<_> = (0..3u8)
@@ -167,9 +165,7 @@ fn an_iteration_begun_and_ended_apart_counts_its_messages_once() {
     assert_eq!(runtime.health().output_attempts, 2);
 
     // The next iteration starts from zero counts again.
-    let open = runtime.begin_iteration(time(), || 6, Some(7), &mut emissions);
-    assert!(open.is_ok(), "the capture failed: {open:?}");
-    let Ok(open) = open else { return };
+    let open = runtime.begin_iteration(time(), || 6, Some(7), &mut emissions).expect("open");
     assert_eq!(runtime.open_parts(&open).1.admit(0, 1), Ok(()));
     assert_eq!(
         runtime.end_iteration(
@@ -194,10 +190,10 @@ fn a_begin_that_fails_opens_no_iteration() {
     assert_eq!(runtime.health().callback_failures, 1);
 
     let mut stepped = false;
-    let result: Result<(), CycleError> = runtime.run_iteration_with_emissions(
-        failing,
+    let result: Result<(), CycleError> = run_with_emissions(
+        &mut runtime,
+        (failing, Some(0)),
         || 1,
-        Some(0),
         &mut emissions,
         |_, _, _, _| {
             stepped = true;

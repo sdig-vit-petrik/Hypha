@@ -58,8 +58,6 @@ impl HyphaConfigValue {
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct HyphaCheckDeclaration {
-    /// `sizeof(HyphaCheckDeclaration)`; any other value is refused.
-    pub size: u32,
     /// The name bytes: UTF-8, not NUL-terminated, 1 to 128 bytes of `[a-z0-9_/]`.
     pub name: *const c_char,
     /// The byte count of `name`.

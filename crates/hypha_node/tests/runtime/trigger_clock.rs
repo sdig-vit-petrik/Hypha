@@ -6,10 +6,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
-use hypha_node::safe::{CallbackAction, HyphaInputSource, HyphaPublisher};
+use hypha_node::safe::{CallbackAction, HyphaPublisher};
 use hypha_node::status::Error;
 
-use crate::common::{Bus, Cycle, MS, run, run_until, send, send_at, set_clock, source, stepping};
+use crate::common::{Bus, Cycle, MS, run, run_until, send, send_at, set_clock, stepping};
 
 const SECOND: i64 = 1_000_000_000;
 
@@ -18,7 +18,6 @@ struct Rig {
     cycle: Cycle,
     trigger: HyphaPublisher,
     bus: Bus,
-    _input: HyphaInputSource,
 }
 
 impl Rig {
@@ -26,13 +25,13 @@ impl Rig {
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
         let (topic, trigger, _) = bus.topic(16);
-        let input = source(set, Some(bus.subscriber(&topic, 16)));
+        let input = bus.subscriber(&topic, 16);
         let cycle = stepping(set, 0, |_| CallbackAction::Continue);
-        let index = cycle.bind(set, &input, Queued, 1).expect("an input");
+        let index = cycle.bind(set, Some(input), Queued, 1).expect("an input");
         bus.trigger(set, &cycle, index, "trigger");
         cycle.commit(set);
         drop(lease);
-        Self { cycle, trigger, bus, _input: input }
+        Self { cycle, trigger, bus }
     }
 
     fn with_table(bus: impl FnOnce(&str) -> Bus) -> Self {

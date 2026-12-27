@@ -64,7 +64,7 @@ fn the_filter_keeps_matches_and_their_neighbours() {
 
 #[test]
 fn health_follows_liveness_and_state() {
-    let usable = NodeState { state: NodeState::INPUTS_USABLE, ..NodeState::default() };
+    let usable = NodeState { state: NodeState::READY, ..NodeState::default() };
     let waiting = NodeState { state: NodeState::WAITING, ..NodeState::default() };
     let cases = [
         (Some(false), true, Some(&usable), Health::Dead),

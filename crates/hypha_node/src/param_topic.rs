@@ -10,7 +10,7 @@
 //! | `HYPHA_PORT_TOPIC_OPTIONAL` | empty | empty |
 //!
 //! An empty result tells the SDK to open a disabled endpoint. A `~/` name is returned as
-//! written. A port names one topic: a subscription pattern (`/*/state`) is refused.
+//! written. A port names one topic: a name with `*` is refused.
 
 use hypha_core::parameters::ParamValue;
 
@@ -121,7 +121,7 @@ pub(crate) fn optional_enabled(
 /// # Errors
 /// `InvalidArgument` for an empty name, an unknown direction or rule, or a malformed
 /// entry; `NotAvailable` for a required port with no topic; `InvalidTopic` for an
-/// invalid topic name or a pattern.
+/// invalid topic name.
 pub fn param_topic(
     node: &HyphaNode,
     direction: u32,

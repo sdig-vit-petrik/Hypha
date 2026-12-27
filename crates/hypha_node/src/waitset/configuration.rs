@@ -6,7 +6,7 @@ use std::cell::RefCell;
 /// A new `WaitSet` on `node`, which co-owns the node.
 fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
     let session: &HyphaNode = &node;
-    let native = session.transport.waitset(&control_service_name(session)).map_err(Error::from)?;
+    let native = session.transport.waitset().map_err(Error::from)?;
     let shared = Arc::new(WaitSetShared::new(native.stop_handle()));
     Ok(Box::new(HyphaWaitSet {
         node,
@@ -116,28 +116,6 @@ pub fn waitset_turns(node: &HyphaNode) -> u64 {
     node.turns.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// How many native waits the `WaitSets` of `node` entered. A `WaitSet` of a node whose host
-/// clock does not sleep ([`crate::timeline::HostClock::sleeps`]) enters none.
-#[must_use]
-pub fn waitset_native_waits(node: &HyphaNode) -> u64 {
-    node.transport.native_waits()
-}
-
-/// The earliest time, in nanoseconds of the clock the timers of `set` read, at which a
-/// registration of `set` next steps with no sample: the next deadline of a timer, a timer
-/// cycle or a fallback of a triggered cycle. `None` when none has one. A caller that
-/// advances a virtual clock moves it to this time.
-///
-/// # Errors
-/// `InvalidState` inside a call of the run of `set`.
-pub fn waitset_next_wake(set: &HyphaWaitSet) -> Result<Option<i64>, Error> {
-    let registrations = set.registrations.try_borrow().map_err(|_| Error::InvalidState)?;
-    Ok(registrations
-        .iter()
-        .filter_map(|registration| registration.target.wake()?.next_wake())
-        .min())
-}
-
 /// Lend the default `WaitSet` of `node`, created on first use, to the caller until the
 /// lease drops. One lease at a time.
 ///
@@ -168,12 +146,16 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     // A subscriber created before this listener exists fired its graph event
     // with no listener to hear it. One replay now covers those joins.
     let transport = &waitset.node().transport;
-    let graph = transport.graph_listener().map_err(Error::from)?;
-    attach_framework(waitset, vec![graph], Trigger::Event, Target::Housekeeping)?;
+    // COVERAGE: the two attaches fail only at the registration limit or for a transport fault,
+    // and a node's own WaitSet holds no registration before them.
+    attach_framework(
+        waitset,
+        vec![transport.graph_listener()],
+        Trigger::Event,
+        Target::Housekeeping,
+    )?;
     // The same each second with no event: a publisher that sends nothing still admits a
     // subscriber whose refused growth is due again, and releases what one that left held.
-    // COVERAGE: the attach fails only at the registration limit or for a transport fault, and
-    // a node's own WaitSet holds only the graph registration before it.
     attach_framework(
         waitset,
         Vec::new(),
@@ -192,12 +174,7 @@ pub(crate) fn attach_framework_input(
     subscriber_mutex: &std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
 ) -> Result<(), Error> {
     let subscriber = crate::locked(subscriber_mutex);
-    let listeners = subscriber.port.open_listeners().map_err(Error::from)?;
-    if listeners.is_empty() {
-        // COVERAGE: a framework input subscribes to a literal topic, which has a listener per
-        // stream; only a wildcard has none, and the input is then refused with InvalidState.
-        return Err(Error::InvalidState);
-    }
+    let listeners = subscriber.port.open_listeners();
     attach_framework(waitset, listeners, Trigger::Event, Target::WakeOnly)
 }
 
@@ -213,13 +190,4 @@ fn attach_framework(
     let id = waitset.native_attach(listeners, trigger)?;
     registrations.push(Registration::new(id, target));
     Ok(())
-}
-
-/// A process-local control service name that no two `WaitSet`s share.
-fn control_service_name(node: &HyphaNode) -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let ordinal = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = node.host_clock().try_wall().map_or(0, hypha_time::Time::nanos);
-    format!("hypha/hk/waitset_ctl/{}_{nanos}_{ordinal}", std::process::id())
 }

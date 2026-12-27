@@ -1,5 +1,5 @@
-//! The application checks of a node in `hypha top` (#121): their rows on the node card and
-//! the badge of a node they make `DEGRADED`.
+//! What a node says of itself in `hypha top`: the badge of its state, and the rows of its
+//! application checks (#121).
 
 use hypha_sdk::health::{check_blocks, check_level_word};
 use hypha_tools::theme::{ERR, MUTED, OK, WARN};
@@ -51,36 +51,18 @@ pub(super) fn check_lines(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> Vec
     lines
 }
 
-/// The badge of a `DEGRADED` node, with what degrades it: an input that is not usable, a
-/// check at `ERROR` or `STALE`.
-fn degraded_badge(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> String {
-    let input_not_ok = state.inputs.iter().any(hypha_sdk::health::input_unusable);
-    let mut reasons = Vec::new();
-    if input_not_ok {
-        reasons.push("STALE INPUTS");
-    }
-    if state.checks.iter().any(check_blocks) {
-        reasons.push("FAILED CHECK");
-    }
-    if reasons.is_empty() {
-        return "[✖ DEGRADED]".to_owned();
-    }
-    format!("[✖ DEGRADED / {}]", reasons.join(", "))
-}
-
-/// The health badge of a node's card and its style: a `DEGRADED` node names what made it so.
+/// The badge of a node's card and its style: the state its step returned, and the reason.
 pub(super) fn state_badge(st: &hypha_sdk::msgs::hypha_msgs::NodeState) -> (String, Style) {
-    let bold = |color| Style::default().fg(color).add_modifier(Modifier::BOLD);
-    match st.state {
-        hypha_sdk::msgs::hypha_msgs::NodeState::INPUTS_USABLE => {
-            ("[● ALL INPUTS USABLE]".to_owned(), bold(OK))
-        }
-        hypha_sdk::msgs::hypha_msgs::NodeState::WAITING => {
-            ("[▲ WAITING FOR INPUTS]".to_owned(), bold(WARN))
-        }
-        hypha_sdk::msgs::hypha_msgs::NodeState::DEGRADED => (degraded_badge(st), bold(ERR)),
-        _ => ("[UNKNOWN STATE]".to_owned(), Style::default().fg(MUTED)),
-    }
+    use hypha_sdk::msgs::hypha_msgs::NodeState;
+    let (word, color) = match st.state {
+        NodeState::READY => ("● READY", OK),
+        NodeState::WAITING => ("▲ WAITING", WARN),
+        NodeState::DEGRADED => ("✖ DEGRADED", ERR),
+        _ => return ("[UNKNOWN STATE]".to_owned(), Style::default().fg(MUTED)),
+    };
+    let separator = if st.reason.is_empty() { "" } else { ": " };
+    let badge = format!("[{word}{separator}{}]", st.reason);
+    (badge, Style::default().fg(color).add_modifier(Modifier::BOLD))
 }
 
 #[cfg(test)]

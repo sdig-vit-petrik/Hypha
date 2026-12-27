@@ -12,58 +12,15 @@
 
 mod common;
 use crate::common::unique;
+#[path = "common/allocations.rs"]
+mod allocations;
+use allocations::allocations_during;
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::ffi::CString;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use hypha_ffi::*;
-
-/// Counts the allocations made by the thread that has counting switched on.
-struct CountingAllocator;
-
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
-}
-
-fn count_allocation() {
-    let _ = COUNTING.try_with(|on| {
-        if on.get() {
-            let _ = ALLOCATIONS.try_with(|count| count.set(count.get().saturating_add(1)));
-        }
-    });
-}
-
-// SAFETY: every call forwards to the system allocator with the same arguments.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count_allocation();
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
-
-fn allocations_during(work: impl FnOnce()) -> usize {
-    ALLOCATIONS.with(|count| count.set(0));
-    COUNTING.with(|on| on.set(true));
-    work();
-    COUNTING.with(|on| on.set(false));
-    ALLOCATIONS.with(Cell::get)
-}
 
 struct StepPlan {
     /// The messages to stage, in order: output index and payload.
@@ -300,16 +257,17 @@ fn a_steady_state_run_iteration_allocates_nothing() {
                 capture_steady_nanos: i64::try_from(stamp).expect("stamp"),
                 ..CycleTime::default()
             };
+            let open = runtime
+                .begin_iteration(time, || 0, Some(0), &mut emissions)
+                .expect("the iteration begins");
             runtime
-                .run_iteration_with_emissions(
-                    time,
-                    || 0,
-                    Some(0),
+                .end_iteration(
+                    open,
+                    Ok::<(), hypha_cycle::CycleError>(()),
                     &mut emissions,
-                    |_, _, _, _| Ok::<(), hypha_cycle::CycleError>(()),
                     |_, ()| Ok(()),
                 )
-                .expect("iteration");
+                .expect("the iteration ends");
         };
         if measure {
             allocations_during(|| run(runtime))
@@ -334,11 +292,6 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
         dropped: AtomicUsize::new(0),
     };
     let cycle = harness.create_cycle();
-    let mut source = ptr::null_mut();
-    assert_eq!(
-        unsafe { hypha_input_source_create(harness.waitset, ptr::null_mut(), &raw mut source) },
-        HyphaStatus::Ok
-    );
     let options = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Latest as u32,
         max_samples_per_iteration: 1,
@@ -346,7 +299,9 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
     };
     let mut index = 0;
     assert_eq!(
-        unsafe { hypha_cycle_bind_input(cycle, source, &raw const options, &raw mut index) },
+        unsafe {
+            hypha_cycle_bind_input(cycle, ptr::null_mut(), &raw const options, &raw mut index)
+        },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
@@ -355,7 +310,6 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
         assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     });
     assert_eq!(allocations, 0, "a frozen image allocated {allocations} times");
-    unsafe { hypha_input_source_destroy(source) };
     harness.destroy(cycle, &[]);
 }
 
@@ -388,8 +342,8 @@ struct Reentrant {
 /// The work of a step: read its own cycle through the C handle.
 fn reentrant_step(plan: &Reentrant) -> HyphaStatus {
     let cycle = plan.cycle.load(Ordering::SeqCst);
-    let mut head = HyphaCycleState { size: common::cycle::head_size(), ..Default::default() };
-    let mut input = HyphaInputState { size: common::cycle::input_size(), ..Default::default() };
+    let mut head = HyphaCycleState::default();
+    let mut input = HyphaInputState::default();
     let statuses = unsafe {
         [
             hypha_cycle_state(cycle, &raw mut head, &raw mut input, 1),
@@ -409,11 +363,6 @@ fn a_step_may_read_its_own_state_but_not_its_configuration() {
     };
     let cycle = harness.create_cycle();
     plan.cycle.store(cycle, Ordering::SeqCst);
-    let mut source = ptr::null_mut();
-    assert_eq!(
-        unsafe { hypha_input_source_create(harness.waitset, ptr::null_mut(), &raw mut source) },
-        HyphaStatus::Ok
-    );
     let options = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Latest as u32,
         max_samples_per_iteration: 1,
@@ -421,7 +370,9 @@ fn a_step_may_read_its_own_state_but_not_its_configuration() {
     };
     let mut index = 0;
     assert_eq!(
-        unsafe { hypha_cycle_bind_input(cycle, source, &raw const options, &raw mut index) },
+        unsafe {
+            hypha_cycle_bind_input(cycle, ptr::null_mut(), &raw const options, &raw mut index)
+        },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
@@ -434,6 +385,5 @@ fn a_step_may_read_its_own_state_but_not_its_configuration() {
         [HyphaStatus::Ok, HyphaStatus::InvalidState]
     );
     assert_eq!(health(cycle).iterations, 1);
-    unsafe { hypha_input_source_destroy(source) };
     harness.destroy(cycle, &[]);
 }

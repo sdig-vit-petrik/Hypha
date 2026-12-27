@@ -117,6 +117,7 @@ fn the_bridge_reads_only_tf_static_while_no_client_is_connected() {
 fn a_channel_follows_the_stream_that_is_published_on_its_topic() {
     use hypha_sdk::{BusNode, SampleIdentity, TopicInfo};
     use hypha_tools::foxglove::{BridgeConfig, FoxgloveBridge, ServerOptions};
+    use std::sync::Arc;
     use tungstenite::Message;
 
     const DATA_TYPE: &str = "foxglove_test/Reading";
@@ -125,7 +126,7 @@ fn a_channel_follows_the_stream_that_is_published_on_its_topic() {
     let name = hypha_testkit::unique_name("foxglove_listed");
     let topic = format!("/{name}/reading");
     let source = BusNode::new(&name).expect("the source's node");
-    let bus = BusNode::new(&format!("{name}_bridge")).expect("the bridge's node");
+    let bus = Arc::new(BusNode::new(&format!("{name}_bridge")).expect("the bridge's node"));
     let _publishers = [OLD, NEW].map(|definition| {
         let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, definition).expect("an MD5");
         source.publish_raw(&topic, DATA_TYPE, &md5, definition).expect("a publisher")
@@ -133,9 +134,8 @@ fn a_channel_follows_the_stream_that_is_published_on_its_topic() {
     let streams = bus.list_topics().expect("a listing");
     let stream_of = |definition: &str| {
         let is_it = |stream: &&TopicInfo| {
-            let schema = bus.resolve_schema_hash_now(&topic, stream.schema_hash);
-            stream.name == topic
-                && schema.expect("a schema").is_some_and(|schema| schema.definition == definition)
+            let schema = bus.resolve_schema_hash(&topic, stream.schema_hash);
+            stream.name == topic && schema.is_some_and(|schema| schema.definition == definition)
         };
         streams.iter().find(is_it).expect("a listed stream").clone()
     };
@@ -144,8 +144,8 @@ fn a_channel_follows_the_stream_that_is_published_on_its_topic() {
 
     let server_options =
         ServerOptions { address: "127.0.0.1".to_owned(), port: 0, ..ServerOptions::default() };
-    let bridge = FoxgloveBridge::start(BridgeConfig { server_options, ..BridgeConfig::default() })
-        .expect("a bridge on a free port");
+    let config = BridgeConfig { server_options, ..BridgeConfig::default() };
+    let bridge = FoxgloveBridge::start(config, &bus).expect("a bridge on a free port");
     let url = format!("ws://127.0.0.1:{}", bridge.local_port());
     let (mut client, _) = tungstenite::connect(url).expect("a client");
     let send = |stream: &TopicInfo, payload: &[u8]| {

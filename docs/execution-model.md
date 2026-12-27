@@ -53,7 +53,7 @@ What follows from this:
 
 - Housekeeping needs a running `WaitSet`. A late subscriber of a latched topic gets
   the last sample when the publisher's `WaitSet` hears the graph event that a subscriber
-  creation fires (`hypha/hk/graph/v1`), or when the publisher sends again. Schema records
+  creation fires, or when the publisher sends again. Schema records
   need no run: an endpoint writes its record when it opens.
 - Attachments may change during a run, on the run's thread, between two work items or
   inside one: a callback may create or detach a subscription, a timer or a cycle. The
@@ -118,8 +118,8 @@ requested while nothing runs is kept, so the next run returns at once. The C ABI
 A `WaitSet` may run again after it stops. Timers count the stopped time as missed
 periods, with no catch-up calls. A timer or cycle that was due when another callback failed
 the run is due still in the next run. A cycle's input history carries over, so the first step
-judges the kept samples on host time and a value may already be stale. Registrations,
-schema caches and sequence state are kept.
+judges the kept samples on host time and a value may already be stale. Registrations and
+sequence state are kept.
 
 ## 5. Bounded dispatch
 
@@ -129,13 +129,13 @@ Every turn is bounded, so one busy topic cannot starve a timer or a stop.
 |---|---|---|
 | Registrations per `WaitSet` | 128 | Attach returns `ResourceLimit`. |
 | Samples per attachment per turn | 8 | The attachment stays ready; the rotation moves on. |
-| Ready attachments served before a readiness recheck | 64, or every registration when there are more | The loop rechecks the native `WaitSet`. |
+| Calls to one ready attachment before a readiness recheck | 1 batch | The loop rechecks the native `WaitSet`. |
 | Slow-callback budget | a timer's or cycle's period; 10 ms for a subscription | A counter, and a warning at most once per second per callback. |
 
-These are engineering defaults, not safety limits; measure on the target. A bad limit is
-refused, never clamped: zero, or a batch above the dispatch budget, is `InvalidArgument`.
-The dispatcher rotates over ready attachments with a cursor, and rejected frames count
-against the batch, so corrupt traffic is bounded like valid traffic.
+These are engineering defaults, not safety limits; measure on the target. A turn serves each
+ready attachment once, then runs the due timers and looks for new arrivals and a stop before
+the next turn. Rejected frames count against the batch, so corrupt traffic is bounded like
+valid traffic.
 
 The slow-callback budget is the one limit a node sets in its file: `slow_callback_ms` in
 `[log]` (0 to 3600000). It replaces the default of every callback of the node; 0 writes no
@@ -147,20 +147,11 @@ cycles and subscriptions are timed; a replay cycle on simulated time and a trigg
 are not, so simulated time never makes a callback slow. A 10 Hz timer or cycle is judged
 against its 100 ms period, so a 45 ms step logs nothing.
 
-### 5.1 Asking a question whose answer arrives later
-
-A callback runs on the thread that must deliver every other answer, so a call that waits
-for a round trip would stop the loop that completes it. Such calls are refused inside a
-dispatch with `InvalidState`:
-
-- Schema lookups: resolve before the run (Rust `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
-  also inside a callback.
-
 ## Parts
 
 | File | Holds |
 |---|---|
 | [freshness and cycles](execution-model/cycles.md) | 6. Freshness and periodic cycles |
-| [notifications and callbacks](execution-model/callbacks.md) | 7. Notifications: every publisher notifies, the reader decides; 8. Wildcard subscriptions; 9. Waiting; 10. Callback rules |
+| [notifications and callbacks](execution-model/callbacks.md) | 7. Notifications: every publisher notifies, the reader decides; 9. Waiting; 10. Callback rules |
 | [timers and replay](execution-model/timers.md) | 11. Timers |
 | [delivery styles and troubleshooting](execution-model/troubleshooting.md) | 12. One subscriber, one delivery style; 13. What will surprise you; 14. When a callback never runs; 15. Related documents |

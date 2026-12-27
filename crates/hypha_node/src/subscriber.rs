@@ -5,32 +5,29 @@
 //! one stream.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 mod no_publisher;
 use no_publisher::NoPublisherWatch;
 pub mod framework;
-pub(crate) mod loan_budget;
 pub(crate) use framework::create_framework_subscriber;
 
 use crate::node::HyphaNode;
 use crate::sample::HyphaReceivedSample;
 use hypha_core::frame_validation::FrameValidator;
 use hypha_core::port::TopicSpec;
-use loan_budget::LoanBudget;
 
 use crate::status::Error;
 
 type BackendSubscriber = crate::backend::Subscriber;
 pub(crate) type BackendSample = crate::backend::Sample;
 
-const MAX_BORROWED_SAMPLES: usize = crate::backend::MAX_BORROWED_SAMPLES;
 pub(crate) const MODE_UNSET: u8 = 0;
 pub(crate) const MODE_RECEIVE: u8 = 1;
 /// A `WaitSet` attachment dispatches this subscriber's samples.
 pub(crate) const MODE_DISPATCH: u8 = 2;
-/// A managed input source drains this subscriber into its history.
+/// A cycle input drains this subscriber into its history.
 pub(crate) const MODE_SOURCE: u8 = 3;
 /// The node drains this framework input (`/clock`, `/clock_progress`) itself.
 pub(crate) const MODE_FRAMEWORK: u8 = 4;
@@ -45,7 +42,8 @@ pub struct FrameIdentity<'a> {
     pub topic: &'a str,
     /// Host monotonic time, in nanoseconds, at which the publisher sent the frame.
     pub transport_sent_nanos: u64,
-    /// Framework time, in nanoseconds, at which the publisher sent the frame.
+    /// Framework time of the frame, in nanoseconds: the step's time for the output of a
+    /// cycle, the send's for any other publisher.
     pub framework_sent_nanos: u64,
     /// 64-bit schema hash prefix from MD5.
     pub schema_hash: u64,
@@ -67,7 +65,6 @@ pub struct HyphaSubscriber {
     /// The MD5 of that type, empty for none.
     pub(crate) md5: String,
     pub(crate) port: BackendSubscriber,
-    budget: Arc<LoanBudget>,
     pub(crate) mode: AtomicU8,
     /// True while one `WaitSet` registration dispatches this subscriber.
     attached: AtomicBool,
@@ -185,9 +182,6 @@ impl HyphaSubscriber {
                 Err(status) => Err(ReceiveFailure::Refused(status)),
             },
             Ok(None) => Ok(None),
-            // COVERAGE: the transport fails a receive only when it cannot map a publisher's pool
-            // (`ResourceLimit`, tested in `hypha_shm`) or on a corrupt segment, which no test
-            // builds here; the failure goes to the caller as ReceiveFailure::Transport.
             Err(cause) => Err(ReceiveFailure::Transport(Error::from(cause))),
         }
     }
@@ -204,6 +198,14 @@ impl HyphaSubscriber {
             Err(held) if held == mode => Ok(held),
             Err(_) => Err(Error::InvalidOperation),
         }
+    }
+
+    /// Claim this subscriber for one cycle input, which alone drains it from then on.
+    ///
+    /// Any earlier claim returns `InvalidOperation`.
+    pub(crate) fn claim_for_input(&self) -> Result<(), Error> {
+        let previous = self.claim(MODE_SOURCE)?;
+        if previous == MODE_SOURCE { Err(Error::InvalidOperation) } else { Ok(()) }
     }
 
     /// Claim this subscriber for dispatch by one `WaitSet` registration.
@@ -296,8 +298,7 @@ pub struct SubscriberSettings {
     pub no_publisher_warning_after_nanos: u64,
 }
 
-/// Subscribe on `node` to `topic` (a literal topic or a wildcard pattern). See
-/// `hypha_subscribe_typed`.
+/// Subscribe on `node` to `topic`. See `hypha_subscribe_typed`.
 ///
 /// # Errors
 /// `InvalidSchema` for an invalid MD5 or a definition without type and MD5,
@@ -334,13 +335,13 @@ pub fn subscribe_typed(
     open(node, spec, &settings, Own { data_type, md5, schema_hash: expected_schema_hash })
 }
 
-/// Subscribe on `node` to the one stream of `schema_hash` on the literal `topic`, which the
+/// Subscribe on `node` to the one stream of `schema_hash` on `topic`, which the
 /// subscriber names no MD5 for: a reader that follows the streams a listing shows, such as
 /// a tool, reads each by its hash whether or not its schema is known. It reads no other
 /// stream, and a frame on it that names another hash is refused as in any typed subscriber.
 ///
 /// # Errors
-/// `InvalidTopic` for a refused name or a pattern, `NotAvailable` when the stream does not
+/// `InvalidTopic` for a refused name, `NotAvailable` when the stream does not
 /// exist, and the transport's error otherwise.
 pub fn subscribe_stream(
     node: &HyphaNode,
@@ -349,9 +350,6 @@ pub fn subscribe_stream(
     settings: SubscriberSettings,
 ) -> Result<Arc<HyphaSubscriber>, Error> {
     let resolved = node.resolve_name(topic)?;
-    if resolved.contains('*') {
-        return Err(Error::InvalidTopic);
-    }
     let spec = TopicSpec::new(resolved.as_str()).reading_stream(schema_hash);
     open(node, spec, &settings, Own { data_type: "", md5: "", schema_hash: Some(schema_hash) })
 }
@@ -387,12 +385,6 @@ fn open(
     }
     let name = spec.name.clone();
     let port = node.transport.subscribe(&spec).map_err(Error::from)?;
-    let depth = port.buffer_size();
-    let budget = Arc::new(LoanBudget {
-        budget: AtomicUsize::new(depth.min(MAX_BORROWED_SAMPLES)),
-        held: AtomicUsize::new(0),
-        refused: AtomicU64::new(0),
-    });
     Ok(Arc::new(HyphaSubscriber {
         owner_node: Some(node.id),
         clock: node.host_clock(),
@@ -400,28 +392,16 @@ fn open(
         data_type: data_type.to_owned(),
         md5: md5.to_owned(),
         port,
-        budget,
         mode: AtomicU8::new(MODE_UNSET),
         attached: AtomicBool::new(false),
         validator: FrameValidator::new(expected_schema_hash),
         no_publisher_watch: NoPublisherWatch::new(
-            no_publisher_delay(&name, settings.no_publisher_warning_after_nanos),
+            Duration::from_nanos(settings.no_publisher_warning_after_nanos),
             node.host_clock().instant(),
         ),
         rejection_report: hypha_time::Throttle::new(REJECTION_REPORT_NANOS),
         transport_failing: AtomicBool::new(false),
     }))
-}
-
-/// The delay before the no-publisher warning of a subscription on `topic`.
-///
-/// A wildcard pattern with no match at creation never warns.
-fn no_publisher_delay(topic: &str, warning_after_nanos: u64) -> Duration {
-    let is_pattern = topic.contains('*');
-    if is_pattern {
-        return Duration::ZERO;
-    }
-    Duration::from_nanos(warning_after_nanos)
 }
 
 pub(crate) fn host_now_nanos(clock: &dyn crate::timeline::HostClock) -> u64 {
@@ -453,11 +433,9 @@ fn validate_integrity<'a>(
 }
 
 /// The number of publishers currently connected to the subscriber's topic.
-///
-/// # Errors
-/// The transport's error when the count cannot be read.
-pub fn subscriber_publisher_count(subscriber: &HyphaSubscriber) -> Result<usize, Error> {
-    subscriber.port.publisher_count().map_err(Error::from)
+#[must_use]
+pub fn subscriber_publisher_count(subscriber: &HyphaSubscriber) -> usize {
+    subscriber.port.publisher_count()
 }
 
 /// The topic `subscriber` resolved at creation, such as `/<node>/x` for `~/x`.
@@ -470,46 +448,20 @@ pub fn subscriber_topic(subscriber: &HyphaSubscriber) -> &str {
 /// valid until it is dropped. The first receive claims the subscriber.
 ///
 /// # Errors
-/// `InvalidOperation` for a subscriber a `WaitSet` claimed, `BorrowLimit` while it holds
-/// its budget of samples, and the validation or transport error of the receive.
+/// `InvalidOperation` for a subscriber a `WaitSet` claimed, `BorrowLimit` while it holds two
+/// samples of a publisher that has more, and the validation or transport error of the receive.
 pub fn subscriber_receive(
     endpoint: &HyphaSubscriber,
 ) -> Result<Option<HyphaReceivedSample>, Error> {
     endpoint.claim(MODE_RECEIVE)?;
-    if !endpoint.budget.reserve() {
-        endpoint.budget.refused.fetch_add(1, Ordering::Relaxed);
-        return Err(Error::BorrowLimit);
-    }
-    match endpoint
+    endpoint
         .receive_checked_with(|_| (), || false)
-        .map(|received| received.map(|(sample, ())| sample))
-    {
-        Ok(Some(sample)) => Ok(Some(HyphaReceivedSample {
-            sample: Some(sample),
-            budget: Arc::clone(&endpoint.budget),
-        })),
-        Ok(None) => {
-            endpoint.budget.release();
-            Ok(None)
-        }
-        Err(ReceiveFailure::Transport(Error::BorrowLimit)) => {
-            // COVERAGE: the node's loan budget refuses a receive before the transport can run
-            // out of samples to lend; had the transport refused, the budget is released and
-            // BorrowLimit goes to the caller.
-            endpoint.budget.release();
-            endpoint.budget.refused.fetch_add(1, Ordering::Relaxed);
-            Err(Error::BorrowLimit)
-        }
-        Err(failure) => {
-            endpoint.budget.release();
-            Err(failure.error())
-        }
-    }
+        .map(|received| received.map(|(sample, ())| HyphaReceivedSample(sample)))
+        .map_err(ReceiveFailure::error)
 }
 
 /// The transport counters of one subscriber, as `hypha_subscriber_state` writes them in
-/// `HyphaInputState.transport`. Every counter but `loan_budget` and `loan_held` only grows,
-/// and wraps.
+/// `HyphaInputState.transport`. Every counter but `waiting_publishers` only grows, and wraps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Transport {
     /// `not_newer`: frames refused because their sequence was not newer
@@ -522,12 +474,6 @@ pub struct Transport {
     /// `schema_mismatch`: frames whose header names another schema than the
     /// stream they arrived on, a fault of their sender.
     pub schema_mismatch: u64,
-    /// `loan_budget`: the owning samples the subscriber may hold at once.
-    pub loan_budget: u64,
-    /// `loan_held`: the owning samples it holds now.
-    pub loan_held: u64,
-    /// `loan_refused`: owning receives refused because the budget was full.
-    pub loan_refused: u64,
     /// `waiting_publishers`: the live publishers of the subscriber's streams that have not
     /// admitted it yet; a state, not a counter. Its stream from each starts at admission.
     pub waiting_publishers: u64,
@@ -541,7 +487,7 @@ impl Transport {
     }
 }
 
-/// The counters of `endpoint`. Each counter is read atomically, the eight not at one instant.
+/// The counters of `endpoint`. Each counter is read atomically, the five not at one instant.
 #[must_use]
 pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
     let validation = endpoint.validator.stats();
@@ -550,10 +496,6 @@ pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
         invalid_frame: validation.invalid_frame,
         corrupt_payload: validation.corrupt_payload,
         schema_mismatch: validation.schema_mismatch,
-        // `usize` is at most 64 bits on every supported target.
-        loan_budget: u64::try_from(endpoint.budget.budget.load(Ordering::Acquire)).unwrap_or(0),
-        loan_held: u64::try_from(endpoint.budget.held.load(Ordering::Acquire)).unwrap_or(0),
-        loan_refused: endpoint.budget.refused.load(Ordering::Acquire),
         waiting_publishers: u64::try_from(endpoint.port.waiting_publishers()).unwrap_or(u64::MAX),
     }
 }

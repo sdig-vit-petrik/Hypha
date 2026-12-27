@@ -343,6 +343,7 @@ class Reporter
     void onTick()
     {
         this->print("report");
+        this->setNodeState();
         if (this->settings_.slowEnabled) {
             std::this_thread::sleep_for(Milliseconds(this->settings_.slowStallMs));
         }
@@ -372,6 +373,20 @@ class Reporter
     }
 
   private:
+    /// The node has no cycle, so no step returns its state: each report sets it.
+    void setNodeState()
+    {
+        const uint64_t received = this->cloudForwarder_.received();
+        if (received == 0) {
+            hypha::setState(hypha::waiting("no cloud yet"));
+        } else if (received == this->reportedClouds_) {
+            hypha::setState(hypha::degraded("no cloud since the last report"));
+        } else {
+            hypha::setState(hypha::ready());
+        }
+        this->reportedClouds_ = received;
+    }
+
     static unsigned long long load(const std::atomic<uint64_t>& counter)
     {
         return static_cast<unsigned long long>(counter.load(std::memory_order_relaxed));
@@ -388,8 +403,7 @@ class Reporter
         const hypha::InputTransport& transport = state.transport;
         std::printf(
             "%s t=%.3f %s received=%llu missing=%llu not_newer=%llu invalid_frame=%llu "
-            "corrupt_payload=%llu schema_mismatch=%llu loan_budget=%llu "
-            "loan_held=%llu loan_refused=%llu\n",
+            "corrupt_payload=%llu schema_mismatch=%llu\n",
             kind,
             seconds,
             name,
@@ -398,10 +412,7 @@ class Reporter
             static_cast<unsigned long long>(transport.notNewer),
             static_cast<unsigned long long>(transport.invalidFrame),
             static_cast<unsigned long long>(transport.corruptPayload),
-            static_cast<unsigned long long>(transport.schemaMismatch),
-            static_cast<unsigned long long>(transport.loanBudget),
-            static_cast<unsigned long long>(transport.loanHeld),
-            static_cast<unsigned long long>(transport.loanRefused)
+            static_cast<unsigned long long>(transport.schemaMismatch)
         );
     }
 
@@ -413,6 +424,7 @@ class Reporter
     const CloudQueue&                                  queue_;
     const WorkerCounters&                              counters_;
     const hypha::Timer*                                timer_{nullptr};
+    uint64_t                                           reportedClouds_{0};
 };
 
 /// The node. The constructor reads the parameters, so a bad file ends the run with exit 78

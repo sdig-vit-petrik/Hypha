@@ -11,9 +11,8 @@
 //!
 //! The domain lives in `/dev/shm/hypha-<domain>/` (`/dev/shm/hypha/` for the domain
 //! without a name); on macOS under `/tmp`, in plain files. A node or an endpoint comes and goes
-//! under one `flock`. A send and a receive never wait for that lock, but for one case: a wildcard
-//! subscriber takes it to join a stream created after it. This crate creates no thread and
-//! forbids `unsafe`: the mappings and the futex wait are in `hypha_sys`.
+//! under one `flock`. A send and a receive never wait for that lock. This crate creates no
+//! thread and forbids `unsafe`: the mappings and the futex wait are in `hypha_sys`.
 //!
 //! # Backend error codes
 //!
@@ -30,7 +29,7 @@
 //! | 34 | a `WaitSet`'s wait failed | an internal kernel failure |
 //! | 41 | the dead run of the node's own name could not be reclaimed | `hypha clean` with the domain stopped |
 //!
-//! Every send wakes the `WaitSet`s of its subscribers. A wildcard subscriber is polled.
+//! Every send wakes the `WaitSet`s of its subscribers.
 
 #![deny(clippy::as_conversions)]
 
@@ -71,14 +70,10 @@ pub use crate::discovery::{DiscoveredNode, DiscoveredService, list_nodes};
 pub use crate::domain::MAX_BORROWED_SAMPLES;
 pub use crate::publisher::{Loan, Publisher};
 pub use crate::qos::PortBytes;
-pub use crate::schema::{
-    RecordedStream, invalid_record_count, lookup_schema, schema_file_path, topic_records,
-};
+pub use crate::schema::ResolvedSchema;
 pub use crate::subscriber::{Sample, Subscriber};
 pub use crate::transport::{GraphWatch, Steady, Transport};
-pub use crate::waitset::{
-    Dispatcher, EventOutcome, Listener, Pace, Progression, StopHandle, Trigger, WaitSet,
-};
+pub use crate::waitset::{EventOutcome, Listener, Progression, StopHandle, Trigger, WaitSet};
 pub use crate::wake::failed_notifications;
 
 // COVERAGE: these two functions are only evaluated by the compiler, in the `const _`

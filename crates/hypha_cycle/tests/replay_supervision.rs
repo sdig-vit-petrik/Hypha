@@ -3,23 +3,14 @@
 #![cfg(test)]
 
 mod common;
-use common::{RunIteration, TestError, captures};
+use common::{RunIteration, TestError, captures, queued};
 use hypha_cycle::{
-    BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime, FAULT_STALE,
-    QueueOverflowPolicy, SampleOrigin, SupervisionLimits, TriggerStep,
+    CycleHistory, CycleRuntime, CycleTime, FAULT_STALE, SampleOrigin, SupervisionLimits,
+    TriggerStep,
 };
 use std::sync::{Arc, Mutex};
 
 const MS: u64 = 1_000_000;
-
-fn queued(max_samples_per_iteration: usize) -> BindingOptions {
-    BindingOptions {
-        mode: CaptureMode::Queued,
-        silence_nanos: 0,
-        max_samples_per_iteration,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    }
-}
 
 /// One replay step at `cut`, with the inputs cut at that deadline.
 fn replay_step(runtime: &mut CycleRuntime, cut: u64) -> Result<(), TestError> {
@@ -43,7 +34,7 @@ fn replay_steps_over_one_drain_are_not_silent_while_data_exists_in_each_period()
         history.lock().expect("history").push(&payload, stamp, stamp);
     }
     let mut runtime = CycleRuntime::new();
-    runtime.add_binding(Arc::clone(&history), queued(8)).expect("binding");
+    runtime.add_binding(Arc::clone(&history), queued(8, 0)).expect("binding");
     runtime
         .set_supervision(0, SupervisionLimits { silence_nanos: 50 * MS, stagnation_nanos: 0 })
         .expect("supervision");
@@ -87,7 +78,7 @@ fn a_sample_that_arrives_after_a_later_one_was_read_is_read_next_and_none_twice(
             history.lock().expect("history").push_from(&[], stamp, stamp, origin);
         };
         let mut runtime = CycleRuntime::new();
-        runtime.add_binding(Arc::clone(&history), queued(8)).expect("binding");
+        runtime.add_binding(Arc::clone(&history), queued(8, 0)).expect("binding");
         let mut step = |cut| {
             let replay_cut_nanos = Some(cut);
             let time = CycleTime { replay_cut_nanos, trigger_step, ..CycleTime::default() };

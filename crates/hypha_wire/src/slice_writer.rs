@@ -212,10 +212,4 @@ impl<'a> SliceWriter<'a> {
     pub fn remaining(&self) -> usize {
         self.buffer.len().saturating_sub(self.cursor)
     }
-
-    /// Returns true if the buffer is completely full.
-    #[must_use]
-    pub fn is_full(&self) -> bool {
-        self.remaining() == 0
-    }
 }

@@ -35,9 +35,8 @@ still usable; it reaches the binding only through `hypha_cycle_bind_input_superv
 Subscribers do not reject frames by age. A cycle judges its bindings at one instant on
 the host monotonic clock that `hypha_clock_steady_now_nanos` reads: `NeverArrived`
 before the first frame, `Usable` inside the limit, and `Stale` after it or when the
-frame was sent after that instant. A binding without a limit never expires. Node
-health judges the same bindings with the same rule, so no SDK keeps an age rule of
-its own.
+frame was sent after that instant. A binding without a limit never expires. The input
+rows of `~/state` carry the same verdicts, so no SDK keeps an age rule of its own.
 
 ## Counters
 
@@ -48,26 +47,19 @@ reads a subscriber's with `RawSubscriber::state().read()`. The node's callback c
 reach a program only as log lines (#510).
 
 `hypha_subscriber_state` writes the state of a subscriber as one `HyphaInputState` struct,
-owned by the caller, so the C, C++ and Rust numbers cannot differ. The caller sets its
-first field, `size`, to `sizeof(HyphaInputState)`; the library checks it exactly and
-refuses any other value with `InvalidArgument`. Any thread may read it, also during a run
-that dispatches the subscriber. A subscriber has no capture: `has_capture` and
+owned by the caller, so the C, C++ and Rust numbers cannot differ. Any thread may read it,
+also during a run that dispatches the subscriber. A subscriber has no capture: `has_capture` and
 `age_rejections` are 0. `loss` counts the samples the subscriber never delivered, by cause;
 for a subscriber only `loss.sequence` is nonzero, the frames it lost before it read them.
-`transport` holds the eight transport fields, one `uint64_t` each. `transport.not_newer`
+`transport` holds the five transport fields, one `uint64_t` each. `transport.not_newer`
 counts refused duplicate or reordered frames; a lost frame is counted in `loss.sequence`.
-`loan_budget` is the effective
-per-subscriber budget of owning samples, or for a subscriber a `WaitSet` dispatches, of
-deliveries its callbacks keep (1); `loan_held` is the number of samples the subscriber
-holds; `loan_refused` counts receives, or keeps of a delivery, refused because the budget
-was full; `waiting_publishers` is the number of live publishers of the subscriber's streams that
+`waiting_publishers` is the number of live publishers of the subscriber's streams that
 have not admitted it yet (a state, not a counter): its stream from each starts at admission
 ([architecture/shm-transport.md](../architecture/shm-transport.md) §6.5).
 
 `hypha_cycle_state(cycle, head, inputs, capacity)` writes the state of a cycle as of its last
 finished step: a `HyphaCycleState` head and one `HyphaInputState` per input. Any thread may
-call it, also during a run. The caller owns both and sets the `size` of the head and of each
-entry exactly as for a subscriber. The head holds `input_count` and the cycle's counters
+call it, also during a run. The caller owns both. The head holds `input_count` and the cycle's counters
 (`health`). `inputs[i]` is the input the caller bound with index `i`; it has no name, and
 `~/state` names the inputs. An entry has `has_capture` 1 after its cycle's first step, and its
 `capture` holds the `HYPHA_CYCLE_VERDICT_*` verdict, the `stagnant` and `late` flags, `ok`,
@@ -76,10 +68,9 @@ input that never arrived and has passed its limit; it is 0 for an input with no 
 `loss`, `age_rejections` and `transport` are those of `hypha_subscriber_state`, with the loss
 by cause of the cycle input. `inputs` may be null only with a `capacity` of 0. When `capacity`
 is below `input_count`, the call returns `TooLarge`, sets `head->input_count` and writes
-nothing else: call again with room for that many. Any wrong `size` is `InvalidArgument`,
-and nothing is written.
+nothing else: call again with room for that many.
 
-## Service limits and wildcards
+## Service limits
 
 Every stream has one shape (`hypha_core::port::qos`), and no endpoint configures it. A
 stream admits 64 publishers (`MAX_PUBLISHERS`) and 64 subscribers (`MAX_SUBSCRIBERS`). Each
@@ -121,18 +112,9 @@ with the domain stopped: an endpoint that meets a segment of another build is re
 `Backend` (status 6), and the log names the segment and `hypha clean`. A process of
 abi.revision 44 and one of 46 cannot share a domain.
 
-A wildcard subscriber attaches only to streams that already exist: of each topic its
-pattern matches, the stream of its MD5, or every stream of the topic when it names none.
-It never creates one. It joins a matching stream created later at a receive after the
-registry epoch moved, and matches the pattern at no other receive: matching lists every
-stream on the machine, so the cost grows with the whole machine rather than with the
-subscription. A stream that refuses it after creation is logged and skipped. A subscriber
-of a topic that names no MD5 reads the streams that exist at creation. The rules are in
-`docs/engineering-traps.md`.
-
-The matching rule is `hypha_core::port::topic_matches_pattern`,
-which the Rust SDK re-exports as `hypha_sdk::topic_matches_pattern`, so a node that lists
-topics itself selects the same set; the C ABI carries no copy of it.
+A subscription names one topic. A tool that reads the topics of a pattern lists the streams
+and filters them with `hypha_core::port::topic_matches_pattern`, which the Rust SDK re-exports
+as `hypha_sdk::topic_matches_pattern`; the C ABI carries no copy of it.
 
 ## Streams
 
@@ -146,9 +128,8 @@ own subscriber queues and publisher slots, and wakes only its own subscribers.
 | Endpoint | Stream |
 |---|---|
 | Publisher | the stream of its MD5 |
-| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. On a literal topic it creates the stream when no publisher has |
+| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. It creates the stream when no publisher has |
 | Subscriber that names no MD5 (`subscribe_raw` of `hypha_sdk`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
-| Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none, and those created later; read every 1 ms |
 
 A topic name is at most 238 bytes after its `/` (`hypha_core::port::MAX_TOPIC_NAME_BYTES`):
 a stream's service name adds 17 bytes, and stays within 255. An endpoint that names an MD5
@@ -169,7 +150,7 @@ domain reclaims a dead node: it then removes every record whose stream is gone. 
 computes the MD5 from the definition, not the type name) share a stream, as
 their bytes are the same. A node of another hypha build does not see a stream it did not
 write: two release lines do not share a domain (release-policy.md §2). A listing of the
-streams (a wildcard or a subscription without an MD5) that meets streams of such a build
+streams (as of a subscription without an MD5) that meets streams of such a build
 warns once per process: `hypha: <n> streams of another hypha build are in this domain: they
 are not visible to this build; run one hypha build per domain`.
 
@@ -210,7 +191,7 @@ alone, as ROS 1 serialized bytes, so a payload has no header in front of it.
 | `publisher_id` | 64 bits | Publisher-instance identifier |
 | `sequence` | 64 bits | Per-publisher send sequence. It wraps to zero after the maximum value |
 | `transport_sent_nanos` | 64 bits | Host monotonic send time |
-| `framework_sent_nanos` | 64 bits | Framework send time: simulated on a sim-time node, wall otherwise, or the value set on the loan |
+| `framework_sent_nanos` | 64 bits | Framework time, simulated on a sim-time node and wall otherwise: the time of the step for the output of a cycle, the time of the send for any other publisher, or the value set on the loan. Measure a latency with `transport_sent_nanos` |
 | `crc` | 32 bits | CRC-32C (Castagnoli) that starts from the topic code and runs over `magic`, `flags`, the five 64-bit fields above in order, `payload_len`, then the payload |
 | `payload_len` | 32 bits | The message's bytes: the first `payload_len` bytes of the sample's slice |
 | payload | variable | ROS 1 serialized message bytes, the first `payload_len` bytes of the sample's user payload |
@@ -351,9 +332,9 @@ delivery lock so subscribers always receive frames in strict sequence order. For
 real-time scheduling on a single publishing thread, hand data across threads through an
 application queue (`docs/features.md`, "Hand-over to the publishing thread"). The node
 observation calls (`hypha_node_ok`, `hypha_node_shutdown`) are safe to use while another
-thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_check_set` may be called from any thread, as the
-application's checks are read under a lock held for the copy only. Call `hypha_node_state`
-on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
+thread runs a `WaitSet`, and so are the cycle snapshot `hypha_cycle_state`. `hypha_node_check_set` and
+`hypha_node_set_state` may be called from any thread, as what they set is read under a lock held for
+the copy only. Call `hypha_node_state` on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
 
 The caller pulls the work of a run. `hypha_waitset_next` returns one item as plain data in a
 `HyphaWork`: a sample (`HYPHA_WORK_SAMPLE`), one due period of a timer (`HYPHA_WORK_TIMER`),
@@ -369,7 +350,7 @@ One thread runs one `WaitSet`. `hypha_waitset_request_stop` and
 running `WaitSet`, and a stop that arrives before
 the run starts is recorded, so the next run returns at once.
 
-Every other call that names a `WaitSet`, one of its cycles or input sources, and every
+Every other call that names a `WaitSet` or one of its cycles, and every
 run, claims the `WaitSet` for the calling thread first, with one compare-and-swap of
 its owner, and releases it when it returns; a run holds the claim from its first
 `hypha_waitset_next` to its end, and a call between a work item and its
@@ -380,14 +361,14 @@ another thread is inside a call is a refused run, not undefined behaviour. Any t
 `hypha_subscriber_state` while a run goes on.
 
 During a run, the thread that runs it may attach and detach registrations, and create,
-configure and destroy cycles and input sources, between two calls of `hypha_waitset_next`
+configure and destroy cycles, between two calls of `hypha_waitset_next`
 or while it holds an item. Each change takes effect at the next `hypha_waitset_next`: a new
 registration is served from then on, and a detached one is never handed out again. An item
 already handed out stays valid until its `hypha_waitset_done`. A cycle whose step is open
 can be destroyed: its handle is freed, the step stays valid, and the cycle leaves at the end
 of `hypha_waitset_done`. Any other such call from another thread during a run is refused with
-`InvalidState`, except the destroy of a cycle or of the last handle of an input source: it
-frees the handle, and the cycle or the source leaves at the next `hypha_waitset_next`, at the
+`InvalidState`, except the destroy of a cycle: it
+frees the handle, and the cycle leaves at the next `hypha_waitset_next`, at the
 end of the next `hypha_waitset_done`, or at the end of the run, whichever the run thread
-reaches first. A `WaitSet` that does not run keeps them until its next call of those, or the
+reaches first. A `WaitSet` that does not run keeps it until its next call of those, or the
 node's destruction.

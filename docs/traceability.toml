@@ -123,7 +123,7 @@ tests = [
 [[requirement]]
 id = "FSR-12"
 tests = ["hypha_node/runtime", "cxx:test_subscriber"]
-evidence = "Inspection: a receive pops the ring and reads the clock, and every 5 s looks for dead nodes. It waits for no other process, but for a wildcard subscription ([dependency-assessment.md](dependency-assessment.md) §3, TR-12)"
+evidence = "Inspection: a receive pops the ring and reads the clock, and every 5 s looks for dead nodes. It waits for no other process ([dependency-assessment.md](dependency-assessment.md) §3, TR-12)"
 
 [[requirement]]
 id = "FSR-13"
@@ -339,7 +339,7 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 id = "NFR-02"
 tests = ["run:miri", "run:loom", "run:asan", "run:tsan"]
 evidence = "`unsafe` is forbidden by lint outside the modules that `docs/rust-style.md` lists. `scripts/miri.sh`, `scripts/loom.sh` and `scripts/sanitize.sh`; [verification-plan.md](verification-plan.md) §2.1 gives what each one covers"
-gap = "Miri cannot run a node, `hypha_ffi`, or a test that maps a file or spawns a process; those parts have the sanitizer runs only. Miri, loom and the sanitizers run weekly in `.github/workflows/memory-models.yml`, not on a pull request."
+gap = "Miri cannot run a node, `hypha_ffi`, or a test that maps a file or spawns a process, and it leaves out the crates where `unsafe` is forbidden; those parts have the sanitizer runs only. Miri, loom and the sanitizers run weekly in `.github/workflows/memory-models.yml`, not on a pull request."
 
 [[requirement]]
 id = "NFR-03"
