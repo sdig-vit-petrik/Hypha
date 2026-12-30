@@ -83,7 +83,10 @@ class Fuser final : public hypha::CycleNode
 
     hypha::State step(const hypha::CycleTime& time) override
     {
-        Seen       seen{.now = time.now, .fired = time.atDeadline ? "deadline" : "", .dt = time.dt};
+        Seen seen;
+        seen.now = time.now;
+        seen.fired = time.atDeadline ? "deadline" : "";
+        seen.dt = time.dt;
         const auto note = [&seen](const char* name, const auto& port) {
             for (const auto& sample : port.samples()) {
                 seen.fired += name + std::to_string(static_cast<int>(sample.data));
