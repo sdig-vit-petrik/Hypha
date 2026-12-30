@@ -30,8 +30,11 @@ Every topic has one stream shape, as in ROS Noetic. No endpoint configures a top
   reaches only the subscriber that joined, so a join adds no `notNewer` rejection at a connected
   subscriber.
 - `hypha::maxPayloadDynamic(bytes)` bounds the largest message, in serialized bytes, of a type whose
-  size varies. A larger message is `TooLarge` and is not sent. Without it, a variable-size publisher
-  is growable (section 7.1). A fixed-size type is bounded to its encoded size.
+  size varies. `Publisher::publish()` refuses a larger message with `TooLarge` and does not send it.
+  In a cycle, `Output::send()` of a larger message fails the step and ends the run
+  ([cycles.md](../execution-model/cycles.md) §6.3); `Output::loan()` refuses one without failing the
+  step. Without the bound, a variable-size publisher is growable (section 7.1). A fixed-size type is
+  bounded to its encoded size.
 - Replay: on simulated time a sample a queue drops fails the run (`SequenceGap`, "replay not
   faithful"). A node drains its inputs on every `/clock`, so under `hypha play` a queue holds one
   chunk, which the player splits to fit, so a short queue gives a replay with more, smaller chunks.
@@ -86,7 +89,8 @@ A large message needs a payload bound and short queues:
 1. Compute the message size. `hypha::serializedSize(head, n)` (`hypha/message_size.h`) is the size
    of a message whose single array holds `n` bytes. `head` names the other fields (`frame_id`,
    `encoding`, a cloud's `fields`); its array is not read, so leave it empty. For a cloud of varying
-   size, `n` is the largest point count you accept times `point_step`. A larger cloud is `TooLarge`.
+   size, `n` is the largest point count you accept times `point_step`. A larger cloud is `TooLarge`,
+   which ends the node when a cycle sends it: check the size of a cloud that may be larger.
 2. Bound the publisher with that size, and give each reader the queue it needs. The three lines
    are one publisher and its two kinds of reader:
 

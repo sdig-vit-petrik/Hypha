@@ -82,9 +82,10 @@ class Output final : public Port
     /// @brief Write one message in place with one path: loan a slot for @p head (as loan()),
     ///        call @p fill with the loan, and send the first bytes it returns, as
     ///        send(Loan&&, used) does. A slot that is not free (PoolExhausted, LoanLimit,
-    ///        ResourceLimit, TooLarge) is no failure: @p fill writes memory of its own of the
-    ///        same shape, and the same bytes go out through send(const M&), which handles
-    ///        a refusal as it always does (counted, the frame lost). @p fill sees a Loan<M>
+    ///        ResourceLimit, TooLarge) is no failure yet: @p fill writes memory of its own of the
+    ///        same shape, and the same bytes go out through send(const M&). There a message past
+    ///        the payload bound or perStep() fails the step, and one with no slot free fails the
+    ///        run at the dispatch; loan() refuses without failing either. @p fill sees a Loan<M>
     ///        either way: write data(), set the numbers of `loan.message()`, return the bytes used
     ///        (at most capacity(), whole elements), or std::nullopt to send nothing (a
     ///        refused input). @p fill runs once and, on a disabled output, still runs. The

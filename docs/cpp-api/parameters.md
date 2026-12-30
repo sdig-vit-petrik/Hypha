@@ -143,6 +143,21 @@ file that wrote it. Tables merge key by key. Each file overrides its own include
 overrides it in turn: the nearest file wins. An overriding scalar or list replaces the key at any depth,
 with one debug line `hypha: <key> from <file> overrides <included file>`. So a variant of a config
 includes it and sets only the keys it changes (`examples/sensor_pipeline/config/processor_slow.toml`). One file may appear in two branches with disjoint keys.
+
+Nodes of one kind share one parameter file, with an environment variable for what differs. `${NAME}` gives
+text, so a number that differs comes from a file that the variable names:
+
+```toml
+# uav.toml, started with UAV=1, UAV=2, ...
+include = ["aircraft${UAV}.toml"]   # aircraft2.toml holds: aircraft = 2
+[node]
+name = "uav${UAV}"
+[ports.outputs.odom]
+topic = "/uav${UAV}/odom"
+```
+
+`UAV=2 hypha param dump uav.toml` prints what one of them reads.
+
 Node creation fails with `InvalidArgument`, naming file and key, for:
 
 - a file that cannot be read, or an `include` that is not an array of strings;

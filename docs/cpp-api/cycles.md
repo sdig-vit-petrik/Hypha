@@ -149,7 +149,9 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   step, a fallback step runs with every trigger empty, and each trigger past its own limit is
   `stale()`. An untimed trigger (`silence_ms = 0` or `unsupervised`) is never `stale()` and sets no
   fallback; a cycle whose triggers are all untimed runs no fallback and no step before its first
-  trigger sample, as a ROS callback with no timeout.
+  trigger sample, as a ROS callback with no timeout. `silence_ms` is no timer: on host time it also
+  refuses a trigger sample that comes to its step later than that, so a short limit that is there for
+  its fallback loses samples. A step at a time of its own is `setDeadline()`.
 - Deadline: `setDeadline(Time at)`, called inside a step, asks for the next step at `at` with
   no sample, whatever any `silence_ms` says. That step has `CycleTime::atDeadline` true and
   every trigger empty, and logs no stale line for it. A later call replaces the request, a

@@ -90,8 +90,10 @@ hypha::State step(const hypha::CycleTime&) override {
 One path instead of two: `output.sendInPlace(head, capacityBytes, fill)` loans a slot, calls
 `fill(Loan<M>&)` and sends the `size_t` bytes it returns. When the slot is not free
 (`PoolExhausted`, `LoanLimit`, `ResourceLimit`, `TooLarge`), `fill` gets a `Loan<M>` of memory
-of its own and the same bytes go out through `send(const M&)`, which handles a refusal as it
-always does (counted, the frame lost). It returns true when the bytes were written in the slot.
+of its own and the same bytes go out through `send(const M&)`. A refusal that stands there ends the
+run: a message over `maxPayloadDynamic()` or past `perStep()` fails the step, and one with no slot
+free fails the run when the step sends. To drop such a message and go on, call `loan()` instead. It
+returns true when the bytes were written in the slot.
 `fill` runs once, and runs also on a disabled output. `loan.data()` is the loan's `capacity()`
 bytes after the head; write each field with `std::memcpy`, since an array of the ROS 1 encoding
 starts at any byte.

@@ -183,6 +183,7 @@ if (!this->odom_.enabled()) {
 | `ros::spin()` | `hypha::runNode<App>(argc, argv, "name")` | Runs `node.run()` and returns the exit code of §10.2. |
 | `ros::shutdown()` from another thread | `hypha::requestStop()` | The one call another thread may make on a running node. For a failure, `failRun(reason)`. |
 | `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` gives the `Status` of the last attempt | The status names the reason: a disabled publisher, a message too large, an exhausted pool, a transport failure. |
+| A driver's watchdog on its device | `hypha::Check answers{"gnss/serial_port", "receiver answers", hypha::silence(2_s)};` and `answers.ok()` for each packet ([cpp-api/nodes.md](../cpp-api/nodes.md) §2.7) | A driver without a cycle keeps the state of its last `hypha::setState()` when the device goes silent. The check becomes `STALE` with no call. |
 | `ROS_WARN_THROTTLE(1, ...)` | `HYPHA_LOG_WARN_THROTTLE(1.0, "{}", x)` | The first call writes, later calls at most once per period, on host monotonic time. |
 | `ROS_WARN_ONCE`, `ROS_WARN_COND` | `HYPHA_LOG_WARN_WHEN(state, false, ...)` | Writes when `state` turns from false to true at that call site. |
 | `pub.getNumSubscribers()` | `pub.subscriberCount()` | `std::optional<size_t>`. Empty: no count available (a disabled publisher, or a transport that cannot count). `0`: counted, no subscriber now. |
