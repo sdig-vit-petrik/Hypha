@@ -422,6 +422,7 @@ if(HYPHA_BUILD_TESTS)
   if(NOT HYPHA_BUILD_TESTING_MCAP)
     list(REMOVE_ITEM HYPHA_PUBLIC_HEADERS
       "hypha/testing/mcap_replay.h"
+      "hypha/testing/mcap_feed.h"
       "hypha/testing/mcap_file.h")
   endif()
   set(HYPHA_HEADER_UNITS)
@@ -467,6 +468,7 @@ if(HYPHA_BUILD_TESTS)
     add_executable(test_hypha_mcap_replay
       test/test_main.cpp
       test/test_mcap_replay.cpp
+      test/test_mcap_replay_triggered.cpp
     )
     target_link_libraries(test_hypha_mcap_replay PRIVATE hypha hypha::testing_mcap GTest::gtest)
     target_compile_definitions(test_hypha_mcap_replay PRIVATE

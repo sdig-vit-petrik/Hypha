@@ -27,7 +27,7 @@ class McapFile final
 {
   public:
     /// @throws std::runtime_error when the file does not open.
-    explicit McapFile(const std::string& path)
+    explicit McapFile(const std::string& path) : path_(path)
     {
         const uint8_t* const  pathBytes = reinterpret_cast<const uint8_t*>(path.data());
         size_t                errorLength = 0;
@@ -86,6 +86,68 @@ class McapFile final
         return channel;
     }
 
+    /// @brief True when the file has a channel of @p topic.
+    bool holdsTopic(const std::string& topic) const
+    {
+        const size_t count = this->channelCount();
+        for (size_t index = 0; index < count; ++index) {
+            if (mcapText(this->channel(index).topic) == topic) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// @brief Refuse a topic the file does not hold, and each channel of it that is not
+    ///        ROS 1 or was recorded as another type name than @p typeName or MD5 than @p md5.
+    /// @throws std::runtime_error naming the file, the topic and the fault.
+    void requireTopic(
+        const std::string& topic, const std::string& typeName, const std::string& md5
+    ) const
+    {
+        const std::string prefix =
+            "hypha: McapReplay '" + this->path_ + "': topic '" + topic + "': ";
+        const size_t count = this->channelCount();
+        for (size_t index = 0; index < count; ++index) {
+            const HyphaMcapChannel channel = this->channel(index);
+            if (mcapText(channel.topic) != topic) {
+                continue;
+            }
+            const std::string schemaEncoding = mcapText(channel.schema_encoding);
+            if (schemaEncoding != "ros1msg") {
+                throw std::runtime_error(
+                    prefix + "its schema encoding is '" + schemaEncoding
+                    + "', not 'ros1msg': the replay decodes ROS 1 messages only"
+                );
+            }
+            const std::string messageEncoding = mcapText(channel.message_encoding);
+            if (messageEncoding != "ros1") {
+                throw std::runtime_error(
+                    prefix + "its message encoding is '" + messageEncoding + "', not 'ros1'"
+                );
+            }
+            const std::string recordedType = mcapText(channel.type_name);
+            if (recordedType != typeName) {
+                throw std::runtime_error(
+                    prefix + "recorded as " + recordedType + ", but the port reads " + typeName
+                );
+            }
+            const std::string recordedMd5 = mcapText(channel.md5);
+            const bool        otherMd5 = !recordedMd5.empty() && recordedMd5 != md5;
+            if (otherMd5) {
+                throw std::runtime_error(
+                    prefix + "recorded as " + recordedType + " with MD5 " + recordedMd5
+                    + ", but the port's " + typeName + " has MD5 " + md5
+                );
+            }
+        }
+        if (!this->holdsTopic(topic)) {
+            throw std::runtime_error(
+                "hypha: McapReplay '" + this->path_ + "': the file holds no topic '" + topic + "'"
+            );
+        }
+    }
+
     /// @brief Add the channels of @p topic to the messages next() returns.
     void select(const std::string& topic)
     {
@@ -127,6 +189,7 @@ class McapFile final
         );
     }
 
+    std::string      path_;
     HyphaMcapReader* reader_{nullptr};
 };
 

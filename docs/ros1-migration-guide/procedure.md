@@ -376,7 +376,8 @@ TEST(ImuFilterStep, ReadsTheMagnetometerWhenItIsUsable)
   report each fixture's agreement. The step replay is one gtest with `hypha::testing::McapReplay`
   (`hypha/testing/mcap_replay.h`; link `hypha::testing_mcap`): it feeds the recorded inputs into the
   harness step by step, on the deadlines and with the sample ages a bus replay gives, and `read<M>()`
-  returns the golden outputs decoded. Feed an optional input that only some recordings hold with
+  returns the golden outputs decoded. A triggered node is replayed without a rate and with
+  `replay.setTrigger(port)` for each trigger. Feed an optional input that only some recordings hold with
   `feedIfPresent(port)`. Replay a recording whose publishers stop early through the silence with
   `replay.endAt(time)`, so the test sees the stale steps and the cleared outputs. Python is needed only to
   generate fixtures (cpp-api.md, "Test a step without a bus").

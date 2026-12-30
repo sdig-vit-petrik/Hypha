@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -280,14 +282,15 @@ class StepCycle : public hypha::Cycle
     };
 };
 
-/// @brief The text of the std::runtime_error that @p call throws, or an empty text when
-///        it throws none. An endpoint that the library refuses names its status there.
-template <typename Call>
+/// @brief The text of the @p E, a std::runtime_error by default, that @p call throws, or an
+///        empty text when it throws none. An endpoint that the library refuses names its
+///        status there.
+template <typename E = std::runtime_error, typename Call>
 std::string refusalOf(Call&& call)
 {
     try {
         call();
-    } catch (const std::runtime_error& error) {
+    } catch (const E& error) {
         return error.what();
     }
     return {};
@@ -305,6 +308,35 @@ std::string refusal(Read read)
     }
     return {};
 }
+
+/// @brief A parameter file in the temporary directory, removed with the object.
+class ParameterFile
+{
+  public:
+    ParameterFile(const std::string& name, const std::string& text)
+        : path_(std::filesystem::temp_directory_path() / name)
+    {
+        std::ofstream output(this->path_);
+        output << text;
+    }
+
+    ParameterFile(const ParameterFile&) = delete;
+    ParameterFile& operator=(const ParameterFile&) = delete;
+
+    ~ParameterFile()
+    {
+        std::error_code ignored;
+        std::filesystem::remove(this->path_, ignored);
+    }
+
+    std::string path() const
+    {
+        return this->path_.string();
+    }
+
+  private:
+    std::filesystem::path path_;
+};
 
 /// @brief A topic name unique to the running test.
 /// The transport is a real shared-memory segment that outlives one test.

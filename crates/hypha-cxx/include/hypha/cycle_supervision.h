@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -102,8 +103,9 @@ class InputSupervision
     /// @brief Detach from a headless step cycle.
     void unbindHeadless() noexcept;
 
-    /// @brief Query whether the port is untimed on its headless step cycle (calls Rust).
-    bool untimedInHarness() const;
+    /// @brief The silence limit the port has in a headless step cycle, in nanoseconds; zero for
+    ///        none, and no value outside a harness. Read from the parameter file (calls Rust).
+    std::optional<int64_t> silenceInHarness() const;
 #endif
 
     /// @brief The port text of a start() error, with the failure detail when there is one.

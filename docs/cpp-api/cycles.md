@@ -351,10 +351,15 @@ MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest
 - `feed(port)` takes the topic each `Latest` or `Arrivals` input resolves (a table topic needs a
   `Node` holding the parameter file). `feedIfPresent(port)` returns `false` and leaves the port unfed
   when the file lacks the topic, for an input only some recordings hold.
+- A triggered node has no rate: open the file with its path alone and name each trigger with
+  `setTrigger(port)`, after its `feed(port)`. The harness does not call `setup()`, where most nodes
+  name theirs. The steps are then those of a started cycle on simulated time (execution-model.md
+  §6.6): one per trigger sample at its log time, one at each `setDeadline()`, and the fallbacks. A
+  rate would step the node at times at which the bus never does.
 - `next(harness)` delivers one step's samples and returns its `CycleTime`, while `stepDue()`.
   `read<M>(topic)` returns every message of a topic, decoded, with log and publish time, for golden
   outputs.
-- Steps lie on the period's grid, as in a replay cycle (execution-model.md §11.1): the first is the
+- With a rate, steps lie on the period's grid, as in a replay cycle (execution-model.md §11.1): the first is the
   first multiple after the earliest fed sample, and each step gets the samples whose log time (the
   stamp `hypha play` sends) is strictly before its deadline. Both port kinds get samples through
   `deliver()`, so each step judges a port by its newest sample.
@@ -362,8 +367,8 @@ MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest
   (for a golden topic's end, `read<M>(topic).back().logTime`), so a test sees ports go stale and
   outputs follow.
 - Link `hypha::testing_mcap` (option `HYPHA_BUILD_TESTING_MCAP`, on by default) beside `hypha::sdk`. A
-  refusal throws naming the fault, file and topic. `crates/hypha-cxx/test/test_mcap_replay.cpp` tests
-  it against a started cycle on the bus.
+  refusal throws naming the fault, file and topic. `crates/hypha-cxx/test/test_mcap_replay.cpp` and
+  `test_mcap_replay_triggered.cpp` compare it with a started cycle on the bus.
 
 ```cpp
 hypha::testing::StepHarness harness{detector};
@@ -373,6 +378,15 @@ while (replay.stepDue()) {
     const hypha::CycleTime time = replay.next(harness);
     harness.step(detector, time);
 }
+```
+
+A triggered node differs in the replay alone:
+
+```cpp
+hypha::testing::McapReplay replay{"fixture.mcap"};
+replay.feed(localizer.scan);
+replay.feed(localizer.odom);
+replay.setTrigger(localizer.scan);
 ```
 
 #### Input supervision

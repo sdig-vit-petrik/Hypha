@@ -58,8 +58,7 @@ bool earlierStamp(const StampedPoint& left, const StampedPoint& right)
 /// @throws std::runtime_error when the file or the topic cannot be read.
 std::vector<StampedPoint> readPoints(const std::string& path, const std::string& topic)
 {
-    // The rate is the replay's step rate; read() does not use it.
-    const hypha::testing::McapReplay file(path, hypha::Hz(1.0));
+    const hypha::testing::McapReplay file(path);
     const std::vector<RecordedPoint> recorded = file.read<geometry_msgs::PointStamped>(topic);
     std::vector<StampedPoint>        points;
     points.reserve(recorded.size());
@@ -218,7 +217,7 @@ int compareCommon(
 
 int countClouds(const std::string& path, const std::string& topic)
 {
-    const hypha::testing::McapReplay file(path, hypha::Hz(1.0));
+    const hypha::testing::McapReplay file(path);
     const std::vector<RecordedCloud> clouds = file.read<sensor_msgs::PointCloud2>(topic);
     std::printf("%zu\n", clouds.size());
     return kExitMatch;

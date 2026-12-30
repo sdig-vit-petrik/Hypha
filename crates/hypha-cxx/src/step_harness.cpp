@@ -27,10 +27,10 @@ void throwHeadlessConfigError(::HyphaStatus status, const char* fallback)
     throw ConfigError(text);
 }
 
-bool InputSupervision::untimedInHarness() const
+std::optional<int64_t> InputSupervision::silenceInHarness() const
 {
     if (this->stepCycle_ == nullptr) {
-        return false;
+        return std::nullopt;
     }
     int64_t             nanos = 0;
     const ::HyphaStatus status =
@@ -40,9 +40,9 @@ bool InputSupervision::untimedInHarness() const
         throw ParameterError(detail.empty() ? "hypha: invalid silence_ms" : "hypha: " + detail);
     }
     if (status != HYPHA_STATUS_OK) {
-        throwHeadlessConfigError(status, "hypha: untimed() failed");
+        throwHeadlessConfigError(status, "hypha: silence_ms not read");
     }
-    return nanos == 0;
+    return nanos;
 }
 
 }  // namespace hypha::detail
