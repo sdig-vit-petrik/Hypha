@@ -9,8 +9,8 @@ mod common;
 use common::{RunIteration, TestError, captures};
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureMode, CycleError, CycleHistory, CycleRuntime, CycleTime,
-    FAULT_STALE, InputVerdict, Passed, QueueOverflowPolicy, SupervisionLimits, TriggerPorts,
-    TriggerStep,
+    FAULT_STALE, InputVerdict, JudgementEvent, Passed, QueueOverflowPolicy, SupervisionLimits,
+    TriggerPorts, TriggerStep,
 };
 use std::sync::{Arc, Mutex};
 
@@ -502,4 +502,69 @@ fn on_host_time_an_input_whose_samples_wait_behind_the_firing_one_stays_usable()
     let seen = host_step_at(&mut runtime, 130, TriggerStep::Sample { port: 0 });
     assert_eq!(sent(&seen[partner as usize]), []);
     assert_eq!(seen[partner as usize].verdict, InputVerdict::Usable);
+}
+
+/// What an input loses in each round of the test below.
+struct Loss {
+    case: &'static str,
+    options: BindingOptions,
+    /// How long before the step its samples were sent.
+    age_nanos: u64,
+    /// The samples sent in a round.
+    sent: usize,
+    /// Why the schedule passes them all without a step; `None` for an input that is no trigger.
+    passed: Option<Passed>,
+    /// The `(too_old, over_share)` of a round; `None` where nothing is reported.
+    reported: Option<(u64, u64)>,
+}
+
+/// #1066: the samples of an input that no step read come in one event, at most one per 10 s,
+/// and a newest-only input reports none.
+#[test]
+fn samples_lost_unread_are_reported_at_most_once_per_ten_seconds() {
+    const SECOND: u64 = 1_000_000_000;
+    const SILENCE: u64 = SECOND / 2;
+    let newest = options(CaptureMode::Queued, 1, QueueOverflowPolicy::PassOlder);
+    let late = Some(Passed::Late);
+    let superseded = Some(Passed::Superseded);
+    let (old, new) = (SILENCE + 1, 0);
+    #[rustfmt::skip]
+    let losses = [
+        Loss { case: "too old at the step", options: queued(8), age_nanos: old, sent: 3, passed: None, reported: Some((3, 0)) },
+        Loss { case: "over perStep()", options: queued(2), age_nanos: new, sent: 5, passed: None, reported: Some((0, 3)) },
+        Loss { case: "both", options: queued(2), age_nanos: old, sent: 5, passed: None, reported: Some((2, 3)) },
+        Loss { case: "a late trigger", options: queued(8), age_nanos: old, sent: 2, passed: late, reported: Some((2, 0)) },
+        Loss { case: "newest only", options: newest, age_nanos: new, sent: 5, passed: None, reported: None },
+        Loss { case: "a newest-only trigger", options: newest, age_nanos: new, sent: 5, passed: superseded, reported: None },
+        Loss { case: "nothing lost", options: queued(8), age_nanos: new, sent: 3, passed: None, reported: None },
+    ];
+    for Loss { case, options, age_nanos, sent, passed, reported } in losses {
+        let history = history(&[]);
+        let mut runtime = CycleRuntime::new();
+        let _ = runtime.add_binding(Arc::clone(&history), options).expect("binding");
+        supervise(&mut runtime, 0, SILENCE);
+        if passed.is_some() {
+            runtime.set_trigger(0).expect("trigger");
+        }
+        let mut lose = |at: u64| {
+            push(&history, &vec![at - age_nanos; sent]);
+            if let Some(why) = passed {
+                (0..sent).for_each(|_| runtime.pass_trigger(0, why).expect("a pending sample"));
+            }
+            let _ = step(&mut runtime, at, falls_back(&[]));
+            runtime.take_unread_event(0, at)
+        };
+        let rounds = |count: u64| {
+            reported.map(|(too_old, over_share)| JudgementEvent::Unread {
+                too_old: too_old * count,
+                over_share: over_share * count,
+                limit_nanos: SILENCE,
+                share: options.max_samples_per_iteration,
+            })
+        };
+        assert_eq!(lose(SECOND), rounds(1), "{case}: the first loss is reported at once");
+        assert_eq!(lose(2 * SECOND), None, "{case}: within 10 s");
+        assert_eq!(lose(11 * SECOND), rounds(2), "{case}: the losses since the last event");
+        assert_eq!(runtime.take_unread_event(0, 60 * SECOND), None, "{case}: nothing new");
+    }
 }

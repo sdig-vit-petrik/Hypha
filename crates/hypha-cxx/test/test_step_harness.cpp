@@ -153,32 +153,8 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
     EXPECT_EQ(harness.sent(relay.command).size(), 2U);
 }
 
-namespace {
-
-/// A filter: one output message for each sample of its trigger (#409).
-class Filter final : public hypha::CycleNode
-{
-  public:
-    Arrivals<Float64> cloud{*this, "cloud", perStep(4)};
-    Output<Float64>   filtered{*this, "filtered"};
-
-    Filter()
-    {
-        this->setTrigger(this->cloud);
-    }
-
-    hypha::State step(const hypha::CycleTime&) override
-    {
-        for (const Float64& sample : this->cloud.samples()) {
-            this->filtered.send(sample);
-        }
-        return hypha::ready();
-    }
-};
-
-}  // namespace
-
-TEST(StepHarness, AnOutputPastItsDefaultBoundNamesTheTriggerWhoseBoundToCopy)
+// #1066: the rules of the line are tested in hypha_cycle; this shows that a step writes it.
+TEST(StepHarness, AStepLogsTheSamplesItLeftUnread)
 {
     Relay                       relay;
     hypha::testing::StepHarness harness{relay};

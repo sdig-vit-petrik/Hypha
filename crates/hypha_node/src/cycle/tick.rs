@@ -442,7 +442,9 @@ pub(super) fn end_step(
             if host_rate { u64::try_from(env.snapshots.period_nanos).unwrap_or(0) } else { 0 };
         runtime.record_step(duration_nanos, period);
     }
-    log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
+    // A monotonic reading is never negative.
+    let captured_at = timing.capture_steady_nanos.unsigned_abs();
+    log_judgement_events(cycle_name, inputs, port_names, input_options, runtime, captured_at);
     // The state of a step that failed is the failure of its run.
     let completed = returned_at
         .filter(|_| result.is_ok())
@@ -569,28 +571,28 @@ pub(super) fn input_subject(cycle_name: &str, port: &str, topic: &str) -> String
     }
 }
 
-/// Log each judgement change of a wired input in the finished step, once.
+/// Log each judgement change of a wired input in the finished step, once, and the samples it
+/// lost unread, at most once per 10 s of `now_nanos`, the host monotonic time.
 fn log_judgement_events(
     cycle_name: &str,
     inputs: &[CycleInputSource],
     port_names: &[String],
     input_options: &[super::HyphaCycleBindingOptions],
     runtime: &mut CycleRuntime,
+    now_nanos: u64,
 ) {
-    for (index, source) in inputs.iter().enumerate() {
-        let Some(event) = runtime.take_judgement_event(index) else {
-            continue;
-        };
-        if source.history.is_none() {
-            // COVERAGE: an input without a history is unwired and never judged: it has no
-            // silence limit, so it stays waiting, and waiting raises no event.
-            continue;
+    // An input without a history is unwired: it is never judged and loses nothing.
+    let wired = inputs.iter().enumerate().filter(|(_, source)| source.history.is_some());
+    for (index, source) in wired {
+        let judged = runtime.take_judgement_event(index);
+        let unread = runtime.take_unread_event(index, now_nanos);
+        for event in judged.into_iter().chain(unread) {
+            let port = port_names.get(index).map_or("", String::as_str);
+            let subject = input_subject(cycle_name, port, &source.topic);
+            let advisory = input_options.get(index).is_some_and(|options| options.optional);
+            let (level, text) = hypha_cycle::judgement_line(&subject, event, advisory);
+            log::log!(target: "hypha", level, "hypha: {text}");
         }
-        let port = port_names.get(index).map_or("", String::as_str);
-        let subject = input_subject(cycle_name, port, &source.topic);
-        let advisory = input_options.get(index).is_some_and(|options| options.optional);
-        let (level, text) = hypha_cycle::judgement_line(&subject, event, advisory);
-        log::log!(target: "hypha", level, "hypha: {text}");
     }
 }
 

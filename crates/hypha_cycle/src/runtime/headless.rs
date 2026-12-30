@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use super::{BindingCapture, CycleError, CycleRuntime, Supervision, SupervisionLimits};
+use super::{
+    BindingCapture, CycleError, CycleRuntime, Supervision, SupervisionLimits, UnreadTracker,
+};
 
 impl CycleRuntime {
     /// Update a binding's silence limit in place (for headless step tests).
@@ -86,6 +88,7 @@ impl CycleRuntime {
         }
         .ok_or(CycleError::InvalidArgument)?;
         slot.capture = fresh;
+        slot.unread = UnreadTracker::default();
         Ok(())
     }
 

@@ -31,6 +31,9 @@ pub enum QueueOverflowPolicy {
     DropOldest,
     /// Keep unexamined samples for a later iteration.
     Carry,
+    /// As `DropOldest`, by design of a newest-only binding: its drops are counted and no line
+    /// reports them.
+    PassOlder,
 }
 
 /// Why a trigger sample is passed without a step.

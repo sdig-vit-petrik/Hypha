@@ -11,6 +11,7 @@ pub use emission::EmissionBudget;
 mod helpers;
 use helpers::{message_stamp_fits_ros_time, settle_history};
 
+use super::judgement::UnreadTracker;
 use super::{
     BindingCapture, BindingOptions, CaptureClock, CycleHistory, Supervision, SupervisionLimits,
     TriggerStep,
@@ -142,6 +143,8 @@ pub struct BindingSlot {
     options: BindingOptions,
     /// Set by headless step tests (`force_binding_stale`) until the next delivery or reset.
     forced_stale: bool,
+    /// The samples lost unread that were reported.
+    unread: UnreadTracker,
 }
 
 impl BindingSlot {
@@ -238,7 +241,13 @@ impl CycleRuntime {
         options: BindingOptions,
     ) -> Result<u32, CycleError> {
         let index = u32::try_from(self.bindings.len()).map_err(|_| CycleError::ResourceLimit)?;
-        self.bindings.push(BindingSlot { capture, history, options, forced_stale: false });
+        self.bindings.push(BindingSlot {
+            capture,
+            history,
+            options,
+            forced_stale: false,
+            unread: UnreadTracker::default(),
+        });
         Ok(index)
     }
 
@@ -414,7 +423,7 @@ impl CycleRuntime {
         time: CycleTime,
     ) -> Result<(), CycleError> {
         for (index, slot) in self.bindings.iter_mut().enumerate() {
-            let BindingSlot { capture, history, options, forced_stale } = slot;
+            let BindingSlot { capture, history, options, forced_stale, .. } = slot;
             let options = *options;
             let Some(history) = history else {
                 capture.capture_absent(options, clock);
@@ -472,6 +481,17 @@ impl CycleRuntime {
     pub fn take_judgement_event(&mut self, index: usize) -> Option<crate::JudgementEvent> {
         let silence_nanos = self.bindings.get(index).map_or(0, |slot| slot.options.silence_nanos);
         self.bindings.get_mut(index)?.capture.take_judgement_event(silence_nanos)
+    }
+
+    /// The samples a binding lost unread since the last call that returned some, at most once
+    /// per 10 s of `now_nanos`, the host monotonic time.
+    pub fn take_unread_event(
+        &mut self,
+        index: usize,
+        now_nanos: u64,
+    ) -> Option<crate::JudgementEvent> {
+        let slot = self.bindings.get_mut(index)?;
+        slot.unread.observe(slot.capture.counters, slot.options, now_nanos)
     }
 
     /// Record one step callback that returned after `duration_nanos` of host time. It

@@ -1,7 +1,8 @@
-//! The changes of one binding's judgement, each reported once, and their log lines.
+//! The changes of one binding's judgement, each reported once, the samples it lost unread,
+//! and their log lines.
 
 use crate::supervision::FAULT_STAGNANT;
-use crate::{BindingCapture, InputVerdict};
+use crate::{BindingCapture, BindingCounters, BindingOptions, InputVerdict, QueueOverflowPolicy};
 
 /// The condition of one binding at a capture.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -16,7 +17,10 @@ enum Condition {
     Usable,
 }
 
-/// One reported change of a binding's judgement.
+/// The least time between two reports of the samples one binding lost unread, in nanoseconds.
+const UNREAD_INTERVAL_NANOS: u64 = 10_000_000_000;
+
+/// One reported change of a binding's judgement, or the samples it lost unread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JudgementEvent {
     /// The first usable sample of this binding.
@@ -43,6 +47,17 @@ pub enum JudgementEvent {
         unchanged_nanos: u64,
         /// The stagnation limit, nanoseconds.
         limit_nanos: u64,
+    },
+    /// Samples arrived and no step read them, counted since the last such event.
+    Unread {
+        /// Samples older than the silence limit when a step, or their turn as triggers, came.
+        too_old: u64,
+        /// Samples over what one step examines.
+        over_share: u64,
+        /// The silence limit, nanoseconds.
+        limit_nanos: u64,
+        /// The most samples one step examines.
+        share: usize,
     },
 }
 
@@ -96,6 +111,52 @@ impl JudgementTracker {
     }
 }
 
+/// The samples of one binding that were reported as lost unread, and the gate of the report.
+#[derive(Debug)]
+pub(crate) struct UnreadTracker {
+    reported: BindingCounters,
+    gate: hypha_time::Throttle,
+}
+
+impl Default for UnreadTracker {
+    fn default() -> Self {
+        Self {
+            reported: BindingCounters::default(),
+            gate: hypha_time::Throttle::new(UNREAD_INTERVAL_NANOS),
+        }
+    }
+}
+
+impl UnreadTracker {
+    /// The samples lost unread since the last event, when there are any and an event is due at
+    /// `now_nanos`. A newest-only binding passes its older samples by design and has no event.
+    pub(crate) fn observe(
+        &mut self,
+        counters: BindingCounters,
+        options: BindingOptions,
+        now_nanos: u64,
+    ) -> Option<JudgementEvent> {
+        if options.overflow_policy == QueueOverflowPolicy::PassOlder {
+            return None;
+        }
+        let too_old =
+            counters.age_rejections_total.wrapping_sub(self.reported.age_rejections_total);
+        let over_share =
+            counters.work_limit_drops_total.wrapping_sub(self.reported.work_limit_drops_total);
+        if too_old == 0 && over_share == 0 {
+            return None;
+        }
+        self.gate.due(now_nanos)?;
+        self.reported = counters;
+        Some(JudgementEvent::Unread {
+            too_old,
+            over_share,
+            limit_nanos: options.silence_nanos,
+            share: options.max_samples_per_iteration,
+        })
+    }
+}
+
 /// Whole milliseconds of `nanos`, rounded down.
 const fn millis(nanos: u64) -> u64 {
     nanos / 1_000_000
@@ -138,6 +199,16 @@ pub fn judgement_line(
                 millis(limit_nanos)
             ),
         ),
+        JudgementEvent::Unread { too_old, over_share, limit_nanos, share } => {
+            let late = format!("{too_old} older than silence_ms = {}", millis(limit_nanos));
+            let over = format!("{over_share} over perStep({share})");
+            let causes = match (too_old, over_share) {
+                (_, 0) => late,
+                (0, _) => over,
+                _ => format!("{late}, {over}"),
+            };
+            (log::Level::Warn, format!("lost samples that no step read: {causes}"))
+        }
     };
     let level = if advisory && level == log::Level::Warn { log::Level::Info } else { level };
     (level, format!("{subject} {text}{suffix}"))
@@ -146,6 +217,10 @@ pub fn judgement_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn unread(too_old: u64, over_share: u64) -> JudgementEvent {
+        JudgementEvent::Unread { too_old, over_share, limit_nanos: 500_000_000, share: 8 }
+    }
 
     #[test]
     fn each_judgement_change_gives_its_line_and_level() {
@@ -169,6 +244,17 @@ mod tests {
                 "in is stagnant: alive value unchanged for 100 ms, stagnation_ms = 100",
             ),
             (JudgementEvent::UsableAgain, info, "in is usable again"),
+            (
+                unread(3, 0),
+                warn,
+                "in lost samples that no step read: 3 older than silence_ms = 500",
+            ),
+            (unread(0, 2), warn, "in lost samples that no step read: 2 over perStep(8)"),
+            (
+                unread(3, 2),
+                warn,
+                "in lost samples that no step read: 3 older than silence_ms = 500, 2 over perStep(8)",
+            ),
         ];
         for (event, level, text) in cases {
             assert_eq!(judgement_line("in", event, false), (level, text.to_owned()));
@@ -191,6 +277,7 @@ mod tests {
             JudgementEvent::Stale { age_nanos: 250_000_000, limit_nanos: 200_000_000 },
             JudgementEvent::NeverArrived { age_nanos: 201_000_000, limit_nanos: 200_000_000 },
             JudgementEvent::Stagnant { unchanged_nanos: 100_500_000, limit_nanos: 100_000_000 },
+            unread(1, 1),
         ];
         for event in faults {
             let (required, _) = judgement_line("in", event, false);

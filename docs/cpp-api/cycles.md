@@ -216,7 +216,8 @@ A second rate inside a step (the `ros::Timer` beside a loop) is application code
 #### Loss counters
 
 Each loss has its own counter (execution-model.md §6.5); do not add them up. A transport drop
-shows only as a gap in `loss.sequence`.
+shows only as a gap in `loss.sequence`. The log names the age rejections and the samples over the
+share (execution-model.md §6.4).
 
 | Counter | Reads | Counts |
 |---|---|---|
