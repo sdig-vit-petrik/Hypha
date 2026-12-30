@@ -96,8 +96,6 @@ impl CallbackDispatcher<'_> {
             }
         }
         if turn.is_full() {
-            // COVERAGE: a batch fills only when `BATCH_SIZE` frames of one framework input are
-            // queued in one turn, which no test sends.
             self.core.framework_backlog = true;
         }
         Ok(last)

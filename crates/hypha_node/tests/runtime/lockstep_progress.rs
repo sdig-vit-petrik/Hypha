@@ -6,15 +6,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use hypha_core::dispatch::BATCH_SIZE;
 use hypha_core::message::{DecodeOwned as _, EncodeInto as _};
 use hypha_msgs::hypha_msgs::ReplayProgress;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaPublisher, HyphaSubscriber};
 
-use crate::common::step::send_value;
+use crate::common::step::{send_value, stopper};
 use crate::common::{
     Bus, CLOCK_MD5, HANG_LIMIT, Log, MS, Seen, clock_publisher, log, publish_clock, receive,
-    recording, run, run_status, send, stepping,
+    recording, repeat_clock, run, run_pulled, run_status, send, stepping,
 };
 
 const SECOND: u64 = 1_000_000_000;
@@ -81,6 +82,32 @@ impl Lockstep {
         });
         status
     }
+}
+
+/// A turn reads one batch of `/clock` samples, and the next turn reads the rest with no new sample
+/// to wake it. The queue of a publisher holds one sample, so several publishers fill a batch.
+#[test]
+fn the_clock_samples_past_one_batch_are_read_with_no_new_sample() {
+    let node = Lockstep::new();
+    let _seen = node.cycle();
+    let sent: Vec<u64> = (1..=u64::from(BATCH_SIZE) + 1).collect();
+    let clocks: Vec<HyphaPublisher> = sent.iter().map(|_| clock_publisher(&node.bus)).collect();
+    for (clock, sent_nanos) in clocks.iter().zip(&sent) {
+        repeat_clock(clock, BASE, *sent_nanos);
+    }
+    let lease = node.bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    // One run, which ends after two turns: a new run would read the rest anyway.
+    let (stop, begun) = (stopper(set), node.bus.sweeps());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            hypha_testkit::wait_until(HANG_LIMIT, || node.bus.sweeps() >= begun + 2);
+            stop();
+        });
+        run_pulled(set, None);
+    });
+    let reported: Vec<u64> = node.reports().iter().map(|report| report.clock_sent_nanos).collect();
+    assert_eq!(reported, [u64::from(BATCH_SIZE), u64::from(BATCH_SIZE) + 1], "one report a turn");
 }
 
 #[test]
