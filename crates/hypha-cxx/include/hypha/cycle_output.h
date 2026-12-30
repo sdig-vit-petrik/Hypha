@@ -41,8 +41,9 @@ class Output final : public Port
     }
 
     /// @brief Register @p message for this step. The sent bytes, not @p message, carry
-    ///        the next `header.seq`. A step sends at most perStep() messages (default 1; an
-    ///        output that sends once per sample of a trigger declares the trigger's perStep).
+    ///        the next `header.seq`. A step sends at most perStep() messages (default 1). A
+    ///        step holds one sample of its trigger, so an output that sends once for each
+    ///        keeps the default.
     /// @throws std::logic_error outside a step. A send past perStep() throws a
     ///         std::runtime_error and fails the step, also when the step catches it.
     void send(const M& message)

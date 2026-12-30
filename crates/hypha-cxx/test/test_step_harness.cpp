@@ -138,7 +138,15 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
     Relay                       relay;
     hypha::testing::StepHarness harness{relay};
     relay.sends = 3;
-    EXPECT_THROW(harness.step(relay), std::runtime_error);
+    try {
+        harness.step(relay);
+        FAIL() << "a third send past perStep(2) must fail the step";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(
+            error.what(),
+            "hypha: output 'command' exceeded its perStep(2) bound in one step (the default is 1)"
+        );
+    }
     EXPECT_TRUE(harness.sent(relay.command).empty()) << "the step failed, so it sent nothing";
     relay.sends = 2;
     harness.step(relay);
@@ -172,24 +180,17 @@ class Filter final : public hypha::CycleNode
 
 TEST(StepHarness, AnOutputPastItsDefaultBoundNamesTheTriggerWhoseBoundToCopy)
 {
-    Filter                      filter;
-    hypha::testing::StepHarness harness{filter};
-    harness.set(filter.cloud, {Float64{1.0}});
-    harness.step(filter);
-    EXPECT_EQ(harness.sent(filter.filtered).size(), 1U);
-
-    harness.set(filter.cloud, {Float64{1.0}, Float64{2.0}, Float64{3.0}});
-    try {
-        harness.step(filter);
-        FAIL() << "a second send past perStep(1) must fail the step";
-    } catch (const std::runtime_error& error) {
-        EXPECT_STREQ(
-            error.what(),
-            "hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is "
-            "1); trigger 'cloud' brought 3 samples to this step: an output that sends once for "
-            "each of them declares its input's bound, perStep(4)"
-        );
-    }
+    Relay                       relay;
+    hypha::testing::StepHarness harness{relay};
+    harness.set(relay.marks, std::vector<Float64>(HYPHA_DEFAULT_ARRIVALS_PER_STEP + 3));
+    const std::string log = hypha_test::stderrOf([&] {
+        harness.step(relay);
+    });
+    EXPECT_EQ(relay.sawMarks, HYPHA_DEFAULT_ARRIVALS_PER_STEP);
+    EXPECT_NE(
+        log.find("input 'marks' () lost samples that no step read: 3 over perStep(8)"),
+        std::string::npos
+    ) << log;
 }
 
 TEST(StepHarness, AnExceptionOfTheStepLeavesTheHarnessUsable)
@@ -327,7 +328,7 @@ constexpr int64_t kStartNanos = 5'000'000'000;
 class ReadsTheClock final : public hypha::CycleNode
 {
   public:
-    hypha::State step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         this->clock = hypha::now().nanos();
         this->stamp = hypha::fromRosTime(time.stamp).nanos();

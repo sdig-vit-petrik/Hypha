@@ -250,12 +250,12 @@ the step returns, in `send()` order (execution-model.md §6.1, failures §6.3). 
 `hypha`) shows a step exception's text once with the cycle name (no text for a non-`std::exception`).
 
 A step sends at most `perStep()` messages on an output, 1 by default. The bound also sizes the
-output's pool of loans, so it is not taken from the inputs. An output that sends once for each sample
-of a trigger declares the trigger's bound: `Output<M> filtered{*this, "filtered", perStep(16)}` beside
-`Arrivals<M> cloud{*this, "cloud", perStep(16)}`. A send past the bound fails the step with
-`ResourceLimit`. The text names the output and its bound and, when a trigger brought more samples than
-the bound, that trigger and its `perStep()` (#409):
-`hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is 1); trigger 'cloud' brought 3 samples to this step: an output that sends once for each of them declares its input's bound, perStep(16)`.
+output's pool of loans, so it is not taken from the inputs. A step of a triggered cycle holds one
+sample of the trigger that fired (execution-model.md §6.6 item 1), so an output that sends once for
+each trigger sample keeps the default. Declare `perStep()` for a step that sends several messages, for
+example one for each sample of an input that is no trigger. A send past the bound fails the step with
+`ResourceLimit`, and the text names the output and its bound:
+`hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is 1)`.
 
 - A step stamp that `RosTime` cannot hold fails the step with `InvalidState`; the step is not called,
   and `runNode` returns 70.
