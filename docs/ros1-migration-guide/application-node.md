@@ -177,7 +177,7 @@ if (!this->odom_.enabled()) {
 
 | ROS 1 | hypha | Meaning |
 |---|---|---|
-| `msg.header.stamp.toSec()` | `hypha::fromRosTime(msg.header.stamp)` (`hypha/message_stamp.h`) | Returns `std::optional<hypha::Time>`, empty when `nsecs` is one second or more. `Time::nanos()` gives integer nanoseconds. |
+| `msg.header.stamp.toSec()` | `hypha::fromRosTime(msg.header.stamp).seconds()` (`hypha/message_stamp.h`) | Returns a `hypha::Time` for every stamp: `nsecs` of one second or more carry into the seconds. `Time::seconds()` gives a `double`, `Time::nanos()` integer nanoseconds. |
 | `header.stamp = ros::Time::now()` | `header.stamp = hypha::toRosTime(hypha::now())` | Throws `std::out_of_range` for a time before the epoch or after 2106. |
 | `header.stamp = ros::Time(seconds)`, `ros::Time(sec, nsec)`, `ros::Time().fromNSec(n)` | `hypha::rosTimeFromSeconds(seconds)`, `hypha::toRosTime(hypha::Time::fromNanos(n))` (`hypha/message_stamp.h`) | The same checks as `toRosTime`. Named by unit, so an integer is never taken for seconds. |
 | `ros::spin()` | `hypha::runNode<App>(argc, argv, "name")` | Runs `node.run()` and returns the exit code of §10.2. |
@@ -368,13 +368,10 @@ if (!this->statics_.send(baseToLidar)) {
 }
 
 // in a callback, or in a worker thread while the node runs:
-const std::optional<hypha::Time> stamp = hypha::fromRosTime(scan.header.stamp);
-if (stamp.has_value()) {
-    const auto found = this->tf_.lookup("map", "lidar", *stamp);
-    if (!found) {
-        // found.error() is a hypha::TransformError: UnknownFrame, NotConnected,
-        // BeforeBuffer, AfterBuffer, InvalidFrame or Refused
-    }
+const auto found = this->tf_.lookup("map", "lidar", hypha::fromRosTime(scan.header.stamp));
+if (!found) {
+    // found.error() is a hypha::TransformError: UnknownFrame, NotConnected,
+    // BeforeBuffer, AfterBuffer, InvalidFrame or Refused
 }
 ```
 

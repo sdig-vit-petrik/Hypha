@@ -241,10 +241,8 @@ struct CloudWorker
 
     void process(const sensor_msgs::PointCloud2& cloud)
     {
-        const std::optional<hypha::Time> stamp = hypha::fromRosTime(cloud.header.stamp);
-        const std::optional<Vector3>     centroid = centroidOf(cloud);
-        const bool                       usable = stamp.has_value() && centroid.has_value();
-        if (!usable) {
+        const std::optional<Vector3> centroid = centroidOf(cloud);
+        if (!centroid.has_value()) {
             this->counters->badCloud.fetch_add(1U, std::memory_order_relaxed);
             return;
         }
