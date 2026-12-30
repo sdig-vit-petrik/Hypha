@@ -297,6 +297,32 @@ TEST(McapReplayTriggered, ASampleAtTheInstantOfTheDeadlineIsOneStepWithBoth)
     EXPECT_EQ(replayWaiter(50_ms), wanted);
 }
 
+TEST(McapReplayTriggered, AReplayWithARateStaysOnItsGridWhateverTheNodeAsksFor)
+{
+    const ParameterFile        file("hypha_mcap_replay_grid.toml", waiterParameters(0));
+    const hypha::ConfigContext context(file.path());
+    Waiter                     waiter;
+    waiter.wait = 7_ms;
+    StepHarness harness{waiter};
+    McapReplay  replay{kFixture, hypha::Hz(20.0)};
+    replay.feed(waiter.position);
+    replay.endAt(at(350));
+    while (replay.stepDue()) {
+        harness.step(waiter, replay.next(harness));
+    }
+    // The deadline is spent by the first step of the grid after it.
+    const std::vector<std::string> wanted{
+        "50 sample",
+        "100 sample deadline",
+        "150 sample deadline",
+        "200 deadline",
+        "250",
+        "300 sample",
+        "350 deadline"
+    };
+    EXPECT_EQ(waiter.steps, wanted);
+}
+
 TEST(McapReplayTriggered, AReplayWithoutARateOrATriggerOnlyReads)
 {
     McapReplay replay{kFixture};

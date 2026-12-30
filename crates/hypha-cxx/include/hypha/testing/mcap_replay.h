@@ -189,9 +189,10 @@ class McapReplay final
                 + "': next() with no step due: every fed sample was delivered"
             );
         }
-        const int64_t now =
-            this->rated() ? this->deliverToDeadline(harness) : this->deliverToTrigger(harness);
-        CycleTime time;
+        const std::optional<detail::TriggerPlan::Step> planned = this->plannedStep();
+        const int64_t now = planned.has_value() ? this->deliverToTrigger(harness, *planned)
+                                                : this->deliverToDeadline(harness);
+        CycleTime     time;
         time.now = Time::fromNanos(now);
         time.stamp = toRosTime(time.now);
         if (this->previousStep_.has_value()) {
@@ -261,7 +262,7 @@ class McapReplay final
     void        startOnGrid();
     void        startOnTriggers();
     int64_t     deliverToDeadline(StepHarness& harness);
-    int64_t     deliverToTrigger(StepHarness& harness);
+    int64_t     deliverToTrigger(StepHarness& harness, const detail::TriggerPlan::Step& step);
     void        advance();
     std::string pendingTopic() const;
 
@@ -359,13 +360,16 @@ inline void McapReplay::addTrigger(
     }
 }
 
-/// The next step of a triggered cycle, with the deadline its last step asked for.
+/// The next step of a triggered cycle, with the deadline its last step asked for; none for a
+/// replay with a rate.
 inline std::optional<detail::TriggerPlan::Step> McapReplay::plannedStep() const
 {
-    std::optional<int64_t> deadline;
-    if (this->harness_ != nullptr && this->harness_->deadline().has_value()) {
-        deadline = this->harness_->deadline()->nanos();
+    if (this->rated()) {
+        return std::nullopt;
     }
+    const std::optional<Time> asked =
+        this->harness_ != nullptr ? this->harness_->deadline() : std::nullopt;
+    const std::optional<int64_t> deadline = asked.transform(&Time::nanos);
     return this->plan_.next(
         deadline, std::max(this->lastFedNanos_, this->end_.value_or(this->lastFedNanos_))
     );
@@ -526,9 +530,9 @@ inline int64_t McapReplay::deliverToDeadline(StepHarness& harness)
 }
 
 /// Deliver the samples of the next step of a triggered cycle, and return its time.
-inline int64_t McapReplay::deliverToTrigger(StepHarness& harness)
+inline int64_t
+McapReplay::deliverToTrigger(StepHarness& harness, const detail::TriggerPlan::Step& step)
 {
-    const detail::TriggerPlan::Step step = this->plannedStep().value();
     while (this->hasPending_ && this->pendingNanos_ <= step.nanos) {
         this->deliverPending(harness);
         this->advance();
