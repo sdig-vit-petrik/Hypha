@@ -36,7 +36,7 @@ historyLimit = 10000        # scrollback lines per window, 100..1000000
 name = "planner"            # also the window name
 exec = "/opt/hypha/bin/planner"
 args = ["--rate", "50"]
-workingDirectory = "/var/lib/hypha"
+workingDirectory = "/var/lib/hypha"  # default: the directory of `up`
 restart = "on-failure"      # no (default), on-failure, always
 restartDelaySeconds = 1.0   # finite, 0 or more: the first delay, doubled up to 30 s
 after = ["lidar"]           # window and start order only; no readiness check
@@ -78,8 +78,10 @@ cpus = [2, 3]          # Linux: the CPUs it may run on; sched_setaffinity
   a receive that did not fail.
 
 A unit may not be named `hypha_launch_setup`: `up` uses that window while it builds the session. Every
-unit starts with the environment of the `up` command (also when a tmux server already runs) plus its own
-`[units.env]`. `TMUX` and `TMUX_PANE` are left out, and a variable that is not UTF-8 fails `up`.
+unit starts in the directory of the `up` command and with its environment (also when a tmux server
+already runs), plus its own `[units.env]`. `TMUX` and `TMUX_PANE` are left out, and a variable that is
+not UTF-8 fails `up`. `workingDirectory` names another directory; a relative one counts from that of
+`up`, and `${VAR}` in it is not expanded.
 
 A `[units.env]` value may name a variable of that environment (#407):
 
