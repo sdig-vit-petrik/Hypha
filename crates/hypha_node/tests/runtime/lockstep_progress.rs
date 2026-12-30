@@ -90,9 +90,9 @@ impl Lockstep {
 fn the_clock_samples_past_one_batch_are_read_with_no_new_sample() {
     let node = Lockstep::new();
     let _seen = node.cycle();
-    let sent: Vec<u64> = (1..=u64::from(BATCH_SIZE) + 1).collect();
-    let clocks: Vec<HyphaPublisher> = sent.iter().map(|_| clock_publisher(&node.bus)).collect();
-    for (clock, sent_nanos) in clocks.iter().zip(&sent) {
+    let stamps: Vec<u64> = (1..=u64::from(BATCH_SIZE) + 1).collect();
+    let clocks: Vec<HyphaPublisher> = stamps.iter().map(|_| clock_publisher(&node.bus)).collect();
+    for (clock, sent_nanos) in clocks.iter().zip(&stamps) {
         repeat_clock(clock, BASE, *sent_nanos);
     }
     let lease = node.bus.lease();
