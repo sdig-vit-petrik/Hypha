@@ -46,6 +46,16 @@ set(HYPHA_APP_TARGET_DIR "${HYPHA_CARGO_ARTIFACT_DIR}/${HYPHA_APP_PROFILE_DIR}")
 set(HYPHA_APP_OUTPUTS "")
 set(tools_file "${CMAKE_CURRENT_BINARY_DIR}/hyphaTools.cmake")
 file(WRITE "${tools_file}" "# The command line tools installed with the SDK.\n")
+# Write hypha::${tool}, the installed program @p program, to the file. The guard lets a scope
+# find the package twice.
+macro(hypha_append_installed_tool program)
+  file(APPEND "${tools_file}"
+    "if(NOT TARGET hypha::${tool})\n"
+    "  add_executable(hypha::${tool} IMPORTED)\n"
+    "  set_target_properties(hypha::${tool} PROPERTIES IMPORTED_LOCATION "
+    "\"\${PACKAGE_PREFIX_DIR}/${CMAKE_INSTALL_BINDIR}/${program}\")\n"
+    "endif()\n")
+endmacro()
 foreach(binary IN LISTS HYPHA_APP_BINARIES)
   set(output "${HYPHA_APP_TARGET_DIR}/${binary}")
   list(APPEND HYPHA_APP_OUTPUTS "${output}")
@@ -53,10 +63,7 @@ foreach(binary IN LISTS HYPHA_APP_BINARIES)
   add_executable(hypha::${tool} IMPORTED GLOBAL)
   set_target_properties(hypha::${tool} PROPERTIES IMPORTED_LOCATION "${output}")
   add_dependencies(hypha::${tool} hypha_ffi_cargo)
-  file(APPEND "${tools_file}"
-    "add_executable(hypha::${tool} IMPORTED)\n"
-    "set_target_properties(hypha::${tool} PROPERTIES IMPORTED_LOCATION "
-    "\"\${PACKAGE_PREFIX_DIR}/${CMAKE_INSTALL_BINDIR}/${binary}\")\n")
+  hypha_append_installed_tool(${binary})
 endforeach()
 
 # The links of this tree, next to the built `hypha`, made after each cargo build.
@@ -78,10 +85,7 @@ foreach(tool IN LISTS HYPHA_TOOLS)
   set_target_properties(hypha::${tool} PROPERTIES
     IMPORTED_LOCATION "${HYPHA_TOOL_LINK_DIR}/hy${tool}")
   add_dependencies(hypha::${tool} hypha_tool_links)
-  file(APPEND "${tools_file}"
-    "add_executable(hypha::${tool} IMPORTED)\n"
-    "set_target_properties(hypha::${tool} PROPERTIES IMPORTED_LOCATION "
-    "\"\${PACKAGE_PREFIX_DIR}/${CMAKE_INSTALL_BINDIR}/hy${tool}\")\n")
+  hypha_append_installed_tool(hy${tool})
 endforeach()
 
 # Its own component, so that an image stage can install the tools apart from the SDK.
