@@ -35,10 +35,7 @@ constexpr int64_t kSetpointLimit = 500 * kMilli;
 /// The CycleTime of a step at @p nanos: `now`, and `stamp` as the cycle derives it.
 hypha::CycleTime stepAt(int64_t nanos)
 {
-    hypha::CycleTime time;
-    time.now = Time::fromNanos(nanos);
-    time.stamp = hypha::toRosTime(time.now);
-    return time;
+    return hypha::CycleTime{.now = Time::fromNanos(nanos)};
 }
 
 /// The parameter file, a cycle that was not started, and its harness.

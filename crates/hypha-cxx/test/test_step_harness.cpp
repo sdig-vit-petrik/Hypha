@@ -330,16 +330,18 @@ class ReadsTheClock final : public hypha::CycleNode
     hypha::State step(const hypha::CycleTime&) override
     {
         this->clock = hypha::now().nanos();
+        this->stamp = hypha::fromRosTime(time.stamp).nanos();
         return hypha::ready();
     }
 
     int64_t clock{0};
+    int64_t stamp{0};
 };
 
 }  // namespace
 
 // A step reads its own time: hypha::now() is the step's CycleTime::now, with or without
-// simulated time in the process.
+// simulated time in the process, and CycleTime::stamp follows from it (#1067).
 TEST(StepHarness, NowInAStepIsTheStepTime)
 {
     ReadsTheClock               node;
@@ -349,6 +351,7 @@ TEST(StepHarness, NowInAStepIsTheStepTime)
 
     harness.step(node, first);
     EXPECT_EQ(node.clock, first.now.nanos());
+    EXPECT_EQ(node.stamp, first.now.nanos());
 
     ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(kStartNanos + 7 * kLimitNanos)));
     harness.step(node, second);

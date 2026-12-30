@@ -341,7 +341,8 @@ Feeding inputs
 Clock: in a harness step, as in a started cycle, `hypha::now()` returns `CycleTime::now`, whatever
 the process clock says: a step reads its own time, and simulated time that a test sets
 (`hypha::enableSimTime`) does not reach it. The harness moves no clock outside a step. `steadyNow()`
-is real time and is never set.
+is real time and is never set. The harness derives `CycleTime::stamp` from `now`, so
+`harness.step(node, {.now = t})` gives the whole time of a step.
 
 Replaying a recording: `hypha::testing::McapReplay` (`<hypha/testing/mcap_replay.h>`) replays an
 MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest.
