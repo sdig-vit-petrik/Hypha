@@ -222,7 +222,7 @@ TEST_F(OptionalPortsFixture, ADeliverToADisabledPortIsRefusedWithTheReason)
 
     harness.step(node, stepAt(kStartNanos + 1));
     EXPECT_EQ(node.absent.verdict(), InputVerdict::NeverArrived);
-    EXPECT_FALSE(node.absent.has());
+    EXPECT_FALSE(node.absent.hasLastKnown());
     EXPECT_TRUE(node.aux.samples().empty());
 }
 
@@ -306,7 +306,7 @@ TEST_F(OptionalPortsFixture, ASetOrAStaleVerdictOnADisabledInputIsRefusedAndNeve
     harness.setNeverArrived(node.aux);
     harness.step(node, stepAt(kStartNanos));
     EXPECT_EQ(node.absent.verdict(), InputVerdict::NeverArrived);
-    EXPECT_FALSE(node.absent.has());
+    EXPECT_FALSE(node.absent.hasLastKnown());
 
     harness.set(node.tilt, Float64{1.0});
     EXPECT_TRUE(node.tilt.usable()) << "a wired port takes a verdict";

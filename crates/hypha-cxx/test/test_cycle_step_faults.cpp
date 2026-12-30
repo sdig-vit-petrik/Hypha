@@ -267,7 +267,7 @@ struct RecordLatest
         this->seen->fresh = this->input->fresh();
         this->seen->verdict = this->input->verdict();
         this->seen->value.reset();
-        if (this->input->has()) {
+        if (this->input->hasLastKnown()) {
             this->seen->value = (**this->input).data;
         }
         return hypha::ready();

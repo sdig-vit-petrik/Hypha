@@ -211,7 +211,7 @@ TEST(StepHarness, SetValuesAnswerLikeACapture)
     harness.set(relay.marks, {});
 
     harness.setNeverArrived(relay.speed);
-    EXPECT_FALSE(relay.speed.has());
+    EXPECT_FALSE(relay.speed.hasLastKnown());
     EXPECT_EQ(relay.speed.verdict(), hypha::InputVerdict::NeverArrived);
     EXPECT_THROW(static_cast<void>(*relay.speed), hypha::InputNotUsable);
     EXPECT_THROW(static_cast<void>(relay.speed.lastKnown()), std::logic_error);

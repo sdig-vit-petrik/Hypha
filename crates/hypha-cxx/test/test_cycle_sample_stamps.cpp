@@ -40,7 +40,7 @@ class Watcher final : public hypha::CycleNode
 
     hypha::State step(const hypha::CycleTime&) override
     {
-        if (!this->level.has()) {
+        if (!this->level.hasLastKnown()) {
             const bool allEmpty = !this->level.sentAt().has_value()
                                && !this->level.sequence().has_value()
                                && !this->level.publisherId().has_value();

@@ -127,7 +127,7 @@ TEST_F(ScanCycleStep, ASilentSpeedCommandsNoMotionOnceItsLimitHasPassed)
     EXPECT_FALSE(this->node->speed.usable());
     EXPECT_EQ(this->harness->state().level(), hypha::State::Level::Degraded);
     // The value is still held; the step must not use it.
-    EXPECT_TRUE(this->node->speed.has());
+    EXPECT_TRUE(this->node->speed.hasLastKnown());
     EXPECT_DOUBLE_EQ(this->node->speed.lastKnown().data, 4.0);
 }
 

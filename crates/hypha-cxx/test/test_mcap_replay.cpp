@@ -88,7 +88,7 @@ class Tracker final : public hypha::CycleNode
         seen.verdict = this->position.verdict();
         seen.usable = this->position.usable();
         seen.fresh = this->position.fresh();
-        if (this->position.has()) {
+        if (this->position.hasLastKnown()) {
             seen.lastKnown = this->position.lastKnown().data;
         }
         for (const UInt32& mark : this->marks.samples()) {
@@ -392,7 +392,7 @@ TEST_F(McapReplayTest, ADisabledOptionalPortIsSkippedAndNeverFed)
     while (replay.stepDue()) {
         harness.step(tracker, replay.next(harness));
     }
-    EXPECT_FALSE(tracker.spare.has());
+    EXPECT_FALSE(tracker.spare.hasLastKnown());
     EXPECT_EQ(tracker.spare.verdict(), InputVerdict::NeverArrived);
 }
 
@@ -701,7 +701,7 @@ TEST_F(McapReplayTest, AnOptionalTopicTheFileDoesNotHoldIsLeftUnfed)
         ++steps;
     }
     EXPECT_EQ(steps, 6U);
-    EXPECT_FALSE(tracker.spare.has());
+    EXPECT_FALSE(tracker.spare.hasLastKnown());
     EXPECT_EQ(tracker.spare.verdict(), InputVerdict::NeverArrived);
     EXPECT_EQ(tracker.marks.verdict(), InputVerdict::NeverArrived);
     // The port is known to the replay: a second feed is refused, as for a fed port.

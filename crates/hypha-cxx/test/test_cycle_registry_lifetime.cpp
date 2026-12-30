@@ -203,7 +203,7 @@ struct RecordingStep
 
     hypha::State operator()(const hypha::CycleTime&) const
     {
-        if (this->input->has()) {
+        if (this->input->hasLastKnown()) {
             this->seen->push_back((**this->input).data);
         }
         return hypha::ready();

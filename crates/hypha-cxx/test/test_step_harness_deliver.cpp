@@ -181,7 +181,8 @@ TEST_F(DeliverFixture, LastKnownKeepsTheValueOfAPortThatWentStale)
     harness.step(judged, stepAt(kStartNanos + 10));
     harness.step(judged, stepAt(kStartNanos + 2 * kLimitNanos));
     EXPECT_FALSE(judged.limited.usable());
-    EXPECT_TRUE(judged.limited.has());
+    EXPECT_THROW(static_cast<void>(*judged.limited), hypha::InputNotUsable);
+    EXPECT_TRUE(judged.limited.hasLastKnown());
     EXPECT_DOUBLE_EQ(judged.limited.lastKnown().data, 3.0);
 }
 
@@ -208,7 +209,7 @@ TEST_F(DeliverFixture, ADeliverAndSetReplaceEachOther)
     harness.setNeverArrived(judged.limited);
     harness.step(judged, stepAt(kStartNanos + 1));
     EXPECT_EQ(judged.limited.verdict(), InputVerdict::NeverArrived);
-    EXPECT_FALSE(judged.limited.has());
+    EXPECT_FALSE(judged.limited.hasLastKnown());
 }
 
 TEST(StepHarnessDeliver, ADeliverWithoutALoadedConfigurationIsRefused)
@@ -248,7 +249,7 @@ TEST_F(DeliverFixture, AValueThatIsStaleWhenCapturedIsReceivedAndNotHeld)
     harness.step(judged, stepAt(kStartNanos + 10 * kLimitNanos));
     EXPECT_EQ(judged.limited.received(), 1U);
     EXPECT_EQ(judged.limited.verdict(), InputVerdict::Stale);
-    EXPECT_FALSE(judged.limited.has());
+    EXPECT_FALSE(judged.limited.hasLastKnown());
     EXPECT_FALSE(judged.sawUsable);
 }
 

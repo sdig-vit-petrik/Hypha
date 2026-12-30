@@ -221,7 +221,7 @@ deliveries.
 
 A step reads the origin of a `Latest` port's held value from its frame header: `port.sentAt()`
 (host-monotonic send time), `port.sequence()` (its publisher's send sequence) and
-`port.publisherId()` (the publisher instance). They are empty unless `has()`. An `Arrivals` port
+`port.publisherId()` (the publisher instance). They are empty unless `hasLastKnown()`. An `Arrivals` port
 has no per-sample origin; a sample that needs one carries it in its payload. The sequence counts
 one publisher's frames and wraps. The library has already refused repeated or older frames and
 counted lost ones ([communication-integrity.md](../communication-integrity.md)), so a step needs no
