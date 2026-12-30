@@ -24,7 +24,7 @@ example for a node that computes at one rate over its inputs. For an event-drive
 | Every tuning value comes from the file and is checked | The constructor reads `gain`, `fallback_setpoint` and `command_frame` with `required<T>(key, constraint)`. A missing or refused value stops the start with 78. No default hides in the code. |
 | Each input names its contract | The table below, and the comment at the top of `scan_cycle.h`. |
 | The step uses its `CycleTime` | `message.header.stamp = time.stamp`. The step reads no clock, so a live run and a replay give the same stamps. |
-| The step checks the verdict before it reads | `usable()` before `*port`. `*port` throws when the input is not usable; `has()` only says a value is held, also a stale one. |
+| The step checks the verdict before it reads | `usable()` before `*port`. `*port` throws when the input is not usable; `hasLastKnown()` guards `lastKnown()`, which reads an old value too. |
 | The verdict is about age, not content | A usable `NaN` speed is refused by the step itself. |
 
 ## The contract of each input

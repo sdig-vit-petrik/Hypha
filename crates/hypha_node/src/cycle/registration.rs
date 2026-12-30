@@ -9,6 +9,8 @@ pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
 use super::state::{CycleId, CycleSnapshots};
 use super::types::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 
+use hypha_cycle::{CaptureMode, QueueOverflowPolicy};
+
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::subscriber::HyphaSubscriber;
@@ -54,22 +56,26 @@ pub(super) fn capture_options(
     selected: &HyphaCycleBindingOptions,
 ) -> Result<hypha_cycle::BindingOptions, Error> {
     let share = selected.max_samples_per_iteration;
-    let (mode, share) = match selected.mode {
-        HyphaCycleInputMode::Latest => (hypha_cycle::CaptureMode::Latest, share),
+    let (mode, share, overflow_policy) = match selected.mode {
+        HyphaCycleInputMode::Latest => {
+            (CaptureMode::Latest, share, QueueOverflowPolicy::DropOldest)
+        }
         // A queued input that takes no sample.
         _ if share == 0 => return Err(Error::InvalidArgument),
-        HyphaCycleInputMode::Queued => (hypha_cycle::CaptureMode::Queued, share),
+        HyphaCycleInputMode::Queued => {
+            (CaptureMode::Queued, share, QueueOverflowPolicy::DropOldest)
+        }
         // Newest only: a share of one; the older pending samples are work-limit drops. A
         // trigger takes one sample per step whatever its share; the schedule passes the
         // older ones.
-        HyphaCycleInputMode::Newest => (hypha_cycle::CaptureMode::Queued, 1),
+        HyphaCycleInputMode::Newest => (CaptureMode::Queued, 1, QueueOverflowPolicy::PassOlder),
     };
     Ok(hypha_cycle::BindingOptions {
         mode,
         // The silence limit comes from the port's supervision, never from here.
         silence_nanos: 0,
         max_samples_per_iteration: share,
-        overflow_policy: hypha_cycle::QueueOverflowPolicy::DropOldest,
+        overflow_policy,
     })
 }
 

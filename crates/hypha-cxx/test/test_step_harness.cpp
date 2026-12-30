@@ -138,58 +138,35 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
     Relay                       relay;
     hypha::testing::StepHarness harness{relay};
     relay.sends = 3;
-    EXPECT_THROW(harness.step(relay), std::runtime_error);
+    try {
+        harness.step(relay);
+        FAIL() << "a third send past perStep(2) must fail the step";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(
+            error.what(),
+            "hypha: output 'command' exceeded its perStep(2) bound in one step (the default is 1)"
+        );
+    }
     EXPECT_TRUE(harness.sent(relay.command).empty()) << "the step failed, so it sent nothing";
     relay.sends = 2;
     harness.step(relay);
     EXPECT_EQ(harness.sent(relay.command).size(), 2U);
 }
 
-namespace {
-
-/// A filter: one output message for each sample of its trigger (#409).
-class Filter final : public hypha::CycleNode
+// #1066: the rules of the line are tested in hypha_cycle; this shows that a step writes it.
+TEST(StepHarness, AStepLogsTheSamplesItLeftUnread)
 {
-  public:
-    Arrivals<Float64> cloud{*this, "cloud", perStep(4)};
-    Output<Float64>   filtered{*this, "filtered"};
-
-    Filter()
-    {
-        this->setTrigger(this->cloud);
-    }
-
-    hypha::State step(const hypha::CycleTime&) override
-    {
-        for (const Float64& sample : this->cloud.samples()) {
-            this->filtered.send(sample);
-        }
-        return hypha::ready();
-    }
-};
-
-}  // namespace
-
-TEST(StepHarness, AnOutputPastItsDefaultBoundNamesTheTriggerWhoseBoundToCopy)
-{
-    Filter                      filter;
-    hypha::testing::StepHarness harness{filter};
-    harness.set(filter.cloud, {Float64{1.0}});
-    harness.step(filter);
-    EXPECT_EQ(harness.sent(filter.filtered).size(), 1U);
-
-    harness.set(filter.cloud, {Float64{1.0}, Float64{2.0}, Float64{3.0}});
-    try {
-        harness.step(filter);
-        FAIL() << "a second send past perStep(1) must fail the step";
-    } catch (const std::runtime_error& error) {
-        EXPECT_STREQ(
-            error.what(),
-            "hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is "
-            "1); trigger 'cloud' brought 3 samples to this step: an output that sends once for "
-            "each of them declares its input's bound, perStep(4)"
-        );
-    }
+    Relay                       relay;
+    hypha::testing::StepHarness harness{relay};
+    harness.set(relay.marks, std::vector<Float64>(HYPHA_DEFAULT_ARRIVALS_PER_STEP + 3));
+    const std::string log = hypha_test::stderrOf([&] {
+        harness.step(relay);
+    });
+    EXPECT_EQ(relay.sawMarks, HYPHA_DEFAULT_ARRIVALS_PER_STEP);
+    EXPECT_NE(
+        log.find("input 'marks' () lost samples that no step read: 3 over perStep(8)"),
+        std::string::npos
+    ) << log;
 }
 
 TEST(StepHarness, AnExceptionOfTheStepLeavesTheHarnessUsable)
@@ -211,7 +188,7 @@ TEST(StepHarness, SetValuesAnswerLikeACapture)
     harness.set(relay.marks, {});
 
     harness.setNeverArrived(relay.speed);
-    EXPECT_FALSE(relay.speed.has());
+    EXPECT_FALSE(relay.speed.hasLastKnown());
     EXPECT_EQ(relay.speed.verdict(), hypha::InputVerdict::NeverArrived);
     EXPECT_THROW(static_cast<void>(*relay.speed), hypha::InputNotUsable);
     EXPECT_THROW(static_cast<void>(relay.speed.lastKnown()), std::logic_error);
@@ -327,19 +304,21 @@ constexpr int64_t kStartNanos = 5'000'000'000;
 class ReadsTheClock final : public hypha::CycleNode
 {
   public:
-    hypha::State step(const hypha::CycleTime&) override
+    hypha::State step(const hypha::CycleTime& time) override
     {
         this->clock = hypha::now().nanos();
+        this->stamp = hypha::fromRosTime(time.stamp).nanos();
         return hypha::ready();
     }
 
     int64_t clock{0};
+    int64_t stamp{0};
 };
 
 }  // namespace
 
 // A step reads its own time: hypha::now() is the step's CycleTime::now, with or without
-// simulated time in the process.
+// simulated time in the process, and CycleTime::stamp follows from it (#1067).
 TEST(StepHarness, NowInAStepIsTheStepTime)
 {
     ReadsTheClock               node;
@@ -349,6 +328,7 @@ TEST(StepHarness, NowInAStepIsTheStepTime)
 
     harness.step(node, first);
     EXPECT_EQ(node.clock, first.now.nanos());
+    EXPECT_EQ(node.stamp, first.now.nanos());
 
     ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(kStartNanos + 7 * kLimitNanos)));
     harness.step(node, second);

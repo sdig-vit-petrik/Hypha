@@ -800,17 +800,11 @@ Port::~Port()
 
 void Port::failPerStep(const std::string& output, uint32_t bound)
 {
-    std::optional<detail::StepSamples> busiest;
-    if (this->owner_ != nullptr) {
-        for (const Port* trigger : this->owner_->triggers_) {
-            std::optional<detail::StepSamples> step = trigger->stepSamples();
-            if (step.has_value() && (!busiest.has_value() || step->samples > busiest->samples)) {
-                busiest = std::move(step);
-            }
-        }
-    }
-    const detail::StepSamples* named = busiest.has_value() ? &*busiest : nullptr;
-    this->failStep(HYPHA_STATUS_RESOURCE_LIMIT, detail::perStepText(output, bound, named));
+    this->failStep(
+        HYPHA_STATUS_RESOURCE_LIMIT,
+        "hypha: output '" + output + "' exceeded its perStep(" + std::to_string(bound)
+            + ") bound in one step (the default is 1)"
+    );
 }
 
 void Port::failStep(::HyphaStatus status, const std::string& what)

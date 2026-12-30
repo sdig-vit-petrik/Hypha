@@ -196,7 +196,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hypha_core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_time",
  "hypha_wire",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "hypha_cycle"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_core",
  "hypha_time",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "hypha_fieldbus"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_cycle",
  "hypha_msgdef",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "hypha_log"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_sys",
  "hypha_time",
@@ -249,18 +249,18 @@ dependencies = [
 
 [[package]]
 name = "hypha_msgdef"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "hypha_msggen"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_msgdef",
 ]
 
 [[package]]
 name = "hypha_msgs"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_core",
  "hypha_msgdef",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "hypha_node"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_core",
  "hypha_cycle",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "hypha_replay"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_core",
  "hypha_cycle",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "hypha_sdk"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_node",
  "hypha_replay",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "hypha_shm"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_core",
  "hypha_msgdef",
@@ -319,28 +319,28 @@ dependencies = [
 
 [[package]]
 name = "hypha_sys"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "hypha_testing_mcap"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "mcap",
 ]
 
 [[package]]
 name = "hypha_time"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hypha_sys",
 ]
 
 [[package]]
 name = "hypha_wire"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "ident_case"

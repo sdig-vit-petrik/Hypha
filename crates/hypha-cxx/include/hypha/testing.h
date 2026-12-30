@@ -24,6 +24,7 @@
 #include "hypha/cycle_node.h"
 #include "hypha/cycle_output.h"
 #include "hypha/cycle_runtime.h"
+#include "hypha/message_stamp.h"
 
 #if !defined(HYPHA_FEATURE_TESTING)
 #    error "hypha/testing.h: a vehicle build (HYPHA_VEHICLE) has no step harness"
@@ -115,7 +116,9 @@ class StepHarness final
     template <typename M>
     void setStagnant(Input<M>& port, bool stagnant);
 
-    /// @brief Run the step of @p node once.
+    /// @brief Run the step of @p node once, at `time.now`. The harness derives `time.stamp` from
+    ///        it, as a started cycle does.
+    /// @throws std::out_of_range for a `now` that a RosTime cannot hold (toRosTime()).
     void step(CycleNode& node, CycleTime time = {})
     {
         this->step(NodeStep{&node}, time);
@@ -404,6 +407,7 @@ template <StepOfCycle Step>
 void StepHarness::step(Step&& step, CycleTime time)
 {
     this->clearDecodedCache();
+    time.stamp = toRosTime(time.now);
     // A step that cannot begin ran no work: its status is the step's.
     HyphaStep     token = 0;
     uint8_t       atDeadline = 0;

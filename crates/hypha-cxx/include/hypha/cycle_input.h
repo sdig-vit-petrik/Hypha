@@ -98,7 +98,7 @@ class Input : public Port
             return this->supervision_.untimed();
         }
 #if defined(HYPHA_FEATURE_TESTING)
-        return this->supervision_.untimedInHarness();
+        return this->supervision_.silenceInHarness() == 0;
 #else
         return false;
 #endif

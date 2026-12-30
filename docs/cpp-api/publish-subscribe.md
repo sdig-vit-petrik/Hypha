@@ -90,8 +90,10 @@ hypha::State step(const hypha::CycleTime&) override {
 One path instead of two: `output.sendInPlace(head, capacityBytes, fill)` loans a slot, calls
 `fill(Loan<M>&)` and sends the `size_t` bytes it returns. When the slot is not free
 (`PoolExhausted`, `LoanLimit`, `ResourceLimit`, `TooLarge`), `fill` gets a `Loan<M>` of memory
-of its own and the same bytes go out through `send(const M&)`, which handles a refusal as it
-always does (counted, the frame lost). It returns true when the bytes were written in the slot.
+of its own and the same bytes go out through `send(const M&)`. A refusal that stands there ends the
+run: a message over `maxPayloadDynamic()` or past `perStep()` fails the step, and one with no slot
+free fails the run when the step sends. To drop such a message and go on, call `loan()` instead. It
+returns true when the bytes were written in the slot.
 `fill` runs once, and runs also on a disabled output. `loan.data()` is the loan's `capacity()`
 bytes after the head; write each field with `std::memcpy`, since an array of the ROS 1 encoding
 starts at any byte.
@@ -221,7 +223,7 @@ deliveries.
 
 A step reads the origin of a `Latest` port's held value from its frame header: `port.sentAt()`
 (host-monotonic send time), `port.sequence()` (its publisher's send sequence) and
-`port.publisherId()` (the publisher instance). They are empty unless `has()`. An `Arrivals` port
+`port.publisherId()` (the publisher instance). They are empty unless `hasLastKnown()`. An `Arrivals` port
 has no per-sample origin; a sample that needs one carries it in its payload. The sequence counts
 one publisher's frames and wraps. The library has already refused repeated or older frames and
 counted lost ones ([communication-integrity.md](../communication-integrity.md)), so a step needs no

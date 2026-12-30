@@ -136,7 +136,7 @@ SOFT_RATCHET = {
     # tests (>600)
     "crates/hypha-cxx/test/test_cycle_node.cpp": 944,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 784,
-    "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
+    "crates/hypha-cxx/test/test_mcap_replay.cpp": 759,
     "crates/hypha_msggen/tests/emit_cpp.rs": 714,
     "crates/hypha_ffi/tests/argument_preamble.rs": 718,
     # docs (>600)

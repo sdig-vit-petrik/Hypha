@@ -64,8 +64,9 @@ class Latest final : public Input<M>
     {
     }
 
-    /// @brief True once a usable value was captured.
-    bool has() const
+    /// @brief True once a usable value was captured, also when the input is stale now: the
+    ///        guard of lastKnown(). The guard of `*port` is usable().
+    bool hasLastKnown() const
     {
         return this->hasHeld_;
     }
@@ -87,7 +88,7 @@ class Latest final : public Input<M>
 
     /// @brief The newest value that was usable since the start, also when the input is
     ///        stale now.
-    /// @throws std::logic_error unless has().
+    /// @throws std::logic_error unless hasLastKnown().
     const M& lastKnown() const
     {
         if (!this->hasHeld_) {
@@ -105,13 +106,14 @@ class Latest final : public Input<M>
 
     const M& valueOr(M&&) const = delete;
 
-    /// @brief True when the value is new in this step. It implies has().
+    /// @brief True when the value is new in this step. It implies hasLastKnown().
     bool fresh() const
     {
         return this->fresh_;
     }
 
-    /// @brief When the held value was sent, on the host monotonic clock; no value unless has().
+    /// @brief When the held value was sent, on the host monotonic clock; no value unless
+    ///        hasLastKnown().
     std::optional<Time> sentAt() const
     {
         if (!this->hasHeld_) {
@@ -120,8 +122,8 @@ class Latest final : public Input<M>
         return Time::fromNanos(static_cast<int64_t>(this->heldStamp_.sentNanos));
     }
 
-    /// @brief The send sequence its publisher gave the held value; no value unless has().
-    ///        Each publisher counts its own, and it wraps.
+    /// @brief The send sequence its publisher gave the held value; no value unless
+    ///        hasLastKnown(). Each publisher counts its own, and it wraps.
     std::optional<uint64_t> sequence() const
     {
         if (!this->hasHeld_) {
@@ -130,8 +132,8 @@ class Latest final : public Input<M>
         return this->heldStamp_.publisherSequence;
     }
 
-    /// @brief The publisher instance that sent the held value; no value unless has(). It
-    ///        changes when a publisher restarts.
+    /// @brief The publisher instance that sent the held value; no value unless
+    ///        hasLastKnown(). It changes when a publisher restarts.
     std::optional<uint64_t> publisherId() const
     {
         if (!this->hasHeld_) {
@@ -249,8 +251,8 @@ class Latest final : public Input<M>
         }
         this->verdict_ = *mapped;
         this->ageNanos_ = view.capture.age_nanos;
-        // Invariant of a step: usable() implies has(). A usable verdict without a value
-        // breaks it, so the capture fails the run before the step reads the port.
+        // Invariant of a step: usable() implies hasLastKnown(). A usable verdict without a
+        // value breaks it, so the capture fails the run before the step reads the port.
         const bool missingUsableSample = this->usable() && !this->hasHeld_;
         if (missingUsableSample) {
             return HYPHA_STATUS_INVALID_STATE;

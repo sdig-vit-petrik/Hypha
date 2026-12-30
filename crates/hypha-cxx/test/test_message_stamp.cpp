@@ -8,7 +8,6 @@
 
 #include <cstdint>
 #include <limits>
-#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -67,15 +66,13 @@ TEST(MessageStamp, ASerializedHeaderKeepsBothStampFields)
     EXPECT_EQ(decoded.stamp.nsecs, 123'456'789U);
 }
 
-TEST(MessageStamp, FromRosTimeChecksTheRemainderAndReconstructsNanoseconds)
+TEST(MessageStamp, FromRosTimeConvertsEveryStampAndCarriesSurplusNanoseconds)
 {
-    const hypha_msgs::RosTime stamp{2U, 123'456'789U};
-    const auto                converted = hypha::fromRosTime(stamp);
-    ASSERT_TRUE(converted.has_value());
-    EXPECT_EQ(converted->nanos(), 2'123'456'789LL);
-
-    const hypha_msgs::RosTime malformed{2U, 1'000'000'000U};
-    EXPECT_FALSE(hypha::fromRosTime(malformed).has_value());
+    constexpr uint32_t MOST = std::numeric_limits<uint32_t>::max();
+    static_assert(hypha::fromRosTime({0U, 0U}).nanos() == 0);
+    static_assert(hypha::fromRosTime({2U, 123'456'789U}).nanos() == 2'123'456'789);
+    static_assert(hypha::fromRosTime({2U, 1'000'000'000U}).nanos() == 3'000'000'000);
+    static_assert(hypha::fromRosTime({MOST, MOST}).nanos() == 4'294'967'299'294'967'295);
 }
 
 }  // namespace

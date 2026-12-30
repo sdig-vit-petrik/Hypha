@@ -10,6 +10,8 @@ if(HYPHA_SOURCE_DIR)
   add_subdirectory("${HYPHA_SOURCE_DIR}" hypha)
 else()
   find_package(hypha CONFIG REQUIRED)
+  # A second find in one scope changes nothing: a file that is included may find the SDK for itself.
+  find_package(hypha CONFIG REQUIRED)
 endif()
 
 # An application's own message package, generated from the install prefix and

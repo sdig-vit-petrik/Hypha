@@ -121,7 +121,7 @@ class Held final : public hypha::CycleNode
         this->observed_->verdict = this->input.verdict();
         this->observed_->usable = this->input.usable();
         this->observed_->fresh = this->input.fresh();
-        if (this->input.has()) {
+        if (this->input.hasLastKnown()) {
             this->observed_->value = this->input.lastKnown().data;
             this->observed_->valueAddresses.push_back(&this->input.lastKnown());
         }
@@ -478,7 +478,7 @@ TEST_F(CycleNodeFixture, ADisabledPortStartsAndNeverHasAValue)
     }));
     EXPECT_NE(port.verdict, hypha::InputVerdict::Usable);
     EXPECT_TRUE(port.valueThrew);
-    EXPECT_FALSE(port.absent.has());
+    EXPECT_FALSE(port.absent.hasLastKnown());
 }
 
 TEST_F(TopicStateFixture, ADisabledOutputPortStartsAndDropsWhatItIsGiven)
@@ -531,7 +531,7 @@ TEST_F(CycleNodeFixture, AStaleValueStaysReadableThroughLastKnownAndIsNotUsable)
     Observed observed;
     Held     held(observed);
     held.setRate(hypha::Hz(100.0));
-    EXPECT_FALSE(held.input.has());
+    EXPECT_FALSE(held.input.hasLastKnown());
     EXPECT_THROW(static_cast<void>(*held.input), hypha::InputNotUsable);
     EXPECT_THROW(static_cast<void>(held.input.lastKnown()), std::logic_error);
     const Float64 fallback{-1.0};
@@ -553,7 +553,7 @@ TEST_F(CycleNodeFixture, AStaleValueStaysReadableThroughLastKnownAndIsNotUsable)
     // neither usable nor fresh.
     EXPECT_FALSE(observed.usable);
     EXPECT_FALSE(observed.fresh);
-    EXPECT_TRUE(held.input.has());
+    EXPECT_TRUE(held.input.hasLastKnown());
     EXPECT_DOUBLE_EQ(held.input.valueOr(fallback).data, -1.0) << "valueOr needs a usable value";
     EXPECT_DOUBLE_EQ(*observed.value, 1.0);
     EXPECT_THROW(static_cast<void>(*held.input), hypha::InputNotUsable);

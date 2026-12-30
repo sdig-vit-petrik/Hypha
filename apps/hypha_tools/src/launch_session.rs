@@ -81,8 +81,8 @@ pub fn session_name(units_file: &Path, requested: Option<&str>) -> Result<String
 /// `hypha launch unit` (`launcher` is the `hypha` executable). The history limit is set
 /// before any unit window exists, because tmux applies it when a pane is created.
 ///
-/// The session is created with `environment`; a tmux server that is already running
-/// would otherwise give the units its own environment.
+/// The session is created with `environment`, and each unit starts in `directory`; a tmux
+/// server that is already running would otherwise give the units its own.
 ///
 /// # Errors
 ///
@@ -92,10 +92,13 @@ pub fn up_commands(
     session: &str,
     launcher: &Path,
     units_file: &Path,
+    directory: &Path,
     environment: &[(String, String)],
 ) -> Result<Vec<Vec<String>>, String> {
     let launcher_text = utf8_path(launcher)?;
     let units_file_text = utf8_path(units_file)?;
+    // tmux expands `-c` as a format, in which `##` is one `#`.
+    let directory_text = utf8_path(directory)?.replace('#', "##");
     let session_target = format!("={session}:");
     let history_limit = parsed.history_limit.to_string();
 
@@ -131,6 +134,8 @@ pub fn up_commands(
             "-d",
             "-t",
             &session_target,
+            "-c",
+            &directory_text,
             "-n",
             &unit.name,
             "/bin/sh",

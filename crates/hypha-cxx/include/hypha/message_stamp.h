@@ -1,14 +1,13 @@
 #pragma once
 
 /// @file
-/// The checked conversions between hypha::Time and the RosTime wire type.
+/// The conversions between hypha::Time and the RosTime wire type.
 
 #include "hypha_base/time.h"
 #include "hypha_msgs/ros_time.h"
 
 #include <cstdint>
 #include <limits>
-#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -48,14 +47,11 @@ inline hypha_msgs::RosTime rosTimeFromSeconds(double seconds)
 }
 
 /// @brief Convert a RosTime wire stamp, such as a received header.stamp, to framework time.
-/// @return No value when the nanosecond remainder is one second or more.
-constexpr std::optional<Time> fromRosTime(const hypha_msgs::RosTime& stamp) noexcept
+///        Every stamp converts: `nsecs` of one second or more carry into the seconds.
+constexpr Time fromRosTime(const hypha_msgs::RosTime& stamp) noexcept
 {
     constexpr int64_t NANOS_PER_SECOND = 1'000'000'000;
-    if (stamp.nsecs >= static_cast<uint32_t>(NANOS_PER_SECOND)) {
-        return std::nullopt;
-    }
-    const int64_t nanos =
+    const int64_t     nanos =
         static_cast<int64_t>(stamp.secs) * NANOS_PER_SECOND + static_cast<int64_t>(stamp.nsecs);
     return Time::fromNanos(nanos);
 }

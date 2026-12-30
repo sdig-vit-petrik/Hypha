@@ -48,7 +48,7 @@ struct ChannelSpec {
 }
 
 /// The channels, in the order the file defines them.
-const CHANNELS: [ChannelSpec; 9] = [
+const CHANNELS: [ChannelSpec; 10] = [
     // 0: the Latest input of the tests.
     ChannelSpec {
         topic: "/position",
@@ -130,6 +130,15 @@ const CHANNELS: [ChannelSpec; 9] = [
         message_encoding: "ros1",
         md5: BLOB_MD5,
     },
+    // 9: two samples of one time, for the triggers of a replay without a rate (#1065).
+    ChannelSpec {
+        topic: "/burst",
+        type_name: UINT32,
+        schema_encoding: "ros1msg",
+        definition: UINT32_DEFINITION,
+        message_encoding: "ros1",
+        md5: UINT32_MD5,
+    },
 ];
 
 /// A payload of the fixture.
@@ -193,7 +202,7 @@ fn blob_message(data: &[u8]) -> Vec<u8> {
 
 /// The messages: channel index, log time, payload. Written in this order, which is
 /// log-time order.
-const MESSAGES: [(usize, u64, Payload); 20] = [
+const MESSAGES: [(usize, u64, Payload); 23] = [
     (0, 100_010_000_000, Payload::Float64(1.0)),
     (1, 100_020_000_000, Payload::UInt32(1)),
     (7, 100_020_000_000, Payload::Transform { x: 1.0 }),
@@ -209,6 +218,9 @@ const MESSAGES: [(usize, u64, Payload); 20] = [
     (0, 100_100_000_000, Payload::Float64(3.0)),
     (2, 100_100_000_000, Payload::Float64(20.0)),
     (7, 100_120_000_000, Payload::Transform { x: 2.0 }),
+    (9, 100_120_000_000, Payload::UInt32(1)),
+    (9, 100_120_000_000, Payload::UInt32(2)),
+    (9, 100_130_000_000, Payload::UInt32(3)),
     (2, 100_150_000_000, Payload::Float64(30.0)),
     (2, 100_200_000_000, Payload::Float64(30.0)),
     (1, 100_210_000_000, Payload::UInt32(4)),

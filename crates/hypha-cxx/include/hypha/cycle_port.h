@@ -134,13 +134,7 @@ class Port
         return std::nullopt;
     }
 
-    /// @brief A trigger port's name, samples of this step and perStep. Default: none.
-    virtual std::optional<detail::StepSamples> stepSamples() const
-    {
-        return std::nullopt;
-    }
-
-    /// @brief Fail the step of an output past perStep(@p bound), naming the busiest trigger.
+    /// @brief Fail the step of an output past perStep(@p bound).
     [[noreturn]] void failPerStep(const std::string& output, uint32_t bound);
 
     /// @brief Bind an input that reads @p topic, for messages of @p type, to @p cycle; an empty

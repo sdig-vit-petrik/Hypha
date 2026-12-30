@@ -27,7 +27,6 @@
 #include <cstdlib>
 #include <exception>
 #include <map>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,23 +55,17 @@ bool earlierStamp(const StampedPoint& left, const StampedPoint& right)
 }
 
 /// The outputs of @p topic in @p path, ordered by stamp.
-/// @throws std::runtime_error when the file or the topic cannot be read, or a stamp is
-///         not a valid time.
+/// @throws std::runtime_error when the file or the topic cannot be read.
 std::vector<StampedPoint> readPoints(const std::string& path, const std::string& topic)
 {
-    // The rate is the replay's step rate; read() does not use it.
-    const hypha::testing::McapReplay file(path, hypha::Hz(1.0));
+    const hypha::testing::McapReplay file(path);
     const std::vector<RecordedPoint> recorded = file.read<geometry_msgs::PointStamped>(topic);
     std::vector<StampedPoint>        points;
     points.reserve(recorded.size());
     for (const RecordedPoint& item : recorded) {
-        const std::optional<hypha::Time> stamp = hypha::fromRosTime(item.message.header.stamp);
-        if (!stamp.has_value()) {
-            throw std::runtime_error(path + ": a message of " + topic + " has an invalid stamp");
-        }
         points.push_back(
             StampedPoint{
-                stamp->nanos(),
+                hypha::fromRosTime(item.message.header.stamp).nanos(),
                 item.message.header.frame_id,
                 item.message.point.x,
                 item.message.point.y,
@@ -224,7 +217,7 @@ int compareCommon(
 
 int countClouds(const std::string& path, const std::string& topic)
 {
-    const hypha::testing::McapReplay file(path, hypha::Hz(1.0));
+    const hypha::testing::McapReplay file(path);
     const std::vector<RecordedCloud> clouds = file.read<sensor_msgs::PointCloud2>(topic);
     std::printf("%zu\n", clouds.size());
     return kExitMatch;

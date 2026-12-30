@@ -170,8 +170,8 @@ The frame's checks each cover their own fault: the CRC corruption, the sequence 
 repeats and reordering, the send time delay and silence, the life sign a relayed source
 that stopped while its relay still sends.
 
-Log lines (module `hypha`), once per change, at the end of the step that saw it. There
-is no periodic summary, and the initial wait logs nothing; an untimed input never logs
+Log lines (module `hypha`), at the end of the step that saw it: once per change, and for lost
+samples at most once per 10 s per input. There is no periodic summary, and the initial wait logs nothing; an untimed input never logs
 `never arrived`. `<in>` is `cycle '<cycle>' input '<port>' (<topic>)`, or `cycle '<cycle>'
 input (<topic>)` without a table. An advisory input's line ends in ` (advisory)` and logs
 at INFO instead of WARN. Ages and limits are whole milliseconds.
@@ -183,6 +183,11 @@ at INFO instead of WARN. Ages and limits are whole milliseconds.
 | no sample for the whole limit since start | WARN | `<in> never arrived: no sample for <age> ms, silence_ms = <limit>` |
 | alive value stopped changing | WARN | `<in> is stagnant: alive value unchanged for <t> ms, stagnation_ms = <limit>` |
 | back to usable | INFO | `<in> is usable again` |
+| samples that no step read, counted since the last such line | WARN | `<in> lost samples that no step read: <n> older than silence_ms = <limit>, <m> over perStep(<share>)` |
+
+The last line names only the causes that occurred: the age rejections and the overflow discards
+of section 6.5, late triggers (section 6.6 item 3) among the first. A `newestOnly` input passes
+its older samples by design and logs none.
 
 ### 6.5 Queued work: share, overflow and loss counters
 

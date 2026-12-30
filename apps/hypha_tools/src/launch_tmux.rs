@@ -134,12 +134,13 @@ pub fn parse_tmux_version(text: &str) -> Option<(u32, u32)> {
     Some((major_text.parse().ok()?, minor_text.parse().ok()?))
 }
 
-/// Builds the session for `parsed`. Builds the full session or none.
+/// Builds the session for `parsed`, whose units start in the current directory of this
+/// process. Builds the full session or none.
 ///
 /// # Errors
 ///
-/// Returns an error when tmux is not supported, the session exists, or a tmux
-/// command fails. A partial session is removed before the error returns.
+/// Returns an error when tmux is not supported, the session exists, the current directory
+/// cannot be read, or a tmux command fails. A partial session is removed before the error returns.
 pub fn session_up(
     tmux: &Tmux,
     parsed: &ParsedUnits,
@@ -151,7 +152,10 @@ pub fn session_up(
     if tmux.session_exists(session)? {
         return Err(format!("session '{session}' already exists; run 'hypha launch down' first"));
     }
-    let commands = up_commands(parsed, session, launcher, units_file, &caller_environment()?)?;
+    let directory = std::env::current_dir()
+        .map_err(|error| format!("cannot read the current directory: {error}"))?;
+    let environment = caller_environment()?;
+    let commands = up_commands(parsed, session, launcher, units_file, &directory, &environment)?;
     let Some((create_session, remaining_commands)) = commands.split_first() else {
         return Err("the session layout holds no tmux command".to_string());
     };

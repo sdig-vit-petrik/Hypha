@@ -287,7 +287,7 @@ TEST_F(OverloadingFixture, EachInputOfTheNameHasItsOwnVerdictAndItsOwnSilence)
         ASSERT_TRUE(runSlices(*this->node, 1));
     }
     EXPECT_EQ(cycle.latestVerdict, hypha::InputVerdict::NeverArrived);
-    EXPECT_FALSE(cycle.latest.has());
+    EXPECT_FALSE(cycle.latest.hasLastKnown());
     EXPECT_EQ(cycle.latest.received(), 0U);
     EXPECT_EQ(cycle.arrivalsVerdict, hypha::InputVerdict::Usable);
 

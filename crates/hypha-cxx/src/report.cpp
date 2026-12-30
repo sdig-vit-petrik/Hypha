@@ -42,19 +42,6 @@ tooLargeText(const std::string& output, const std::string& topic, size_t bytes, 
     return text;
 }
 
-std::string perStepText(const std::string& output, uint32_t bound, const StepSamples* busiest)
-{
-    std::string text = "hypha: output '" + output + "' exceeded its perStep("
-                     + std::to_string(bound) + ") bound in one step (the default is 1)";
-    if (busiest != nullptr && busiest->samples > bound) {
-        text += "; trigger '" + busiest->name + "' brought " + std::to_string(busiest->samples)
-              + " samples to this step: an output that sends once for each of them declares its "
-                "input's bound, perStep("
-              + std::to_string(busiest->perStep) + ")";
-    }
-    return text;
-}
-
 void info(const std::string& message)
 {
     if (canLogAcrossAbi()) {

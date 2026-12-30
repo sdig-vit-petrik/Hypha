@@ -149,7 +149,9 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   step, a fallback step runs with every trigger empty, and each trigger past its own limit is
   `stale()`. An untimed trigger (`silence_ms = 0` or `unsupervised`) is never `stale()` and sets no
   fallback; a cycle whose triggers are all untimed runs no fallback and no step before its first
-  trigger sample, as a ROS callback with no timeout.
+  trigger sample, as a ROS callback with no timeout. `silence_ms` is no timer: on host time it also
+  refuses a trigger sample that comes to its step later than that, so a short limit that is there for
+  its fallback loses samples. A step at a time of its own is `setDeadline()`.
 - Deadline: `setDeadline(Time at)`, called inside a step, asks for the next step at `at` with
   no sample, whatever any `silence_ms` says. That step has `CycleTime::atDeadline` true and
   every trigger empty, and logs no stale line for it. A later call replaces the request, a
@@ -216,7 +218,8 @@ A second rate inside a step (the `ros::Timer` beside a loop) is application code
 #### Loss counters
 
 Each loss has its own counter (execution-model.md §6.5); do not add them up. A transport drop
-shows only as a gap in `loss.sequence`.
+shows only as a gap in `loss.sequence`. The log names the age rejections and the samples over the
+share (execution-model.md §6.4).
 
 | Counter | Reads | Counts |
 |---|---|---|
@@ -250,12 +253,12 @@ the step returns, in `send()` order (execution-model.md §6.1, failures §6.3). 
 `hypha`) shows a step exception's text once with the cycle name (no text for a non-`std::exception`).
 
 A step sends at most `perStep()` messages on an output, 1 by default. The bound also sizes the
-output's pool of loans, so it is not taken from the inputs. An output that sends once for each sample
-of a trigger declares the trigger's bound: `Output<M> filtered{*this, "filtered", perStep(16)}` beside
-`Arrivals<M> cloud{*this, "cloud", perStep(16)}`. A send past the bound fails the step with
-`ResourceLimit`. The text names the output and its bound and, when a trigger brought more samples than
-the bound, that trigger and its `perStep()` (#409):
-`hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is 1); trigger 'cloud' brought 3 samples to this step: an output that sends once for each of them declares its input's bound, perStep(16)`.
+output's pool of loans, so it is not taken from the inputs. A step of a triggered cycle holds one
+sample of the trigger that fired (execution-model.md §6.6 item 1), so an output that sends once for
+each trigger sample keeps the default. Declare `perStep()` for a step that sends several messages, for
+example one for each sample of an input that is no trigger. A send past the bound fails the step with
+`ResourceLimit`, and the text names the output and its bound:
+`hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is 1)`.
 
 - A step stamp that `RosTime` cannot hold fails the step with `InvalidState`; the step is not called,
   and `runNode` returns 70.
@@ -341,7 +344,8 @@ Feeding inputs
 Clock: in a harness step, as in a started cycle, `hypha::now()` returns `CycleTime::now`, whatever
 the process clock says: a step reads its own time, and simulated time that a test sets
 (`hypha::enableSimTime`) does not reach it. The harness moves no clock outside a step. `steadyNow()`
-is real time and is never set.
+is real time and is never set. The harness derives `CycleTime::stamp` from `now`, so
+`harness.step(node, {.now = t})` gives the whole time of a step.
 
 Replaying a recording: `hypha::testing::McapReplay` (`<hypha/testing/mcap_replay.h>`) replays an
 MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest.
@@ -349,10 +353,15 @@ MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest
 - `feed(port)` takes the topic each `Latest` or `Arrivals` input resolves (a table topic needs a
   `Node` holding the parameter file). `feedIfPresent(port)` returns `false` and leaves the port unfed
   when the file lacks the topic, for an input only some recordings hold.
+- A triggered node has no rate: open the file with its path alone and name each trigger with
+  `setTrigger(port)`, after its `feed(port)`. The harness does not call `setup()`, where most nodes
+  name theirs. The steps are then those of a started cycle on simulated time (execution-model.md
+  §6.6): one per trigger sample at its log time, one at each `setDeadline()`, and the fallbacks. A
+  rate would step the node at times at which the bus never does.
 - `next(harness)` delivers one step's samples and returns its `CycleTime`, while `stepDue()`.
   `read<M>(topic)` returns every message of a topic, decoded, with log and publish time, for golden
   outputs.
-- Steps lie on the period's grid, as in a replay cycle (execution-model.md §11.1): the first is the
+- With a rate, steps lie on the period's grid, as in a replay cycle (execution-model.md §11.1): the first is the
   first multiple after the earliest fed sample, and each step gets the samples whose log time (the
   stamp `hypha play` sends) is strictly before its deadline. Both port kinds get samples through
   `deliver()`, so each step judges a port by its newest sample.
@@ -360,8 +369,8 @@ MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest
   (for a golden topic's end, `read<M>(topic).back().logTime`), so a test sees ports go stale and
   outputs follow.
 - Link `hypha::testing_mcap` (option `HYPHA_BUILD_TESTING_MCAP`, on by default) beside `hypha::sdk`. A
-  refusal throws naming the fault, file and topic. `crates/hypha-cxx/test/test_mcap_replay.cpp` tests
-  it against a started cycle on the bus.
+  refusal throws naming the fault, file and topic. `crates/hypha-cxx/test/test_mcap_replay.cpp` and
+  `test_mcap_replay_triggered.cpp` compare it with a started cycle on the bus.
 
 ```cpp
 hypha::testing::StepHarness harness{detector};
@@ -371,6 +380,15 @@ while (replay.stepDue()) {
     const hypha::CycleTime time = replay.next(harness);
     harness.step(detector, time);
 }
+```
+
+A triggered node differs in the replay alone:
+
+```cpp
+hypha::testing::McapReplay replay{"fixture.mcap"};
+replay.feed(localizer.scan);
+replay.feed(localizer.odom);
+replay.setTrigger(localizer.scan);
 ```
 
 #### Input supervision

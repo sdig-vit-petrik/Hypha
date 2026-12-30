@@ -38,6 +38,7 @@ fn up_commands_build_windows_in_start_order() {
         "fleet",
         Path::new("/opt/bin/hypha"),
         Path::new("/etc/hypha/fleet.toml"),
+        Path::new("/srv/run #1"),
         &[],
     )
     .unwrap();
@@ -55,6 +56,8 @@ fn up_commands_build_windows_in_start_order() {
             "-d",
             "-t",
             "=fleet:",
+            "-c",
+            "/srv/run ##1",
             "-n",
             name,
             "/bin/sh",
@@ -97,8 +100,15 @@ fn the_session_gets_the_given_environment_one_variable_per_command() {
     let parsed = parse("environment", "[[units]]\nname = \"a\"\nexec = \"/bin/a\"\n");
     let environment =
         [("PATH".to_string(), "/a b:/c".to_string()), ("X".to_string(), String::new())];
-    let commands =
-        up_commands(&parsed, "fleet", Path::new("/l"), Path::new("/f.toml"), &environment).unwrap();
+    let commands = up_commands(
+        &parsed,
+        "fleet",
+        Path::new("/l"),
+        Path::new("/f.toml"),
+        Path::new("/"),
+        &environment,
+    )
+    .unwrap();
     assert_eq!(
         commands[0],
         tmux_args(&["new-session", "-d", "-s", "fleet", "-n", "hypha_launch_setup", "cat"])
@@ -113,8 +123,15 @@ fn a_large_environment_stays_within_the_tmux_command_size() {
     let parsed = parse("large", "[[units]]\nname = \"a\"\nexec = \"/bin/a\"\n");
     let environment: Vec<(String, String)> =
         (0..100).map(|index| (format!("VAR_{index}"), "x".repeat(1000))).collect();
-    let commands =
-        up_commands(&parsed, "fleet", Path::new("/l"), Path::new("/f.toml"), &environment).unwrap();
+    let commands = up_commands(
+        &parsed,
+        "fleet",
+        Path::new("/l"),
+        Path::new("/f.toml"),
+        Path::new("/"),
+        &environment,
+    )
+    .unwrap();
     for command in &commands {
         let bytes: usize = command.iter().map(|arg| arg.len() + 1).sum();
         assert!(bytes < 8 * 1024, "a {bytes}-byte tmux command");
@@ -129,12 +146,13 @@ fn paths_with_spaces_stay_single_arguments() {
         "fleet",
         Path::new("/opt/my tools/hypha"),
         Path::new("/home/robot/my \"fleet\".toml"),
+        Path::new("/home/robot"),
         &[],
     )
     .unwrap();
     let window = commands.iter().find(|command| command[0] == "new-window").unwrap();
     assert_eq!(
-        window[11..],
+        window[13..],
         tmux_args(&["/opt/my tools/hypha", "launch", "unit", "/home/robot/my \"fleet\".toml", "a"])
     );
 }
@@ -143,7 +161,8 @@ fn paths_with_spaces_stay_single_arguments() {
 fn default_history_limit_is_set() {
     let parsed = parse("default_history", "[[units]]\nname = \"a\"\nexec = \"/bin/a\"\n");
     let commands =
-        up_commands(&parsed, "fleet", Path::new("/l"), Path::new("/f.toml"), &[]).unwrap();
+        up_commands(&parsed, "fleet", Path::new("/l"), Path::new("/f.toml"), Path::new("/"), &[])
+            .unwrap();
     assert_eq!(commands[1], tmux_args(&["set-option", "-t", "=fleet:", "history-limit", "10000"]));
 }
 
@@ -152,7 +171,8 @@ fn setup_window_name_is_reserved() {
     let body = format!("[[units]]\nname = \"{SETUP_WINDOW_NAME}\"\nexec = \"/bin/a\"\n");
     let parsed = parse("reserved", &body);
     let error =
-        up_commands(&parsed, "fleet", Path::new("/l"), Path::new("/f.toml"), &[]).unwrap_err();
+        up_commands(&parsed, "fleet", Path::new("/l"), Path::new("/f.toml"), Path::new("/"), &[])
+            .unwrap_err();
     assert!(error.contains("reserved"), "{error}");
 }
 

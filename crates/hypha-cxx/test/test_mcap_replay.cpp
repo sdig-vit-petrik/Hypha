@@ -21,8 +21,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -36,6 +34,8 @@ using hypha::Time;
 using hypha::testing::McapReplay;
 using hypha::testing::Recorded;
 using hypha::testing::StepHarness;
+using hypha_test::ParameterFile;
+using hypha_test::refusalOf;
 
 namespace {
 
@@ -88,7 +88,7 @@ class Tracker final : public hypha::CycleNode
         seen.verdict = this->position.verdict();
         seen.usable = this->position.usable();
         seen.fresh = this->position.fresh();
-        if (this->position.has()) {
+        if (this->position.hasLastKnown()) {
             seen.lastKnown = this->position.lastKnown().data;
         }
         for (const UInt32& mark : this->marks.samples()) {
@@ -181,35 +181,6 @@ std::vector<Seen> expectedStepsWithTail()
     return steps;
 }
 
-/// A parameter file in the temporary directory, removed with the object.
-class ParameterFile
-{
-  public:
-    ParameterFile(const std::string& name, const std::string& text)
-        : path_(std::filesystem::temp_directory_path() / name)
-    {
-        std::ofstream output(this->path_);
-        output << text;
-    }
-
-    ParameterFile(const ParameterFile&) = delete;
-    ParameterFile& operator=(const ParameterFile&) = delete;
-
-    ~ParameterFile()
-    {
-        std::error_code ignored;
-        std::filesystem::remove(this->path_, ignored);
-    }
-
-    std::string path() const
-    {
-        return this->path_.string();
-    }
-
-  private:
-    std::filesystem::path path_;
-};
-
 const std::string kTrackerParameters = "[ports.inputs.position]\n"
                                        "topic = '/position'\n"
                                        "silence_ms = 120\n"
@@ -251,18 +222,6 @@ Replayed replayTracker(const std::string& file, std::optional<Time> end = std::n
     }
     result.steps = tracker.steps;
     return result;
-}
-
-/// The text of the exception that @p call throws, of type @p E; empty when it throws none.
-template <typename E, typename Call>
-std::string thrownText(Call&& call)
-{
-    try {
-        call();
-    } catch (const E& error) {
-        return error.what();
-    }
-    return std::string{};
 }
 
 /// A Node over a parameter file, for the tests whose ports read their topic from a table.
@@ -392,7 +351,7 @@ TEST_F(McapReplayTest, ADisabledOptionalPortIsSkippedAndNeverFed)
     while (replay.stepDue()) {
         harness.step(tracker, replay.next(harness));
     }
-    EXPECT_FALSE(tracker.spare.has());
+    EXPECT_FALSE(tracker.spare.hasLastKnown());
     EXPECT_EQ(tracker.spare.verdict(), InputVerdict::NeverArrived);
 }
 
@@ -481,7 +440,7 @@ TEST_F(McapReplayTest, AViewPortIsFedThePlainMessageOfItsTopic)
 TEST(McapReplayRefusal, AFileThatDoesNotOpenIsRefusedWithTheReadersText)
 {
     const std::string missing = std::string(HYPHA_TEST_DATA_DIR) + "/no_such_fixture.mcap";
-    const std::string text = thrownText<std::runtime_error>([&missing]() {
+    const std::string text = refusalOf([&missing]() {
         const McapReplay replay{missing, kRate};
     });
     EXPECT_NE(text.find("cannot read it"), std::string::npos) << text;
@@ -490,7 +449,7 @@ TEST(McapReplayRefusal, AFileThatDoesNotOpenIsRefusedWithTheReadersText)
 
 TEST(McapReplayRefusal, ARateWithoutAPeriodIsRefused)
 {
-    const std::string text = thrownText<std::invalid_argument>([]() {
+    const std::string text = refusalOf<std::invalid_argument>([]() {
         const McapReplay replay{kFixture, hypha::Hz(0.0)};
     });
     EXPECT_NE(text.find(kFixture), std::string::npos) << text;
@@ -502,7 +461,7 @@ TEST(McapReplayRefusal, ATablePortWithoutANodeIsRefused)
     const hypha::ConfigContext context(file.path());
     Single                     single;
     McapReplay                 replay{kFixture, kRate};
-    const std::string          text = thrownText<std::logic_error>([&replay, &single]() {
+    const std::string          text = refusalOf<std::logic_error>([&replay, &single]() {
         replay.feed(single.input);
     });
     EXPECT_NE(text.find("ports.inputs.input"), std::string::npos) << text;
@@ -514,7 +473,7 @@ TEST_F(McapReplayTest, ATopicTheFileDoesNotHoldIsRefused)
     this->useParameters(singleParameters("/absent"));
     Single            single;
     McapReplay        replay{kFixture, kRate};
-    const std::string text = thrownText<std::runtime_error>([&replay, &single]() {
+    const std::string text = refusalOf([&replay, &single]() {
         replay.feed(single.input);
     });
     EXPECT_NE(text.find("no topic '/absent'"), std::string::npos) << text;
@@ -526,7 +485,7 @@ TEST_F(McapReplayTest, AChannelThatIsNotRos1IsRefused)
     this->useParameters(singleParameters("/json"));
     Single            single;
     McapReplay        replay{kFixture, kRate};
-    const std::string text = thrownText<std::runtime_error>([&replay, &single]() {
+    const std::string text = refusalOf([&replay, &single]() {
         replay.feed(single.input);
     });
     EXPECT_NE(text.find("'/json'"), std::string::npos) << text;
@@ -539,13 +498,13 @@ TEST_F(McapReplayTest, ATopicRecordedAsAnotherTypeIsRefusedNamingBoth)
     this->useParameters(singleParameters("/marks"));
     Single            single;
     McapReplay        replay{kFixture, kRate};
-    const std::string text = thrownText<std::runtime_error>([&replay, &single]() {
+    const std::string text = refusalOf([&replay, &single]() {
         replay.feed(single.input);
     });
     EXPECT_NE(text.find("'/marks'"), std::string::npos) << text;
     EXPECT_NE(text.find("recorded as std_msgs/UInt32"), std::string::npos) << text;
     EXPECT_NE(text.find("reads std_msgs/Float64"), std::string::npos) << text;
-    const std::string read = thrownText<std::runtime_error>([&replay]() {
+    const std::string read = refusalOf([&replay]() {
         static_cast<void>(replay.read<Float64>("/marks"));
     });
     EXPECT_NE(read.find("recorded as std_msgs/UInt32"), std::string::npos) << read;
@@ -556,7 +515,7 @@ TEST_F(McapReplayTest, ATopicRecordedWithAnotherMd5IsRefusedNamingBoth)
     this->useParameters(singleParameters("/bad_md5"));
     Single            single;
     McapReplay        replay{kFixture, kRate};
-    const std::string text = thrownText<std::runtime_error>([&replay, &single]() {
+    const std::string text = refusalOf([&replay, &single]() {
         replay.feed(single.input);
     });
     EXPECT_NE(text.find("'/bad_md5'"), std::string::npos) << text;
@@ -572,13 +531,13 @@ TEST_F(McapReplayTest, APayloadThatDoesNotDecodeIsRefusedWithItsTopicAndLogTime)
     McapReplay  replay{kFixture, kRate};
     replay.feed(single.input);
     ASSERT_TRUE(replay.stepDue());
-    const std::string text = thrownText<std::runtime_error>([&replay, &harness]() {
+    const std::string text = refusalOf([&replay, &harness]() {
         replay.next(harness);
     });
     EXPECT_NE(text.find("'/truncated'"), std::string::npos) << text;
     EXPECT_NE(text.find("logged at 100030000000 ns"), std::string::npos) << text;
     EXPECT_NE(text.find(kFixture), std::string::npos) << text;
-    const std::string read = thrownText<std::runtime_error>([&replay]() {
+    const std::string read = refusalOf([&replay]() {
         static_cast<void>(replay.read<Float64>("/truncated"));
     });
     EXPECT_NE(read.find("logged at 100030000000 ns"), std::string::npos) << read;
@@ -590,7 +549,7 @@ TEST_F(McapReplayTest, AFileWithNoMessageOnAnyFedTopicIsRefused)
     Single     single;
     McapReplay replay{kFixture, kRate};
     replay.feed(single.input);
-    const std::string text = thrownText<std::runtime_error>([&replay]() {
+    const std::string text = refusalOf([&replay]() {
         static_cast<void>(replay.stepDue());
     });
     EXPECT_NE(text.find("no message on any fed topic ('/silent')"), std::string::npos) << text;
@@ -603,7 +562,7 @@ TEST_F(McapReplayTest, FeedingAPortTwiceIsRefused)
     Tracker    tracker;
     McapReplay replay{kFixture, kRate};
     replay.feed(tracker.position);
-    const std::string text = thrownText<std::logic_error>([&replay, &tracker]() {
+    const std::string text = refusalOf<std::logic_error>([&replay, &tracker]() {
         replay.feed(tracker.position);
     });
     EXPECT_NE(text.find("fed already"), std::string::npos) << text;
@@ -618,7 +577,7 @@ TEST_F(McapReplayTest, FeedingAfterTheReplayStartedIsRefused)
     replay.feed(tracker.position);
     ASSERT_TRUE(replay.stepDue());
     harness.step(tracker, replay.next(harness));
-    const std::string text = thrownText<std::logic_error>([&replay, &tracker]() {
+    const std::string text = refusalOf<std::logic_error>([&replay, &tracker]() {
         replay.feed(tracker.marks);
     });
     EXPECT_NE(text.find("after the replay started"), std::string::npos) << text;
@@ -637,7 +596,7 @@ TEST_F(McapReplayTest, NextWithNoStepDueIsRefused)
         ++steps;
     }
     EXPECT_EQ(steps, 6U);
-    const std::string text = thrownText<std::logic_error>([&replay, &harness]() {
+    const std::string text = refusalOf<std::logic_error>([&replay, &harness]() {
         replay.next(harness);
     });
     EXPECT_NE(text.find("no step due"), std::string::npos) << text;
@@ -701,7 +660,7 @@ TEST_F(McapReplayTest, AnOptionalTopicTheFileDoesNotHoldIsLeftUnfed)
         ++steps;
     }
     EXPECT_EQ(steps, 6U);
-    EXPECT_FALSE(tracker.spare.has());
+    EXPECT_FALSE(tracker.spare.hasLastKnown());
     EXPECT_EQ(tracker.spare.verdict(), InputVerdict::NeverArrived);
     EXPECT_EQ(tracker.marks.verdict(), InputVerdict::NeverArrived);
     // The port is known to the replay: a second feed is refused, as for a fed port.
@@ -721,7 +680,7 @@ TEST_F(McapReplayTest, FeedIfPresentStillChecksAPresentChannel)
     this->useParameters(singleParameters("/marks"));
     Single            single;
     McapReplay        other{kFixture, kRate};
-    const std::string text = thrownText<std::runtime_error>([&other, &single]() {
+    const std::string text = refusalOf([&other, &single]() {
         static_cast<void>(other.feedIfPresent(single.input));
     });
     EXPECT_NE(text.find("recorded as std_msgs/UInt32"), std::string::npos) << text;
